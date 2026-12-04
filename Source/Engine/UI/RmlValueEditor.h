@@ -1,8 +1,8 @@
 #pragma once
 
 #include <RmlUi/Core.h>
+#include <charconv>
 #include <cmath>
-#include <cstdlib>
 #include <functional>
 
 // Native input policy shared by Editor and Game. It emits UI events and caller-supplied
@@ -63,11 +63,18 @@ public:
             else if (Value != Start)
             {
                 const auto Kind = Target->GetAttribute<Rml::String>("data-value-editor", "text");
-                char* End = nullptr;
-                const double Number = std::strtod(Value.c_str(), &End);
                 const bool Numeric = Kind == "number" || Kind == "integer";
-                const bool Valid = !Numeric || (!Value.empty() && End == Value.c_str() + Value.size() &&
-                    std::isfinite(Number) && (Kind != "integer" || std::trunc(Number) == Number));
+                bool Valid = true;
+                if (Numeric)
+                {
+                    double Number = 0.0;
+                    const auto* Begin = Value.data();
+                    const auto* Finish = Begin + Value.size();
+                    const auto Parsed = std::from_chars(Begin, Finish, Number, std::chars_format::general);
+                    Valid = !Value.empty() && Parsed.ec == std::errc{} &&
+                        Parsed.ptr == Finish && std::isfinite(Number) &&
+                        (Kind != "integer" || std::trunc(Number) == Number);
+                }
                 if (Valid)
                 {
                     Emit(Target->GetAttribute<Rml::String>("data-value-commit", "") + Value);

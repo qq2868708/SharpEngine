@@ -17,6 +17,7 @@ internal sealed partial class DataAssetEditorInstance : IAssetEditorInstance
     private string? PropertiesMarkup;
     private ulong PropertiesRevision;
     private WeakReference<DataAssetTypeDescriptor>? PropertiesDescriptor;
+    private WeakReference<AssetRegistry>? PropertiesAssets;
 
     public DataAssetEditorInstance(EditorAssetOpenContext Context)
     {
@@ -31,13 +32,52 @@ internal sealed partial class DataAssetEditorInstance : IAssetEditorInstance
             Validate, Root => MapEditing.CanonicalizeDataAssetMaps(Root, Descriptor.Properties));
     }
 
-    public AssetDescriptor Asset => Context.Asset;
-    public string EditorId => "data-asset-editor";
-    public string Title => Asset.Name;
-    public string PrimaryPaneId => "details";
-    public bool IsDirty => Document.IsDirty;
-    public bool IsReadOnly => Document.IsReadOnly;
-    public IReadOnlyList<AssetEditorPaneDefinition> Panes { get; } =
+    public AssetDescriptor Asset
+    {
+        get
+        {
+            return Context.Asset;
+        }
+    }
+    public string EditorId
+    {
+        get
+        {
+            return "data-asset-editor";
+        }
+    }
+    public string Title
+    {
+        get
+        {
+            return Asset.Name;
+        }
+    }
+    public string PrimaryPaneId
+    {
+        get
+        {
+            return "details";
+        }
+    }
+    public bool IsDirty
+    {
+        get
+        {
+            return Document.IsDirty;
+        }
+    }
+    public bool IsReadOnly
+    {
+        get
+        {
+            return Document.IsReadOnly;
+        }
+    }
+    public IReadOnlyList<AssetEditorPaneDefinition> Panes
+    {
+        get;
+    } =
     [
         new("details", "Properties", false),
         new("summary", "Details"),
@@ -45,7 +85,10 @@ internal sealed partial class DataAssetEditorInstance : IAssetEditorInstance
         new("schema", "Schema"),
         new("diagnostics", "Diagnostics"),
     ];
-    public IReadOnlyList<AssetEditorCommandDefinition> Commands { get; } =
+    public IReadOnlyList<AssetEditorCommandDefinition> Commands
+    {
+        get;
+    } =
     [
         new("undo", "Undo", "Edit", 100, "reset", true),
         new("redo", "Redo", "Edit", 110, "reset", true),
@@ -64,9 +107,11 @@ internal sealed partial class DataAssetEditorInstance : IAssetEditorInstance
         }
     }
 
-    public EditorLayoutDocument CreateDefaultLayout() =>
-        AssetEditorInstanceUtilities.CreateDocumentLayout("details", "summary",
+    public EditorLayoutDocument CreateDefaultLayout()
+    {
+        return AssetEditorInstanceUtilities.CreateDocumentLayout("details", "summary",
             "source", "schema", "diagnostics");
+    }
 
     public bool CanExecuteCommand(string CommandId)
     {
@@ -349,16 +394,22 @@ internal sealed partial class DataAssetEditorInstance : IAssetEditorInstance
     private string BuildPropertiesMarkup()
     {
         var CurrentDescriptor = Descriptor;
+        var CurrentAssets = Context.Runtime.Assets;
         DataAssetTypeDescriptor? CachedDescriptor = null;
         PropertiesDescriptor?.TryGetTarget(out CachedDescriptor);
+        AssetRegistry? CachedAssets = null;
+        PropertiesAssets?.TryGetTarget(out CachedAssets);
+        var SameAssets = CurrentAssets is null
+            ? PropertiesAssets is null
+            : PropertiesAssets is not null && ReferenceEquals(CachedAssets, CurrentAssets);
         if (PropertiesMarkup is not null && PropertiesRevision == Document.Revision &&
-            ReferenceEquals(CachedDescriptor, CurrentDescriptor))
+            ReferenceEquals(CachedDescriptor, CurrentDescriptor) && SameAssets)
         {
             return PropertiesMarkup;
         }
         var Root = Document.Snapshot;
         var Markup = new StringBuilder("<div id=\"dataAsset-properties\" class=\"asset-inspector data-asset-properties\">");
-        if (PropertiesRevision != Document.Revision || !ReferenceEquals(CachedDescriptor, CurrentDescriptor))
+        if (PropertiesRevision != Document.Revision || !ReferenceEquals(CachedDescriptor, CurrentDescriptor) || !SameAssets)
         {
             CollectionFingerprints.Clear();
             StructureFingerprints.Clear();
@@ -469,6 +520,7 @@ internal sealed partial class DataAssetEditorInstance : IAssetEditorInstance
         PropertiesMarkup = Markup.ToString();
         PropertiesRevision = Document.Revision;
         PropertiesDescriptor = new WeakReference<DataAssetTypeDescriptor>(CurrentDescriptor);
+        PropertiesAssets = CurrentAssets is null ? null : new WeakReference<AssetRegistry>(CurrentAssets);
         return PropertiesMarkup;
     }
 
@@ -503,7 +555,10 @@ internal sealed partial class DataAssetEditorInstance : IAssetEditorInstance
 
     private static string BuildHint(DataAssetPropertyDescriptor Property)
     {
-        var Parts = new List<string> { Property.PropertyType.Name };
+        var Parts = new List<string>
+        {
+            Property.PropertyType.Name,
+        };
         if (Property.PropertyType.IsEnum)
         {
             Parts.Add(string.Join(", ", Enum.GetNames(Property.PropertyType)));
@@ -532,20 +587,29 @@ internal sealed partial class DataAssetEditorInstance : IAssetEditorInstance
         return string.Join(" · ", Parts);
     }
 
-    private static bool IsNumber(Type Type) => Type == typeof(byte) ||
-        Type == typeof(short) || Type == typeof(int) || Type == typeof(long) ||
-        Type == typeof(ushort) || Type == typeof(uint) || Type == typeof(ulong) ||
-        Type == typeof(float) || Type == typeof(double) || Type == typeof(decimal);
+    private static bool IsNumber(Type Type)
+    {
+        return Type == typeof(byte) ||
+            Type == typeof(short) || Type == typeof(int) || Type == typeof(long) ||
+            Type == typeof(ushort) || Type == typeof(uint) || Type == typeof(ulong) ||
+            Type == typeof(float) || Type == typeof(double) || Type == typeof(decimal);
+    }
 
-    private static bool IsInteger(Type Type) => Type == typeof(byte) ||
-        Type == typeof(short) || Type == typeof(int) || Type == typeof(long) ||
-        Type == typeof(ushort) || Type == typeof(uint) || Type == typeof(ulong);
+    private static bool IsInteger(Type Type)
+    {
+        return Type == typeof(byte) ||
+            Type == typeof(short) || Type == typeof(int) || Type == typeof(long) ||
+            Type == typeof(ushort) || Type == typeof(uint) || Type == typeof(ulong);
+    }
 
-    private static int VectorSize(Type Type) => Type == typeof(Vector2) ? 2 :
-        Type == typeof(Vector3) ? 3 : Type == typeof(Vector4) ||
-        Type == typeof(Quaternion) || Type == typeof(Color) ? 4 : 0;
+    private static int VectorSize(Type Type)
+    {
+        return Type == typeof(Vector2) ? 2 :
+            Type == typeof(Vector3) ? 3 : Type == typeof(Vector4) ||
+            Type == typeof(Quaternion) || Type == typeof(Color) ? 4 : 0;
+    }
 
-    private static double[]? ReadAxes(Type Type, JsonNode? Value)
+    private static float[]? ReadAxes(Type Type, JsonNode? Value)
     {
         var Count = VectorSize(Type);
         if (Count == 0)
@@ -554,17 +618,20 @@ internal sealed partial class DataAssetEditorInstance : IAssetEditorInstance
         }
         if (Value is JsonArray Array && Array.Count == Count)
         {
-            return Array.Select(Node => Node!.Deserialize<double>()).ToArray();
+            return Array.Select(Node => Node!.Deserialize<float>()).ToArray();
         }
         var Axes = Type == typeof(Color) ? "rgba" : "xyzw";
         var Object = Value as JsonObject;
         if (Object is not null && Enumerable.Range(0, Count).All(Index => Object[Axes[Index].ToString()] is JsonValue))
         {
-            return Enumerable.Range(0, Count).Select(Index => Object[Axes[Index].ToString()]!.Deserialize<double>()).ToArray();
+            return Enumerable.Range(0, Count).Select(Index => Object[Axes[Index].ToString()]!.Deserialize<float>()).ToArray();
         }
         return null;
     }
 
-    private static bool IsAssetReference(Type Type) => Type.IsGenericType &&
-        Type.GetGenericTypeDefinition() == typeof(AssetRef<>);
+    private static bool IsAssetReference(Type Type)
+    {
+        return Type.IsGenericType &&
+            Type.GetGenericTypeDefinition() == typeof(AssetRef<>);
+    }
 }

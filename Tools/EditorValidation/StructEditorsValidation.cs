@@ -269,6 +269,34 @@ internal static class StructEditorsValidation
         Check(Schema["properties"]!["optional"]!["anyOf"]![0]!["properties"]!["computed"]!["readOnly"]!.GetValue<bool>() &&
             Schema["properties"]!["optional"]!["anyOf"]![1]!["type"]!.GetValue<string>() == "null",
             "Nullable struct schemas preserve null and read-only member metadata");
+        Runtime.RegisteredDataAssetTypes.Register<ReferenceRefreshFixture>();
+        var RefreshAsset = new AssetDescriptor
+        {
+            Id = "project://validation/reference-refresh",
+            Type = "Validation.ReferenceRefresh",
+            Name = "ReferenceRefresh",
+            Source = AssetSource.Project,
+        };
+        var RefreshPath = Path.Combine(Folder, "ReferenceRefresh.sdataasset");
+        File.WriteAllText(RefreshPath, DataAssetSerializer.Serialize(new ReferenceRefreshFixture(), RefreshAsset.Id, RefreshAsset.Name));
+        using var RefreshEditor = new DataAssetEditorInstance(new EditorAssetOpenContext(Runtime,
+            RefreshAsset, RefreshPath, "data-asset-editor", "reference-refresh"));
+        var InitialRefreshMarkup = RefreshEditor.BuildPaneMarkup("details");
+        var RefreshRevision = RefreshEditor.Describe()["documentRevision"]!.GetValue<ulong>();
+        Directory.CreateDirectory(Path.Combine(Folder, "Content", "StructRefresh"));
+        var CreationRevision = JsonNode.Parse(Runtime.DescribeContentJson())!["creation"]!["revision"]!.GetValue<string>();
+        var CreatedMaterial = Runtime.CreateContentAsset(new CreateContentAssetRequest(1, "Material",
+            "StructRefresh", "DynamicMaterial", CreationRevision));
+        var RefreshedDetailsMarkup = RefreshEditor.BuildPaneMarkup("details");
+        var UpdatedRefreshMarkup = XElement.Parse(RefreshedDetailsMarkup);
+        Check(CreatedMaterial.Success &&
+            !ReferenceEquals(InitialRefreshMarkup, RefreshedDetailsMarkup) &&
+            UpdatedRefreshMarkup.Descendants("select").Count() == 2 &&
+            UpdatedRefreshMarkup.Descendants("select").All(Select => Select.Elements("option").Any(Option =>
+                Option.Attribute("value")?.Value == CreatedMaterial.AssetId)) &&
+            RefreshEditor.Describe()["documentRevision"]!.GetValue<ulong>() == RefreshRevision &&
+            !RefreshEditor.IsDirty,
+            "Asset registry updates invalidate cached top-level and struct AssetRef options without dirtying open DataAssets");
     }
 
     private static void ValidateInspector(EditorRuntime Runtime, Action<bool, string> Check)
@@ -475,6 +503,31 @@ public struct StructChild
     [JsonPropertyName("title")]
     [DataProperty(Required = true)]
     public string Title
+    {
+        get;
+        set;
+    }
+}
+
+public struct ReferenceRefreshChild
+{
+    public AssetRef<MaterialAsset> NestedMaterial
+    {
+        get;
+        set;
+    }
+}
+
+[DataAssetType("Validation.ReferenceRefresh")]
+public sealed class ReferenceRefreshFixture : DataAsset
+{
+    public AssetRef<MaterialAsset> TopMaterial
+    {
+        get;
+        set;
+    }
+
+    public ReferenceRefreshChild Group
     {
         get;
         set;

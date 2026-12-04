@@ -24,7 +24,17 @@ public sealed class AnimationStateMachinePlayer
         ArgumentNullException.ThrowIfNull(Clips);
         ArgumentNullException.ThrowIfNull(Bones);
         this.Asset = Asset;
-        this.Clips = Asset.ClipIds.ToDictionary(Id => Id, Id => Clips[Id], StringComparer.OrdinalIgnoreCase);
+        var ResolvedClips = new Dictionary<string, SkeletalAnimationAsset>(StringComparer.OrdinalIgnoreCase);
+        foreach (var Id in Asset.ClipIds)
+        {
+            var Found = Clips.TryGetValue(Id, out var Animation);
+            if (!Found || Animation is null)
+            {
+                throw new InvalidDataException($"Missing animation clip '{Id}' for state machine '{Asset.AssetId}'.");
+            }
+            ResolvedClips.Add(Id, Animation);
+        }
+        this.Clips = ResolvedClips;
         this.Bones = Bones.ToArray();
         foreach (var Clip in this.Clips.Values)
         {
@@ -138,9 +148,9 @@ public sealed class AnimationStateMachinePlayer
         }
         var State = Asset.State(StateId);
         var Advance = DeltaSeconds * State.Speed;
-        ValidateTime(Time + Advance);
-        var TargetDelta = RootMotionSampler.Delta(Clip(State), Time, Advance, State.Loop);
-        var NextTime = Time + Advance;
+        var PreviousTime = Time;
+        ValidateTime(PreviousTime + Advance);
+        var NextTime = PreviousTime + Advance;
         Time = Normalize(State, NextTime);
         if (SourceState is not null)
         {
@@ -171,7 +181,7 @@ public sealed class AnimationStateMachinePlayer
         }
         else
         {
-            RootDelta = TargetDelta;
+            RootDelta = RootMotionSampler.Delta(Clip(State), PreviousTime, Advance, State.Loop);
         }
         if (SourceState is null)
         {

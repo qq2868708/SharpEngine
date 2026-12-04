@@ -38,8 +38,9 @@ public readonly record struct TransformGizmoDefinition(
     float PickTolerance,
     float RingRadius)
 {
-    public static TransformGizmoDefinition FromTool(string? Value) =>
-        Value?.Trim().ToLowerInvariant() switch
+    public static TransformGizmoDefinition FromTool(string? Value)
+    {
+        return Value?.Trim().ToLowerInvariant() switch
         {
             "rotate" or "rotation" => new(TransformGizmoMode.Rotate,
                 TransformGizmoHandleKind.RotationRing, 94f, 13f, 0.92f),
@@ -48,6 +49,7 @@ public readonly record struct TransformGizmoDefinition(
             _ => new(TransformGizmoMode.Move,
                 TransformGizmoHandleKind.AxisArrow, 82f, 12f, 0.92f),
         };
+    }
 
     public string ToolName
     {
@@ -147,7 +149,10 @@ public sealed class TransformGizmo
             {
                 Closest = Distance;
                 Handle = Candidate.Kind == TransformGizmoHandleKind.RotationRing
-                    ? Candidate with { End = ClosestPointOnRotationRing(Pointer, Ring!) }
+                    ? Candidate with
+                    {
+                        End = ClosestPointOnRotationRing(Pointer, Ring!),
+                    }
                     : Candidate;
             }
         }

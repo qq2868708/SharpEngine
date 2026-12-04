@@ -1,6 +1,7 @@
 using System.Globalization;
 using System.Text;
 using System.Xml;
+using System.Xml.Linq;
 
 namespace SharpEngine.UI;
 
@@ -70,5 +71,50 @@ internal static class UiPropertyRows
         }
         Writer.Flush();
         return Output.ToString();
+    }
+
+    internal static string DisableMarkup(string Markup, bool Disabled)
+    {
+        if (!Disabled || Markup.Length == 0)
+        {
+            return Markup;
+        }
+        var Root = XElement.Parse("<div>" + Markup + "</div>");
+        foreach (var Element in Root.Descendants())
+        {
+            if (Element.Attribute("data-value-view")?.Value is "true" or "order")
+            {
+                continue;
+            }
+            if (Element.Attribute("data-color-picker") is not null)
+            {
+                Element.SetAttributeValue("data-color-readonly", "true");
+                Element.SetAttributeValue("data-color-prefix", string.Empty);
+            }
+            if (Element.Name.LocalName is "input" or "select" or "textarea" or "button")
+            {
+                Element.SetAttributeValue("disabled", "disabled");
+                Element.SetAttributeValue("aria-disabled", "true");
+                Element.SetAttributeValue("tabindex", "-1");
+                foreach (var Name in new[]
+                {
+                    "action", "data-change-action", "data-value-commit", "data-color-command",
+                })
+                {
+                    Element.Attribute(Name)?.Remove();
+                }
+                var IsCollectionCommand = Element.Name.LocalName == "button" &&
+                    Element.Attribute("class")?.Value.Split(' ').Contains("se-collection-command") == true;
+                if (IsCollectionCommand)
+                {
+                    Element.SetAttributeValue("data-action", string.Empty);
+                }
+                else
+                {
+                    Element.Attribute("data-action")?.Remove();
+                }
+            }
+        }
+        return string.Concat(Root.Nodes().Select(Node => Node.ToString(SaveOptions.DisableFormatting)));
     }
 }

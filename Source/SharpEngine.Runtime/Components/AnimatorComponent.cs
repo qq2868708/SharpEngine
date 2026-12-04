@@ -111,7 +111,7 @@ public sealed partial class AnimatorComponent : SharpComponent
         {
             ReleaseTarget();
             BoundTarget = Target;
-            Playable = null;
+            ClearPlayable();
             Pose = null;
             ControllerBinding = null;
             ControllerPlayer = null;
@@ -135,7 +135,7 @@ public sealed partial class AnimatorComponent : SharpComponent
         Target.SetPose(this, null);
         if (Clip.Id is null && Controller.Id is null)
         {
-            Playable = null;
+            ClearPlayable();
             Pose = null;
             ControllerPlayer = null;
             ControllerBinding = null;
@@ -223,6 +223,7 @@ public sealed partial class AnimatorComponent : SharpComponent
             }
             if (Playable is null || BoundAssets != Assets || BoundGeneration != Generation || BoundClip != ClipId || BoundMesh != Target.Mesh.Id || BoundLoop != ClipLoop)
             {
+                ClearPlayable();
                 Playable = AnimatorContent.CreatePlayable(Assets, ComponentId, Target.ComponentId, ClipId!, Target.Mesh.Id, Time, Playing, ClipLoop);
                 Playable.PoseEvaluated += ReceivePose;
                 BoundAssets = Assets;
@@ -331,7 +332,7 @@ public sealed partial class AnimatorComponent : SharpComponent
             }
             else
             {
-                Playable = null;
+                ClearPlayable();
                 Pose = null;
             }
             Code = "ANIMATOR_BINDING_INVALID";
@@ -374,6 +375,15 @@ public sealed partial class AnimatorComponent : SharpComponent
 
     private void ReceivePose(SkeletalPose Pose) { this.Pose = Pose; }
 
+    private void ClearPlayable()
+    {
+        if (Playable is not null)
+        {
+            Playable.PoseEvaluated -= ReceivePose;
+            Playable = null;
+        }
+    }
+
     private void ReleaseTarget()
     {
         if (BoundTarget?.IsAlive == true)
@@ -394,7 +404,7 @@ public sealed partial class AnimatorComponent : SharpComponent
     protected override void OnUninitialize()
     {
         ReleaseTarget();
-        Playable = null;
+        ClearPlayable();
         Pose = null;
         ControllerBinding = null;
         ControllerPlayer = null;

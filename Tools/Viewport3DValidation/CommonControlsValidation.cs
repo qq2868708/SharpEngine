@@ -42,6 +42,15 @@ internal static class CommonControlsValidation
                 Button.Attribute("id")?.Value == "readonly-structure-toggle").Attribute("disabled") is null &&
             ReadOnlyStructure.Descendants("input").All(Input => Input.Attribute("disabled") is not null),
             "Read-only collection struct groups preserve expansion while their typed values remain disabled");
+        var DirectReadOnlyStructure = XElement.Parse(UiStructEditor.Render("direct-readonly-structure",
+            "Direct", Members, "fold-direct", ReadOnly: true));
+        var DirectReadOnlyInput = DirectReadOnlyStructure.Descendants("input")
+            .Single(Input => Input.Attribute("id")?.Value == "struct-power");
+        Check(DirectReadOnlyStructure.Descendants("button").Single(Button =>
+                Button.Attribute("id")?.Value == "direct-readonly-structure-toggle").Attribute("disabled") is null &&
+            DirectReadOnlyInput.Attribute("disabled") is not null &&
+            DirectReadOnlyInput.Attribute("data-value-commit") is null,
+            "Read-only structs directly disable editable child controls while preserving fold toggle");
         var CollectionRows = new[]
         {
             new UiCollectionItem("collection-first", UiValueEditors.Number("Value",
@@ -108,6 +117,37 @@ internal static class CommonControlsValidation
                 Button.Attribute("id")?.Value == "map-second-remove")
                 .Attribute("data-action")?.Value == string.Empty,
             "Read-only nested Maps disable data edits while preserving transient child ordering");
+        var EditableChild = UiMapEditor.Render("editable-child-map", "Editable Child", MapRows,
+            "editable-child-fold", "editable-child-add", ReadOnly: false);
+        var NestedEnforcedReadOnly = XElement.Parse(UiMapEditor.Render("outer-readonly-map", "Outer Map",
+            new[]
+            {
+                new UiMapEntry("outer-row", "<span>Outer</span>", EditableChild,
+                    string.Empty, string.Empty, string.Empty),
+            }, "outer-fold", "outer-add", ReadOnly: true));
+        var EditableChildAdd = NestedEnforcedReadOnly.Descendants("button")
+            .Single(Button => Button.Attribute("id")?.Value == "editable-child-map-add");
+        var EditableChildRemove = NestedEnforcedReadOnly.Descendants("button")
+            .Single(Button => Button.Attribute("id")?.Value == "map-second-remove");
+        var EditableChildToggle = NestedEnforcedReadOnly.Descendants("button")
+            .Single(Button => Button.Attribute("id")?.Value == "editable-child-map-toggle");
+        var EditableChildUp = NestedEnforcedReadOnly.Descendants("button")
+            .Single(Button => Button.Attribute("id")?.Value == "map-second-up");
+        Check(NestedEnforcedReadOnly.Descendants("input").All(Input =>
+                Input.Attribute("disabled") is not null && Input.Attribute("data-value-commit") is null) &&
+            EditableChildAdd.Attribute("disabled") is not null &&
+            EditableChildAdd.Attribute("data-action")?.Value == string.Empty &&
+            EditableChildRemove.Attribute("disabled") is not null &&
+            EditableChildRemove.Attribute("data-action")?.Value == string.Empty &&
+            EditableChildToggle.Attribute("disabled") is null &&
+            EditableChildUp.Attribute("disabled") is null &&
+            EditableChildUp.Attribute("data-action")?.Value == "move-up:",
+            "Read-only outer Maps propagate read-only state to editable children while preserving transient view controls");
+        Check(UiValueEditors.Format(123456.5f) == "123456.5" &&
+            UiValueEditors.Format(0.2f) == "0.2" &&
+            UiValueEditors.Format(45.000004f) == "45" &&
+            UiValueEditors.Format(123456.789d) == "123456.789",
+            "Scalar formatters preserve single- and double-precision digits without widening noise");
         var Nodes = new UiTreeNode[]
         {
             new("child", "root"), new("root", null), new("leaf", "child"),

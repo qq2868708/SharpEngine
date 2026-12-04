@@ -49,8 +49,8 @@ Game loads Runtime Modules only, starts the World immediately and does not load 
 Editor assembly. Editor can open without a project; Game rejects a missing project
 or startup World. Both use the same component RuntimeWorld and scene renderer,
 while each target presents through its own complete backend: Editor/OpenGL and
-Game/Vulkan. Game also loads `Content/UI/Main.rml` and presents its RmlUi controls
-over the Vulkan scene.
+Game/Vulkan. Game also presents project UI screens (.sui or .rml) selected via
+`IUiRuntime.ShowScreen` over the Vulkan scene.
 
 The host loads the engine-owned `SharpEngine.Host.dll` bootstrap, the shared
 `SharpEngine.Runtime.dll` contract, and `SharpEngine.Editor.dll` editor API.
@@ -283,8 +283,8 @@ written only by Save. Project-defined values are stored under
 `Config/ProjectSettings/<settings-id>.json`. Nested marked objects and deterministic
 collections are supported; schema cycles, abstract values, delegates, and other
 non-deterministic shapes fail during registration instead of becoming hidden nulls.
-Objects expand into marked fields; arrays and dictionaries currently use a JSON
-value editor. Static reads return detached snapshots, so editing a returned list
+Objects, arrays, and dictionaries render through the shared struct, collection,
+and map editors. Static reads return detached snapshots, so editing a returned list
 cannot bypass validation. Read again to observe subsequent committed changes.
 Valid external file edits reload on the editor thread; invalid files or conflicts
 with unsaved edits retain the last valid state and show a diagnostic. Unknown schema
@@ -373,7 +373,7 @@ in red/green/blue. It is a scene-only surface; UI authoring no longer changes
 the viewport mode.
 
 RML assets open in the dedicated, dockable UI Editor. It owns document tabs,
-an element hierarchy, a 1280x720 screen preview, an Inspector, diagnostics, and
+an element hierarchy, an infinite design workspace with a customizable reference screen (1920x1080 by default), an Inspector, diagnostics, and
 document-local Undo/Redo and Save. The preview resolves linked RCSS rules and
 supports RmlUi-native Flex layout plus explicit Absolute positioning. RML stores
 stable element IDs, optional `data-view-model` contract IDs, `data-bind` paths,

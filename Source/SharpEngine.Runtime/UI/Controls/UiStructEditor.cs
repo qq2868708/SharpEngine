@@ -27,7 +27,7 @@ public static class UiStructEditor
                 (Expanded ? "chevron-down" : "chevron-right") + ".tga",
         }, new Dictionary<string, IUiLayoutPart>
         {
-            ["Members"] = new MembersPart(UiPropertyRows.Indent(Content)),
+            ["Members"] = new MembersPart(UiPropertyRows.Indent(UiPropertyRows.DisableMarkup(Content, ReadOnly))),
         });
     }
 

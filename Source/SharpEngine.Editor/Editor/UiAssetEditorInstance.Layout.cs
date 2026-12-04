@@ -105,7 +105,9 @@ internal sealed partial class UiAssetEditorInstance
             var Parts = Action["editor.ui-preview-size:".Length..].Split(':', 2);
             var Width = 0;
             var Height = 0;
-            var Valid = Parts.Length == 2 && int.TryParse(Parts[0], out Width) && int.TryParse(Parts[1], out Height);
+            var Valid = Parts.Length == 2 &&
+                int.TryParse(Parts[0], NumberStyles.Integer, CultureInfo.InvariantCulture, out Width) &&
+                int.TryParse(Parts[1], NumberStyles.Integer, CultureInfo.InvariantCulture, out Height);
             if (Valid)
             {
                 var Changed = Document.SetPreviewSize(Width, Height, out var Message);
@@ -118,7 +120,8 @@ internal sealed partial class UiAssetEditorInstance
         {
             var Parts = Action["editor.ui-preview:".Length..].Split(':', 2);
             var Size = 0;
-            var Valid = Parts.Length == 2 && Parts[0] is "width" or "height" && int.TryParse(Parts[1], out Size);
+            var Valid = Parts.Length == 2 && Parts[0] is "width" or "height" &&
+                int.TryParse(Parts[1], NumberStyles.Integer, CultureInfo.InvariantCulture, out Size);
             if (Valid)
             {
                 var Changed = Document.SetPreviewSize(Parts[0] == "width" ? Size : Document.PreviewWidth,

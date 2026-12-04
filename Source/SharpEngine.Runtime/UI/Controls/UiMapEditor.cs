@@ -1,4 +1,7 @@
 using System.Globalization;
+using System.Text.Json.Nodes;
+using System.Xml;
+using System.Xml.Linq;
 
 namespace SharpEngine.UI;
 
@@ -8,6 +11,13 @@ public sealed record UiMapEntry(string Id, string KeyMarkup, string ValueMarkup,
 
 public static class UiMapEditor
 {
+    internal sealed class PresentationCache
+    {
+        internal readonly Dictionary<string, CachedEntry> Entries = new(StringComparer.Ordinal);
+    }
+
+    internal sealed record CachedEntry(UiMapEntry Entry, int Index, int Count, bool ReadOnly, XElement Markup);
+
     private static readonly UiLayoutTemplate Layout = UiLayoutTemplate.LoadEmbedded(
         typeof(UiMapEditor).Assembly, "SharpEngine.UI.MapEditor.rml");
     private static readonly UiLayoutTemplate EntryLayout = UiLayoutTemplate.LoadEmbedded(
@@ -17,21 +27,36 @@ public static class UiMapEditor
         string ToggleAction, string AddAction, bool Expanded = true, bool ReadOnly = false,
         bool IsNull = false)
     {
+        return Render(Id, Label, Entries, ToggleAction, AddAction, Expanded, ReadOnly, IsNull, null);
+    }
+
+    internal static string Render(string Id, string Label, IReadOnlyList<UiMapEntry> Entries,
+        string ToggleAction, string AddAction, bool Expanded, bool ReadOnly,
+        bool IsNull, PresentationCache? Cache)
+    {
         if (string.IsNullOrWhiteSpace(Id) || Entries.Any(Entry => string.IsNullOrWhiteSpace(Entry.Id)) ||
             Entries.Select(Entry => Entry.Id).Distinct(StringComparer.Ordinal).Count() != Entries.Count)
         {
             throw new ArgumentException("UI_MAP_ID: unique stable entry IDs are required");
         }
-        var Rows = new List<string>();
+        var Rows = new List<XElement>();
         if (Expanded)
         {
             for (var Index = 0; Index < Entries.Count; Index++)
             {
                 var Entry = Entries[Index];
+                CachedEntry? Cached = null;
+                var Found = Cache?.Entries.TryGetValue(Entry.Id, out Cached) == true;
+                if (Found && Cached is not null && Cached.Entry == Entry && Cached.Index == Index &&
+                    Cached.Count == Entries.Count && Cached.ReadOnly == ReadOnly)
+                {
+                    Rows.Add(Cached.Markup);
+                    continue;
+                }
                 var RemoveDisabled = ReadOnly || Entry.RemoveAction.Length == 0;
                 var UpDisabled = Index == 0 || Entry.MoveUpAction.Length == 0;
                 var DownDisabled = Index + 1 == Entries.Count || Entry.MoveDownAction.Length == 0;
-                Rows.Add(EntryLayout.Render(default, new System.Text.Json.Nodes.JsonObject
+                var Row = XElement.Parse(UiPropertyRows.Indent(EntryLayout.Render(default, new JsonObject
                 {
                     ["Id"] = Entry.Id,
                     ["RemoveAction"] = RemoveDisabled ? string.Empty : Entry.RemoveAction,
@@ -42,13 +67,26 @@ public static class UiMapEditor
                     ["DownDisabled"] = DownDisabled,
                 }, new Dictionary<string, IUiLayoutPart>
                 {
-                    ["Key"] = new MarkupPart(DisableMarkup(Entry.KeyMarkup, ReadOnly)),
-                    ["Value"] = new MarkupPart(UiPropertyRows.Indent(DisableMarkup(Entry.ValueMarkup, ReadOnly))),
-                }));
+                    ["Key"] = new MarkupPart(UiPropertyRows.DisableMarkup(Entry.KeyMarkup, ReadOnly)),
+                    ["Value"] = new MarkupPart(UiPropertyRows.Indent(UiPropertyRows.DisableMarkup(Entry.ValueMarkup, ReadOnly))),
+                })));
+                Rows.Add(Row);
+                if (Cache is not null)
+                {
+                    Cache.Entries[Entry.Id] = new CachedEntry(Entry, Index, Entries.Count, ReadOnly, Row);
+                }
+            }
+            if (Cache is not null && Cache.Entries.Count > Entries.Count)
+            {
+                var ActiveIds = Entries.Select(Entry => Entry.Id).ToHashSet(StringComparer.Ordinal);
+                foreach (var StaleId in Cache.Entries.Keys.Where(Key => !ActiveIds.Contains(Key)).ToArray())
+                {
+                    Cache.Entries.Remove(StaleId);
+                }
             }
         }
         var AddDisabled = ReadOnly || AddAction.Length == 0;
-        return Layout.Render(default, new System.Text.Json.Nodes.JsonObject
+        return Layout.Render(default, new JsonObject
         {
             ["Id"] = Id,
             ["Label"] = Label,
@@ -65,52 +103,28 @@ public static class UiMapEditor
             ["EmptyText"] = IsNull ? "Null map" : "Empty map",
         }, new Dictionary<string, IUiLayoutPart>
         {
-            ["Entries"] = new MarkupPart(UiPropertyRows.Indent(string.Concat(Rows))),
+            ["Entries"] = new RowsPart(Rows),
         });
-    }
-
-    private static string DisableMarkup(string Markup, bool Disabled)
-    {
-        if (!Disabled || Markup.Length == 0)
-        {
-            return Markup;
-        }
-        var Root = System.Xml.Linq.XElement.Parse("<div>" + Markup + "</div>");
-        foreach (var Element in Root.Descendants())
-        {
-            if (Element.Attribute("data-value-view")?.Value == "true")
-            {
-                continue;
-            }
-            if (Element.Ancestors().Any(Ancestor =>
-                    Ancestor.Attribute("class")?.Value.Split(' ').Contains("se-map") == true))
-            {
-                continue;
-            }
-            if (Element.Attribute("data-color-picker") is not null)
-            {
-                Element.SetAttributeValue("data-color-readonly", "true");
-                Element.SetAttributeValue("data-color-prefix", string.Empty);
-            }
-            if (Element.Name.LocalName is "input" or "select" or "textarea" or "button")
-            {
-                Element.SetAttributeValue("disabled", "disabled");
-                Element.SetAttributeValue("aria-disabled", "true");
-                Element.SetAttributeValue("tabindex", "-1");
-                foreach (var Attribute in new[]
-                {
-                    "data-action", "action", "data-change-action", "data-value-commit", "data-color-command",
-                })
-                {
-                    Element.Attribute(Attribute)?.Remove();
-                }
-            }
-        }
-        return string.Concat(Root.Nodes().Select(Node => Node.ToString(System.Xml.Linq.SaveOptions.DisableFormatting)));
     }
 
     private sealed record MarkupPart(string Markup) : IUiLayoutPart
     {
         public string BuildLayout(UiLayoutContext Context) { return Markup; }
+    }
+
+    private sealed record RowsPart(IReadOnlyList<XElement> Rows) : IUiLayoutFragment
+    {
+        public string BuildLayout(UiLayoutContext Context)
+        {
+            return string.Concat(Rows.Select(Row => Row.ToString(SaveOptions.DisableFormatting)));
+        }
+
+        public void WriteTo(XmlWriter Writer, UiLayoutContext Context)
+        {
+            foreach (var Row in Rows)
+            {
+                Row.WriteTo(Writer);
+            }
+        }
     }
 }

@@ -68,12 +68,20 @@ public static class UiCollectionEditor
                     ["RemoveDisabled"] = RemoveDisabled,
                 }, new Dictionary<string, IUiLayoutPart>
                 {
-                    ["Value"] = new MarkupPart(UiPropertyRows.Indent(ReadOnly ? DisableValues(Item.ValueMarkup) : Item.ValueMarkup)),
+                    ["Value"] = new MarkupPart(UiPropertyRows.Indent(UiPropertyRows.DisableMarkup(Item.ValueMarkup, ReadOnly))),
                 })));
                 Rows.Add(Row);
                 if (Cache is not null)
                 {
                     Cache.Items[Item.Id] = new CachedItem(Item, Index, Items.Count, ReadOnly, Row);
+                }
+            }
+            if (Cache is not null && Cache.Items.Count > Items.Count)
+            {
+                var ActiveIds = Items.Select(Item => Item.Id).ToHashSet(StringComparer.Ordinal);
+                foreach (var StaleId in Cache.Items.Keys.Where(Key => !ActiveIds.Contains(Key)).ToArray())
+                {
+                    Cache.Items.Remove(StaleId);
                 }
             }
         }
@@ -97,38 +105,6 @@ public static class UiCollectionEditor
         {
             ["Items"] = new RowsPart(Rows),
         });
-    }
-
-    private static string DisableValues(string Markup)
-    {
-        var Root = XElement.Parse("<div>" + Markup + "</div>");
-        foreach (var Element in Root.Descendants())
-        {
-            if (Element.Attribute("data-value-view")?.Value == "true")
-            {
-                continue;
-            }
-            if (Element.Attribute("data-color-picker") is not null)
-            {
-                Element.SetAttributeValue("data-color-readonly", "true");
-                Element.SetAttributeValue("data-color-prefix", string.Empty);
-            }
-            var IsFold = Element.Attribute("class")?.Value.Split(' ').Contains("se-collection-toggle") == true;
-            if (Element.Name.LocalName is "input" or "select" or "textarea" or "button" && !IsFold)
-            {
-                Element.SetAttributeValue("disabled", "disabled");
-                Element.SetAttributeValue("aria-disabled", "true");
-                Element.SetAttributeValue("tabindex", "-1");
-                foreach (var Name in new[]
-                {
-                    "data-action", "action", "data-change-action", "data-value-commit", "data-color-command",
-                })
-                {
-                    Element.Attribute(Name)?.Remove();
-                }
-            }
-        }
-        return string.Concat(Root.Nodes().Select(Node => Node.ToString(SaveOptions.DisableFormatting)));
     }
 
     private sealed record MarkupPart(string Markup) : IUiLayoutPart

@@ -88,9 +88,9 @@ internal sealed class AnimationStateMachineAuthoringDocument
             return Authoring.SavepointRevision;
         }
     }
-    public bool Undo() => CanUndo && Authoring.Undo();
-    public bool Redo() => CanRedo && Authoring.Redo();
-    public void Save() => Authoring.Save();
+    public bool Undo() { return CanUndo && Authoring.Undo(); }
+    public bool Redo() { return CanRedo && Authoring.Redo(); }
+    public void Save() { Authoring.Save(); }
 
     public bool Edit(string Operation, out string Message)
     {

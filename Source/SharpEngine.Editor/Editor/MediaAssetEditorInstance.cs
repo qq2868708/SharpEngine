@@ -150,8 +150,8 @@ internal sealed class MediaAssetEditorInstance : IAssetEditorInstance
         }
     }
 
-    public bool TryHandleAction(string Action) => false;
-    public void Save() => throw new InvalidOperationException("Media source previews are read only.");
+    public bool TryHandleAction(string Action) { return false; }
+    public void Save() { throw new InvalidOperationException("Media source previews are read only."); }
     public void Update(float DeltaSeconds)
     {
         PollTime += DeltaSeconds;
@@ -288,11 +288,11 @@ internal sealed class MediaAssetEditorInstance : IAssetEditorInstance
                 Audio = new SourceAudioPreview(Context.Path);
             }
         }
-        catch (Exception Error) when (Error is IOException or InvalidDataException or
+        catch (Exception Error) when (Error is IOException or UnauthorizedAccessException or InvalidDataException or
             ArgumentException or OverflowException or PlatformNotSupportedException)
         {
             Diagnostic = Error is FileNotFoundException ? "Source file is missing; restore it and Reload File." :
-                Error is IOException ? "Source file could not be read; restore access and Reload File." :
+                Error is IOException or UnauthorizedAccessException ? "Source file could not be read; restore access and Reload File." :
                 Error.Message;
         }
     }

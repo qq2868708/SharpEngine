@@ -1,6 +1,6 @@
-[CmdletBinding()]
+﻿[CmdletBinding()]
 param(
-    [string]$EngineRoot = (Split-Path $PSScriptRoot -Parent),
+    [string]$EngineRoot,
     [string]$ManualRoot
 )
 
@@ -20,6 +20,11 @@ function Assert-ManualCondition
     }
 }
 
+if ([string]::IsNullOrWhiteSpace($EngineRoot))
+{
+    $ScriptDirectory = [System.IO.Path]::GetDirectoryName($PSCommandPath)
+    $EngineRoot = [System.IO.Path]::GetDirectoryName($ScriptDirectory)
+}
 $ResolvedEngineRoot = [System.IO.Path]::GetFullPath($EngineRoot)
 if ([string]::IsNullOrWhiteSpace($ManualRoot))
 {
@@ -34,8 +39,8 @@ Assert-ManualCondition (Test-Path -LiteralPath $ManifestPath -PathType Leaf) "Mi
 Assert-ManualCondition (Test-Path -LiteralPath $RootIndexPath -PathType Leaf) "Missing $RootIndexPath"
 Assert-ManualCondition (Test-Path -LiteralPath $EngineManifestPath -PathType Leaf) "Missing $EngineManifestPath"
 
-$Manifest = Get-Content -Raw -LiteralPath $ManifestPath | ConvertFrom-Json
-$EngineManifest = Get-Content -Raw -LiteralPath $EngineManifestPath | ConvertFrom-Json
+$Manifest = Get-Content -Raw -Encoding UTF8 -LiteralPath $ManifestPath | ConvertFrom-Json
+$EngineManifest = Get-Content -Raw -Encoding UTF8 -LiteralPath $EngineManifestPath | ConvertFrom-Json
 Assert-ManualCondition ($Manifest.schemaVersion -eq 1) 'manual.json schemaVersion must be 1.'
 Assert-ManualCondition (-not [string]::IsNullOrWhiteSpace([string]$Manifest.currentVersion)) 'manual.json currentVersion is required.'
 Assert-ManualCondition ($null -ne $Manifest.versions) 'manual.json versions is required.'
@@ -65,7 +70,7 @@ $PageChecks = @(
 )
 foreach ($PageCheck in $PageChecks)
 {
-    $PageText = Get-Content -Raw -LiteralPath $PageCheck.Path
+    $PageText = Get-Content -Raw -Encoding UTF8 -LiteralPath $PageCheck.Path
     Assert-ManualCondition ($PageText -match [regex]::Escape($PageCheck.Heading)) "Missing heading '$($PageCheck.Heading)' in '$($PageCheck.Path)'."
     Assert-ManualCondition ($PageText -match '<h2>本版更新</h2>' -and $PageText -match 'id="updates"') "Missing 本版更新 section in '$($PageCheck.Path)'."
 }
@@ -74,7 +79,7 @@ $CheckedLinks = 0
 $HtmlFiles = Get-ChildItem -LiteralPath $ResolvedManualRoot -Recurse -Filter '*.html' -File
 foreach ($HtmlFile in $HtmlFiles)
 {
-    $HtmlText = Get-Content -Raw -LiteralPath $HtmlFile.FullName
+    $HtmlText = Get-Content -Raw -Encoding UTF8 -LiteralPath $HtmlFile.FullName
     $Matches = [regex]::Matches($HtmlText, '(?i)href\s*=\s*["'']([^"'']+)["'']')
     foreach ($Match in $Matches)
     {

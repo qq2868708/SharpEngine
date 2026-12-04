@@ -122,8 +122,15 @@ internal sealed class SourceAudioPreview : IDisposable
         Playing = false;
         if (PlaybackPath is not null)
         {
-            File.Delete(PlaybackPath);
+            var TempPath = PlaybackPath;
             PlaybackPath = null;
+            try
+            {
+                File.Delete(TempPath);
+            }
+            catch (Exception Error) when (Error is IOException or UnauthorizedAccessException)
+            {
+            }
         }
     }
 

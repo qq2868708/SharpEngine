@@ -195,7 +195,7 @@ internal static class MapEditing
         SetAt(ref Root, Path, ParseValue(ResolvedType, Text));
     }
 
-    internal static double[]? ReadAxes(Type Type, JsonNode? Value)
+    internal static float[]? ReadAxes(Type Type, JsonNode? Value)
     {
         Type = Nullable.GetUnderlyingType(Type) ?? Type;
         var Count = AxisCount(Type);
@@ -206,7 +206,7 @@ internal static class MapEditing
         if (Value is JsonArray Array && Array.Count == Count &&
             Array.All(Node => Node is JsonValue))
         {
-            return Array.Select(Node => Node!.Deserialize<double>()).ToArray();
+            return Array.Select(Node => Node!.Deserialize<float>()).ToArray();
         }
         var Names = AxisNames(Type);
         var Object = Value as JsonObject;
@@ -214,7 +214,7 @@ internal static class MapEditing
             .All(Index => FindAxis(Object, Names[Index]) is JsonValue))
         {
             return Enumerable.Range(0, Count)
-                .Select(Index => FindAxis(Object, Names[Index])!.Deserialize<double>()).ToArray();
+                .Select(Index => FindAxis(Object, Names[Index])!.Deserialize<float>()).ToArray();
         }
         return null;
     }

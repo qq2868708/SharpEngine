@@ -308,7 +308,8 @@ public static class UiValueEditors
         return Input.ToString(SaveOptions.DisableFormatting);
     }
 
-    public static string Format(double Value) { return Value.ToString("G6", CultureInfo.InvariantCulture); }
+    public static string Format(float Value) { return Value.ToString("G7", CultureInfo.InvariantCulture); }
+    public static string Format(double Value) { return Value.ToString("G15", CultureInfo.InvariantCulture); }
 
     private sealed record MarkupPart(string Markup) : IUiLayoutPart
     {
