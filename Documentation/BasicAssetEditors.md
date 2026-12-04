@@ -37,7 +37,7 @@ Details 可在所属资产编辑器内停靠或脱离为浮动窗口，字段尺
 - Socket 菜单或工具栏的 **Duplicate Selected / Remove Selected** 复制或删除所选 Socket；复制生成独立 ID 和唯一名称，保留同一父级，仅复制当前节点。
   **非叶子 Socket 禁止删除**：先移走或删除其直接子级，再删除父节点。UI 禁用删除，语义命令同样原子拒绝；不级联删除，也不自动提升子级。
 - Undo/Redo 与 dirty 属于当前文档；**Save** 才原子写入文件，外部修改冲突时拒绝覆盖。
-  引擎只读资产不可编辑。该功能提供 Socket 定义与预览，不新增运行时对象挂接接口。
+  引擎只读资产不可编辑。选中可写或只读 Socket 时，Details 提供 **Preview Mesh**（`meshSocketField-previewMesh`，动作 `editor.mesh-socket-preview:<id>:<meshId>`），可将任意 `StaticMesh` 临时挂载到 `AssetPreviewWorld` 并跟随父子层级和 Gizmo 拖动实时更新；挂载状态仅存于会话快照（`socketPreviewMeshes` / `previewWorld.socketAttachments`），不触发 dirty/Undo，也不会写入 `.sstaticmesh` 源资产或新增运行时挂接接口。
 
 资产 `StaticMeshAsset` schema v3 显式保存 `sockets` 数组。每项包括
 `socketId`、`name`、`parentSocketId`、`position[3]`、`rotation[4]`、`scale[3]`；`parentSocketId: null` 表示 Mesh 根，字符串引用同资产内的父 Socket ID。

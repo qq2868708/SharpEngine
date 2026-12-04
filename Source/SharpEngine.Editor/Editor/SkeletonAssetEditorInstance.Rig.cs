@@ -230,6 +230,13 @@ internal sealed partial class SkeletonAssetEditorInstance
         }
         Markup.Append("<button id=\"skeletonRemove\" class=\"asset-inline-button\" data-action=\"editor.skeleton:remove\"")
             .Append(IsReadOnly ? " disabled=\"disabled\"" : string.Empty).Append(">Remove Selected</button>");
+        if (SelectedKind == "socket")
+        {
+            var PreviewMeshId = SocketPreviewMeshes.GetValueOrDefault(SelectedId) ?? string.Empty;
+            var Options = AssetEditorInstanceUtilities.BuildStaticMeshPreviewOptions(Context.Runtime.Assets);
+            Markup.Append(SharpEngine.UI.UiValueEditors.Reference("Preview Mesh", "skeletonField-socketPreviewMesh",
+                PreviewMeshId, Options, "editor.skeleton-socket-preview:" + Uri.EscapeDataString(SelectedId) + ":", false));
+        }
         return Markup.ToString();
 
         void Field(string Label, string Key, string Value)

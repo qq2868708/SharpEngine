@@ -13,6 +13,7 @@ internal sealed partial class MeshAssetEditorInstance : IAssetEditorInstance, IA
     private readonly JsonAssetAuthoringDocument Document;
     private readonly AssetPreviewWorld PreviewWorld;
     private readonly WorldPreview Preview;
+    private readonly Dictionary<string, string> SocketPreviewMeshes = new(StringComparer.Ordinal);
     private StaticMeshAsset? StaticMesh;
     private SkeletalMeshAsset? SkeletalMesh;
     private readonly SharpEngine.UI.UiTreeView BoneTreeView = new([]);
@@ -263,6 +264,35 @@ internal sealed partial class MeshAssetEditorInstance : IAssetEditorInstance, IA
             HandleSocketAction(Action[SocketPrefix.Length..]);
             return true;
         }
+        const string SocketPreviewPrefix = "editor.mesh-socket-preview:";
+        if (IsStatic && Action.StartsWith(SocketPreviewPrefix, StringComparison.Ordinal))
+        {
+            var Payload = Action[SocketPreviewPrefix.Length..];
+            var Separator = Payload.IndexOf(':');
+            if (Separator <= 0)
+            {
+                return true;
+            }
+            var SocketId = Uri.UnescapeDataString(Payload[..Separator]);
+            var MeshAssetId = Payload[(Separator + 1)..];
+            CancelGizmoDrag();
+            EndTextInput();
+            InteractionRevision++;
+            var SocketExists = StaticMesh!.Sockets.Any(Socket => Socket.SocketId == SocketId);
+            var Updated = AssetEditorInstanceUtilities.TryUpdateSocketPreviewMesh(
+                SocketPreviewMeshes, SocketId, MeshAssetId, SocketExists, Context.Runtime.Assets,
+                "STATIC_MESH_SOCKET_PREVIEW", out var PreviewDiagnostic);
+            Diagnostic = PreviewDiagnostic;
+            if (Updated)
+            {
+                SyncSocketPreviewAttachments();
+            }
+            else if (Diagnostic.Length != 0)
+            {
+                Context.SetStatus(Diagnostic);
+            }
+            return true;
+        }
         const string MaterialPrefix = "editor.mesh-default-material:";
         if (!Action.StartsWith(MaterialPrefix, StringComparison.Ordinal))
         {
@@ -359,6 +389,7 @@ internal sealed partial class MeshAssetEditorInstance : IAssetEditorInstance, IA
             ["boneCount"] = SkeletalMesh?.Bones.Count ?? 0,
             ["socketCount"] = IsStatic ? StaticMesh!.Sockets.Count : 0,
             ["selectedSocketId"] = SelectedSocketId,
+            ["socketPreviewMeshes"] = IsStatic ? AssetEditorInstanceUtilities.DescribeSocketPreviewMeshes(SocketPreviewMeshes) : null,
             ["activeInputId"] = ActiveInputId,
             ["hierarchy"] = IsStatic ? DescribeSocketTree() : null,
             ["socketPose"] = IsStatic ? StaticMesh!.SocketHierarchy.ToJson() : null,
@@ -422,21 +453,41 @@ internal sealed partial class MeshAssetEditorInstance : IAssetEditorInstance, IA
         {
             SkeletalMesh = SkeletalMeshAsset.Parse(Source, Context.Path);
             StaticMesh = null;
+            SocketPreviewMeshes.Clear();
         }
         else
         {
             StaticMesh = StaticMeshAsset.Parse(Source, Context.Path, Asset.Id);
             SkeletalMesh = null;
             EnsureSocketSelection();
+            var ValidSocketIds = StaticMesh.Sockets.Select(Socket => Socket.SocketId).ToHashSet(StringComparer.Ordinal);
+            foreach (var Key in SocketPreviewMeshes.Keys.Where(Key => !ValidSocketIds.Contains(Key)).ToArray())
+            {
+                SocketPreviewMeshes.Remove(Key);
+            }
         }
         PreviewWorld.SetMesh(Asset.Id, IsSkeletal ? "engine.skeletal-mesh" :
             Asset.Type == "StaticMesh" ? "engine.static-mesh" : "engine.mesh-renderer",
             IsSkeletal ? SkeletalMesh!.DefaultMaterial : StaticMesh!.DefaultMaterial, SkeletalMesh);
+        if (IsStatic)
+        {
+            SyncSocketPreviewAttachments();
+        }
         if (!HasFramed)
         {
             FrameMeshPreview();
             HasFramed = true;
         }
+    }
+
+    private void SyncSocketPreviewAttachments()
+    {
+        if (StaticMesh is null)
+        {
+            return;
+        }
+        var Hierarchy = GizmoCandidate ?? StaticMesh.SocketHierarchy;
+        PreviewWorld.SetSocketAttachments(SocketPreviewMeshes, Hierarchy.ModelMatrices);
     }
 
     private void FrameMeshPreview()

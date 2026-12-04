@@ -12,6 +12,7 @@ internal sealed partial class SkeletonAssetEditorInstance : IAssetEditorInstance
     private readonly JsonAssetAuthoringDocument Document;
     private readonly AssetPreviewWorld PreviewWorld;
     private readonly WorldPreview Preview;
+    private readonly Dictionary<string, string> SocketPreviewMeshes = new(StringComparer.Ordinal);
     private SkeletonAsset Skeleton = null!;
     private SkeletalMeshAsset? PreviewMesh;
     private bool HasFramed;
@@ -134,6 +135,34 @@ internal sealed partial class SkeletonAssetEditorInstance : IAssetEditorInstance
             HandleRigAction(Action[RigPrefix.Length..]);
             return true;
         }
+        const string SocketPreviewPrefix = "editor.skeleton-socket-preview:";
+        if (Action.StartsWith(SocketPreviewPrefix, StringComparison.Ordinal))
+        {
+            var Payload = Action[SocketPreviewPrefix.Length..];
+            var Separator = Payload.IndexOf(':');
+            if (Separator <= 0)
+            {
+                return true;
+            }
+            var SocketId = Uri.UnescapeDataString(Payload[..Separator]);
+            var MeshAssetId = Payload[(Separator + 1)..];
+            CancelGizmoDrag();
+            InteractionRevision++;
+            var SocketExists = Skeleton.Sockets.Any(Socket => Socket.SocketId == SocketId);
+            var Updated = AssetEditorInstanceUtilities.TryUpdateSocketPreviewMesh(
+                SocketPreviewMeshes, SocketId, MeshAssetId, SocketExists, Context.Runtime.Assets,
+                "SKELETON_SOCKET_PREVIEW", out var PreviewDiagnostic);
+            Diagnostic = PreviewDiagnostic;
+            if (Updated)
+            {
+                SyncSocketPreviewAttachments();
+            }
+            else if (Diagnostic.Length != 0)
+            {
+                Context.SetStatus(Diagnostic);
+            }
+            return true;
+        }
         const string Prefix = "editor.skeleton-preview-mesh:";
         if (!Action.StartsWith(Prefix, StringComparison.Ordinal))
         {
@@ -201,6 +230,7 @@ internal sealed partial class SkeletonAssetEditorInstance : IAssetEditorInstance
             ["previewMeshAvailable"] = PreviewMesh is not null,
             ["selectedKind"] = SelectedKind,
             ["selectedId"] = SelectedId,
+            ["socketPreviewMeshes"] = AssetEditorInstanceUtilities.DescribeSocketPreviewMeshes(SocketPreviewMeshes),
             ["collapsedTreeKeys"] = new JsonArray(CollapsedTreeNodes.Order(StringComparer.Ordinal).Select(Key => (JsonNode)Key).ToArray()),
             ["diagnostic"] = Diagnostic,
             ["document"] = Skeleton.ToJson(),
@@ -228,6 +258,11 @@ internal sealed partial class SkeletonAssetEditorInstance : IAssetEditorInstance
     {
         Skeleton = SkeletonAsset.Parse(Document.Snapshot.ToJsonString(), Context.Path);
         EnsureSelection();
+        var ValidSocketIds = Skeleton.Sockets.Select(Socket => Socket.SocketId).ToHashSet(StringComparer.Ordinal);
+        foreach (var Key in SocketPreviewMeshes.Keys.Where(Key => !ValidSocketIds.Contains(Key)).ToArray())
+        {
+            SocketPreviewMeshes.Remove(Key);
+        }
         PreviewMesh = ResolvePreviewMesh(Skeleton, false);
         if (PreviewMesh is null)
         {
@@ -237,10 +272,17 @@ internal sealed partial class SkeletonAssetEditorInstance : IAssetEditorInstance
         {
             PreviewWorld.SetMesh(PreviewMesh.AssetId, "engine.skeletal-mesh", PreviewMesh.DefaultMaterial, PreviewMesh, Skeleton);
         }
+        SyncSocketPreviewAttachments();
         if (!HasFramed || FramedMeshId != PreviewMesh?.AssetId)
         {
             FramePreview();
         }
+    }
+
+    private void SyncSocketPreviewAttachments()
+    {
+        var Pose = new SkeletonRigPose(GizmoCandidate ?? Skeleton);
+        PreviewWorld.SetSocketAttachments(SocketPreviewMeshes, Pose.SocketModelMatrices);
     }
 
     private void FramePreview()

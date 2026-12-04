@@ -22,7 +22,8 @@
 预览中导入骨为金色连线，虚拟骨为青色源到目标连线，Socket 为紫色父骨连线。
 操作 Gizmo 仅在选中可写 Socket 后显示；其他 Socket 不绘制常驻 RGB 局部轴。
 兼容 Preview Mesh 可叠加显示这些辅助线及 Socket Gizmo。导入骨骼和派生虚拟骨不显示可写
-Gizmo；虚拟骨通过 Source/Target 定义。尚不提供预览挂载物、IK 或蒙皮权重编辑。Skeleton 预览显示绑定姿态；
+Gizmo；虚拟骨通过 Source/Target 定义。选中 Socket 时，可在 Details 底部的 **Preview Mesh**
+选择任意已有 StaticMesh 作为临时预览挂载物，跟随 Socket 累计矩阵及 Gizmo 拖动实时变换，不污染 `.sskeleton` 源资产、不触发 dirty/Undo，Save 也不写回磁盘（动作入口 `editor.skeleton-socket-preview:<id>:<meshId>`，快照 `socketPreviewMeshes` 与 `previewWorld.socketAttachments`）；尚不提供 IK 或蒙皮权重编辑。Skeleton 预览显示绑定姿态；
 动画编辑器在打开相应预览模型时使用同一求值器，辅助线随采样姿态变化。
 
 界面沿用通用资产窗口、Dock、命令工具栏、字段控件、文档事务和 3D 视口。

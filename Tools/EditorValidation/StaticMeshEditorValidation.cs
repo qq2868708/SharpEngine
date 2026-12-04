@@ -175,6 +175,46 @@ internal static class StaticMeshEditorValidation
         Check(State()["document"]!.ToJsonString() == BeforeStaleField,
             "A stale text field cannot apply its value to a newly selected Socket");
         Action("select:" + ChildId);
+        var RevisionBeforePreview = State()["documentRevision"]!.GetValue<ulong>();
+        var PreviewUrl = "editor.mesh-socket-preview:" + Uri.EscapeDataString(ChildId) + ":";
+        Runtime.InvokeUiAction($"editor.host-action:{Editor()["rootId"]}:{PreviewUrl}engine://meshes/cube");
+        var AttachmentEntityId = "preview-socket-attachment:" + ChildId;
+        JsonObject? FindAttachment() => State()["previewWorld"]!["world"]!["entities"]!.AsArray()
+            .Select(Node => Node!.AsObject())
+            .FirstOrDefault(Node => Node["entityId"]!.GetValue<string>() == AttachmentEntityId);
+        var Attached = FindAttachment();
+        Check(!State()["dirty"]!.GetValue<bool>() &&
+            State()["documentRevision"]!.GetValue<ulong>() == RevisionBeforePreview &&
+            State()["socketPreviewMeshes"]![ChildId]?.GetValue<string>() == "engine://meshes/cube" &&
+            State()["previewWorld"]!["socketAttachments"]![ChildId]?.GetValue<string>() == "engine://meshes/cube" &&
+            Attached is not null &&
+            Attached["components"]!.AsArray().Any(Component =>
+                Component!["typeId"]!.GetValue<string>() == "engine.static-mesh" &&
+                Component["state"]!["Mesh"]?.GetValue<string>() == "engine://meshes/cube"),
+            $"StaticMesh socket preview mesh attaches transiently in previewWorld without dirtying source asset (dirty={State()["dirty"]?.ToJsonString()}, rev={State()["documentRevision"]?.ToJsonString()}/{RevisionBeforePreview}, diag={State()["diagnostic"]?.ToJsonString()}, previews={State()["socketPreviewMeshes"]?.ToJsonString()}, attached={Attached?.ToJsonString()})");
+        var PositionBeforeSocketMove = Attached!["components"]![0]!["state"]!["Position"]!.ToJsonString();
+        Action("field:position:0.9, 0.2, 0.4");
+        var PositionAfterSocketMove = FindAttachment()!["components"]![0]!["state"]!["Position"]!.ToJsonString();
+        Check(PositionAfterSocketMove != PositionBeforeSocketMove,
+            "Editing a StaticMesh socket transform updates its preview attachment transform live");
+        Runtime.InvokeUiAction($"editor.host-action:{Editor()["rootId"]}:{PreviewUrl}engine://meshes/missing");
+        Check(State()["diagnostics"]!.AsArray().Count == 1 &&
+            State()["socketPreviewMeshes"]![ChildId]?.GetValue<string>() == "engine://meshes/cube" &&
+            FindAttachment() is not null,
+            "Invalid StaticMesh socket preview mesh rejects without losing the existing attachment");
+        Command("undo");
+        Runtime.InvokeUiAction($"editor.host-action:{Editor()["rootId"]}:editor.asset-save");
+        var SavedWithoutPreview = File.ReadAllText(PathValue);
+        Check(!SavedWithoutPreview.Contains("preview-socket-attachment", StringComparison.Ordinal) &&
+            !SavedWithoutPreview.Contains("socketPreview", StringComparison.Ordinal) &&
+            StaticMeshAsset.Parse(SavedWithoutPreview).Sockets.Count == 4 &&
+            FindAttachment() is not null,
+            "Saving StaticMesh omits transient preview attachments on disk while keeping them in the session");
+        Runtime.InvokeUiAction($"editor.host-action:{Editor()["rootId"]}:{PreviewUrl}");
+        Check(State()["socketPreviewMeshes"]![ChildId] is null &&
+            FindAttachment() is null &&
+            !State()["dirty"]!.GetValue<bool>(),
+            "Clearing StaticMesh socket preview mesh removes the transient attachment cleanly");
         Runtime.OpenAsset("engine://meshes/robot-static");
         var ReadOnly = JsonNode.Parse(Runtime.DescribeEditorJson())!["assetTools"]!["editors"]!.AsArray()
             .Single(Node => Node!["assetId"]!.GetValue<string>() == "engine://meshes/robot-static")!;

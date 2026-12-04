@@ -136,6 +136,7 @@ internal sealed partial class MeshAssetEditorInstance
             // Validate the complete Socket graph without copying or reparsing mesh geometry on pointer movement.
             GizmoCandidate = new StaticMeshSocketHierarchy(Candidate);
             GizmoTransform = Transform;
+            PreviewWorld.UpdateSocketAttachmentTransforms(GizmoCandidate.ModelMatrices);
             InteractionRevision++;
             if (Parts[0] == "up")
             {
@@ -145,6 +146,10 @@ internal sealed partial class MeshAssetEditorInstance
                 if (Changed)
                 {
                     EditSockets("socket-gizmo-" + GizmoTool, Root => WriteSocketTransform(Root, Id, Transform));
+                }
+                else
+                {
+                    PreviewWorld.UpdateSocketAttachmentTransforms(StaticMesh.SocketHierarchy.ModelMatrices);
                 }
             }
         }
@@ -164,6 +169,10 @@ internal sealed partial class MeshAssetEditorInstance
             return;
         }
         ClearGizmoDrag();
+        if (StaticMesh is not null)
+        {
+            PreviewWorld.UpdateSocketAttachmentTransforms(StaticMesh.SocketHierarchy.ModelMatrices);
+        }
     }
 
     private void EndTextInput()

@@ -1,6 +1,8 @@
 using System.Net;
 using System.Runtime.CompilerServices;
 using System.Text;
+using System.Text.Json.Nodes;
+using SharpEngine.Assets;
 using SharpEngine.Editor.Layout;
 
 namespace SharpEngine.Editor;
@@ -145,4 +147,78 @@ internal static class AssetEditorInstanceUtilities
     public static string Escape(string Value) => WebUtility.HtmlEncode(Value);
 
     public static string EscapeAttribute(string Value) => WebUtility.HtmlEncode(Value);
+
+    public static IReadOnlyList<(string Id, string Label)> BuildStaticMeshPreviewOptions(AssetRegistry? Assets)
+    {
+        var Options = new List<(string Id, string Label)>
+        {
+            (string.Empty, "None"),
+        };
+        if (Assets is null)
+        {
+            return Options;
+        }
+        var Meshes = Assets.Assets
+            .Where(Descriptor => Descriptor.Exists &&
+                IsStaticMeshPreviewType(Descriptor.Type))
+            .OrderBy(Descriptor => Descriptor.Id, StringComparer.OrdinalIgnoreCase);
+        foreach (var Descriptor in Meshes)
+        {
+            Options.Add((Descriptor.Id, Descriptor.Name + " (" + Descriptor.Id + ")"));
+        }
+        return Options;
+    }
+
+    public static bool TryUpdateSocketPreviewMesh(Dictionary<string, string> PreviewMeshes,
+        string SocketId, string MeshAssetId, bool SocketExists, AssetRegistry? Assets,
+        string ErrorPrefix, out string Diagnostic)
+    {
+        if (!SocketExists)
+        {
+            Diagnostic = ErrorPrefix + ": socket does not exist";
+            return false;
+        }
+        var Trimmed = MeshAssetId.Trim();
+        if (Trimmed.Length == 0)
+        {
+            PreviewMeshes.Remove(SocketId);
+            Diagnostic = string.Empty;
+            return true;
+        }
+        var Descriptor = Assets?.Find(Trimmed);
+        if (Descriptor is null || !Descriptor.Exists ||
+            !IsStaticMeshPreviewType(Descriptor.Type))
+        {
+            Diagnostic = ErrorPrefix + ": preview mesh must be an existing StaticMesh or Mesh asset";
+            return false;
+        }
+        try
+        {
+            AssetContent.LoadStaticMesh(Assets!, Descriptor.Id);
+        }
+        catch (Exception Error)
+        {
+            Diagnostic = ErrorPrefix + ": " + Error.Message;
+            return false;
+        }
+        PreviewMeshes[SocketId] = Descriptor.Id;
+        Diagnostic = string.Empty;
+        return true;
+    }
+
+    private static bool IsStaticMeshPreviewType(string AssetType)
+    {
+        return AssetType.Equals("StaticMesh", StringComparison.OrdinalIgnoreCase) ||
+            AssetType.Equals("Mesh", StringComparison.OrdinalIgnoreCase);
+    }
+
+    public static JsonObject DescribeSocketPreviewMeshes(IReadOnlyDictionary<string, string> PreviewMeshes)
+    {
+        var Result = new JsonObject();
+        foreach (var Pair in PreviewMeshes.OrderBy(Entry => Entry.Key, StringComparer.Ordinal))
+        {
+            Result[Pair.Key] = Pair.Value;
+        }
+        return Result;
+    }
 }

@@ -248,6 +248,10 @@ internal sealed partial class MeshAssetEditorInstance
         Markup.Append(EditorValueControls.Transform("meshSocketField-", Socket.Position,
             QuaternionMath.ToEuler(Socket.Rotation), Socket.Scale,
             (Field, Axis) => "editor.mesh-socket:axis:" + Uri.EscapeDataString(Socket.SocketId) + ":" + Field + ":" + Axis + ":", IsReadOnly));
+        var PreviewMeshId = SocketPreviewMeshes.GetValueOrDefault(Socket.SocketId) ?? string.Empty;
+        var Options = AssetEditorInstanceUtilities.BuildStaticMeshPreviewOptions(Context.Runtime.Assets);
+        Markup.Append(SharpEngine.UI.UiValueEditors.Reference("Preview Mesh", "meshSocketField-previewMesh",
+            PreviewMeshId, Options, "editor.mesh-socket-preview:" + Uri.EscapeDataString(Socket.SocketId) + ":", false));
         Markup.Append("<p>TRS is relative to Parent. Reparent keeps the Mesh-space frame. Esc cancels a Gizmo drag.</p>");
         return Markup.ToString();
 

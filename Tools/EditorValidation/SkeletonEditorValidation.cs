@@ -97,6 +97,47 @@ internal static class SkeletonEditorValidation
         Check(State()["dirty"]!.GetValue<bool>(), "Undo after Save compares against the rig savepoint");
         Command("redo");
         Check(!State()["dirty"]!.GetValue<bool>(), "Redo returns exactly to the rig savepoint");
+        Action("select:socket:" + SocketId);
+        var RevisionBeforePreview = State()["documentRevision"]!.GetValue<ulong>();
+        var PreviewUrl = "editor.skeleton-socket-preview:" + Uri.EscapeDataString(SocketId) + ":";
+        Runtime.InvokeUiAction($"editor.host-action:{Editor()["rootId"]}:{PreviewUrl}engine://meshes/cube");
+        var AttachmentEntityId = "preview-socket-attachment:" + SocketId;
+        JsonObject? FindAttachment() => State()["previewWorld"]!["world"]!["entities"]!.AsArray()
+            .Select(Node => Node!.AsObject())
+            .FirstOrDefault(Node => Node["entityId"]!.GetValue<string>() == AttachmentEntityId);
+        var Attached = FindAttachment();
+        Check(!State()["dirty"]!.GetValue<bool>() &&
+            State()["documentRevision"]!.GetValue<ulong>() == RevisionBeforePreview &&
+            State()["socketPreviewMeshes"]![SocketId]?.GetValue<string>() == "engine://meshes/cube" &&
+            State()["previewWorld"]!["socketAttachments"]![SocketId]?.GetValue<string>() == "engine://meshes/cube" &&
+            Attached is not null &&
+            Attached["components"]!.AsArray().Any(Component =>
+                Component!["typeId"]!.GetValue<string>() == "engine.static-mesh" &&
+                Component["state"]!["Mesh"]?.GetValue<string>() == "engine://meshes/cube"),
+            "Skeleton socket preview mesh attaches transiently in previewWorld without dirtying source asset");
+        var PositionBeforeSocketMove = Attached!["components"]![0]!["state"]!["Position"]!.ToJsonString();
+        Action("field:position:1.2, 0.4, -0.5");
+        var PositionAfterSocketMove = FindAttachment()!["components"]![0]!["state"]!["Position"]!.ToJsonString();
+        Check(PositionAfterSocketMove != PositionBeforeSocketMove,
+            "Editing a Skeleton socket transform updates its preview attachment transform live");
+        Runtime.InvokeUiAction($"editor.host-action:{Editor()["rootId"]}:{PreviewUrl}engine://meshes/missing");
+        Check(State()["diagnostic"]!.GetValue<string>().Length > 0 &&
+            State()["socketPreviewMeshes"]![SocketId]?.GetValue<string>() == "engine://meshes/cube" &&
+            FindAttachment() is not null,
+            "Invalid Skeleton socket preview mesh rejects without losing the existing attachment");
+        Command("undo");
+        Runtime.InvokeUiAction($"editor.host-action:{Editor()["rootId"]}:editor.asset-save");
+        var SavedWithoutPreview = File.ReadAllText(PathValue);
+        Check(!SavedWithoutPreview.Contains("preview-socket-attachment", StringComparison.Ordinal) &&
+            !SavedWithoutPreview.Contains("socketPreview", StringComparison.Ordinal) &&
+            SkeletonAsset.Parse(SavedWithoutPreview).Sockets.Count == 1 &&
+            FindAttachment() is not null,
+            "Saving Skeleton omits transient preview attachments on disk while keeping them in the session");
+        Runtime.InvokeUiAction($"editor.host-action:{Editor()["rootId"]}:{PreviewUrl}");
+        Check(State()["socketPreviewMeshes"]![SocketId] is null &&
+            FindAttachment() is null &&
+            !State()["dirty"]!.GetValue<bool>(),
+            "Clearing Skeleton socket preview mesh removes the transient attachment cleanly");
         Check(Runtime.OpenAsset(BasicAssetFixture.SkeletonId).Code == "ASSET_EDITOR_REUSED", "Skeleton editor reuses its document root");
         Runtime.OpenAsset("engine://skeletons/robot");
         var EngineEditor = JsonNode.Parse(Runtime.DescribeEditorJson())!["assetTools"]!["editors"]!.AsArray()
