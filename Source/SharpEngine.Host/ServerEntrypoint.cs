@@ -1,6 +1,7 @@
 using System.Runtime.InteropServices;
 using System.Text.Json;
 using System.Text.Json.Nodes;
+using SharpEngine.Assets;
 using SharpEngine.Components;
 using SharpEngine.Hosting;
 using SharpEngine.Logging;
@@ -48,10 +49,12 @@ public static class HostEntrypoint
 
             Registry.ValidateRegistrations();
             var WorldPath = StartupWorld(ProjectManifest, ProjectRoot);
+            var Assets = AssetRegistry.Load(EngineRoot, ProjectRoot, ProjectManifest);
+            _ = CookBundleRuntime.VerifyProjectIfCooked(EngineRoot, ProjectRoot, ProjectManifest, "Server", Assets);
             var Scene = WorldDocument.Load(WorldPath, Registry).Data;
             var Schema = CreateSchema();
             SubsystemLifetime = new EngineLifetime();
-            Session = new DedicatedServerSession(Schema, Engine: SubsystemLifetime);
+            Session = new DedicatedServerSession(Schema, Assets: Assets, Engine: SubsystemLifetime);
             var CurrentSession = Session;
             var RuntimeContext = new ServerRuntimeContext(CurrentSession);
             EngineModules = EngineModuleHost.Prepare("Server",

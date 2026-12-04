@@ -54,6 +54,7 @@ internal sealed class GameSession : IComponentRuntime, ISubsystemRuntime, IDispo
         Environment.SetEnvironmentVariable("SHARPENGINE_ROOT", engineRoot);
         Environment.SetEnvironmentVariable("SHARPENGINE_PROJECT_MANIFEST", manifestPath);
         Assets = AssetRegistry.Load(engineRoot, projectRoot, manifestPath);
+        _ = CookBundleRuntime.VerifyProjectIfCooked(engineRoot, projectRoot, manifestPath, "Game", Assets);
         Input = InputRuntimeService.Load(Assets);
         // Project Modules choose the visible screen; bind the native presentation and
         // asset source before any Module starts so ModuleContext.Ui is usable.

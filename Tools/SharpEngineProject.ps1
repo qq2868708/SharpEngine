@@ -2,7 +2,7 @@
 param(
     [ValidateSet('New', 'Resolve', 'Doctor', 'Build', 'Clean', 'Rebuild',
         'GenerateProjectFiles', 'AddTarget', 'RemoveTarget', 'OpenSolution',
-        'OpenEditor', 'RunGame', 'Migrate')]
+        'OpenEditor', 'RunGame', 'Migrate', 'Cook', 'Package')]
     [string]$Command = 'New',
     [string]$Name,
     [string]$Directory = (Get-Location).Path,
@@ -14,6 +14,8 @@ param(
     [ValidateSet('Win64')][string]$Platform = 'Win64',
     [ValidateSet('opengl', 'vulkan')][string]$RenderBackend,
     [ValidateSet('OpenGL', 'Both')][string]$RenderBackends,
+    [string]$OutputDirectory = '',
+    [string[]]$AdditionalRoot = @(),
     [switch]$Json
 )
 
@@ -368,6 +370,54 @@ function Invoke-OpenEditor([string]$Path) {
     Invoke-Selector 'open-editor' $Path $false
 }
 
+function Invoke-Cook([string]$Path, [string]$Mode) {
+    $Resolved = Resolve-ProjectManifest $Path
+    $EffectiveTarget = $Target
+    if (-not $script:HasExplicitTarget -and $EffectiveTarget -eq 'Editor') {
+        $EffectiveTarget = 'Game'
+    }
+    elseif ($script:HasExplicitTarget -and $EffectiveTarget -eq 'Editor') {
+        throw 'SECOOK_TARGET_UNSUPPORTED: Cook and Package support only Game and Server targets.'
+    }
+    $PreviousTarget = $script:Target
+    try {
+        $script:Target = $EffectiveTarget
+        Invoke-Build $Resolved.ProjectManifest
+        $CookProject = Join-Path $Resolved.EngineRoot 'Tools\ProjectCook\SharpEngine.ProjectCook.csproj'
+        if (!(Test-Path -LiteralPath $CookProject -PathType Leaf)) {
+            throw "SharpEngine project cook tool not found: $CookProject"
+        }
+        $CookArguments = @(
+            'run', '--project', $CookProject, '-c', $Configuration, '--',
+            $Mode, $Resolved.ProjectManifest,
+            '--target', $EffectiveTarget,
+            '--configuration', $Configuration,
+            '--platform', $Platform,
+            '--engine-root', $Resolved.EngineRoot
+        )
+        if (-not [string]::IsNullOrWhiteSpace($OutputDirectory)) {
+            $CookArguments += @('--output', (Get-FullPath $OutputDirectory))
+        }
+        foreach ($RootId in $AdditionalRoot) {
+            if (-not [string]::IsNullOrWhiteSpace($RootId)) {
+                $CookArguments += @('--additional-root', $RootId)
+            }
+        }
+        if ($Json) {
+            $CookArguments += '--json'
+        }
+        & dotnet @CookArguments
+        if ($LASTEXITCODE -ne 0) {
+            throw "SharpEngine project $Mode failed with exit code $LASTEXITCODE"
+        }
+    }
+    finally {
+        $script:Target = $PreviousTarget
+    }
+}
+
+$script:HasExplicitTarget = $PSBoundParameters.ContainsKey('Target')
+
 switch ($Command) {
     'New' { Invoke-NewProject }
     'Resolve' { Invoke-Resolve (Find-ProjectFile) }
@@ -382,4 +432,6 @@ switch ($Command) {
     'OpenEditor' { Invoke-OpenEditor (Find-ProjectFile) }
     'RunGame' { Invoke-Selector 'run-game' (Find-ProjectFile) $true }
     'Migrate' { Invoke-Selector 'migrate' (Find-ProjectFile) $true }
+    'Cook' { Invoke-Cook (Find-ProjectFile) 'cook' }
+    'Package' { Invoke-Cook (Find-ProjectFile) 'package' }
 }

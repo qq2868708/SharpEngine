@@ -73,7 +73,8 @@ plugin's `Content/` directory. A declared plugin manifest is loaded into the
 `AssetRegistry` with a stable `engine://plugins/<plugin-id>/...` or
 `project://plugins/<plugin-id>/...` namespace and is browsable below
 `Plugins/<Name>/Content`. Files merely placed under `Plugins/` remain invisible.
-The full Cook pipeline still owns packaging and derived output publication.
+`SharpEngineProject.ps1 -Command Cook` and `-Command Package` (backed by
+`Tools/ProjectCook`) own reachable asset cooking and standalone bundle publication.
 
 | Project | Role | Owns |
 | --- | --- | --- |
@@ -234,8 +235,30 @@ It does not start editor panels, authoring tools, code watchers or editor MCP.
 Missing project/world or invalid startup data causes an explicit diagnostic and a
 nonzero exit. `--frames N --hidden --screenshot <bmp>` supports bounded acceptance runs.
 The delivery includes the complete Game presentation path: Vulkan scene rendering
-and the visible RmlUi game UI share the same swapchain frame. Packaging/Cook
-distribution remains separate work.
+and the visible RmlUi game UI share the same swapchain frame. See below for
+Cook and standalone packaging of self-contained Game and Dedicated Server bundles.
+
+## Cook and standalone packaging
+
+Use `Tools/SharpEngineProject.ps1 -Command Cook|Package -ProjectFile <project> -Target Game|Server -Configuration Debug|Development|Shipping`
+(or invoke `Tools/ProjectCook` directly after building the target modules):
+
+- `Cook` discovers static roots from `world.startup`, explicit `cook.additionalRoots` /
+  `--additional-root`, non-Editor `InputMappingContext`/`InputAction` assets (for Game), and
+  canonical asset URIs scanned from compiled Runtime Module assemblies, then computes the
+  transitive dependency closure and validates component/asset schemas, references, and FBX
+  provenance. Editor-only or unknown components, unsupported schemas, broken references, and
+  invalid provenance fail explicitly (`SECOOK_*`) without partial output.
+- `CookManifest` (`schemaVersion: 1`) keeps per-asset `contentHash` (SHA-256 of deterministic
+  cooked file bytes) strictly separate from `cookInputFingerprint` and `engineVersion`.
+- `Package` produces a self-contained bundle with `Engine/` and `Project/` roots (plus
+  `LaunchGame.cmd` / `LaunchServer.cmd`), stripped of Editor binaries/modules, unreferenced
+  assets, `Source/`, `SourceAssets/`, `worldPresets`, and authoring provenance fields, with a
+  `cookStrippingReport` in `Project/Cooked/cook-manifest.json` and `"cooked": { "schemaVersion": 1, "manifest": "Cooked/cook-manifest.json" }`
+  on the packaged `.sharpproject`.
+- `GameSession`, `ServerEntrypoint`, and `ProjectModuleHost` verify `engineId`/`engineVersion`,
+  `target`, startup world hash, and every asset's length and `contentHash` before running, and
+  load packaged Runtime Modules in place without creating `Intermediate/`.
 
 ## Existing project migration
 

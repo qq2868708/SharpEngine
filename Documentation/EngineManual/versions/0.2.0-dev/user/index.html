@@ -148,6 +148,7 @@
       <p>功能验证分为内容检查、编辑器检查、运行检查、构建检查和发布包检查。某一层通过，只能说明该层的行为符合预期，不能替代其他层的验证。</p>
       <p>每个功能页面都会说明适用的验证范围和已观察到的结果；遇到问题时，优先查看对应功能的诊断信息和验证记录。</p>
       <p>引擎构建输出只允许 <code>Debug</code>、<code>Development</code>、<code>Shipping</code> 配置和 <code>Editor</code>、<code>Game</code>、<code>Server</code>、<code>Tools</code> target。验证截图、临时项目和隔离证据应写入 <code>Saved/Validation</code>；不得用 MSBuild 属性在 <code>Binaries</code> 或 <code>Intermediate</code> 中创建自定义验证目录。非法覆盖会在 restore/build 生成文件前以 <code>SEOUTPUT001</code>–<code>SEOUTPUT014</code> 拒绝。</p>
+      <p>通过 <code>Tools/SharpEngineProject.ps1 -Command Cook|Package -ProjectFile &lt;项目&gt; -Target Game|Server</code> 可以把项目资源做传递依赖收集、校验并打成可独立运行的 Game / Dedicated Server 分发包：未引用的资产、Editor 模块、<code>Source/</code>、<code>SourceAssets/</code> 与源文件路径 metadata 会在构建时自动剥离并记录在 <code>Project/Cooked/cook-manifest.json</code> 中；若存在未知组件、版本不兼容、引用缺失或源校验失败则会明确中止且不留下残余输出。打包后的 Game 或 Dedicated Server 可脱离工程目录直接启动，并在启动时校验包完整性。</p>
     </section>
     <section class="section-card" id="data-assets">
       <h2>数据资产</h2>
@@ -156,6 +157,7 @@
     </section>
     <section class="section-card" id="updates">
       <h2>本版更新</h2>
+      <p>新增正式 Cook 与独立 Game / Dedicated Server 打包流程（<code>SharpEngineProject.ps1 -Command Cook|Package</code>）：自动分析场景、配置数据与项目模块动态引用的全部可达资源，校验结构与依赖完整性并剔除编辑器专属模块、未引用资源与源文件目录；生成的独立分发目录可直接脱离开发工程目录启动 Game 或 Dedicated Server 并在启动时校验资源完整性。</p>
       <p><code>InputAction</code> 与 <code>InputMappingContext</code> 资产编辑保存以及内容浏览器新建、删除输入资产后，会实时同步生效到当前输入系统，无需重启 Editor：已有输入监听、显式激活的上下文状态与引擎快捷键设置均会自动保留，新建并设为默认启用的上下文也能立即响应按键；若存在校验错误，则保留先前的有效输入状态并显示诊断信息。</p>
       <p>骨骼编辑器与静态网格编辑器支持为 Socket 临时挂载预览网格（<strong>Preview Mesh</strong>）：在 Details 选择任意静态网格即可直观观察武器/挂件在 Socket 处的实时朝向、缩放与 Gizmo 拖拽效果；预览挂载不修改源资产文件、不产生撤销记录或未保存状态，清空选项即可卸载。</p>
       <p>打通 <code>NavAgent</code> 与 <code>CharacterMovement</code> 插件的角色寻路组合：同一实体启用寻路与角色移动时，角色会自动沿着规划路径平滑加减速走向目标并在 <code>StoppingDistance</code> 内停止，无需手动桥接脚本；玩家方向输入仍随时优先接管，关闭 <code>AcceptNavigationIntent</code> 或使用其他自定义移动权威时仍按原有 <code>NAV_MOVEMENT_AUTHORITY</code> 暂停。</p>

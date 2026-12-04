@@ -71,6 +71,15 @@ For bounded runs and actual framebuffer captures from both schemes:
 .\Binaries\Win64\Debug\Game\Engine.exe --project D:\Games\MyGame\MyGame.sharpproject --smoke-test --screenshot D:\SharpEngine\Binaries\Win64\Debug\Game\game-smoke.bmp
 ```
 
+For formal asset cooking and standalone Game / Dedicated Server packaging:
+
+```powershell
+.\Tools\SharpEngineProject.ps1 -Command Cook -ProjectFile D:\Games\MyGame\MyGame.sharpproject -Target Game -Configuration Debug
+.\Tools\SharpEngineProject.ps1 -Command Package -ProjectFile D:\Games\MyGame\MyGame.sharpproject -Target Game -Configuration Debug
+.\Tools\SharpEngineProject.ps1 -Command Package -ProjectFile D:\Games\MyGame\MyGame.sharpproject -Target Server -Configuration Debug
+dotnet run --project Tools\CookValidation\SharpEngine.CookValidation.csproj -c Debug -- D:\SharpEngine
+```
+
 The Editor capture verifies the OpenGL scene and RmlUi editor shell. The Game
 capture verifies Vulkan scene geometry and the visible RmlUi game UI together.
 

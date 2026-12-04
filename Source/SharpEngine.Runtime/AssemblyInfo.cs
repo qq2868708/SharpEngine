@@ -11,3 +11,5 @@ using System.Runtime.CompilerServices;
 [assembly: InternalsVisibleTo("SharpEngine.ComponentValidation")]
 [assembly: InternalsVisibleTo("SharpEngine.PrefabMovementValidation")]
 [assembly: InternalsVisibleTo("SharpEngine.Networking")]
+[assembly: InternalsVisibleTo("SharpEngine.ProjectCook")]
+[assembly: InternalsVisibleTo("SharpEngine.CookValidation")]

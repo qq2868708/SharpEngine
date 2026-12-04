@@ -2,6 +2,7 @@ using System.Reflection;
 using System.Runtime.Loader;
 using System.Security.Cryptography;
 using System.Text.Json;
+using SharpEngine.Assets;
 using SharpEngine.Modules;
 using SharpEngine.Logging;
 
@@ -20,6 +21,7 @@ internal sealed class ProjectModuleHost : IDisposable
     private readonly HashSet<string> _publishedAssemblies =
         new(StringComparer.OrdinalIgnoreCase);
     private string? _assemblyDirectory;
+    private bool OwnsAssemblyDirectory;
     private Func<AssemblyLoadContext, AssemblyName, Assembly?>? _resolver;
 
     internal static ProjectModuleHost? Prepare(params Assembly[] AdditionalSharedAssemblies)
@@ -61,112 +63,143 @@ internal sealed class ProjectModuleHost : IDisposable
             throw new InvalidDataException("Engine manifest paths.binaries is required");
         var assemblyDirectory = ResolveLayoutPath(projectRoot, binariesTemplate,
             platform, configuration, target);
-        var intermediateDirectory = ResolveLayoutPath(projectRoot,
-            engineManifest.GetProperty("paths").GetProperty("intermediate").GetString()!, platform, configuration, target);
-        var buildDirectory = Path.Combine(intermediateDirectory, "ProjectBuild");
-        Directory.CreateDirectory(buildDirectory);
-        using var publishLease = new FileStream(Path.Combine(buildDirectory, "build.lock"),
-            FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None);
-        var runtimeManifestPath = Path.Combine(assemblyDirectory,
-            "modules.runtime.json");
-        if (!File.Exists(runtimeManifestPath))
-            throw new FileNotFoundException(
-                "Project modules are not built. Run SharpEngineProject.ps1 -Command Build.",
-                runtimeManifestPath);
-
-        using var document = JsonDocument.Parse(File.ReadAllText(runtimeManifestPath));
-        var root = document.RootElement;
-        if (root.GetProperty("schemaVersion").GetInt32() != 2)
-            throw new InvalidDataException("Unsupported module runtime manifest version");
-        if (!string.Equals(root.GetProperty("platform").GetString(), platform,
-                StringComparison.Ordinal) ||
-            !string.Equals(root.GetProperty("configuration").GetString(), configuration,
-                StringComparison.Ordinal) ||
-            !string.Equals(root.GetProperty("target").GetString(), target,
-                StringComparison.Ordinal))
-            throw new InvalidDataException(
-                "Project Modules were built for a different Platform/Configuration/Target");
         using var projectDocument = JsonDocument.Parse(File.ReadAllText(manifestPath));
         var project = projectDocument.RootElement;
         if (project.GetProperty("schemaVersion").GetInt32() != 3)
+        {
             throw new InvalidDataException("Unsupported project manifest version");
-        if (!string.Equals(project.GetProperty("projectId").GetString(),
-                root.GetProperty("projectId").GetString(), StringComparison.Ordinal) ||
-            !string.Equals(FileHash(manifestPath),
-                root.GetProperty("projectManifestHash").GetString(),
-                StringComparison.OrdinalIgnoreCase))
-            throw new InvalidDataException(
-                "Project manifest changed after Module build. Rebuild the project.");
-        if (!string.Equals(engineManifest.GetProperty("engineId").GetString(),
-                root.GetProperty("engineId").GetString(), StringComparison.Ordinal) ||
-            !string.Equals(engineManifest.GetProperty("version").GetString(),
-                root.GetProperty("engineVersion").GetString(), StringComparison.Ordinal))
-            throw new InvalidDataException(
-                "Project Modules were built for a different engine. Rebuild the project.");
-        var Selection = SharpEngine.Plugins.PluginConfiguration.Read(
-            Path.Combine(engineRoot, "engine.json"), manifestPath);
-        var HasEnginePluginsHash = root.TryGetProperty("enginePluginsHash", out var EnginePluginsHash);
-        if (!HasEnginePluginsHash || EnginePluginsHash.GetString() != Selection.EngineDefaultsHash)
-        {
-            throw new InvalidDataException("SEPLUGIN025: Engine Plugin defaults changed or build metadata is stale. Rebuild the project.");
         }
-        if (root.TryGetProperty("plugins", out var plugins))
+        var IsCooked = CookBundleRuntime.IsCookedProject(project);
+        if (IsCooked && target == "Editor")
         {
-            foreach (var plugin in plugins.EnumerateArray())
-            {
-                var source = plugin.GetProperty("source").GetString() ?? string.Empty;
-                var pluginPath = ResolvePluginManifest(projectRoot, engineRoot, source);
-                if (!string.Equals(FileHash(pluginPath),
-                        plugin.GetProperty("manifestHash").GetString(),
-                        StringComparison.OrdinalIgnoreCase))
-                    throw new InvalidDataException(
-                        $"Plugin manifest changed after Module build: {source}. Rebuild the project.");
-            }
+            throw new InvalidDataException("SECOOK_TARGET_MISMATCH: Editor cannot load a cooked standalone bundle");
         }
-
-        // Load immutable private copies so the unified builder can publish while
-        // this generation is live. Keep shared engine contracts in the host ALC.
-        var shadowDirectory = Path.Combine(intermediateDirectory, "HotReload", Guid.NewGuid().ToString("N"));
-        Directory.CreateDirectory(shadowDirectory);
-        var loadContext = new ProjectLoadContext(shadowDirectory,
-            new[] { typeof(ISharpEngineModule).Assembly }.Concat(AdditionalSharedAssemblies).ToArray());
-        var host = new ProjectModuleHost(loadContext)
-        { _assemblyDirectory = shadowDirectory };
+        var intermediateDirectory = IsCooked
+            ? string.Empty
+            : ResolveLayoutPath(projectRoot,
+                engineManifest.GetProperty("paths").GetProperty("intermediate").GetString()!,
+                platform, configuration, target);
+        FileStream? publishLease = null;
+        if (!IsCooked)
+        {
+            var buildDirectory = Path.Combine(intermediateDirectory, "ProjectBuild");
+            Directory.CreateDirectory(buildDirectory);
+            publishLease = new FileStream(Path.Combine(buildDirectory, "build.lock"),
+                FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None);
+        }
         try
         {
-            foreach (var file in root.GetProperty("files").EnumerateArray())
+            var runtimeManifestPath = Path.Combine(assemblyDirectory,
+                "modules.runtime.json");
+            if (!File.Exists(runtimeManifestPath))
+                throw new FileNotFoundException(
+                    "Project modules are not built. Run SharpEngineProject.ps1 -Command Build.",
+                    runtimeManifestPath);
+
+            using var document = JsonDocument.Parse(File.ReadAllText(runtimeManifestPath));
+            var root = document.RootElement;
+            if (root.GetProperty("schemaVersion").GetInt32() != 2)
+                throw new InvalidDataException("Unsupported module runtime manifest version");
+            if (!string.Equals(root.GetProperty("platform").GetString(), platform,
+                    StringComparison.Ordinal) ||
+                !string.Equals(root.GetProperty("configuration").GetString(), configuration,
+                    StringComparison.Ordinal) ||
+                !string.Equals(root.GetProperty("target").GetString(), target,
+                    StringComparison.Ordinal))
+                throw new InvalidDataException(
+                    "Project Modules were built for a different Platform/Configuration/Target");
+            if (!string.Equals(project.GetProperty("projectId").GetString(),
+                    root.GetProperty("projectId").GetString(), StringComparison.Ordinal) ||
+                !string.Equals(FileHash(manifestPath),
+                    root.GetProperty("projectManifestHash").GetString(),
+                    StringComparison.OrdinalIgnoreCase))
+                throw new InvalidDataException(
+                    "Project manifest changed after Module build. Rebuild the project.");
+            if (!string.Equals(engineManifest.GetProperty("engineId").GetString(),
+                    root.GetProperty("engineId").GetString(), StringComparison.Ordinal) ||
+                !string.Equals(engineManifest.GetProperty("version").GetString(),
+                    root.GetProperty("engineVersion").GetString(), StringComparison.Ordinal))
+                throw new InvalidDataException(
+                    "Project Modules were built for a different engine. Rebuild the project.");
+            var Selection = SharpEngine.Plugins.PluginConfiguration.Read(
+                Path.Combine(engineRoot, "engine.json"), manifestPath);
+            var HasEnginePluginsHash = root.TryGetProperty("enginePluginsHash", out var EnginePluginsHash);
+            if (!HasEnginePluginsHash || EnginePluginsHash.GetString() != Selection.EngineDefaultsHash)
             {
-                var name = RequiredFileName(file.GetProperty("name").GetString());
-                if (!host._publishedAssemblies.Add(name))
-                    throw new InvalidDataException($"Duplicate published file '{name}'");
-                var path = Path.Combine(assemblyDirectory, name);
-                if (!File.Exists(path) || !string.Equals(FileHash(path),
-                        file.GetProperty("contentHash").GetString(), StringComparison.OrdinalIgnoreCase))
-                    throw new InvalidDataException($"Published file '{name}' does not match its build manifest");
-                var copy = Path.Combine(shadowDirectory, name);
-                File.Copy(path, copy);
-                if (!string.Equals(FileHash(copy), file.GetProperty("contentHash").GetString(), StringComparison.OrdinalIgnoreCase))
-                    throw new InvalidDataException($"Published file '{name}' changed during reload");
+                throw new InvalidDataException("SEPLUGIN025: Engine Plugin defaults changed or build metadata is stale. Rebuild the project.");
             }
-            host._resolver = (_, name) => host.ResolveAssembly(name);
-            host._loadContext.Resolving += host._resolver;
-            var Modules = root.GetProperty("modules").EnumerateArray().ToArray();
-            for (var Index = 0; Index < Modules.Length; Index++)
+            if (root.TryGetProperty("plugins", out var plugins))
             {
-                var Module = Modules[Index];
-                if ((target is "Game" or "Server") && Module.GetProperty("type").GetString() != "Runtime")
+                foreach (var plugin in plugins.EnumerateArray())
                 {
-                    throw new InvalidDataException($"{target} Target cannot load Editor Modules");
+                    var source = plugin.GetProperty("source").GetString() ?? string.Empty;
+                    var pluginPath = ResolvePluginManifest(projectRoot, engineRoot, source);
+                    if (!string.Equals(FileHash(pluginPath),
+                            plugin.GetProperty("manifestHash").GetString(),
+                            StringComparison.OrdinalIgnoreCase))
+                        throw new InvalidDataException(
+                            $"Plugin manifest changed after Module build: {source}. Rebuild the project.");
                 }
-                OnLoading?.Invoke(Module.GetProperty("id").GetString()!, Index, Modules.Length);
-                host.ReadModule(Module);
             }
-            return host;
+
+            // Authoring Editor sessions load from immutable private shadow copies so the builder
+            // can publish while this generation is live. Cooked bundles load read-only in place.
+            var RuntimeAssemblyDirectory = assemblyDirectory;
+            if (!IsCooked)
+            {
+                RuntimeAssemblyDirectory = Path.Combine(intermediateDirectory, "HotReload", Guid.NewGuid().ToString("N"));
+                Directory.CreateDirectory(RuntimeAssemblyDirectory);
+            }
+            var loadContext = new ProjectLoadContext(RuntimeAssemblyDirectory,
+                new[] { typeof(ISharpEngineModule).Assembly }.Concat(AdditionalSharedAssemblies).ToArray());
+            var host = new ProjectModuleHost(loadContext)
+            {
+                _assemblyDirectory = RuntimeAssemblyDirectory,
+                OwnsAssemblyDirectory = !IsCooked,
+            };
+            try
+            {
+                foreach (var file in root.GetProperty("files").EnumerateArray())
+                {
+                    var name = RequiredFileName(file.GetProperty("name").GetString());
+                    if (!host._publishedAssemblies.Add(name))
+                        throw new InvalidDataException($"Duplicate published file '{name}'");
+                    var path = Path.Combine(assemblyDirectory, name);
+                    if (!File.Exists(path) || !string.Equals(FileHash(path),
+                            file.GetProperty("contentHash").GetString(), StringComparison.OrdinalIgnoreCase))
+                        throw new InvalidDataException($"Published file '{name}' does not match its build manifest");
+                    if (!IsCooked)
+                    {
+                        var copy = Path.Combine(RuntimeAssemblyDirectory, name);
+                        File.Copy(path, copy);
+                        if (!string.Equals(FileHash(copy), file.GetProperty("contentHash").GetString(), StringComparison.OrdinalIgnoreCase))
+                            throw new InvalidDataException($"Published file '{name}' changed during reload");
+                    }
+                }
+                host._resolver = (_, name) => host.ResolveAssembly(name);
+                host._loadContext.Resolving += host._resolver;
+                var Modules = root.GetProperty("modules").EnumerateArray().ToArray();
+                for (var Index = 0; Index < Modules.Length; Index++)
+                {
+                    var Module = Modules[Index];
+                    if ((target is "Game" or "Server") && Module.GetProperty("type").GetString() != "Runtime")
+                    {
+                        throw new InvalidDataException($"{target} Target cannot load Editor Modules");
+                    }
+                    OnLoading?.Invoke(Module.GetProperty("id").GetString()!, Index, Modules.Length);
+                    host.ReadModule(Module);
+                }
+                return host;
+            }
+            catch
+            {
+                host.Dispose();
+                throw;
+            }
         }
-        catch
+        finally
         {
-            host.Dispose();
-            throw;
+            publishLease?.Dispose();
         }
     }
 
@@ -191,7 +224,10 @@ internal sealed class ProjectModuleHost : IDisposable
         if (_resolver is not null)
             _loadContext.Resolving -= _resolver;
         _resolver = null;
-        if (_assemblyDirectory is not null) RetiredCopies.Add((new WeakReference(_loadContext), _assemblyDirectory));
+        if (_assemblyDirectory is not null && OwnsAssemblyDirectory)
+        {
+            RetiredCopies.Add((new WeakReference(_loadContext), _assemblyDirectory));
+        }
         _loadContext.Unload();
     }
 
