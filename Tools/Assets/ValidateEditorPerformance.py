@@ -5,6 +5,7 @@ Only this script's Editor and bridge processes are terminated on cleanup.
 """
 import argparse
 import base64
+import ctypes
 import hashlib
 import json
 import os
@@ -23,6 +24,7 @@ Arguments.add_argument('--output', type=pathlib.Path, required=True)
 Arguments.add_argument('--baseline', type=pathlib.Path)
 Arguments.add_argument('--record-baseline', action='store_true')
 Arguments.add_argument('--configuration', default='Debug')
+Arguments.add_argument('--render-vsync', choices=('on', 'off'), default='on')
 Options = Arguments.parse_args()
 Root = Options.root.resolve()
 Output = Options.output.resolve()
@@ -50,13 +52,13 @@ Environment['SHARPENGINE_ROOT'] = str(Root)
 Log = (Output / 'editor.log').open('w', encoding='utf-8')
 BridgeLog = (Output / 'bridge.log').open('w', encoding='utf-8')
 Editor = subprocess.Popen([str(Executable), '--project', str(Manifest), '--mcp-isolated', '--mcp-visible',
-    '--mcp-session-id', Session, '--render-backend=opengl', '--render-vsync=on'], cwd=Root,
+    '--mcp-session-id', Session, '--render-backend=opengl', '--render-vsync=' + Options.render_vsync], cwd=Root,
     env=Environment, stdout=Log, stderr=subprocess.STDOUT, creationflags=subprocess.CREATE_NO_WINDOW)
 Bridge = None
 Responses = queue.Queue()
 Identifier = 0
 Report = {'schemaVersion': 1, 'sessionId': Session, 'configuration': Options.configuration,
-    'backend': 'opengl', 'vsync': True, 'debugger': False,
+    'backend': 'opengl', 'vsync': Options.render_vsync == 'on', 'debugger': False,
     'executableSha256': hashlib.sha256(Executable.read_bytes()).hexdigest(),
     'editorAssemblySha256': hashlib.sha256((Executable.parent / 'SharpEngine.Editor.dll').read_bytes()).hexdigest(),
     'budgets': {'frameAverageMs': 18, 'frameP95Ms': 25, 'baselineNoiseRatio': 1.05},
@@ -95,16 +97,39 @@ def Tool(Name, **Values):
         Content = next(Item['text'] for Item in Result['content'] if Item['type'] == 'text')
     return json.loads(Content) if isinstance(Content, str) else Content
 
+def ProcessCpuSeconds():
+    Creation, Exit, Kernel, User = (ctypes.c_ulonglong() for _ in range(4))
+    Function = ctypes.WinDLL('kernel32', use_last_error=True).GetProcessTimes
+    Function.argtypes = [ctypes.c_void_p] + [ctypes.POINTER(ctypes.c_ulonglong)] * 4
+    Function.restype = ctypes.c_int
+    if not Function(int(Editor._handle), ctypes.byref(Creation), ctypes.byref(Exit),
+                    ctypes.byref(Kernel), ctypes.byref(User)):
+        raise ctypes.WinError(ctypes.get_last_error())
+    return (Kernel.value + User.value) / 10_000_000
+
 def Measure(Name):
     # Each observation is preceded by more than 240 frames at the acceptance budget.
     Samples = []
+    CpuPerFrame = []
+    Previous = Tool('render.describe')
+    PreviousCpu = ProcessCpuSeconds()
     for Index in range(3):
         time.sleep(5)
-        Samples.append(Save(f'{Name}-{Index}.json', Tool('render.describe')))
+        Sample = Save(f'{Name}-{Index}.json', Tool('render.describe'))
+        Cpu = ProcessCpuSeconds()
+        Frames = Sample['native']['framesSubmitted'] - Previous['native']['framesSubmitted']
+        if Frames <= 0 or Sample['vsync'] != Report['vsync']:
+            raise RuntimeError('Measurement did not advance native frames with requested VSync')
+        CpuPerFrame.append((Cpu - PreviousCpu) * 1000 / Frames)
+        Save(f'{Name}-cpu-{Index}.json', {'cpuSeconds': Cpu - PreviousCpu,
+            'submittedFrames': Frames, 'cpuMillisecondsPerFrame': CpuPerFrame[-1]})
+        Samples.append(Sample)
+        Previous, PreviousCpu = Sample, Cpu
     Timing = [Sample['timingMilliseconds'] for Sample in Samples]
     Result = {'frameAverageMs': statistics.median(Item['frameAverage'] for Item in Timing),
         'frameP95Ms': statistics.median(Item['frameP95'] for Item in Timing),
-        'sceneAverageMs': statistics.median(Item['sceneAverage'] for Item in Timing)}
+        'sceneAverageMs': statistics.median(Item['sceneAverage'] for Item in Timing),
+        'cpuMsPerFrame': statistics.median(CpuPerFrame)}
     Report['measurements'][Name] = Result
     print(Name, json.dumps(Result), flush=True)
     return Result
@@ -194,7 +219,9 @@ try:
                 if Baseline[Setting] != Report[Setting]:
                     Report['failures'].append('Incompatible baseline setting: ' + Setting)
             for Name, Value in Report['measurements'].items():
-                for Metric in ('frameAverageMs', 'frameP95Ms'):
+                for Metric in ('frameAverageMs', 'frameP95Ms', 'cpuMsPerFrame'):
+                    if Metric not in Baseline['measurements'][Name]:
+                        continue
                     if Value[Metric] > Baseline['measurements'][Name][Metric] * Report['budgets']['baselineNoiseRatio']:
                         Report['failures'].append(Name + ' regresses baseline ' + Metric)
             for Metric in ('openSeconds', 'navigationRpcMedianMs'):

@@ -39,3 +39,6 @@ Intermediate/
 *.tmp
 *.userprefs
 Saved/
+
+# Generated course video project
+VideoLesson01/
