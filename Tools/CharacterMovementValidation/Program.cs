@@ -210,8 +210,9 @@ try
         "an empty mode id is rejected instead of silently defaulting");
     var Rebuilt = Registry.Find(CharacterMovementIds.CharacterMovement)!.CreateDefaultState(Registry);
     Check(Rebuilt["RootMotionScale"]!.GetValue<float>() == 1 &&
-        Rebuilt["ApplyRootMotion"]!.GetValue<bool>(),
-        "defaults enable root motion consumption so a new character needs no setup");
+        Rebuilt["ApplyRootMotion"]!.GetValue<bool>() &&
+        Rebuilt["AcceptNavigationIntent"]!.GetValue<bool>(),
+        "defaults enable root motion and navigation intent consumption so a new character needs no setup");
 }
 finally
 {
@@ -235,6 +236,7 @@ static JsonObject CharacterState(float DeadZone = 0.1f, string GroundModeId = "w
         ["RootMotionScale"] = 1,
         ["ApplyRootMotionRotation"] = true,
         ["RootMotionRequiresIntent"] = false,
+        ["AcceptNavigationIntent"] = true,
     };
 }
 

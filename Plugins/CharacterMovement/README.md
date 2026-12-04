@@ -17,9 +17,12 @@
 
 帧顺序（全部 Evaluate 之后、LateUpdate 相机之前）：
 
-1. 权威 `BeginMovementFrame`：读取 `ControllableComponent.MovementIntent`，解析模式与修饰器，暂存位移。
-2. 权威 `ConsumeRootMotion`：每个根运动分组一次，返回 true 表示接管。
-3. 权威 `EndMovementFrame`：把位移写回 Transform。
+1. 在固定步进的 `AdvanceNavigation` 中，若实体同时挂载可接受导航意图的移动权威（如开启 `AcceptNavigationIntent` 的 `CharacterMovementComponent`），`NavAgent` 仅计算路径与期望方向/速度并通过 `INavigationMovementAuthority.SubmitNavigationIntent` 提交结构化意图，不直接写 Transform。
+2. 权威 `BeginMovementFrame`：优先读取 `ControllableComponent.MovementIntent`，无主动输入时消费 `AcceptNavigationIntent` 提供的平滑减速导航意图，解析模式与修饰器，暂存位移。
+3. 权威 `ConsumeRootMotion`：每个根运动分组一次，返回 true 表示接管。
+4. 权威 `EndMovementFrame`：把位移写回 Transform，并由引擎同步驱动中的导航观测位置。
+
+若同一实体存在不实现 `INavigationMovementAuthority` 或禁用 `AcceptNavigationIntent` 的移动权威，`NavAgent` 仍保持暂停并报告 `NAV_MOVEMENT_AUTHORITY`。
 
 ## 启用
 

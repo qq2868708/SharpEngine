@@ -28,13 +28,13 @@ public sealed partial class RuntimeWorld
             var Observations = new List<NavAgentObservation>();
             foreach (var Entity in Scene.Data.Entities)
             {
+                var LiveEntity = _entities.GetValueOrDefault(Entity.EntityId);
                 foreach (var Component in Entity.Components.Where(Component => Component.TypeId == "engine.nav-agent"))
                 {
                     var Position = Scene.Matrices[Entity.EntityId].Translation;
                     var Active = Component.Enabled && Scene.Active.Contains(Entity.EntityId) && Component.State["HasDestination"]!.GetValue<bool>();
-                    var AuthorityActive = Entity.Components.Any(Record => Record.Enabled &&
-                        typeof(IMovementAuthority).IsAssignableFrom(Registry.Find(Record.TypeId)?.RuntimeType ?? typeof(object)));
-                    if (Active && AuthorityActive)
+                    var BlockedByAuthority = HasBlockingMovementAuthority(Entity, LiveEntity, Registry);
+                    if (Active && BlockedByAuthority)
                     {
                         Observations.Add(new(Entity.EntityId, Component.ComponentId,
                             NavAgentStatus.Unavailable, "NAV_MOVEMENT_AUTHORITY", Position, Vector3.Zero, 0, Array.Empty<Vector3>()));
@@ -95,14 +95,25 @@ public sealed partial class RuntimeWorld
                 var ConfigurationState = Registry.Read(Agent);
                 Registry.ValidateState(Registry.Get(typeof(NavAgentComponent)), ConfigurationState);
                 State.CommittedConfiguration = Configuration(ConfigurationState);
-                var AuthorityActive = Agent.Entity.MutableComponents.Any(Component =>
-                    Component is IMovementAuthority && Component.IsAlive && Component.EffectiveEnabled);
-                if (AuthorityActive)
+                var AcceptsNavigation = TryGetNavigationAuthorities(Agent.Entity, out var NavigationAuthorities, out var HasAnyAuthority);
+                if (HasAnyAuthority && !AcceptsNavigation)
                 {
+                    ClearEntityNavigationAuthorities(Agent.Entity);
                     State.Reset(Position, NavAgentStatus.Unavailable, "NAV_MOVEMENT_AUTHORITY");
                     ReportMovementNote("NAV_MOVEMENT_AUTHORITY", Agent.ComponentId,
                         "NavAgent movement is suspended while a movement authority owns this entity.");
                     continue;
+                }
+                if (AcceptsNavigation)
+                {
+                    AdvanceDrivenAgent(Agent, State, Position, DeltaSeconds, Navigation, NavigationAuthorities);
+                    continue;
+                }
+                if (State.DrivenByMovementAuthority)
+                {
+                    // Force replan when transitioning back from authority-driven movement.
+                    State.Key = "";
+                    State.DrivenByMovementAuthority = false;
                 }
                 if (!Agent.HasDestination)
                 {
@@ -184,10 +195,207 @@ public sealed partial class RuntimeWorld
         return Entity.Parent is null ? Local : Local * LiveMatrix(Entity.Parent);
     }
 
+    private static bool HasBlockingMovementAuthority(EntityRecord Record, SharpEntity? LiveEntity, ComponentRegistry Registry)
+    {
+        if (LiveEntity is not null && LiveEntity.IsAlive)
+        {
+            var Accepts = TryGetNavigationAuthorities(LiveEntity, out _, out var HasAnyAuthority);
+            return HasAnyAuthority && !Accepts;
+        }
+        return Record.Components.Any(Component => Component.Enabled &&
+            typeof(IMovementAuthority).IsAssignableFrom(Registry.Find(Component.TypeId)?.RuntimeType ?? typeof(object)));
+    }
+
+    private static bool TryGetNavigationAuthorities(SharpEntity Entity,
+        out INavigationMovementAuthority[] NavigationAuthorities, out bool HasAnyAuthority)
+    {
+        var Authorities = new List<IMovementAuthority>();
+        foreach (var Component in Entity.MutableComponents)
+        {
+            if (Component.IsAlive && Component.EffectiveEnabled)
+            {
+                var Authority = Component as IMovementAuthority;
+                if (Authority is not null)
+                {
+                    Authorities.Add(Authority);
+                }
+            }
+        }
+        HasAnyAuthority = Authorities.Count > 0;
+        if (!HasAnyAuthority)
+        {
+            NavigationAuthorities = Array.Empty<INavigationMovementAuthority>();
+            return false;
+        }
+        var Accepted = new List<INavigationMovementAuthority>(Authorities.Count);
+        foreach (var Authority in Authorities)
+        {
+            var NavAuthority = Authority as INavigationMovementAuthority;
+            if (NavAuthority is null || !NavAuthority.CanAcceptNavigationIntent)
+            {
+                NavigationAuthorities = Array.Empty<INavigationMovementAuthority>();
+                return false;
+            }
+            Accepted.Add(NavAuthority);
+        }
+        NavigationAuthorities = Accepted.ToArray();
+        return true;
+    }
+
+    private static void ClearEntityNavigationAuthorities(SharpEntity Entity)
+    {
+        foreach (var Component in Entity.MutableComponents)
+        {
+            if (!Component.IsAlive)
+            {
+                continue;
+            }
+            var NavAuthority = Component as INavigationMovementAuthority;
+            if (NavAuthority is not null)
+            {
+                NavAuthority.ClearNavigationIntent();
+            }
+        }
+    }
+
+    private static void AdvanceDrivenAgent(NavAgentComponent Agent, AgentPathState State, Vector3 Position,
+        float DeltaSeconds, NavigationSnapshot Navigation, INavigationMovementAuthority[] Authorities)
+    {
+        if (!Agent.HasDestination)
+        {
+            foreach (var Authority in Authorities)
+            {
+                Authority.ClearNavigationIntent();
+            }
+            State.Reset(Position, NavAgentStatus.Idle, "NAV_IDLE");
+            return;
+        }
+
+        var Planner = Navigation.CreatePlanner(Agent.Surface?.ComponentId ?? "", Agent.Radius, Agent.Height, Agent.Entity.EntityId);
+        var Key = State.CommittedConfiguration + Planner.Fingerprint;
+        var StrayThreshold = MathF.Max(0.25f, Agent.Radius * 2f);
+        var NeedsReplan = State.Key != Key ||
+            !State.DrivenByMovementAuthority ||
+            State.Path.Length == 0 ||
+            State.Next <= 0 ||
+            State.Next >= State.Path.Length ||
+            DistanceToSegment(Position, State.Path[State.Next - 1], State.Path[State.Next]) > StrayThreshold;
+        if (NeedsReplan)
+        {
+            var Path = Planner.FindPath(Position, Agent.Destination);
+            var Status = Path.Success ? NavAgentStatus.Moving :
+                Path.Code is "NAV_SURFACE_UNAVAILABLE" or "NAV_SURFACE_MUST_BE_HORIZONTAL"
+                    ? NavAgentStatus.Unavailable
+                    : NavAgentStatus.Blocked;
+            State.Reset(Position, Status, Path.Code);
+            State.Key = Key;
+            State.Path = Path.Points.ToArray();
+            State.Next = 1;
+            State.DrivenByMovementAuthority = true;
+            State.StoppingDistance = Agent.StoppingDistance;
+        }
+
+        if (State.Path.Length < 2)
+        {
+            foreach (var Authority in Authorities)
+            {
+                Authority.ClearNavigationIntent();
+            }
+            return;
+        }
+
+        var CornerTolerance = MathF.Max(0.15f, MathF.Max(Agent.StoppingDistance, Agent.Radius * 0.5f));
+        while (State.Next < State.Path.Length - 1 &&
+            Vector3.Distance(Position, State.Path[State.Next]) <= CornerTolerance)
+        {
+            State.Next++;
+        }
+
+        var Remaining = State.Distance(Position);
+        var RemainingMove = MathF.Max(0f, Remaining - Agent.StoppingDistance);
+        var Arrived = RemainingMove <= 0.0001f;
+        var NextWaypoint = State.Next < State.Path.Length ? State.Path[State.Next] : Position;
+        var ToTarget = NextWaypoint - Position;
+        var TargetDistance = ToTarget.Length();
+        var DesiredDirection = !Arrived && TargetDistance > 0.000001f
+            ? ToTarget / TargetDistance
+            : Vector3.Zero;
+        var DesiredSpeed = Arrived
+            ? 0f
+            : MathF.Min(Agent.Speed, RemainingMove / DeltaSeconds);
+        var DesiredVelocity = DesiredDirection * DesiredSpeed;
+
+        State.DrivenByMovementAuthority = true;
+        State.StoppingDistance = Agent.StoppingDistance;
+        State.Position = Position;
+        State.Velocity = DesiredVelocity;
+        State.RemainingDistance = Remaining;
+        State.Status = Arrived ? NavAgentStatus.Arrived : NavAgentStatus.Moving;
+        State.Code = Arrived ? "NAV_ARRIVED" : "NAV_MOVING";
+
+        var Intent = new NavigationMovementIntent(Agent.ComponentId, Position, NextWaypoint,
+            DesiredVelocity, DesiredDirection, DesiredSpeed, Agent.Speed, Remaining,
+            RemainingMove, Agent.StoppingDistance, Arrived, DeltaSeconds);
+        foreach (var Authority in Authorities)
+        {
+            Authority.SubmitNavigationIntent(in Intent);
+        }
+    }
+
+    internal void SyncDrivenNavigationPositions()
+    {
+        foreach (var Pair in AgentPaths)
+        {
+            var State = Pair.Value;
+            if (!State.DrivenByMovementAuthority)
+            {
+                continue;
+            }
+            var Component = FindComponent(Pair.Key) as NavAgentComponent;
+            if (Component is null || !Component.IsAlive || !Component.EffectiveEnabled)
+            {
+                continue;
+            }
+            var Position = LiveMatrix(Component.Entity).Translation;
+            State.Position = Position;
+            var CornerTolerance = MathF.Max(0.15f, MathF.Max(State.StoppingDistance, Component.Radius * 0.5f));
+            while (State.Next < State.Path.Length - 1 &&
+                Vector3.Distance(Position, State.Path[State.Next]) <= CornerTolerance)
+            {
+                State.Next++;
+            }
+            if (State.Path.Length >= 2)
+            {
+                var Remaining = State.Distance(Position);
+                State.RemainingDistance = Remaining;
+                if (Remaining <= State.StoppingDistance + 0.0001f)
+                {
+                    State.Status = NavAgentStatus.Arrived;
+                    State.Code = "NAV_ARRIVED";
+                    State.Velocity = Vector3.Zero;
+                }
+            }
+        }
+    }
+
+    private static float DistanceToSegment(Vector3 Point, Vector3 Start, Vector3 End)
+    {
+        var Segment = End - Start;
+        var LengthSquared = Segment.LengthSquared();
+        if (LengthSquared <= 0.000001f)
+        {
+            return Vector3.Distance(Point, Start);
+        }
+        var T = Math.Clamp(Vector3.Dot(Point - Start, Segment) / LengthSquared, 0f, 1f);
+        return Vector3.Distance(Point, Start + Segment * T);
+    }
+
     private sealed class AgentPathState
     {
         internal string Key = "";
         internal string CommittedConfiguration = "";
+        internal bool DrivenByMovementAuthority;
+        internal float StoppingDistance;
         internal Vector3 Position;
         internal Vector3 Velocity;
         internal float RemainingDistance;
@@ -201,6 +409,8 @@ public sealed partial class RuntimeWorld
             this.Position = Position;
             this.Status = Status;
             this.Code = Code;
+            DrivenByMovementAuthority = false;
+            StoppingDistance = 0;
             Key = "";
             Velocity = Vector3.Zero;
             RemainingDistance = 0;
@@ -220,7 +430,13 @@ public sealed partial class RuntimeWorld
 
         internal NavAgentObservation Observation(string EntityId, string ComponentId, Vector3 Position)
         {
-            return new(EntityId, ComponentId, Status, Code, Position, Velocity, Distance(Position), Array.AsReadOnly(Path.ToArray()));
+            var ComputedRemaining = Distance(Position);
+            if (DrivenByMovementAuthority && Path.Length >= 2 && ComputedRemaining <= StoppingDistance + 0.0001f)
+            {
+                return new(EntityId, ComponentId, NavAgentStatus.Arrived, "NAV_ARRIVED", Position, Vector3.Zero,
+                    ComputedRemaining, Array.AsReadOnly(Path.ToArray()));
+            }
+            return new(EntityId, ComponentId, Status, Code, Position, Velocity, ComputedRemaining, Array.AsReadOnly(Path.ToArray()));
         }
     }
 }

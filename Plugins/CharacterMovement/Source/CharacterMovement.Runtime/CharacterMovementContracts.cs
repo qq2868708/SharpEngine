@@ -24,7 +24,8 @@ public readonly record struct CharacterMovementSettings(
     bool ApplyRootMotion,
     float RootMotionScale,
     bool ApplyRootMotionRotation,
-    bool RootMotionRequiresIntent);
+    bool RootMotionRequiresIntent,
+    bool AcceptNavigationIntent = true);
 
 /// <summary>
 /// Mutable working set for one movement frame. Ordered modifiers run first and may change intent,

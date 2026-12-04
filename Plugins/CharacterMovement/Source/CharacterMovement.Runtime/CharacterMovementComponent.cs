@@ -16,7 +16,7 @@ namespace SharpEngine.CharacterMovement;
 [ComponentTypeId("6f0c3d1a-8b2e-4f7c-9a51-2c4e8d3b7a10"), ComponentSchemaVersion(1),
     DisallowMultipleComponent, AddComponentMenu("Gameplay/Character Movement"),
     RequireComponent(typeof(TransformComponent)), RequireComponent(typeof(ControllableComponent))]
-public sealed partial class CharacterMovementComponent : SharpComponent, IMovementAuthority
+public sealed partial class CharacterMovementComponent : SharpComponent, INavigationMovementAuthority
 {
     [Tooltip("Planar intent smaller than this is treated as no input.")]
     [Range(0, 1)] public float InputDeadZone = 0.1f;
@@ -47,6 +47,9 @@ public sealed partial class CharacterMovementComponent : SharpComponent, IMoveme
     [Tooltip("Suppress planar root motion while there is no movement intent.")]
     public bool RootMotionRequiresIntent;
 
+    [Tooltip("Allow NavAgent components on this entity to supply planar movement intent when no player input is active.")]
+    public bool AcceptNavigationIntent = true;
+
     private Vector3 PendingWorldDisplacement;
     private Vector3 PendingRootTranslation;
     private float PendingRootYawDegrees;
@@ -57,8 +60,39 @@ public sealed partial class CharacterMovementComponent : SharpComponent, IMoveme
     private float IntentMagnitude;
     private string ActiveModeId = "";
     private string? AppliedRootMotionSource;
+    private bool HasNavigationIntent;
+    private NavigationMovementIntent LatestNavigationIntent;
+    private string? AppliedNavigationSource;
     private string Code = "CHARACTER_MOVEMENT_IDLE";
     private string? Message;
+
+    public bool CanAcceptNavigationIntent
+    {
+        get
+        {
+            return IsAlive && Enabled && Entity.ActiveInHierarchy && AcceptNavigationIntent;
+        }
+    }
+
+    public void SubmitNavigationIntent(in NavigationMovementIntent Intent)
+    {
+        World.CheckThread();
+        if (!AcceptNavigationIntent || Intent.Arrived)
+        {
+            HasNavigationIntent = false;
+            LatestNavigationIntent = default;
+            return;
+        }
+        LatestNavigationIntent = Intent;
+        HasNavigationIntent = true;
+    }
+
+    public void ClearNavigationIntent()
+    {
+        World.CheckThread();
+        HasNavigationIntent = false;
+        LatestNavigationIntent = default;
+    }
 
     public Vector3 LinearVelocity
     {
@@ -106,6 +140,7 @@ public sealed partial class CharacterMovementComponent : SharpComponent, IMoveme
         PendingRootTranslation = Vector3.Zero;
         PendingRootYawDegrees = 0;
         AppliedRootMotionSource = null;
+        AppliedNavigationSource = null;
         HasFrame = false;
         ActiveModeId = "";
         Velocity = Vector3.Zero;
@@ -135,6 +170,28 @@ public sealed partial class CharacterMovementComponent : SharpComponent, IMoveme
         {
             Frame.IntentDirection = new Vector3(Intent.X, 0, Intent.Y) / Magnitude;
             Frame.IntentMagnitude = MathF.Min(1, Magnitude);
+        }
+        else if (Settings.AcceptNavigationIntent && HasNavigationIntent && !LatestNavigationIntent.Arrived &&
+            LatestNavigationIntent.RemainingMoveDistance > 0.0001f)
+        {
+            var Planar = new Vector2(LatestNavigationIntent.DesiredDirection.X, LatestNavigationIntent.DesiredDirection.Z);
+            var PlanarLength = Planar.Length();
+            if (PlanarLength > 0.000001f)
+            {
+                const float ApproachDeceleration = 10f;
+                var SmoothStopSpeed = MathF.Sqrt(2f * ApproachDeceleration * LatestNavigationIntent.RemainingMoveDistance);
+                var StepMaxSpeed = MathF.Min(LatestNavigationIntent.MaxSpeed, LatestNavigationIntent.RemainingMoveDistance / DeltaSeconds);
+                StepMaxSpeed = MathF.Min(StepMaxSpeed, MathF.Max(0.05f, SmoothStopSpeed));
+                if (StepMaxSpeed > 0.000001f)
+                {
+                    Frame.IntentDirection = new Vector3(Planar.X / PlanarLength, 0f, Planar.Y / PlanarLength);
+                    Frame.IntentMagnitude = 1f;
+                    Frame.SpeedCap = Frame.SpeedCap > 0f
+                        ? MathF.Min(Frame.SpeedCap, StepMaxSpeed)
+                        : StepMaxSpeed;
+                    AppliedNavigationSource = LatestNavigationIntent.NavAgentComponentId;
+                }
+            }
         }
         IntentMagnitude = Frame.IntentMagnitude;
         Frame.Grounded = ResolveGrounded(Settings);
@@ -251,6 +308,19 @@ public sealed partial class CharacterMovementComponent : SharpComponent, IMoveme
                 Transform.Rotation.Y += PendingRootYawDegrees;
             }
             Velocity = DeltaSeconds > 0 ? Displacement / DeltaSeconds : Vector3.Zero;
+            if (AppliedNavigationSource is not null && HasNavigationIntent)
+            {
+                var PlanarMoved = new Vector2(PendingWorldDisplacement.X, PendingWorldDisplacement.Z).Length();
+                var NextRemaining = MathF.Max(0f, LatestNavigationIntent.RemainingMoveDistance - PlanarMoved);
+                LatestNavigationIntent = LatestNavigationIntent with
+                {
+                    RemainingMoveDistance = NextRemaining,
+                };
+                if (NextRemaining <= 0.0001f)
+                {
+                    HasNavigationIntent = false;
+                }
+            }
             if (AppliedRootMotionSource is not null)
             {
                 Code = "CHARACTER_MOVEMENT_ROOT_MOTION";
@@ -265,6 +335,9 @@ public sealed partial class CharacterMovementComponent : SharpComponent, IMoveme
     protected override void OnDisable()
     {
         ResetFrame();
+        HasNavigationIntent = false;
+        LatestNavigationIntent = default;
+        AppliedNavigationSource = null;
         VerticalVelocity = 0;
         Code = "CHARACTER_MOVEMENT_DISABLED";
     }
@@ -272,6 +345,9 @@ public sealed partial class CharacterMovementComponent : SharpComponent, IMoveme
     protected override void OnUninitialize()
     {
         ResetFrame();
+        HasNavigationIntent = false;
+        LatestNavigationIntent = default;
+        AppliedNavigationSource = null;
         VerticalVelocity = 0;
     }
 
@@ -289,6 +365,7 @@ public sealed partial class CharacterMovementComponent : SharpComponent, IMoveme
             ["verticalVelocity"] = VerticalVelocity,
             ["velocity"] = new JsonArray(Velocity.X, Velocity.Y, Velocity.Z),
             ["intentMagnitude"] = IntentMagnitude,
+            ["navigationSourceComponentId"] = AppliedNavigationSource,
             ["rootMotionSourceComponentId"] = AppliedRootMotionSource,
             ["code"] = Code,
             ["message"] = Message,
@@ -316,7 +393,7 @@ public sealed partial class CharacterMovementComponent : SharpComponent, IMoveme
     {
         return new CharacterMovementSettings(InputDeadZone, GroundProbeDistance, GroundMinNormalY,
             GroundLayerMask, ApplyRootMotion, RootMotionScale, ApplyRootMotionRotation,
-            RootMotionRequiresIntent);
+            RootMotionRequiresIntent, AcceptNavigationIntent);
     }
 
     private ICharacterMovementMode? ResolveMode(string ModeId)

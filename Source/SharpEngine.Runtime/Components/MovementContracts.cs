@@ -32,3 +32,35 @@ public interface IMovementAuthority
     bool ConsumeRootMotion(in RootMotionContribution Contribution);
     void EndMovementFrame(float DeltaSeconds);
 }
+
+/// <summary>Typed locomotion intent computed by a navigation agent for a movement authority.</summary>
+public readonly record struct NavigationMovementIntent(
+    string NavAgentComponentId,
+    Vector3 CurrentPosition,
+    Vector3 NextWaypoint,
+    Vector3 DesiredVelocity,
+    Vector3 DesiredDirection,
+    float DesiredSpeed,
+    float MaxSpeed,
+    float RemainingDistance,
+    float RemainingMoveDistance,
+    float StoppingDistance,
+    bool Arrived,
+    float DeltaSeconds);
+
+/// <summary>
+/// Optional navigation capability implemented by an <see cref="IMovementAuthority"/> that consumes
+/// typed navigation path intent rather than suspending coexisting <see cref="NavAgentComponent"/>s.
+/// The authority remains the single <see cref="TransformComponent"/> writer on the entity.
+/// </summary>
+public interface INavigationMovementAuthority : IMovementAuthority
+{
+    bool CanAcceptNavigationIntent
+    {
+        get;
+    }
+
+    void SubmitNavigationIntent(in NavigationMovementIntent Intent);
+
+    void ClearNavigationIntent();
+}

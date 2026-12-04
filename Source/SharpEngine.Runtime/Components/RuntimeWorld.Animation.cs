@@ -46,8 +46,18 @@ public sealed partial class RuntimeWorld
         {
             Movement.SuppressForAuthority(AuthorityEntities.Contains(Movement.Entity.EntityId));
         }
+        var ActiveNavEntities = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var NavAgent in Components.OfType<NavAgentComponent>())
+        {
+            ActiveNavEntities.Add(NavAgent.Entity.EntityId);
+        }
         foreach (var (Authority, Component) in Authorities)
         {
+            var NavAuthority = Authority as INavigationMovementAuthority;
+            if (NavAuthority is not null && !ActiveNavEntities.Contains(Component.Entity.EntityId))
+            {
+                NavAuthority.ClearNavigationIntent();
+            }
             try
             {
                 Authority.BeginMovementFrame(DeltaSeconds);
@@ -97,6 +107,7 @@ public sealed partial class RuntimeWorld
                 Report("MOVEMENT_AUTHORITY_END_EXCEPTION", Component.ComponentId, "Finalize", Error);
             }
         }
+        SyncDrivenNavigationPositions();
         foreach (var Movement in Movements)
         {
             if (AuthorityEntities.Contains(Movement.Entity.EntityId))
