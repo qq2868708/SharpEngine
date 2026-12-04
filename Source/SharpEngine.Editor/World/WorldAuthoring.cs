@@ -60,7 +60,9 @@ public sealed class WorldAuthoringSession
     private const float MatrixTolerance = 0.0002f;
     private readonly int _ownerThreadId = Environment.CurrentManagedThreadId;
     private readonly List<HistoryEntry> _history = new();
-    private string _savepoint;
+    private string CurrentSerialized;
+    private string SavepointSerialized;
+    private bool DirtyState;
     private int _historyCursor;
     private bool Editing;
 
@@ -70,13 +72,21 @@ public sealed class WorldAuthoringSession
         Document.BindAuthoring();
         DocumentRevision = initialRevision;
         SavepointRevision = initialRevision;
-        _savepoint = Serialize(document);
+        CurrentSerialized = Serialize(document);
+        SavepointSerialized = CurrentSerialized;
+        DirtyState = false;
     }
 
     public WorldDocument Document { get; }
     public ulong DocumentRevision { get; private set; }
     public ulong SavepointRevision { get; private set; }
-    public bool IsDirty => !string.Equals(_savepoint, Serialize(Document), StringComparison.Ordinal);
+    public bool IsDirty
+    {
+        get
+        {
+            return DirtyState;
+        }
+    }
     public bool CanUndo => _historyCursor > 0;
     public bool CanRedo => _historyCursor < _history.Count;
     internal void ValidateRegistry(SharpEngine.Components.ComponentRegistry registry)
@@ -99,19 +109,27 @@ public sealed class WorldAuthoringSession
     internal Action CaptureReloadRestorePoint()
     {
         EnsureOwnerThread();
-        var data = Document.Data.Clone();
-        var registry = Document.Registry;
-        var history = _history.ToArray();
-        var cursor = _historyCursor;
-        var savepoint = _savepoint;
-        var revision = DocumentRevision;
-        var savedRevision = SavepointRevision;
+        var Data = Document.Data.Clone();
+        var Registry = Document.Registry;
+        var History = _history.ToArray();
+        var Cursor = _historyCursor;
+        var SavedCurrentSerialized = CurrentSerialized;
+        var SavedSavepointSerialized = SavepointSerialized;
+        var SavedDirtyState = DirtyState;
+        var Revision = DocumentRevision;
+        var SavedRevision = SavepointRevision;
         return () =>
         {
-            Document.Registry = registry;
-            Document.Replace(data.Clone());
-            _history.Clear(); _history.AddRange(history); _historyCursor = cursor;
-            _savepoint = savepoint; DocumentRevision = revision; SavepointRevision = savedRevision;
+            Document.Registry = Registry;
+            Document.Replace(Data.Clone());
+            _history.Clear();
+            _history.AddRange(History);
+            _historyCursor = Cursor;
+            CurrentSerialized = SavedCurrentSerialized;
+            SavepointSerialized = SavedSavepointSerialized;
+            DirtyState = SavedDirtyState;
+            DocumentRevision = Revision;
+            SavepointRevision = SavedRevision;
         };
     }
     public string? UndoDescription => CanUndo ? Describe(_history[_historyCursor - 1].Kind) : null;
@@ -129,8 +147,9 @@ public sealed class WorldAuthoringSession
     {
         EnsureOwnerThread();
         EnsureIdle();
-        _savepoint = Serialize(Document);
+        SavepointSerialized = CurrentSerialized;
         SavepointRevision = DocumentRevision;
+        DirtyState = false;
     }
 
     public WorldEditResult Reparent(WorldReparentRequest request)
@@ -193,14 +212,16 @@ public sealed class WorldAuthoringSession
         }
         if (expectedRevision != DocumentRevision) return RevisionConflict(expectedRevision);
         if (!CanUndo) return Failure("NOTHING_TO_UNDO", "There is no Authoring transaction to undo");
-        var entry = _history[_historyCursor - 1];
-        var beforeRevision = DocumentRevision;
-        Apply(entry.Before);
+        var Entry = _history[_historyCursor - 1];
+        var BeforeRevision = DocumentRevision;
+        Apply(Entry.Before);
+        CurrentSerialized = Entry.Before.Json;
+        DirtyState = !string.Equals(SavepointSerialized, CurrentSerialized, StringComparison.Ordinal);
         _historyCursor--;
         DocumentRevision++;
-        var record = new WorldTransactionRecord(Guid.NewGuid(), "undo", beforeRevision,
-            DocumentRevision, entry.AffectedEntityIds);
-        return Success("UNDO_APPLIED", "Authoring transaction undone", record);
+        var Record = new WorldTransactionRecord(Guid.NewGuid(), "undo", BeforeRevision,
+            DocumentRevision, Entry.AffectedEntityIds);
+        return Success("UNDO_APPLIED", "Authoring transaction undone", Record);
     }
 
     public WorldEditResult Redo(ulong expectedRevision)
@@ -212,14 +233,16 @@ public sealed class WorldAuthoringSession
         }
         if (expectedRevision != DocumentRevision) return RevisionConflict(expectedRevision);
         if (!CanRedo) return Failure("NOTHING_TO_REDO", "There is no Authoring transaction to redo");
-        var entry = _history[_historyCursor];
-        var beforeRevision = DocumentRevision;
-        Apply(entry.After);
+        var Entry = _history[_historyCursor];
+        var BeforeRevision = DocumentRevision;
+        Apply(Entry.After);
+        CurrentSerialized = Entry.After.Json;
+        DirtyState = !string.Equals(SavepointSerialized, CurrentSerialized, StringComparison.Ordinal);
         _historyCursor++;
         DocumentRevision++;
-        var record = new WorldTransactionRecord(Guid.NewGuid(), "redo", beforeRevision,
-            DocumentRevision, entry.AffectedEntityIds);
-        return Success("REDO_APPLIED", "Authoring transaction redone", record);
+        var Record = new WorldTransactionRecord(Guid.NewGuid(), "redo", BeforeRevision,
+            DocumentRevision, Entry.AffectedEntityIds);
+        return Success("REDO_APPLIED", "Authoring transaction redone", Record);
     }
 
     private Destination ResolveDestination(WorldReparentRequest request, WorldEntity source)
@@ -331,40 +354,51 @@ public sealed class WorldAuthoringSession
         return true;
     }
 
-    private WorldEditResult Commit(string kind, DocumentState before, DocumentState after,
-        IReadOnlyList<string> affected, string? transactionGroupId = null)
+    private WorldEditResult Commit(string Kind, DocumentState Before, DocumentState After,
+        IReadOnlyList<string> Affected, string? TransactionGroupId = null)
     {
-        var beforeRevision = DocumentRevision;
-        if (before.Equals(after)) return new WorldEditResult(true, "NO_CHANGE",
-            "The requested edit did not change the world", beforeRevision, beforeRevision, IsDirty);
+        var BeforeRevision = DocumentRevision;
+        if (Before.Equals(After))
+        {
+            return new WorldEditResult(true, "NO_CHANGE",
+                "The requested edit did not change the world", BeforeRevision, BeforeRevision, DirtyState);
+        }
 
         DocumentRevision++;
+        CurrentSerialized = After.Json;
+        DirtyState = !string.Equals(SavepointSerialized, CurrentSerialized, StringComparison.Ordinal);
         if (_historyCursor < _history.Count)
-            _history.RemoveRange(_historyCursor, _history.Count - _historyCursor);
-
-        HistoryEntry entry;
-        if (!string.IsNullOrWhiteSpace(transactionGroupId) && _historyCursor > 0 &&
-            _history[^1].Kind == kind && _history[^1].TransactionGroupId == transactionGroupId &&
-            _history[^1].AffectedEntityIds.SequenceEqual(affected, StringComparer.OrdinalIgnoreCase))
         {
-            entry = _history[^1] with { After = after, AfterRevision = DocumentRevision };
-            _history[^1] = entry;
+            _history.RemoveRange(_historyCursor, _history.Count - _historyCursor);
+        }
+
+        HistoryEntry Entry;
+        if (!string.IsNullOrWhiteSpace(TransactionGroupId) && _historyCursor > 0 &&
+            _history[^1].Kind == Kind && _history[^1].TransactionGroupId == TransactionGroupId &&
+            _history[^1].AffectedEntityIds.SequenceEqual(Affected, StringComparer.OrdinalIgnoreCase))
+        {
+            Entry = _history[^1] with
+            {
+                After = After,
+                AfterRevision = DocumentRevision,
+            };
+            _history[^1] = Entry;
         }
         else
         {
-            entry = new HistoryEntry(Guid.NewGuid(), kind, transactionGroupId, before, after,
-                beforeRevision, DocumentRevision, affected.ToArray());
-            _history.Add(entry);
+            Entry = new HistoryEntry(Guid.NewGuid(), Kind, TransactionGroupId, Before, After,
+                BeforeRevision, DocumentRevision, Affected.ToArray());
+            _history.Add(Entry);
             _historyCursor++;
         }
 
-        var record = new WorldTransactionRecord(entry.TransactionId, kind,
-            entry.BeforeRevision, DocumentRevision, entry.AffectedEntityIds);
+        var Record = new WorldTransactionRecord(Entry.TransactionId, Kind,
+            Entry.BeforeRevision, DocumentRevision, Entry.AffectedEntityIds);
         return new WorldEditResult(true, "EDIT_COMMITTED", "Authoring edit committed",
-            beforeRevision, DocumentRevision, IsDirty, record);
+            BeforeRevision, DocumentRevision, DirtyState, Record);
     }
 
-    private DocumentState Capture() => new(Document.Serialize());
+    private DocumentState Capture() { return new(CurrentSerialized); }
 
     private void Apply(DocumentState state)
     {
@@ -430,10 +464,19 @@ public sealed class WorldAuthoringSession
         return false;
     }
 
-    private WorldEntity? Find(string? id)
+    private WorldEntity? Find(string? Id)
     {
-        var normalized = NormalizeId(id);
-        return normalized.Length == 0 ? null : Document.Entities.FirstOrDefault(entity => SameId(entity.Id, normalized));
+        var Normalized = NormalizeId(Id);
+        if (Normalized.Length == 0)
+        {
+            return null;
+        }
+        var Exact = Document.FindEntity(Normalized);
+        if (Exact is not null)
+        {
+            return Exact;
+        }
+        return Document.Entities.FirstOrDefault(Entity => SameId(Entity.Id, Normalized));
     }
 
     private WorldEditResult Success(string code, string message, WorldTransactionRecord record) =>

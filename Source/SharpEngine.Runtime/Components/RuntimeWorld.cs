@@ -9,6 +9,7 @@ public sealed partial class RuntimeWorld : IDisposable
 {
     private readonly int _thread = Environment.CurrentManagedThreadId;
     private readonly Dictionary<string, SharpEntity> _entities = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, SharpComponent> ComponentsById = new(StringComparer.Ordinal);
     private readonly Queue<(Action Execute, Action Cancel)> _pending = new();
     private readonly List<ComponentDiagnostic> _diagnostics = [];
     private readonly SceneData _identity;
@@ -69,8 +70,8 @@ public sealed partial class RuntimeWorld : IDisposable
             Controller.ClearPlayerInput();
         }
     }
-    public SharpEntity? FindEntity(string id) => _entities.GetValueOrDefault(id);
-    public SharpComponent? FindComponent(string id) => _entities.Values.SelectMany(e => e.MutableComponents).FirstOrDefault(c => c.ComponentId == id);
+    public SharpEntity? FindEntity(string id) { return _entities.GetValueOrDefault(id); }
+    public SharpComponent? FindComponent(string id) { return ComponentsById.GetValueOrDefault(id); }
     public RuntimeWorld(SceneData Source, ComponentRegistry Registry, SharpEngine.Assets.AssetRegistry? Assets = null, RuntimeInstance? Instance = null)
     {
         this.Registry = Registry;
@@ -240,7 +241,9 @@ public sealed partial class RuntimeWorld : IDisposable
         var component = descriptor.Factory();
         component.Owner = entity; component.ComponentId = record.ComponentId; component.Descriptor = descriptor;
         component.SetInitialEnabled(record.Enabled); component.IsAlive = true;
-        entity.MutableComponents.Add(component); return component;
+        entity.MutableComponents.Add(component);
+        ComponentsById.Add(component.ComponentId, component);
+        return component;
     }
     private void Initialize(IEnumerable<SharpComponent> components)
     {
@@ -349,7 +352,12 @@ public sealed partial class RuntimeWorld : IDisposable
         Phase("Uninitialize", components.Where(c => c.Initialized));
         var removed = components.Select(c => c.ComponentId).Concat(entities.Select(e => e.EntityId)).ToHashSet();
         foreach (var component in components)
-        { component.Owner!.MutableComponents.Remove(component); component.IsAlive = false; component.Owner = null; }
+        {
+            component.Owner!.MutableComponents.Remove(component);
+            ComponentsById.Remove(component.ComponentId);
+            component.IsAlive = false;
+            component.Owner = null;
+        }
         foreach (var entity in entities) { entity.IsAlive = false; _entities.Remove(entity.EntityId); }
         // Traverse only generated serialized fields. Project caches are deliberately untouched.
         foreach (var component in _entities.Values.SelectMany(e => e.MutableComponents))
@@ -413,7 +421,7 @@ public sealed partial class RuntimeWorld : IDisposable
         _snapshot = Capture();
         Subsystems.Commit();
         Revision++;
-        PublishedFrame = new(_snapshot, Revision, States, Subsystems.ToJson());
+        PublishedFrame = new(_snapshot, Revision, States, Subsystems.ToJson(), true);
     }
     private void Report(string code, string id, string stage, Exception error)
     {

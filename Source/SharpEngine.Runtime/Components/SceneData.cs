@@ -139,41 +139,153 @@ public sealed class SceneData
     }
     public void Validate(ComponentRegistry registry, bool cook = false, IReadOnlySet<string>? validateStateIds = null)
     {
-        if (string.IsNullOrWhiteSpace(WorldId)) throw new InvalidDataException("World ID is required");
-        var ids = new HashSet<string>(StringComparer.Ordinal);
-        foreach (var entity in Entities)
+        if (string.IsNullOrWhiteSpace(WorldId))
         {
-            if (string.IsNullOrWhiteSpace(entity.EntityId) || !ids.Add(entity.EntityId)) throw new InvalidDataException("Duplicate or empty entity ID");
-            foreach (var component in entity.Components)
-                if (string.IsNullOrWhiteSpace(component.ComponentId) || !ids.Add(component.ComponentId)) throw new InvalidDataException("Duplicate or empty component ID");
+            throw new InvalidDataException("World ID is required");
         }
-        bool Reference(string id, Type expected) => expected == typeof(SharpEntity) ? Entities.Any(e => e.EntityId == id) :
-            Entities.SelectMany(e => e.Components).Any(c => c.ComponentId == id && registry.Find(c.TypeId) is { } t && expected.IsAssignableFrom(t.RuntimeType));
-        foreach (var entity in Entities)
+        var Ids = new HashSet<string>(StringComparer.Ordinal);
+        var EntitiesById = new Dictionary<string, EntityRecord>(Entities.Count, StringComparer.Ordinal);
+        var ComponentRuntimeTypes = new Dictionary<string, Type?>(StringComparer.Ordinal);
+        foreach (var Entity in Entities)
         {
-            var ancestors = new HashSet<string> { entity.EntityId };
-            for (var parentId = entity.ParentId; parentId is not null;)
+            if (string.IsNullOrWhiteSpace(Entity.EntityId) || !Ids.Add(Entity.EntityId))
             {
-                if (!ancestors.Add(parentId)) throw new InvalidDataException("Parent cycle");
-                parentId = (Entities.SingleOrDefault(e => e.EntityId == parentId) ?? throw new InvalidDataException("Missing parent")).ParentId;
+                throw new InvalidDataException("Duplicate or empty entity ID");
             }
-            if (entity.Components.Count(c => c.TypeId == "engine.transform") != 1) throw new InvalidDataException("An entity requires exactly one Transform");
-            foreach (var component in entity.Components)
+            EntitiesById.Add(Entity.EntityId, Entity);
+            foreach (var Component in Entity.Components)
             {
-                var descriptor = registry.Find(component.TypeId);
-                if (descriptor is null) { if (cook) throw new InvalidDataException($"Unknown component {component.TypeId}"); continue; }
-                if (component.SchemaVersion != descriptor.SchemaVersion) throw new InvalidDataException($"Unsupported component schema {component.TypeId}@{component.SchemaVersion}");
-                if (component.TypeId == "engine.transform" && !component.Enabled) throw new InvalidDataException("Transform must be enabled");
-                if (descriptor.Single && entity.Components.Count(c => c.TypeId == component.TypeId) > 1) throw new InvalidDataException($"Duplicate single component {component.TypeId}");
-                foreach (var dependency in descriptor.Requires)
-                    if (entity.Components.All(c => c.TypeId != registry.Get(dependency).TypeId)) throw new InvalidDataException($"Missing required component {dependency.Name}");
-                if (validateStateIds is null || validateStateIds.Contains(component.ComponentId))
-                    registry.ValidateState(descriptor, component.State, Reference);
-                component.UnknownRecord = null;
+                if (string.IsNullOrWhiteSpace(Component.ComponentId) || !Ids.Add(Component.ComponentId))
+                {
+                    throw new InvalidDataException("Duplicate or empty component ID");
+                }
+                var Descriptor = registry.Find(Component.TypeId);
+                ComponentRuntimeTypes.Add(Component.ComponentId, Descriptor?.RuntimeType);
             }
         }
-        if (ActiveCameraId is not null && !Entities.Any(e => e.EntityId == ActiveCameraId && e.Components.Any(c => c.TypeId == "engine.camera"))) throw new InvalidDataException("Active camera must identify an entity with a Camera");
-        if (IsPrefab && Entities.Count(e => e.ParentId is null) != 1) throw new InvalidDataException("Prefab requires one root entity");
+        bool Reference(string Id, Type Expected)
+        {
+            if (Expected == typeof(SharpEntity))
+            {
+                return EntitiesById.ContainsKey(Id);
+            }
+            var FoundComponent = ComponentRuntimeTypes.TryGetValue(Id, out var RuntimeType);
+            return FoundComponent && RuntimeType is not null && Expected.IsAssignableFrom(RuntimeType);
+        }
+        foreach (var Entity in Entities)
+        {
+            var Ancestors = new HashSet<string>(StringComparer.Ordinal)
+            {
+                Entity.EntityId,
+            };
+            var ParentId = Entity.ParentId;
+            while (ParentId is not null)
+            {
+                if (!Ancestors.Add(ParentId))
+                {
+                    throw new InvalidDataException("Parent cycle");
+                }
+                var FoundParent = EntitiesById.TryGetValue(ParentId, out var ParentEntity);
+                if (!FoundParent)
+                {
+                    throw new InvalidDataException("Missing parent");
+                }
+                ParentId = ParentEntity!.ParentId;
+            }
+            var TransformCount = 0;
+            foreach (var Item in Entity.Components)
+            {
+                if (Item.TypeId == "engine.transform")
+                {
+                    TransformCount++;
+                }
+            }
+            if (TransformCount != 1)
+            {
+                throw new InvalidDataException("An entity requires exactly one Transform");
+            }
+            foreach (var Component in Entity.Components)
+            {
+                var Descriptor = registry.Find(Component.TypeId);
+                if (Descriptor is null)
+                {
+                    if (cook)
+                    {
+                        throw new InvalidDataException($"Unknown component {Component.TypeId}");
+                    }
+                    continue;
+                }
+                if (Component.SchemaVersion != Descriptor.SchemaVersion)
+                {
+                    throw new InvalidDataException($"Unsupported component schema {Component.TypeId}@{Component.SchemaVersion}");
+                }
+                if (Component.TypeId == "engine.transform" && !Component.Enabled)
+                {
+                    throw new InvalidDataException("Transform must be enabled");
+                }
+                if (Descriptor.Single)
+                {
+                    var TypeCount = 0;
+                    foreach (var Item in Entity.Components)
+                    {
+                        if (Item.TypeId == Component.TypeId)
+                        {
+                            TypeCount++;
+                        }
+                    }
+                    if (TypeCount > 1)
+                    {
+                        throw new InvalidDataException($"Duplicate single component {Component.TypeId}");
+                    }
+                }
+                foreach (var Dependency in Descriptor.Requires)
+                {
+                    var DependencyTypeId = registry.Get(Dependency).TypeId;
+                    var HasDependency = false;
+                    foreach (var Item in Entity.Components)
+                    {
+                        if (Item.TypeId == DependencyTypeId)
+                        {
+                            HasDependency = true;
+                            break;
+                        }
+                    }
+                    if (!HasDependency)
+                    {
+                        throw new InvalidDataException($"Missing required component {Dependency.Name}");
+                    }
+                }
+                if (validateStateIds is null || validateStateIds.Contains(Component.ComponentId))
+                {
+                    registry.ValidateState(Descriptor, Component.State, Reference);
+                }
+                Component.UnknownRecord = null;
+            }
+        }
+        if (ActiveCameraId is not null)
+        {
+            var FoundCamera = EntitiesById.TryGetValue(ActiveCameraId, out var CameraEntity);
+            var HasCamera = FoundCamera && CameraEntity!.Components.Any(Component => Component.TypeId == "engine.camera");
+            if (!HasCamera)
+            {
+                throw new InvalidDataException("Active camera must identify an entity with a Camera");
+            }
+        }
+        if (IsPrefab)
+        {
+            var RootCount = 0;
+            foreach (var Entity in Entities)
+            {
+                if (Entity.ParentId is null)
+                {
+                    RootCount++;
+                }
+            }
+            if (RootCount != 1)
+            {
+                throw new InvalidDataException("Prefab requires one root entity");
+            }
+        }
     }
     public static SceneData Parse(string json, ComponentRegistry registry)
     {

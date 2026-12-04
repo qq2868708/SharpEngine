@@ -166,5 +166,6 @@ Check(Client.Replica.ToJson()["entities"]![0]!["components"]![0]!["state"]!["tra
 
 ServerLifecycleValidation.Run(Check);
 TransportValidation.Run(Check);
+ReplicationScaleValidation.Run(Check);
 
 Console.WriteLine($"[NetworkValidation] PASS: {Assertions} assertions; schema={Fingerprint}; revision={FirstFrame.RuntimeFrame.Revision}");

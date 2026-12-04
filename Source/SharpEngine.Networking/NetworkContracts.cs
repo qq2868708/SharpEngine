@@ -161,6 +161,7 @@ public sealed class NetworkComponentDescriptor
         }
 
         this.Properties = Array.AsReadOnly(Values.OrderBy(Property => Property.PropertyId, StringComparer.Ordinal).ToArray());
+        PropertyIdSet = new HashSet<string>(this.Properties.Select(Property => Property.PropertyId), StringComparer.Ordinal);
     }
 
     public string TypeId
@@ -174,6 +175,11 @@ public sealed class NetworkComponentDescriptor
     }
 
     public IReadOnlyList<NetworkPropertyDescriptor> Properties
+    {
+        get;
+    }
+
+    internal IReadOnlySet<string> PropertyIdSet
     {
         get;
     }

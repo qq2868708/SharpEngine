@@ -5,6 +5,43 @@ namespace SharpEngine.Networking;
 /// <summary>Atomic read-only network mirror, using PropertyId values. This is not a client RuntimeWorld.</summary>
 public sealed class NetworkReplicaState
 {
+    private static readonly HashSet<string> EntityDeltaAllowedFields = new(StringComparer.Ordinal)
+    {
+        "entityId",
+        "name",
+        "parentId",
+        "activeSelf",
+        "addedComponents",
+        "removedComponentIds",
+        "changedComponents",
+    };
+
+    private static readonly HashSet<string> ComponentDeltaAllowedFields = new(StringComparer.Ordinal)
+    {
+        "componentId",
+        "enabled",
+        "replacement",
+        "properties",
+    };
+
+    private static readonly HashSet<string> EntityAllowedFields = new(StringComparer.Ordinal)
+    {
+        "entityId",
+        "name",
+        "parentId",
+        "activeSelf",
+        "components",
+    };
+
+    private static readonly HashSet<string> ComponentAllowedFields = new(StringComparer.Ordinal)
+    {
+        "componentId",
+        "typeId",
+        "schemaVersion",
+        "enabled",
+        "state",
+    };
+
     private readonly NetworkSchemaCatalog Schema;
     private JsonObject State = new()
     {
@@ -114,7 +151,7 @@ public sealed class NetworkReplicaState
 
     private static void ApplyEntity(JsonObject Entity, JsonObject Change)
     {
-        RequireFields(Change, new HashSet<string>(["entityId", "name", "parentId", "activeSelf", "addedComponents", "removedComponentIds", "changedComponents"], StringComparer.Ordinal));
+        RequireFields(Change, EntityDeltaAllowedFields);
         foreach (var Field in new[] { "name", "parentId", "activeSelf" })
         {
             if (Change.ContainsKey(Field))
@@ -142,7 +179,7 @@ public sealed class NetworkReplicaState
         foreach (var Node in Change["changedComponents"]?.AsArray() ?? new JsonArray())
         {
             var ComponentChange = Node!.AsObject();
-            RequireFields(ComponentChange, new HashSet<string>(["componentId", "enabled", "replacement", "properties"], StringComparer.Ordinal));
+            RequireFields(ComponentChange, ComponentDeltaAllowedFields);
             var ComponentId = NetworkWire.String(ComponentChange, "componentId");
             var Found = Components.TryGetValue(ComponentId, out var Component);
             if (!Found)
@@ -189,13 +226,13 @@ public sealed class NetworkReplicaState
         var ComponentIds = new HashSet<string>(StringComparer.Ordinal);
         foreach (var Entity in Entities.Values)
         {
-            RequireFields(Entity, new HashSet<string>(["entityId", "name", "parentId", "activeSelf", "components"], StringComparer.Ordinal));
+            RequireFields(Entity, EntityAllowedFields);
             _ = Entity["name"]!.GetValue<string>();
             _ = Entity["activeSelf"]!.GetValue<bool>();
             _ = Entity["parentId"]?.GetValue<string>();
             foreach (var Component in Map(Array(Entity, "components"), "componentId").Values)
             {
-                RequireFields(Component, new HashSet<string>(["componentId", "typeId", "schemaVersion", "enabled", "state"], StringComparer.Ordinal));
+                RequireFields(Component, ComponentAllowedFields);
                 var Unique = ComponentIds.Add(NetworkWire.String(Component, "componentId"));
                 var Descriptor = Schema.FindComponent(NetworkWire.String(Component, "typeId"));
                 if (!Unique || Descriptor is null || Component["schemaVersion"]?.GetValue<int>() != Descriptor.SchemaVersion)
@@ -205,8 +242,19 @@ public sealed class NetworkReplicaState
 
                 _ = Component["enabled"]!.GetValue<bool>();
                 var Properties = Component["state"]!.AsObject();
-                var ExpectedProperties = Descriptor.Properties.Select(Property => Property.PropertyId).ToHashSet(StringComparer.Ordinal);
-                if (!ExpectedProperties.SetEquals(Properties.Select(Property => Property.Key)))
+                var MatchesExpected = Properties.Count == Descriptor.PropertyIdSet.Count;
+                if (MatchesExpected)
+                {
+                    foreach (var Property in Properties)
+                    {
+                        if (!Descriptor.PropertyIdSet.Contains(Property.Key))
+                        {
+                            MatchesExpected = false;
+                            break;
+                        }
+                    }
+                }
+                if (!MatchesExpected)
                 {
                     throw new InvalidDataException("Snapshot property set does not match the Schema");
                 }

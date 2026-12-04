@@ -154,6 +154,42 @@ unknownJson["entities"]![0]!["components"]!.AsArray().Add(new JsonObject { ["com
 var unknown = SceneData.Parse(unknownJson.ToJsonString(), registry);
 Check(unknown.ToJson()["entities"]![0]!["components"]!.AsArray().Last()!["extension"]!.GetValue<string>() == "preserved", "unknown component record preserved");
 Reject(() => unknown.Validate(registry, cook: true), "Cook validation rejects unknown component");
+
+var ScaleScene = new SceneData
+{
+    Name = "Component Scale Validation",
+};
+var ScaleComponentIds = new List<string>(500);
+for (var Index = 0; Index < 500; Index++)
+{
+    var ScaleEntity = ScaleScene.CreateEntity(registry, $"Scale_{Index:D3}");
+    var AddedOther = ScaleScene.AddComponent(registry, ScaleEntity.EntityId, registry.Get(typeof(Other)).TypeId).Single();
+    ScaleComponentIds.Add(AddedOther.ComponentId);
+}
+ScaleScene.Validate(registry);
+using (var ScaleRuntime = new RuntimeWorld(ScaleScene, registry))
+{
+    var AllIndexed = true;
+    foreach (var ComponentId in ScaleComponentIds)
+    {
+        var Found = ScaleRuntime.FindComponent(ComponentId);
+        if (Found is not Other || !Found.IsAlive)
+        {
+            AllIndexed = false;
+            break;
+        }
+    }
+    Check(AllIndexed, "500-entity RuntimeWorld indexes every component for O(1) lookup");
+    var InitialRevision = ScaleRuntime.Revision;
+    ScaleRuntime.Step();
+    var Published = ScaleRuntime.Frame;
+    Check(Published.Revision == InitialRevision + 1 && Published.Snapshot().Entities.Count == 500,
+        "500-entity RuntimeWorld publishes complete immutable RuntimeFrame snapshots");
+    var ClonedDocument = new WorldDocument(Published, registry);
+    Check(ClonedDocument.Entities.Count == 500 && ClonedDocument.FindEntity(ScaleScene.Entities[250].EntityId) is not null,
+        "WorldDocument from RuntimeFrame indexes 500 entities cleanly");
+}
+
 Console.WriteLine($"Component validation passed: {count} assertions");
 
 [ComponentTypeId("b8034dab-c1f0-4330-9850-690497c68324"), ComponentSchemaVersion(1)]

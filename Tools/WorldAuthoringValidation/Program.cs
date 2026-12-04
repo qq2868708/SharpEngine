@@ -136,6 +136,7 @@ finally
 }
 
 AuthoringBoundaryValidation.Run(Check);
+AuthoringPerformanceValidation.Run(Check);
 Console.WriteLine($"[WorldAuthoringValidation] PASS: {assertions} assertions");
 
 bool MatrixNear(Matrix4x4 left, Matrix4x4 right)

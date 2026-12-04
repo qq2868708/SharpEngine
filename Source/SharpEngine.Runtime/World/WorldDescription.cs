@@ -52,7 +52,26 @@ public sealed class WorldEntity
     public string Name { get => Record.Name; init => Record.Name = value; }
     public string ParentId { get => Record.ParentId ?? ""; internal set => Record.ParentId = value.Length == 0 ? null : value; }
     public bool ActiveSelf => Record.ActiveSelf;
-    public bool ActiveInHierarchy => ActiveSelf && (Record.ParentId is null || Document?.Entities.First(e => e.Id == Record.ParentId).ActiveInHierarchy == true);
+    public bool ActiveInHierarchy
+    {
+        get
+        {
+            if (!ActiveSelf)
+            {
+                return false;
+            }
+            if (Record.ParentId is null || Document is null)
+            {
+                return true;
+            }
+            var ParentEntity = Document.FindEntity(Record.ParentId);
+            if (ParentEntity is null)
+            {
+                throw new InvalidOperationException($"Missing parent entity '{Record.ParentId}'");
+            }
+            return ParentEntity.ActiveInHierarchy;
+        }
+    }
     /// <summary>Authoring records are detached copies; changes require a document transaction.</summary>
     public IReadOnlyList<ComponentRecord> Components
     {
@@ -188,8 +207,9 @@ public sealed class WorldDocument
     }
     internal IReadOnlyDictionary<string, ComponentFrameState> RenderStates = new Dictionary<string, ComponentFrameState>();
     public WorldDocument(RuntimeFrame Frame, ComponentRegistry Registry, string SourcePath = "<runtime>")
-        : this(Frame.Snapshot(), Registry, SourcePath)
     {
+        this.Registry = Registry;
+        this.SourcePath = SourcePath;
         ApplyRuntimeFrame(Frame);
     }
     public void ApplyRuntimeFrame(RuntimeFrame Frame)
@@ -201,6 +221,7 @@ public sealed class WorldDocument
     }
     public const int CurrentSchemaVersion = 3;
     private readonly List<WorldEntity> _entities = [];
+    private readonly Dictionary<string, WorldEntity> EntitiesById = new(StringComparer.Ordinal);
     public ComponentRegistry Registry { get; internal set; }
     private SceneData Scene = null!;
     internal bool IsAuthoring
@@ -231,7 +252,32 @@ public sealed class WorldDocument
             return Scene.ActiveCameraId ?? "";
         }
     }
-    public WorldEntity? ActiveCamera => Entities.FirstOrDefault(e => e.HasEnabledComponent("engine.camera") && (ActiveCameraId.Length == 0 || e.Id == ActiveCameraId));
+    public WorldEntity? ActiveCamera
+    {
+        get
+        {
+            if (ActiveCameraId.Length != 0)
+            {
+                var Exact = FindEntity(ActiveCameraId);
+                if (Exact is not null && Exact.HasEnabledComponent("engine.camera"))
+                {
+                    return Exact;
+                }
+                return null;
+            }
+            return Entities.FirstOrDefault(Entity => Entity.HasEnabledComponent("engine.camera"));
+        }
+    }
+
+    public WorldEntity? FindEntity(string Id)
+    {
+        if (string.IsNullOrEmpty(Id))
+        {
+            return null;
+        }
+        EntitiesById.TryGetValue(Id, out var Entity);
+        return Entity;
+    }
     public IReadOnlyList<WorldEntity> Entities => _entities.AsReadOnly();
     public int MeshCount => Entities.Count(e => WorldEntity.MeshComponentTypeIds.Any(e.HasComponent));
     public WorldDocument(SceneData data, ComponentRegistry registry, string sourcePath = "<memory>")
@@ -264,6 +310,7 @@ public sealed class WorldDocument
         RenderStates = new Dictionary<string, ComponentFrameState>();
         Scene = IsAuthoring ? Data.Clone() : Data;
         var Existing = _entities.ToDictionary(Entity => Entity.Id, StringComparer.Ordinal);
+        EntitiesById.Clear();
         _entities.Clear();
         foreach (var Record in Scene.Entities)
         {
@@ -274,18 +321,36 @@ public sealed class WorldDocument
             }
             Entity!.Record = Record;
             _entities.Add(Entity);
+            EntitiesById.TryAdd(Record.EntityId, Entity);
         }
     }
     public Matrix4x4 WorldMatrix(WorldEntity entity)
     {
         var result = Matrix4x4.Identity;
         var visiting = new HashSet<string>();
-        for (WorldEntity? current = entity; current is not null; current = current.ParentId.Length == 0 ? null : Entities.First(e => e.Id == current.ParentId))
+        WorldEntity? current = entity;
+        while (current is not null)
         {
-            if (!visiting.Add(current.Id)) throw new InvalidDataException("Parent cycle");
+            if (!visiting.Add(current.Id))
+            {
+                throw new InvalidDataException("Parent cycle");
+            }
             result *= Matrix4x4.CreateScale(current.Scale.X, current.Scale.Y, current.Scale.Z) *
                 Matrix4x4.CreateFromQuaternion(Quaternion.CreateFromYawPitchRoll(current.Rotation.Y * MathF.PI / 180, current.Rotation.X * MathF.PI / 180, current.Rotation.Z * MathF.PI / 180)) *
                 Matrix4x4.CreateTranslation(current.Position.X, current.Position.Y, current.Position.Z);
+            if (current.ParentId.Length == 0)
+            {
+                current = null;
+            }
+            else
+            {
+                var ParentEntity = FindEntity(current.ParentId);
+                if (ParentEntity is null)
+                {
+                    throw new InvalidOperationException($"Missing parent entity '{current.ParentId}'");
+                }
+                current = ParentEntity;
+            }
         }
         return result;
     }

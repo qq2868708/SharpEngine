@@ -156,6 +156,7 @@
     </section>
     <section class="section-card" id="updates">
       <h2>本版更新</h2>
+      <p>优化大规模世界编辑、Runtime 快照与 Dedicated Server 复制性能：大场景频繁读取 <code>IsDirty</code> 不再重复序列化整张 World，实体与组件查找及校验消除平方级扫描，服务器在同一 Tick 为多客户端构建增量快照时共享单次帧快照准备并 O(1) 跳过未变更实体；所有撤销、保存及网络协议结果保持不变。</p>
       <p>静态网格、骨骼、Material、Prefab、Timeline 与动画状态机等独立预览窗口现共用引擎的 Retained GPU Scene 硬件渲染路径，多视口并行预览共享缓存网格数据，同时保留 Gizmo、网格辅助线叠加及对无 GPU 后端的自动 CPU 回退，原有导航、选择与编辑行为不变。</p>
       <p>修复只读结构体与嵌套只读集合/Map 中子输入未禁用的问题，并保留折叠与 Map 临时可视顺序调节；在打开 DataAsset 期间新建、删除或重载资产后，顶层与结构体内的引用下拉框会立即显示最新资产列表而不弄脏当前文档。</p>
       <p>修正单精度浮点属性在窄编辑框中的尾数噪声与有效位数截断，统一十进制数值输入校验，并提升多面板 OpenGL 切换、当前打开文档定位及音频预览临时文件清理的稳健性；编辑器性能脚本支持 <code>--render-vsync</code> 与 <code>cpuMsPerFrame</code> 对比（详见 <a href="../../../../EditorPerformance.md">编辑器性能文档</a>）。</p>

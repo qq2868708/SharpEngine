@@ -23,11 +23,32 @@ public sealed class RuntimeFrame
     }
 
     internal RuntimeFrame(SceneData Scene, ulong Revision, IDictionary<string, ComponentFrameState> Components, JsonObject Subsystems)
+        : this(Scene, Revision, Components, Subsystems, false)
     {
-        this.Scene = Scene.Clone();
-        SubsystemState = (JsonObject)Subsystems.DeepClone();
+    }
+
+    internal RuntimeFrame(SceneData Scene, ulong Revision, IDictionary<string, ComponentFrameState> Components, JsonObject Subsystems, bool AdoptOwnedSnapshots)
+    {
+        if (AdoptOwnedSnapshots)
+        {
+            this.Scene = Scene;
+            SubsystemState = Subsystems;
+        }
+        else
+        {
+            this.Scene = Scene.Clone();
+            SubsystemState = (JsonObject)Subsystems.DeepClone();
+        }
         this.Revision = Revision;
         this.Components = new ReadOnlyDictionary<string, ComponentFrameState>(new Dictionary<string, ComponentFrameState>(Components, StringComparer.Ordinal));
+    }
+
+    internal SceneData AuthoritativeScene
+    {
+        get
+        {
+            return Scene;
+        }
     }
 
     public SceneData Snapshot() { return Scene.Clone(); }
