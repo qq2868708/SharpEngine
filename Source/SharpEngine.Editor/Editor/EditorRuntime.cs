@@ -2160,6 +2160,7 @@ public sealed partial class EditorRuntime
         var ActiveContent = _contentManagers?.ActivePaneId ?? EditorPaneIds.Content;
         SetContentManagers(new ContentManagerCoordinator(_assets, ContentStates, ActiveContent));
         RefreshAssets();
+        ReloadInputAssets(out _);
     }
 
     /// <summary>Connects a browser aggregate's delete intent to the asset workflow that owns

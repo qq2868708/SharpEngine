@@ -41,6 +41,28 @@ public sealed partial class EditorRuntime
         ApplyEditorShortcutBindings(_shortcutSettings);
     }
 
+    internal bool ReloadInputAssets(out string Error)
+    {
+        Error = string.Empty;
+        if (_assets is null)
+        {
+            return true;
+        }
+        var Service = _inputRuntime as InputRuntimeService;
+        if (Service is null)
+        {
+            return true;
+        }
+        if (!Service.TryReloadAssets(_assets, out Error))
+        {
+            SharpLog.Warning("Input", Error);
+            SetStatus(Error);
+            return false;
+        }
+        ApplyEditorShortcutBindings(ReadEngineShortcutSettings());
+        return true;
+    }
+
     internal string DescribeShortcutsJson()
     {
         var Bindings = new JsonArray();

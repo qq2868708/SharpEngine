@@ -74,11 +74,17 @@ internal static class ContentCreationValidation
             {
                 Check(InputRuntimeService.ParseActionAsset(Source, Asset).Id == Asset.Id,
                     "Created input action identity satisfies its strict parser");
+                Check(JsonNode.Parse(Runtime.DescribeInputJson())!["actions"]!.AsArray()
+                        .Any(Item => Item!["id"]!.GetValue<string>() == Asset.Id),
+                    "Created InputAction must synchronize immediately into InputRuntimeService");
             }
             else if (Type == "InputMappingContext")
             {
                 Check(InputRuntimeService.ParseMappingContextAsset(Source, Asset, []).Bindings.Count == 0,
                     "New input contexts have an explicit empty binding set");
+                Check(JsonNode.Parse(Runtime.DescribeInputJson())!["contexts"]!.AsArray()
+                        .Any(Item => Item!["id"]!.GetValue<string>() == Asset.Id),
+                    "Created InputMappingContext must synchronize immediately into InputRuntimeService");
             }
             else if (Type is "RmlDocument" or "UiDocument")
             {

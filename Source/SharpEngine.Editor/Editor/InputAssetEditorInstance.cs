@@ -154,6 +154,7 @@ internal sealed class InputAssetEditorInstance : IAssetEditorInstance
     public void Save()
     {
         Document.Save();
+        Context.Runtime.ReloadInputAssets(out _);
     }
 
     public void Update(float DeltaSeconds)

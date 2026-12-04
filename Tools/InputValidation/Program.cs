@@ -334,6 +334,156 @@ try
     }
 }
 finally { temporary.Delete(true); }
+
+var LiveTemporary = Directory.CreateTempSubdirectory("SharpEngine-InputLiveReload-");
+try
+{
+    var ProjectManifestPath = Path.Combine(LiveTemporary.FullName, "LiveReload.sharpproject");
+    var AssetManifestPath = Path.Combine(LiveTemporary.FullName, "Content", "Assets", "assets.json");
+    var JumpActionPath = Path.Combine(LiveTemporary.FullName, "Content", "Input", "Actions", "Jump.sinputaction");
+    var DashActionPath = Path.Combine(LiveTemporary.FullName, "Content", "Input", "Actions", "Dash.sinputaction");
+    var GameplayContextPath = Path.Combine(LiveTemporary.FullName, "Content", "Input", "Contexts", "Gameplay.sinputmappingcontext");
+    var ExtraContextPath = Path.Combine(LiveTemporary.FullName, "Content", "Input", "Contexts", "Extra.sinputmappingcontext");
+    Directory.CreateDirectory(Path.GetDirectoryName(AssetManifestPath)!);
+    Directory.CreateDirectory(Path.GetDirectoryName(JumpActionPath)!);
+    Directory.CreateDirectory(Path.GetDirectoryName(GameplayContextPath)!);
+    File.WriteAllText(ProjectManifestPath, "{\"schemaVersion\":3,\"projectId\":\"live-reload\",\"assets\":{\"manifest\":\"Content/Assets/assets.json\"}}");
+
+    string ActionJson(string ActionId, string ValueType, bool Continuous)
+    {
+        return JsonSerializer.Serialize(new
+        {
+            schemaVersion = 1,
+            actionId = ActionId,
+            valueType = ValueType,
+            continuous = Continuous,
+        });
+    }
+
+    string ContextJson(string ContextId, int Priority, bool ActivateByDefault, string ActionId, string Control)
+    {
+        return JsonSerializer.Serialize(new
+        {
+            schemaVersion = 1,
+            contextId = ContextId,
+            route = "Gameplay",
+            priority = Priority,
+            activateByDefault = ActivateByDefault,
+            bindings = new[]
+            {
+                new
+                {
+                    action = ActionId,
+                    control = Control,
+                    scaleX = 1f,
+                    scaleY = 0f,
+                    modifiers = Array.Empty<string>(),
+                    exactModifiers = false,
+                },
+            },
+        });
+    }
+
+    void WriteAssetManifest(bool IncludeExtra)
+    {
+        var Entries = new List<object>
+        {
+            new { id = "input/actions/jump", type = "InputAction", path = "Input/Actions/Jump.sinputaction" },
+            new { id = "input/contexts/gameplay", type = "InputMappingContext", path = "Input/Contexts/Gameplay.sinputmappingcontext" },
+        };
+        if (IncludeExtra)
+        {
+            Entries.Add(new { id = "input/actions/dash", type = "InputAction", path = "Input/Actions/Dash.sinputaction" });
+            Entries.Add(new { id = "input/contexts/extra", type = "InputMappingContext", path = "Input/Contexts/Extra.sinputmappingcontext" });
+        }
+        File.WriteAllText(AssetManifestPath, JsonSerializer.Serialize(new
+        {
+            schemaVersion = 2,
+            assets = Entries,
+        }));
+    }
+
+    File.WriteAllText(JumpActionPath, ActionJson("project://input/actions/jump", "Button", false));
+    File.WriteAllText(GameplayContextPath, ContextJson("project://input/contexts/gameplay", 0, true,
+        "project://input/actions/jump", "Keyboard/Space"));
+    WriteAssetManifest(false);
+
+    var InitialRegistry = AssetRegistry.Load(root, LiveTemporary.FullName, ProjectManifestPath);
+    var LiveService = InputRuntimeService.Load(InitialRegistry);
+    LiveService.SetRouteEnabled(InputRoute.Gameplay, true);
+    var JumpEvents = new List<InputActionEvent>();
+    using var JumpHandler = LiveService.BindAction(InputRoute.Gameplay, "project://input/actions/jump", 0,
+        Value =>
+        {
+            JumpEvents.Add(Value);
+            return true;
+        });
+    var ExplicitGameplay = LiveService.ActivateContext("project://input/contexts/gameplay");
+
+    File.WriteAllText(JumpActionPath, ActionJson("project://input/actions/jump", "Button", true));
+    File.WriteAllText(GameplayContextPath, ContextJson("project://input/contexts/gameplay", 0, false,
+        "project://input/actions/jump", "Keyboard/J"));
+    File.WriteAllText(DashActionPath, ActionJson("project://input/actions/dash", "Button", false));
+    File.WriteAllText(ExtraContextPath, ContextJson("project://input/contexts/extra", 1, false,
+        "project://input/actions/dash", "Keyboard/Shift"));
+    WriteAssetManifest(true);
+
+    var UpdatedRegistry = AssetRegistry.Load(root, LiveTemporary.FullName, ProjectManifestPath);
+    var Reloaded = LiveService.TryReloadAssets(UpdatedRegistry, out var ReloadError);
+    Check(Reloaded && ReloadError.Length == 0,
+        $"Live input asset reload must succeed for valid edits and additions: {ReloadError}");
+    Check(LiveService.IsContextActive("project://input/contexts/gameplay") &&
+        !LiveService.IsContextActive("project://input/contexts/extra"),
+        "Removing activateByDefault must preserve explicit context activations without auto-activating new false defaults");
+
+    var DashEvents = new List<InputActionEvent>();
+    using var DashHandler = LiveService.BindAction(InputRoute.Gameplay, "project://input/actions/dash", 0,
+        Value =>
+        {
+            DashEvents.Add(Value);
+            return true;
+        });
+
+    LiveService.ProcessNative("main", NativeInputEventKind.KeyDown, 0x20, 0, 0, 0, 0, 0, false, true);
+    LiveService.ProcessNative("main", NativeInputEventKind.KeyUp, 0x20, 0, 0, 0, 0, 0, false, true);
+    Check(JumpEvents.Count == 0, "Old Keyboard/Space binding must stop firing immediately after live reload");
+
+    LiveService.ProcessNative("main", NativeInputEventKind.KeyDown, 'J', 0, 0, 0, 0, 0, false, true);
+    LiveService.AdvanceFrame(1f / 60f);
+    LiveService.ProcessNative("main", NativeInputEventKind.KeyUp, 'J', 0, 0, 0, 0, 0, false, true);
+    Check(JumpEvents.Count(Value => Value.Phase == InputActionPhase.Performed) >= 2 &&
+        JumpEvents[^1].Phase == InputActionPhase.Canceled,
+        "Existing action handlers must immediately observe updated control bindings and continuous flag after reload");
+
+    ExplicitGameplay.Dispose();
+    Check(!LiveService.IsContextActive("project://input/contexts/gameplay"),
+        "Disposing the remaining explicit activation handle after activateByDefault became false must deactivate the context");
+
+    File.WriteAllText(ExtraContextPath, ContextJson("project://input/contexts/extra", 1, true,
+        "project://input/actions/dash", "Keyboard/Shift"));
+    var ActivatedRegistry = AssetRegistry.Load(root, LiveTemporary.FullName, ProjectManifestPath);
+    Check(LiveService.TryReloadAssets(ActivatedRegistry, out var ActivatedError) && ActivatedError.Length == 0 &&
+        LiveService.IsContextActive("project://input/contexts/extra"),
+        $"Toggling activateByDefault to true must activate the context on reload: {ActivatedError}");
+
+    File.WriteAllText(JumpActionPath, "{ broken json");
+    var BrokenRegistry = AssetRegistry.Load(root, LiveTemporary.FullName, ProjectManifestPath);
+    Check(!LiveService.TryReloadAssets(BrokenRegistry, out var BrokenError) && BrokenError.Length > 0,
+        "Reloading corrupt input assets must fail with an explicit error");
+    Check(LiveService.Actions.Any(Action => Action.Id == "project://input/actions/jump") &&
+        LiveService.IsContextActive("project://input/contexts/extra"),
+        "Failed input asset reload must atomically retain prior live definitions and activations");
+
+    var DashBefore = DashEvents.Count;
+    LiveService.ProcessNative("main", NativeInputEventKind.KeyDown, 0x10, 0, 0, 0, 0, 0, false, true);
+    LiveService.ProcessNative("main", NativeInputEventKind.KeyUp, 0x10, 0, 0, 0, 0, 0, false, true);
+    Check(DashEvents.Count > DashBefore,
+        "Preserved valid context activations and handlers must continue firing after a failed reload");
+}
+finally
+{
+    LiveTemporary.Delete(true);
+}
 Console.WriteLine($"PASS: {assertions} unified input assertions");
 
 

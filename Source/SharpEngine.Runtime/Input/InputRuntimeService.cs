@@ -40,13 +40,14 @@ internal sealed class InputRuntimeService : IInputRuntime
         Converters = { new JsonStringEnumConverter() },
     };
 
-    private readonly IReadOnlyList<InputActionDefinition> _actions;
-    private readonly IReadOnlyList<InputMappingContextDefinition> _contexts;
-    private readonly Dictionary<string, InputActionDefinition> _actionsById;
-    private readonly Dictionary<string, InputMappingContextDefinition> _contextsById;
+    private IReadOnlyList<InputActionDefinition> _actions;
+    private IReadOnlyList<InputMappingContextDefinition> _contexts;
+    private Dictionary<string, InputActionDefinition> _actionsById;
+    private Dictionary<string, InputMappingContextDefinition> _contextsById;
     private readonly Dictionary<string, IReadOnlyList<InputBindingDefinition>> _contextBindings =
         new(StringComparer.Ordinal);
     private readonly Dictionary<string, int> _activationCounts = new(StringComparer.Ordinal);
+    private readonly HashSet<string> DefaultActivatedContexts = new(StringComparer.Ordinal);
     private readonly Dictionary<InputRoute, bool> _routeEnabled = new()
     {
         [InputRoute.Editor] = true,
@@ -91,16 +92,22 @@ internal sealed class InputRuntimeService : IInputRuntime
     private InputRuntimeService(IReadOnlyList<InputActionDefinition> actions,
         IReadOnlyList<InputMappingContextDefinition> contexts)
     {
-        _actions = Array.AsReadOnly(actions.OrderBy(value => value.Id, StringComparer.Ordinal).ToArray());
-        _contexts = Array.AsReadOnly(contexts.OrderBy(value => value.Id, StringComparer.Ordinal)
-            .Select(context => context with { Bindings = Array.AsReadOnly(context.Bindings.Select(binding =>
-                binding with { Modifiers = Array.AsReadOnly(binding.Modifiers.ToArray()) }).ToArray()) }).ToArray());
-        _actionsById = _actions.ToDictionary(value => value.Id, StringComparer.Ordinal);
-        _contextsById = _contexts.ToDictionary(value => value.Id, StringComparer.Ordinal);
-        foreach (var context in _contexts)
-            _contextBindings[context.Id] = context.Bindings;
-        foreach (var context in _contexts.Where(value => value.ActivateByDefault))
-            _activationCounts[context.Id] = 1;
+        _actions = NormalizeActions(actions);
+        _contexts = NormalizeContexts(contexts);
+        _actionsById = _actions.ToDictionary(Value => Value.Id, StringComparer.Ordinal);
+        _contextsById = _contexts.ToDictionary(Value => Value.Id, StringComparer.Ordinal);
+        foreach (var Context in _contexts)
+        {
+            _contextBindings[Context.Id] = Context.Bindings;
+        }
+        foreach (var Context in _contexts)
+        {
+            if (Context.ActivateByDefault)
+            {
+                DefaultActivatedContexts.Add(Context.Id);
+                _activationCounts[Context.Id] = 1;
+            }
+        }
     }
 
     public IReadOnlyList<InputActionDefinition> Actions => _actions;
@@ -168,21 +175,155 @@ internal sealed class InputRuntimeService : IInputRuntime
         _contextBindings.TryGetValue(ContextId, out var Bindings) ? Bindings :
             Array.Empty<InputBindingDefinition>();
 
+    /// <summary>Atomically reloads InputAction and InputMappingContext definitions from the
+    /// asset registry while preserving explicit context activations and bound action handlers.</summary>
+    internal bool TryReloadAssets(AssetRegistry Assets, out string Error)
+    {
+        CheckThread();
+        ArgumentNullException.ThrowIfNull(Assets);
+        Error = string.Empty;
+        IReadOnlyList<InputActionDefinition> NextActions;
+        IReadOnlyList<InputMappingContextDefinition> NextContexts;
+        Dictionary<string, InputActionDefinition> NextActionsById;
+        Dictionary<string, InputMappingContextDefinition> NextContextsById;
+        try
+        {
+            var Loaded = LoadDefinitions(Assets);
+            NextActions = NormalizeActions(Loaded.Actions);
+            NextContexts = NormalizeContexts(Loaded.Contexts);
+            NextActionsById = NextActions.ToDictionary(Value => Value.Id, StringComparer.Ordinal);
+            NextContextsById = NextContexts.ToDictionary(Value => Value.Id, StringComparer.Ordinal);
+        }
+        catch (Exception Exception) when (Exception is InvalidDataException or IOException or
+            JsonException or UnauthorizedAccessException or ArgumentException)
+        {
+            Error = Exception.Message;
+            return false;
+        }
+        _actions = NextActions;
+        _contexts = NextContexts;
+        _actionsById = NextActionsById;
+        _contextsById = NextContextsById;
+        _contextBindings.Clear();
+        foreach (var Context in _contexts)
+        {
+            _contextBindings[Context.Id] = Context.Bindings;
+        }
+        ReconcileContextActivations();
+        PruneObsoleteActionStates();
+        _stateRevision++;
+        EvaluateAll("Assets/Reloaded", InputDeviceKind.Keyboard);
+        return true;
+    }
+
     internal static InputRuntimeService Load(AssetRegistry assets)
     {
-        ArgumentNullException.ThrowIfNull(assets);
-        var actions = assets.Assets
-            .Where(asset => string.Equals(asset.Type, "InputAction",
+        var Loaded = LoadDefinitions(assets);
+        return new InputRuntimeService(Loaded.Actions, Loaded.Contexts);
+    }
+
+    private static (InputActionDefinition[] Actions, InputMappingContextDefinition[] Contexts)
+        LoadDefinitions(AssetRegistry Assets)
+    {
+        ArgumentNullException.ThrowIfNull(Assets);
+        var Actions = Assets.Assets
+            .Where(Asset => string.Equals(Asset.Type, "InputAction",
                 StringComparison.OrdinalIgnoreCase))
-            .OrderBy(asset => asset.Id, StringComparer.Ordinal)
-            .Select(asset => LoadAction(assets, asset)).ToArray();
-        var actionIds = actions.Select(value => value.Id).ToHashSet(StringComparer.Ordinal);
-        var contexts = assets.Assets
-            .Where(asset => string.Equals(asset.Type, "InputMappingContext",
+            .OrderBy(Asset => Asset.Id, StringComparer.Ordinal)
+            .Select(Asset => LoadAction(Assets, Asset))
+            .ToArray();
+        var ActionIds = Actions.Select(Value => Value.Id).ToHashSet(StringComparer.Ordinal);
+        var Contexts = Assets.Assets
+            .Where(Asset => string.Equals(Asset.Type, "InputMappingContext",
                 StringComparison.OrdinalIgnoreCase))
-            .OrderBy(asset => asset.Id, StringComparer.Ordinal)
-            .Select(asset => LoadContext(assets, asset, actionIds)).ToArray();
-        return new InputRuntimeService(actions, contexts);
+            .OrderBy(Asset => Asset.Id, StringComparer.Ordinal)
+            .Select(Asset => LoadContext(Assets, Asset, ActionIds))
+            .ToArray();
+        return (Actions, Contexts);
+    }
+
+    private static IReadOnlyList<InputActionDefinition> NormalizeActions(
+        IReadOnlyList<InputActionDefinition> Actions)
+    {
+        return Array.AsReadOnly(Actions.OrderBy(Value => Value.Id, StringComparer.Ordinal).ToArray());
+    }
+
+    private static IReadOnlyList<InputMappingContextDefinition> NormalizeContexts(
+        IReadOnlyList<InputMappingContextDefinition> Contexts)
+    {
+        return Array.AsReadOnly(Contexts.OrderBy(Value => Value.Id, StringComparer.Ordinal)
+            .Select(Context => Context with
+            {
+                Bindings = Array.AsReadOnly(Context.Bindings.Select(Binding => Binding with
+                {
+                    Modifiers = Array.AsReadOnly(Binding.Modifiers.ToArray()),
+                }).ToArray()),
+            })
+            .ToArray());
+    }
+
+    private void ReconcileContextActivations()
+    {
+        var NextDefaultActivated = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var Context in _contexts)
+        {
+            if (Context.ActivateByDefault)
+            {
+                NextDefaultActivated.Add(Context.Id);
+            }
+        }
+        foreach (var RemovedDefault in DefaultActivatedContexts.Where(Id => !NextDefaultActivated.Contains(Id)).ToArray())
+        {
+            var HasCount = _activationCounts.TryGetValue(RemovedDefault, out var Current);
+            if (HasCount)
+            {
+                if (Current <= 1)
+                {
+                    _activationCounts.Remove(RemovedDefault);
+                }
+                else
+                {
+                    _activationCounts[RemovedDefault] = Current - 1;
+                }
+            }
+        }
+        foreach (var AddedDefault in NextDefaultActivated.Where(Id => !DefaultActivatedContexts.Contains(Id)))
+        {
+            _activationCounts.TryGetValue(AddedDefault, out var Current);
+            _activationCounts[AddedDefault] = Current + 1;
+        }
+        DefaultActivatedContexts.Clear();
+        foreach (var ContextId in NextDefaultActivated)
+        {
+            DefaultActivatedContexts.Add(ContextId);
+        }
+        foreach (var StaleContextId in _activationCounts.Keys.Where(Id => !_contextsById.ContainsKey(Id)).ToArray())
+        {
+            _activationCounts.Remove(StaleContextId);
+        }
+    }
+
+    private void PruneObsoleteActionStates()
+    {
+        var ValidPairs = new HashSet<(string Context, string Action)>();
+        foreach (var Context in _contexts)
+        {
+            foreach (var Binding in BindingsFor(Context.Id))
+            {
+                if (_actionsById.ContainsKey(Binding.ActionId))
+                {
+                    ValidPairs.Add((Context.Id, Binding.ActionId));
+                }
+            }
+        }
+        foreach (var Key in _values.Keys.Where(Pair => !ValidPairs.Contains(Pair)).ToArray())
+        {
+            _values.Remove(Key);
+        }
+        foreach (var Key in _sources.Keys.Where(Pair => !ValidPairs.Contains(Pair)).ToArray())
+        {
+            _sources.Remove(Key);
+        }
     }
 
     internal static InputRuntimeService CreateForValidation(

@@ -365,9 +365,11 @@ activate Gameplay. Stop with F8 after returning focus to the play area.
 Run `dotnet run --project Tools/InputValidation/SharpEngine.InputValidation.csproj -c Debug -- .`
 for routing and asset validation, and
 `dotnet run --project Tools/InputUiValidation/SharpEngine.InputUiValidation.csproj -c Debug -- .`
-for rendered RmlUi input acceptance and a PNG capture. This first version loads
-input assets at startup; live rebinding/editor authoring, multi-player device
-assignment, persistent replay files and a Gamepad backend are not implemented.
+for rendered RmlUi input acceptance and a PNG capture. Saved `InputAction` and
+`InputMappingContext` edits, creations, and deletions synchronize live into
+`InputRuntimeService` while preserving active context handles, handlers, and
+Editor shortcut overrides; multi-player device assignment, persistent replay
+files and a Gamepad backend are not implemented.
 The 3D viewport draws a fixed corner orientation gizmo with world X/Y/Z axes
 in red/green/blue. It is a scene-only surface; UI authoring no longer changes
 the viewport mode.

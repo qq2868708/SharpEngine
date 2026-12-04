@@ -589,9 +589,12 @@ try
     runtime.InvokeUiAction(
         $"editor.host-action:{ProjectActionRoot}:editor.input-field:valueType:Axis1D");
     runtime.InvokeUiAction($"editor.host-action:{ProjectActionRoot}:editor.asset-save");
+    var LiveAction = JsonNode.Parse(runtime.DescribeInputJson())!["actions"]!.AsArray()
+        .Single(Item => Item!["id"]!.GetValue<string>() == "project://input/actions/validation-move")!;
     Require(ProjectActionOpen.Success && File.ReadAllText(inputActionPath)
-            .Contains("Axis1D", StringComparison.Ordinal),
-        "InputAction editor must validate and save its structured fields");
+            .Contains("Axis1D", StringComparison.Ordinal) &&
+        LiveAction["valueType"]!.GetValue<string>() == "Axis1D",
+        "InputAction editor must validate, save, and synchronize its structured fields live");
 
     var ProjectContextOpen = runtime.OpenAsset("project://input/contexts/validation");
     var ProjectContextRoot = AssetEditorRoot("project://input/contexts/validation");
@@ -600,10 +603,18 @@ try
     runtime.InvokeUiAction(
         $"editor.host-action:{ProjectContextRoot}:editor.asset-command:add-binding");
     runtime.InvokeUiAction($"editor.host-action:{ProjectContextRoot}:editor.asset-save");
+    var LiveInputSnapshot = JsonNode.Parse(runtime.DescribeInputJson())!;
+    var LiveContext = LiveInputSnapshot["contexts"]!.AsArray()
+        .Single(Item => Item!["id"]!.GetValue<string>() == "project://input/contexts/validation")!;
+    var LiveEditorContext = LiveInputSnapshot["contexts"]!.AsArray()
+        .Single(Item => Item!["id"]!.GetValue<string>() == "engine://input/contexts/editor")!;
     Require(ProjectContextOpen.Success && File.ReadAllText(inputContextPath)
             .Contains("\"priority\": 5", StringComparison.Ordinal) &&
-        JsonNode.Parse(File.ReadAllText(inputContextPath))!["bindings"]!.AsArray().Count == 2,
-        "InputMappingContext editor must edit fields and add validated bindings");
+        JsonNode.Parse(File.ReadAllText(inputContextPath))!["bindings"]!.AsArray().Count == 2 &&
+        LiveContext["priority"]!.GetValue<int>() == 5 &&
+        LiveContext["bindings"]!.AsArray().Count == 2 &&
+        LiveEditorContext["bindings"]!.AsArray().Count == 7,
+        "InputMappingContext editor must edit fields, add validated bindings, synchronize live input, and preserve Editor shortcuts");
 
     var DataAssetOpen = runtime.OpenAsset("project://data/reload-rifle");
     var DataAssetRoot = AssetEditorRoot("project://data/reload-rifle");
