@@ -209,7 +209,7 @@ struct GpuSceneRenderer_Vulkan::Impl
         uint64_t LastUsedFrame = 0;
     };
 
-    struct FrameResources
+    struct PassResources
     {
         Buffer FrameBuffer;
         Buffer BoneBuffer;
@@ -217,10 +217,15 @@ struct GpuSceneRenderer_Vulkan::Impl
         VkDescriptorSet DescriptorSet = VK_NULL_HANDLE;
     };
 
+    struct FrameSlot
+    {
+        std::vector<PassResources> Passes;
+    };
+
     VkPhysicalDevice PhysicalDevice = VK_NULL_HANDLE;
     VkDevice Device = VK_NULL_HANDLE;
     VkDescriptorSetLayout DescriptorSetLayout = VK_NULL_HANDLE;
-    VkDescriptorPool DescriptorPool = VK_NULL_HANDLE;
+    std::vector<VkDescriptorPool> DescriptorPools;
     VkPipelineLayout PipelineLayout = VK_NULL_HANDLE;
     VkPipeline StaticPipeline = VK_NULL_HANDLE;
     VkPipeline SkinnedPipeline = VK_NULL_HANDLE;
@@ -228,14 +233,17 @@ struct GpuSceneRenderer_Vulkan::Impl
     VkPipeline SkinnedSelectionPipeline = VK_NULL_HANDLE;
     uint64_t PipelineGeneration = 0;
     uint64_t FrameNumber = 0;
-    std::array<FrameResources, FrameSlotCount> Frames;
+    size_t CurrentPass = 0;
+    size_t SetsInLastPool = 0;
+    static constexpr uint32_t PoolSetCount = 16;
+    std::array<FrameSlot, FrameSlotCount> Frames;
     std::unordered_map<GpuResourceId, Mesh, ResourceHash> Meshes;
 
     bool EnsureDevice(const RmlUiVulkanFrameContext& Context)
     {
         if (Device == Context.device && PhysicalDevice == Context.physical_device)
         {
-            return DescriptorSetLayout && DescriptorPool && PipelineLayout;
+            return DescriptorSetLayout && PipelineLayout;
         }
         if (Device)
         {
@@ -244,6 +252,29 @@ struct GpuSceneRenderer_Vulkan::Impl
         Device = Context.device;
         PhysicalDevice = Context.physical_device;
         return CreateDescriptorResources();
+    }
+
+    bool CreateDescriptorPool()
+    {
+        const std::array<VkDescriptorPoolSize, 2> PoolSizes
+        {{
+            {VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, PoolSetCount},
+            {VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, PoolSetCount * 2},
+        }};
+        VkDescriptorPoolCreateInfo PoolInfo{};
+        PoolInfo.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO;
+        PoolInfo.maxSets = PoolSetCount;
+        PoolInfo.poolSizeCount = static_cast<uint32_t>(PoolSizes.size());
+        PoolInfo.pPoolSizes = PoolSizes.data();
+        VkDescriptorPool Pool = VK_NULL_HANDLE;
+        if (!ResultSucceeded(vkCreateDescriptorPool(Device, &PoolInfo, nullptr,
+            &Pool), "scene descriptor pool creation"))
+        {
+            return false;
+        }
+        DescriptorPools.push_back(Pool);
+        SetsInLastPool = 0;
+        return true;
     }
 
     bool CreateDescriptorResources()
@@ -280,43 +311,47 @@ struct GpuSceneRenderer_Vulkan::Impl
         {
             return false;
         }
+        return CreateDescriptorPool();
+    }
 
-        const std::array<VkDescriptorPoolSize, 2> PoolSizes
-        {{
-            {VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, FrameSlotCount},
-            {VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, FrameSlotCount * 2},
-        }};
-        VkDescriptorPoolCreateInfo PoolInfo{};
-        PoolInfo.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO;
-        PoolInfo.maxSets = FrameSlotCount;
-        PoolInfo.poolSizeCount = static_cast<uint32_t>(PoolSizes.size());
-        PoolInfo.pPoolSizes = PoolSizes.data();
-        if (!ResultSucceeded(vkCreateDescriptorPool(Device, &PoolInfo, nullptr,
-            &DescriptorPool), "scene descriptor pool creation"))
+    PassResources* AcquirePassResources(const RmlUiVulkanFrameContext& Context)
+    {
+        FrameSlot& Slot = Frames[Context.frame_slot % FrameSlotCount];
+        while (Slot.Passes.size() <= CurrentPass)
         {
-            return false;
+            if ((DescriptorPools.empty() || SetsInLastPool >= PoolSetCount) &&
+                !CreateDescriptorPool())
+            {
+                return nullptr;
+            }
+            VkDescriptorSet DescriptorSet = VK_NULL_HANDLE;
+            VkDescriptorSetAllocateInfo AllocateInfo{};
+            AllocateInfo.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO;
+            AllocateInfo.descriptorPool = DescriptorPools.back();
+            AllocateInfo.descriptorSetCount = 1;
+            AllocateInfo.pSetLayouts = &DescriptorSetLayout;
+            VkResult Result = vkAllocateDescriptorSets(Device, &AllocateInfo, &DescriptorSet);
+            if (Result != VK_SUCCESS && Result != VK_ERROR_DEVICE_LOST)
+            {
+                if (!CreateDescriptorPool())
+                {
+                    return nullptr;
+                }
+                AllocateInfo.descriptorPool = DescriptorPools.back();
+                Result = vkAllocateDescriptorSets(Device, &AllocateInfo, &DescriptorSet);
+            }
+            if (!ResultSucceeded(Result, "scene descriptor allocation"))
+            {
+                return nullptr;
+            }
+            ++SetsInLastPool;
+            PassResources Pass{};
+            Pass.DescriptorSet = DescriptorSet;
+            Slot.Passes.push_back(Pass);
         }
-
-        const std::array<VkDescriptorSetLayout, FrameSlotCount> Layouts
-        {{
-            DescriptorSetLayout, DescriptorSetLayout, DescriptorSetLayout,
-        }};
-        std::array<VkDescriptorSet, FrameSlotCount> DescriptorSets{};
-        VkDescriptorSetAllocateInfo AllocateInfo{};
-        AllocateInfo.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO;
-        AllocateInfo.descriptorPool = DescriptorPool;
-        AllocateInfo.descriptorSetCount = FrameSlotCount;
-        AllocateInfo.pSetLayouts = Layouts.data();
-        if (!ResultSucceeded(vkAllocateDescriptorSets(Device, &AllocateInfo,
-            DescriptorSets.data()), "scene descriptor allocation"))
-        {
-            return false;
-        }
-        for (uint32_t Index = 0; Index < FrameSlotCount; ++Index)
-        {
-            Frames[Index].DescriptorSet = DescriptorSets[Index];
-        }
-        return true;
+        PassResources* Resources = &Slot.Passes[CurrentPass];
+        ++CurrentPass;
+        return Resources;
     }
 
     void DestroyPipelines()
@@ -507,9 +542,9 @@ struct GpuSceneRenderer_Vulkan::Impl
     }
 
     bool UpdateFrameResources(const RmlUiVulkanFrameContext& Context,
-        const GpuSceneFrame& Frame, const std::vector<InstanceData>& Instances)
+        PassResources& Resources, const GpuSceneFrame& Frame,
+        const std::vector<InstanceData>& Instances)
     {
-        FrameResources& Resources = Frames[Context.frame_slot % FrameSlotCount];
         const VkDeviceSize BoneBytes = (std::max)(VkDeviceSize(64),
             static_cast<VkDeviceSize>(Frame.SkinMatrixCount) * sizeof(float) * 16);
         const VkDeviceSize InstanceBytes = (std::max)(
@@ -590,6 +625,32 @@ GpuSceneRenderer_Vulkan::GpuSceneRenderer_Vulkan() :
 GpuSceneRenderer_Vulkan::~GpuSceneRenderer_Vulkan()
 {
     Shutdown();
+}
+
+void GpuSceneRenderer_Vulkan::BeginFrame()
+{
+    if (!State)
+    {
+        return;
+    }
+    State->CurrentPass = 0;
+    if (!State->Device)
+    {
+        return;
+    }
+    ++State->FrameNumber;
+    for (auto Iterator = State->Meshes.begin(); Iterator != State->Meshes.end();)
+    {
+        if (State->FrameNumber > Iterator->second.LastUsedFrame + FrameSlotCount)
+        {
+            State->DestroyMesh(Iterator->second);
+            Iterator = State->Meshes.erase(Iterator);
+        }
+        else
+        {
+            ++Iterator;
+        }
+    }
 }
 
 bool GpuSceneRenderer_Vulkan::EnsureMesh(
@@ -691,12 +752,12 @@ bool GpuSceneRenderer_Vulkan::Render(
     {
         AppendInstance(*Record.Draw, Record.Resource, true);
     }
-    if (!State->UpdateFrameResources(Context, *Frame, Instances))
+    Impl::PassResources* Pass = State->AcquirePassResources(Context);
+    if (!Pass || !State->UpdateFrameResources(Context, *Pass, *Frame, Instances))
     {
         return false;
     }
 
-    ++State->FrameNumber;
     for (DrawRecord& Record : DrawRecords)
     {
         State->Meshes.at(Record.Resource).LastUsedFrame = State->FrameNumber;
@@ -744,8 +805,7 @@ bool GpuSceneRenderer_Vulkan::Render(
     vkCmdSetViewport(Context.command_buffer, 0, 1, &Viewport);
     vkCmdSetScissor(Context.command_buffer, 0, 1, &Scissor);
 
-    const Impl::FrameResources& Resources =
-        State->Frames[Context.frame_slot % FrameSlotCount];
+    const Impl::PassResources& Resources = *Pass;
     vkCmdBindDescriptorSets(Context.command_buffer,
         VK_PIPELINE_BIND_POINT_GRAPHICS, State->PipelineLayout, 0, 1,
         &Resources.DescriptorSet, 0, nullptr);
@@ -802,18 +862,6 @@ bool GpuSceneRenderer_Vulkan::Render(
 
     vkCmdSetViewport(Context.command_buffer, 0, 1, &Context.viewport);
     vkCmdSetScissor(Context.command_buffer, 0, 1, &Context.scissor);
-    for (auto Iterator = State->Meshes.begin(); Iterator != State->Meshes.end();)
-    {
-        if (State->FrameNumber > Iterator->second.LastUsedFrame + FrameSlotCount)
-        {
-            State->DestroyMesh(Iterator->second);
-            Iterator = State->Meshes.erase(Iterator);
-        }
-        else
-        {
-            ++Iterator;
-        }
-    }
     return true;
 }
 
@@ -830,17 +878,25 @@ void GpuSceneRenderer_Vulkan::Shutdown()
         State->DestroyMesh(Pair.second);
     }
     State->Meshes.clear();
-    for (auto& Frame : State->Frames)
+    for (auto& Slot : State->Frames)
     {
-        DestroyBuffer(State->Device, Frame.FrameBuffer);
-        DestroyBuffer(State->Device, Frame.BoneBuffer);
-        DestroyBuffer(State->Device, Frame.InstanceBuffer);
+        for (auto& Pass : Slot.Passes)
+        {
+            DestroyBuffer(State->Device, Pass.FrameBuffer);
+            DestroyBuffer(State->Device, Pass.BoneBuffer);
+            DestroyBuffer(State->Device, Pass.InstanceBuffer);
+        }
+        Slot.Passes.clear();
     }
     State->DestroyPipelines();
-    if (State->DescriptorPool)
+    for (VkDescriptorPool Pool : State->DescriptorPools)
     {
-        vkDestroyDescriptorPool(State->Device, State->DescriptorPool, nullptr);
+        if (Pool)
+        {
+            vkDestroyDescriptorPool(State->Device, Pool, nullptr);
+        }
     }
+    State->DescriptorPools.clear();
     if (State->PipelineLayout)
     {
         vkDestroyPipelineLayout(State->Device, State->PipelineLayout, nullptr);

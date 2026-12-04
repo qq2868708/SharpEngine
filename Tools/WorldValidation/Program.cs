@@ -8,8 +8,9 @@ using SharpEngine.World;
 var sourceRoot = Path.GetFullPath(args.Length > 0 ? args[0] :
     Path.Combine(AppContext.BaseDirectory, "..", "..", "..", "..", ".."));
 var world = WorldDocument.Load(Path.Combine(sourceRoot, "Content", "Worlds", "Main.sworld"));
+var validationAssets = AssetRegistry.Load(sourceRoot);
 var assertions = 0;
-WorldViewportNavigationValidation.Run(world, Check);
+WorldViewportNavigationValidation.Run(world, validationAssets, Check);
 if (args.Contains("--viewport-only", StringComparer.Ordinal))
 {
     Console.WriteLine($"PASS: {assertions} shared viewport navigation assertions");

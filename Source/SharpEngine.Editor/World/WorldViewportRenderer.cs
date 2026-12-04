@@ -29,17 +29,26 @@ public static class WorldViewportRenderer
         Camera3D Camera, AssetRegistry? Assets = null)
     {
         var Frame = SceneRenderer.BuildFrame(World, Bounds, Assets, ViewCamera: Camera);
+        var Overlay = BuildPreviewOverlayFrame(World, Bounds, Camera);
+        return Overlay.Lines.Length == 0 ? Frame : Frame with
+        {
+            Lines = Frame.Lines.Concat(Overlay.Lines).ToArray(),
+        };
+    }
+
+    public static WorldViewportFrame BuildPreviewOverlayFrame(WorldDocument World,
+        UiRect Bounds, Camera3D Camera)
+    {
         if (Bounds.Width <= 0 || Bounds.Height <= 0)
         {
-            return Frame;
+            return new(Bounds, [], [], World.Entities.Count, World.MeshCount,
+                "viewport-observer");
         }
-        var Lines = Frame.Lines.ToList();
+        var Lines = new List<ViewportVertex>();
         AddNavigationOverlay(Lines, Camera.ViewProjection(Bounds.Width / Bounds.Height),
             Camera.Right, Camera.Up, Camera.Forward, Bounds);
-        return Frame with
-        {
-            Lines = Lines.ToArray(),
-        };
+        return new(Bounds, [], Lines.ToArray(), World.Entities.Count, World.MeshCount,
+            "viewport-observer");
     }
 
     private static void AddNavigationOverlay(List<ViewportVertex> Lines, Matrix4x4 ViewProjection,

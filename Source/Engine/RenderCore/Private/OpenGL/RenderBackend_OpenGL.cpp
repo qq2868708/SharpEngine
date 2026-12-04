@@ -250,6 +250,7 @@ void RenderBackend_OpenGL::BeginFrame()
     State->Renderer->DrawCalls = 0;
     State->Renderer->BeginFrame();
     State->Renderer->Clear();
+    State->SceneRenderer.BeginFrame();
 }
 
 void RenderBackend_OpenGL::SubmitFrame(const RenderFrame* frame)
@@ -291,7 +292,9 @@ void RenderBackend_OpenGL::SubmitFrame(const RenderFrame* frame)
     glDisable(GL_TEXTURE_2D);
     glDisable(GL_BLEND);
     glDisable(GL_STENCIL_TEST);
-    if (!State->GpuSceneRendered || frame->Triangles.VertexCount > 0)
+    const bool GpuSceneRendered = State->GpuSceneRendered;
+    State->GpuSceneRendered = false;
+    if (!GpuSceneRendered || frame->Triangles.VertexCount > 0)
     {
         glClearColor(0.055f, 0.065f, 0.08f, 1.0f);
         glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);

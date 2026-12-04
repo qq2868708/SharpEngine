@@ -239,6 +239,7 @@ void RenderBackend_Vulkan::BeginFrame()
     State->GpuSceneRendered = false;
     State->Renderer.DrawCalls = 0;
     State->Renderer.BeginFrame();
+    State->SceneRenderer.BeginFrame();
 }
 
 void RenderBackend_Vulkan::SubmitFrame(const RenderFrame* frame)
@@ -277,7 +278,9 @@ void RenderBackend_Vulkan::SubmitFrame(const RenderFrame* frame)
     {
         background, 6
     };
-    if (!State->GpuSceneRendered || frame->Triangles.VertexCount > 0)
+    const bool GpuSceneRendered = State->GpuSceneRendered;
+    State->GpuSceneRendered = false;
+    if (!GpuSceneRendered || frame->Triangles.VertexCount > 0)
     {
         AppendSceneGeometry(backgroundList, vertices, indices);
     }

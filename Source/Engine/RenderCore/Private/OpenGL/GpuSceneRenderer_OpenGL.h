@@ -12,6 +12,7 @@ public:
 
     bool Initialize();
     void Shutdown();
+    void BeginFrame();
     bool EnsureMesh(const GpuMeshUpload* Upload);
     bool Render(const GpuSceneFrame* Frame);
     bool IsReady() const;

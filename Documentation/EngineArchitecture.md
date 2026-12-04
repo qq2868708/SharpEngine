@@ -5,7 +5,7 @@ SharpEngine 使用自下而上的金字塔结构：通用基础设施提供稳�
 ## 分层规则
 
 - 通用层只表达自身领域。例如 3D 视口处理 UI 区域、内容挂接、观察相机、输入导航与帧提交；它不认识 WorldDocument、资产注册表、Prefab 或 Timeline。
-- 适配层把具体内容连接到通用协议。例如 WorldViewportContent 把 World 通过 SceneRenderer 渲染成通用 ViewportFrame。
+- 适配层把具体内容连接到通用协议。例如 WorldViewportContent 把 World 通过 Retained GPU Scene（支持时）或 SceneRenderer 渲染成通用 GPU 帧/线框覆盖或完整 ViewportFrame。
 - 组合层组装已有能力。例如 WorldPreview 只创建 Viewport3D、挂接 WorldViewportContent，不重复实现输入、相机或场景渲染。
 - 功能层仅补充内容与少量专用行为。Mesh/Skeleton/Timeline/Prefab 组合 WorldPreview；Material 直接挂接 MaterialPreviewContent，无需制造一个用不到的 World。
 - 文件拆分不能替代上述依赖方向。通用接口不能仍要求传入 World、资产编辑器上下文或业务回调后才有意义。每个基础能力应能独立运行、被替换和单独验证。
@@ -16,18 +16,19 @@ SharpEngine 使用自下而上的金字塔结构：通用基础设施提供稳�
 ```text
 SharpEngine.Runtime.Rendering
   Camera3D / ViewportVertex / ViewportFrame
+  ViewportGpuMesh / ViewportGpuDraw / ViewportGpuScene
                  ↓
 SharpEngine.Runtime.UI
   Viewport3D + OrbitCameraController
-  IViewport3DContent / IViewport3DHost
+  IViewport3DContent (.TryRenderGpu) / IViewport3DHost (.SupportsGpuScene)
                  ↓
 SharpEngine.Editor
-  WorldViewportContent → 现有 SceneRenderer
+  WorldViewportContent → Retained GPU Scene 能力协商 / CPU 回退
   WorldPreview = Viewport3D + WorldViewportContent
                  ↓
   Mesh / Skeleton / Timeline / Prefab 的预览
 
-MaterialPreviewContent → 直接挂接同一个 Viewport3D
+MaterialPreviewContent → 直接挂接同一个 Viewport3D（支持 GPU 与 CPU 回退）
 ```
 
 观察相机归 Viewport3D 所有。输入经导航控制器解释为 Orbit、Pan、Zoom 或 Focus，渲染器使用相机快照计算投影。挂接 World 不要求它拥有 Camera 实体，也不会修改已有 Camera、ActiveCameraId 或其他 World 记录。同一 World 可被多个视口从不同角度观察。

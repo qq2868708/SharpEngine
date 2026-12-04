@@ -120,10 +120,13 @@ using ManagedSubmitGpuSceneFn = uint8_t(__cdecl*)(const GpuSceneFrame* frame);
 using ManagedGetRenderStatsFn = uint8_t(__cdecl*)(RenderStats* stats);
 using ManagedSetGameplayInputCaptureFn = uint8_t(__cdecl*)(uint8_t enabled);
 using ManagedGetGameplayInputCaptureFn = uint8_t(__cdecl*)();
+using ManagedSupportsHostGpuSceneFn = uint8_t(__cdecl*)(const char* hostIdUtf8);
+using ManagedEnsureHostGpuMeshFn = uint8_t(__cdecl*)(const char* hostIdUtf8, const GpuMeshUpload* upload);
+using ManagedSubmitHostGpuSceneFn = uint8_t(__cdecl*)(const char* hostIdUtf8, const char* kindUtf8, const GpuSceneFrame* frame);
 
 struct ManagedHostApi
 {
-    uint32_t Version = 21;
+    uint32_t Version = 22;
     ManagedSetWindowTitleFn SetWindowTitle = nullptr;
     ManagedBeginUiFn BeginUi = nullptr;
     ManagedUiPanelFn UiPanel = nullptr;
@@ -182,6 +185,10 @@ struct ManagedHostApi
     ManagedSetHostUiDocumentFn SetHostUiDocument = nullptr;
     // Version 21 exposes native layout measurements for unit-preserving UI authoring.
     uint32_t(__cdecl* GetHostUiElementLayout)(const char*, const char*, char*, uint32_t) = nullptr;
+    // Version 22 appends host-scoped retained GPU scene capability and submission for generic 3D viewports.
+    ManagedSupportsHostGpuSceneFn SupportsHostGpuScene = nullptr;
+    ManagedEnsureHostGpuMeshFn EnsureHostGpuMesh = nullptr;
+    ManagedSubmitHostGpuSceneFn SubmitHostGpuScene = nullptr;
 };
 
 // Resolved from a root .sharpproject manifest. User Module loading remains in

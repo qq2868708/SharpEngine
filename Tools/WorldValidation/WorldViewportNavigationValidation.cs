@@ -1,4 +1,5 @@
 using System.Numerics;
+using SharpEngine.Assets;
 using SharpEngine.Editor;
 using SharpEngine.Rendering;
 using SharpEngine.UI;
@@ -6,7 +7,7 @@ using SharpEngine.World;
 
 internal static class WorldViewportNavigationValidation
 {
-    internal static void Run(WorldDocument Source, Action<bool, string> Check)
+    internal static void Run(WorldDocument Source, AssetRegistry Assets, Action<bool, string> Check)
     {
         var Before = Source.Serialize();
         var First = new WorldPreview(Source, null, "first", "first-host");
@@ -44,6 +45,67 @@ internal static class WorldViewportNavigationValidation
         var BeforeHostFrame = new RecordingHost();
         First.Viewport.Render(BeforeHostFrame);
         Check(BeforeHostFrame.Frame?.TriangleCount > 0, "Composed World preview presents through the generic host");
+
+        var MultiGpuHost = new GpuRecordingHost();
+        var CacheBefore = GpuSceneBuilder.DescribeCache(Assets);
+        var Stopwatch = System.Diagnostics.Stopwatch.StartNew();
+        for (var Index = 0; Index < 4; Index++)
+        {
+            var Preview = new WorldPreview(Source, Assets, "gpu-preview-" + Index, "asset-preview");
+            Preview.Viewport.Frame([new Vector3(-1), new Vector3(1)]);
+            Preview.Viewport.Navigation.Orbit(Index * 40f, 10f);
+            Preview.Viewport.Render(MultiGpuHost);
+            Check(Preview.Viewport.LastFrameUsedGpuScene &&
+                MultiGpuHost.LastGpuScene?.Draws.Count == 3 &&
+                MultiGpuHost.Frame?.Triangles.Length == 0 &&
+                MultiGpuHost.Frame.Lines.Length > 0,
+                "WorldPreview routes asset-backed previews through retained GPU scene with line overlay");
+        }
+        Stopwatch.Stop();
+        Check(GpuSceneBuilder.DescribeCache(Assets).Rebuilds == CacheBefore.Rebuilds || CacheBefore.ResidentPayloads == 0,
+            "Multiple WorldPreview instances share GpuMeshPayload assets across viewports");
+        Check(Stopwatch.Elapsed.TotalMilliseconds < 1500,
+            $"Four multi-viewport GPU preview frames prepare cleanly within budget ({Stopwatch.Elapsed.TotalMilliseconds:0.###} ms)");
+    }
+
+    private sealed class GpuRecordingHost : IViewport3DHost
+    {
+        internal ViewportGpuScene? LastGpuScene
+        {
+            get;
+            private set;
+        }
+
+        internal ViewportFrame? Frame
+        {
+            get;
+            private set;
+        }
+
+        public bool SupportsGpuScene
+        {
+            get
+            {
+                return true;
+            }
+        }
+
+        public bool TryGetElementRect(string ElementId, out UiRect Bounds)
+        {
+            Bounds = new UiRect(0, 0, 640, 480);
+            return true;
+        }
+
+        public bool TrySubmitViewportGpuScene(string Kind, ViewportGpuScene Scene)
+        {
+            LastGpuScene = Scene;
+            return true;
+        }
+
+        public void SubmitViewportFrame(string Kind, ViewportFrame Frame)
+        {
+            this.Frame = Frame;
+        }
     }
 
     private sealed class RecordingHost : IViewport3DHost

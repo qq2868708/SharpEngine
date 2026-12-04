@@ -48,6 +48,20 @@ public sealed class EditorAssetOpenContext : SharpEngine.UI.IViewport3DHost
     internal JsonObject? ReadElementLayout(string ElementId) => Runtime.ReadAssetEditorElementLayout(EditorRootId, ElementId);
     public void SubmitViewportFrame(string Kind, ViewportFrame Frame) =>
         Runtime.SubmitAssetEditorViewportFrame(EditorRootId, Kind, Frame);
+
+    public bool SupportsGpuScene
+    {
+        get
+        {
+            return Runtime.SupportsAssetEditorGpuScene(EditorRootId);
+        }
+    }
+
+    public bool TrySubmitViewportGpuScene(string Kind, ViewportGpuScene Scene)
+    {
+        return Runtime.TrySubmitAssetEditorGpuScene(EditorRootId, Kind, Scene);
+    }
+
     public void SetStatus(string Message) => Runtime.SetStatusFromExtension(Message);
 }
 

@@ -796,5 +796,16 @@ public sealed partial class EditorRuntime
     internal void SubmitAssetEditorViewportFrame(string HostId, string Kind,
         ViewportFrame Frame) =>
         _nativeApi.SubmitHostViewportFrame(HostId, Kind, Frame);
+
+    internal bool SupportsAssetEditorGpuScene(string HostId)
+    {
+        return GpuSceneBridge.SupportsHost(HostId);
+    }
+
+    internal bool TrySubmitAssetEditorGpuScene(string HostId, string Kind,
+        ViewportGpuScene Scene)
+    {
+        return GpuSceneBridge.SubmitHost(HostId, Kind, Scene);
+    }
 }
 

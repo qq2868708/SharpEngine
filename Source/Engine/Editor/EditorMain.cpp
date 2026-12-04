@@ -229,6 +229,18 @@ namespace
     {
         return GUi && GUi->SubmitGpuScene(frame) ? 1 : 0;
     }
+    uint8_t __cdecl SupportsHostGpuScene(const char* hostId)
+    {
+        return GUi && hostId && GUi->SupportsHostGpuScene(hostId) ? 1 : 0;
+    }
+    uint8_t __cdecl EnsureHostGpuMesh(const char* hostId, const GpuMeshUpload* upload)
+    {
+        return GUi && hostId && GUi->EnsureHostGpuMesh(hostId, upload) ? 1 : 0;
+    }
+    uint8_t __cdecl SubmitHostGpuScene(const char* hostId, const char* kind, const GpuSceneFrame* frame)
+    {
+        return GUi && hostId && kind && GUi->SubmitHostGpuScene(hostId, kind, frame) ? 1 : 0;
+    }
     uint8_t __cdecl GetRenderStats(RenderStats* stats)
     {
         return GUi && stats && GUi->GetRenderStats(*stats) ? 1 : 0;
@@ -470,6 +482,9 @@ int wmain(int argc,wchar_t** argv)
     api.SetHostUiProperty = SetHostUiProperty;
     api.SetHostUiDocument = SetHostUiDocument;
     api.GetHostUiElementLayout = GetHostUiElementLayout;
+    api.SupportsHostGpuScene = SupportsHostGpuScene;
+    api.EnsureHostGpuMesh = EnsureHostGpuMesh;
+    api.SubmitHostGpuScene = SubmitHostGpuScene;
     Splash.Report(28, "CoreCLR / SharpEngine.Host", "Loading .NET runtime and managed host");
     const auto ManagedDirectory = BrowserMode ? executableDirectory.parent_path() / L"Tools" : executableDirectory;
     const bool loaded=managed.Initialize(

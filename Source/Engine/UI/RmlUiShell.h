@@ -76,6 +76,10 @@ public:
     void SubmitHostScene(std::string_view hostId, std::string_view kind,
                          const UiSceneVertex* triangles, int triangleVertices,
                          const UiSceneVertex* lines, int lineVertices);
+    bool SupportsHostGpuScene(std::string_view hostId) const;
+    bool EnsureHostGpuMesh(std::string_view hostId, const GpuMeshUpload* upload);
+    bool SubmitHostGpuScene(std::string_view hostId, std::string_view kind,
+                            const GpuSceneFrame* frame);
     void SetActionHandler(
         std::function<void(const char* hostId, const char* action)> handler);
     void SetPointerHandler(std::function<void(int, int)> handler);

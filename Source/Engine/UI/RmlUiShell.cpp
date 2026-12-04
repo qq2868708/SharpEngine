@@ -434,6 +434,7 @@ struct RmlUiShell::Impl
     {
         std::vector<UiSceneVertex> Triangles;
         std::vector<UiSceneVertex> Lines;
+        GpuSceneFrameStorage GpuScene;
     };
     std::unordered_map<std::string, HostedScene> HostedScenes;
     Host* RenderHost{};
@@ -3743,13 +3744,33 @@ void RmlUiShell::RenderViewport(const UiViewportRect& viewport,
     }
     else
     {
-        const auto found = state.HostedScenes.find(Impl::SceneKey(host->Id, kind));
+        auto found = state.HostedScenes.find(Impl::SceneKey(host->Id, kind));
+        if (found == state.HostedScenes.end() &&
+            !host->RootId.empty() && host->RootId != host->Id)
+        {
+            found = state.HostedScenes.find(Impl::SceneKey(host->RootId, kind));
+        }
         if (found == state.HostedScenes.end())
         {
             return;
         }
         triangles = &found->second.Triangles;
         lines = &found->second.Lines;
+        const auto* gpuScene = found->second.GpuScene.Get();
+        GpuSceneFrame adjustedGpuScene{};
+        if (gpuScene)
+        {
+            adjustedGpuScene = *gpuScene;
+            adjustedGpuScene.ViewportX = viewport.X;
+            adjustedGpuScene.ViewportY = viewport.Y;
+            adjustedGpuScene.ViewportWidth = viewport.Width;
+            adjustedGpuScene.ViewportHeight = viewport.Height;
+            adjustedGpuScene.ClientHeight = static_cast<float>(client.bottom);
+        }
+        if (gpuScene && host->Surface->SubmitGpuScene(&adjustedGpuScene))
+        {
+            triangles = nullptr;
+        }
     }
     const RenderFrame frame
     {
@@ -4130,11 +4151,73 @@ void RmlUiShell::SubmitHostScene(std::string_view hostId,
     }
     auto& scene = state.HostedScenes[Impl::SceneKey(hostId, kind)];
     if (triangles && triangleVertices > 0)
+    {
         scene.Triangles.assign(triangles, triangles + triangleVertices);
-    else scene.Triangles.clear();
+        scene.GpuScene.Clear();
+    }
+    else
+    {
+        scene.Triangles.clear();
+    }
     if (lines && lineVertices > 0)
+    {
         scene.Lines.assign(lines, lines + lineVertices);
-    else scene.Lines.clear();
+    }
+    else
+    {
+        scene.Lines.clear();
+    }
+}
+
+bool RmlUiShell::SupportsHostGpuScene(std::string_view hostId) const
+{
+    bool matched = false;
+    for (const auto& host : State->Hosts)
+    {
+        if (host->PendingDestroy || (host->Id != hostId && host->RootId != hostId))
+        {
+            continue;
+        }
+        if (!host->Surface || !host->Surface->SupportsGpuScene())
+        {
+            return false;
+        }
+        matched = true;
+    }
+    return matched;
+}
+
+bool RmlUiShell::EnsureHostGpuMesh(std::string_view hostId, const GpuMeshUpload* upload)
+{
+    if (!upload)
+    {
+        return false;
+    }
+    bool matched = false;
+    for (const auto& host : State->Hosts)
+    {
+        if (host->PendingDestroy || (host->Id != hostId && host->RootId != hostId))
+        {
+            continue;
+        }
+        if (!host->Surface || !State->SetCurrentHost(*host) || !host->Surface->EnsureGpuMesh(upload))
+        {
+            return false;
+        }
+        matched = true;
+    }
+    return matched;
+}
+
+bool RmlUiShell::SubmitHostGpuScene(std::string_view hostId, std::string_view kind,
+                                    const GpuSceneFrame* frame)
+{
+    if (kind.empty() || !frame || !SupportsHostGpuScene(hostId))
+    {
+        return false;
+    }
+    auto& scene = State->HostedScenes[Impl::SceneKey(hostId, kind)];
+    return scene.GpuScene.Assign(frame);
 }
 
 void RmlUiShell::SetActionHandler(

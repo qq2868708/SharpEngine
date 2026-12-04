@@ -40,6 +40,7 @@ internal sealed class PrefabPreviewWorld
         Data.Entities.AddRange(Source.Data.Entities.Select(Entity => Entity.Clone()));
         Data.Validate(Source.Registry);
         World.Replace(Data);
+        SceneRenderPreparation.Prepare(World, Assets);
         ModelIds.Clear();
         ModelIds.UnionWith(Source.Entities.Select(Entity => Entity.Id));
     }

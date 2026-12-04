@@ -56,4 +56,10 @@ namespace SharpEngine.Interop;
             SetHostUiDocument;
         public delegate* unmanaged[Cdecl]<byte*, byte*, byte*, uint, uint>
             GetHostUiElementLayout;
+        public delegate* unmanaged[Cdecl]<byte*, byte>
+            SupportsHostGpuScene;
+        public delegate* unmanaged[Cdecl]<byte*, NativeGpuMeshUpload*, byte>
+            EnsureHostGpuMesh;
+        public delegate* unmanaged[Cdecl]<byte*, byte*, NativeGpuSceneFrame*, byte>
+            SubmitHostGpuScene;
     }

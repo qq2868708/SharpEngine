@@ -1,4 +1,5 @@
 using SharpEngine.Assets;
+using SharpEngine.Rendering;
 using SharpEngine.UI;
 using SharpEngine.World;
 
@@ -91,6 +92,101 @@ var NoSkyFrame = GpuSceneBuilder.BuildFrame(NoSkyWorld, Bounds, Assets);
 Check(NoSkyFrame.SkyRadiance == System.Numerics.Vector3.Zero,
     "A GPU scene without an active Sky Light must submit zero sky radiance");
 
+var PreviewBefore = GpuSceneBuilder.DescribeCache(Assets);
+var MultiHost = new MultiViewportGpuHost();
+var ExpectedResourceKeys = Frame.Instances.Select(Instance => Instance.Mesh.ResourceKey)
+    .Order(StringComparer.Ordinal).ToArray();
+var CameraMatrices = new List<System.Numerics.Matrix4x4>();
+for (var Index = 0; Index < 4; Index++)
+{
+    var PreviewViewport = new Viewport3D("preview-" + Index, "multi-preview");
+    PreviewViewport.Frame([new System.Numerics.Vector3(-1), new System.Numerics.Vector3(1)]);
+    PreviewViewport.Navigation.Orbit(Index * 35f, Index * 8f);
+    PreviewViewport.AddContent(new WorldGpuPreviewContent(World, Assets));
+    PreviewViewport.Render(MultiHost);
+    Check(PreviewViewport.LastFrameUsedGpuScene,
+        "Observer preview Viewport3D must submit GPU scenes without modifying the World");
+    Check(MultiHost.LastFrame?.Triangles.Length == 0 && MultiHost.LastScene?.Draws.Count == 3,
+        "GPU observer viewport submits all three meshes with no CPU triangle expansion");
+    Check(MultiHost.LastScene!.Draws.Select(Draw => Draw.Mesh.ResourceKey)
+            .Order(StringComparer.Ordinal).SequenceEqual(ExpectedResourceKeys),
+        "GPU observer viewport shares the exact cached mesh resource identities");
+    CameraMatrices.Add(MultiHost.LastScene.ViewProjection);
+}
+Check(CameraMatrices.Distinct().Count() == 4,
+    "Four observer viewports produce four distinct camera projections on the GPU path");
+Check(GpuSceneBuilder.DescribeCache(Assets).Rebuilds == PreviewBefore.Rebuilds,
+    "Multi-viewport observer rendering reuses cached GpuMeshPayload instances without rebuilding");
+
 Console.WriteLine($"[GpuSceneValidation] PASS: {Assertions} assertions; " +
     $"instances={Frame.Instances.Count}; sections={Skeletal.Mesh.Sections.Count}; " +
     $"vertices={Skeletal.Mesh.Vertices.Count}; cacheBytes={SecondSnapshot.ResidentBytes}");
+
+sealed class WorldGpuPreviewContent(WorldDocument World, AssetRegistry Assets) : IViewport3DContent
+{
+    public string ContentId
+    {
+        get
+        {
+            return "world-gpu:" + World.Data.WorldId;
+        }
+    }
+
+    public ViewportFrame Render(ViewportRenderContext Context)
+    {
+        return new ViewportFrame(Context.Bounds, [], []);
+    }
+
+    public bool TryRenderGpu(ViewportRenderContext Context, out ViewportGpuContribution Contribution)
+    {
+        var Frame = GpuSceneBuilder.BuildPreviewFrame(World, Context.Bounds, Context.Camera, Assets);
+        var Lights = Frame.Lights.Select(Light =>
+            new ViewportGpuLight(Light.Direction, Light.Radiance)).ToArray();
+        var Draws = Frame.Instances.Select(Instance =>
+            new ViewportGpuDraw(ViewportGpuMesh.FromPayload(Instance.Mesh),
+                Instance.Model, Instance.Color, Instance.SkinMatrices, Instance.Selected)).ToArray();
+        Contribution = new ViewportGpuContribution(Frame.SkyRadiance, Lights, Draws,
+            new ViewportFrame(Context.Bounds, [], []));
+        return true;
+    }
+}
+
+sealed class MultiViewportGpuHost : IViewport3DHost
+{
+    internal ViewportGpuScene? LastScene
+    {
+        get;
+        private set;
+    }
+
+    internal ViewportFrame? LastFrame
+    {
+        get;
+        private set;
+    }
+
+    public bool SupportsGpuScene
+    {
+        get
+        {
+            return true;
+        }
+    }
+
+    public bool TryGetElementRect(string ElementId, out UiRect Bounds)
+    {
+        Bounds = new UiRect(0, 0, 640, 480);
+        return true;
+    }
+
+    public bool TrySubmitViewportGpuScene(string Kind, ViewportGpuScene Scene)
+    {
+        LastScene = Scene;
+        return true;
+    }
+
+    public void SubmitViewportFrame(string Kind, ViewportFrame Frame)
+    {
+        LastFrame = Frame;
+    }
+}

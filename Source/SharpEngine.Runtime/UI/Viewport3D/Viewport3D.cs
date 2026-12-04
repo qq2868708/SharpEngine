@@ -44,6 +44,11 @@ public sealed class Viewport3D : IUiLayoutPart, IUiActionHandler
             return Navigation.Camera;
         }
     }
+    public bool LastFrameUsedGpuScene
+    {
+        get;
+        private set;
+    }
 
     public void AddContent(IViewport3DContent Content)
     {
@@ -90,6 +95,12 @@ public sealed class Viewport3D : IUiLayoutPart, IUiActionHandler
         }
         Navigation.Aspect = Bounds.Width / Bounds.Height;
         var Context = new ViewportRenderContext(Bounds, Camera);
+        if (Host.SupportsGpuScene && TrySubmitGpu(Host, Context))
+        {
+            LastFrameUsedGpuScene = true;
+            return;
+        }
+        LastFrameUsedGpuScene = false;
         var Frames = Contents.Select(Content => Content.Render(Context)).ToArray();
         var Frame = new ViewportFrame(Bounds, Frames.SelectMany(Item => Item.Triangles).ToArray(),
             Frames.SelectMany(Item => Item.Lines).ToArray())
@@ -97,6 +108,45 @@ public sealed class Viewport3D : IUiLayoutPart, IUiActionHandler
             Diagnostics = Frames.SelectMany(Item => Item.Diagnostics).ToArray(),
         };
         Host.SubmitViewportFrame(Kind, Frame);
+    }
+
+    private bool TrySubmitGpu(IViewport3DHost Host, ViewportRenderContext Context)
+    {
+        if (Contents.Count == 0)
+        {
+            return false;
+        }
+        var SkyRadiance = Vector3.Zero;
+        var Lights = new List<ViewportGpuLight>();
+        var Draws = new List<ViewportGpuDraw>();
+        var OverlayLines = new List<ViewportVertex>();
+        var Diagnostics = new List<string>();
+        foreach (var Content in Contents)
+        {
+            var Rendered = Content.TryRenderGpu(Context, out var Contribution);
+            if (!Rendered || Contribution.Overlay.Triangles.Length != 0)
+            {
+                return false;
+            }
+            SkyRadiance += Contribution.SkyRadiance;
+            Lights.AddRange(Contribution.Lights);
+            Draws.AddRange(Contribution.Draws);
+            OverlayLines.AddRange(Contribution.Overlay.Lines);
+            Diagnostics.AddRange(Contribution.Overlay.Diagnostics);
+        }
+        var ViewProjection = Camera.ViewProjection(Context.Bounds.Width / Context.Bounds.Height);
+        var Scene = new ViewportGpuScene(Context.Bounds, ViewProjection, SkyRadiance, Lights, Draws);
+        if (!Host.TrySubmitViewportGpuScene(Kind, Scene))
+        {
+            return false;
+        }
+        var OverlayFrame = new ViewportFrame(Context.Bounds, Array.Empty<ViewportVertex>(),
+            OverlayLines.ToArray())
+        {
+            Diagnostics = Diagnostics.ToArray(),
+        };
+        Host.SubmitViewportFrame(Kind, OverlayFrame);
+        return true;
     }
 
     public bool TryHandleAction(string Action)

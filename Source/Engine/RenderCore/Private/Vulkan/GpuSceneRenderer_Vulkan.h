@@ -12,6 +12,7 @@ public:
     GpuSceneRenderer_Vulkan();
     ~GpuSceneRenderer_Vulkan();
 
+    void BeginFrame();
     bool EnsureMesh(const RmlUiVulkanFrameContext& Context,
         const GpuMeshUpload* Upload);
     bool Render(const RmlUiVulkanFrameContext& Context,

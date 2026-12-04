@@ -435,6 +435,27 @@ public static class GpuSceneBuilder
             return new(Bounds, Matrix4x4.Identity, Vector3.Zero, [], [], World.Entities.Count,
                 Camera?.Id ?? string.Empty, []);
         }
+        var ViewProjection = SceneRenderer.CameraMatrix(World, Camera, Bounds.Width / Bounds.Height);
+        return BuildSceneFrame(World, Bounds, ViewProjection, Camera.Id, Assets, SelectedEntityId);
+    }
+
+    public static GpuSceneFrame BuildPreviewFrame(WorldDocument World, UiRect Bounds,
+        SharpEngine.Rendering.Camera3D Camera, AssetRegistry Assets, string? SelectedEntityId = null)
+    {
+        ArgumentNullException.ThrowIfNull(World);
+        ArgumentNullException.ThrowIfNull(Assets);
+        if (Bounds.Width <= 0 || Bounds.Height <= 0)
+        {
+            return new(Bounds, Matrix4x4.Identity, Vector3.Zero, [], [], World.Entities.Count,
+                "viewport-observer", []);
+        }
+        var ViewProjection = Camera.ViewProjection(Bounds.Width / Bounds.Height);
+        return BuildSceneFrame(World, Bounds, ViewProjection, "viewport-observer", Assets, SelectedEntityId);
+    }
+
+    private static GpuSceneFrame BuildSceneFrame(WorldDocument World, UiRect Bounds,
+        Matrix4x4 ViewProjection, string CameraId, AssetRegistry Assets, string? SelectedEntityId)
+    {
         var Store = Stores.GetValue(Assets, Registry => new PayloadStore(Registry));
         var Diagnostics = new List<string>();
         var Instances = new List<GpuSceneInstance>();
@@ -459,7 +480,7 @@ public static class GpuSceneBuilder
                         Payload.DefaultMaterial);
                     var SkinMatrices = Array.Empty<Matrix4x4>();
                     if (Skinned && World.RenderStates.GetValueOrDefault(Component.ComponentId) is
-                            SkeletonFrameState Skeleton)
+                            SkeletonFrameState Skeleton && Skeleton.SkinMatrices.Count > 0)
                     {
                         SkinMatrices = Skeleton.SkinMatrices.ToArray();
                     }
@@ -485,10 +506,31 @@ public static class GpuSceneBuilder
                 SceneRenderer.WorldDirection(World, Light, -Vector3.UnitZ),
                 Light.LinearColor("engine.directional-light") * Light.Intensity))
             .ToArray();
-        return new(Bounds,
-            SceneRenderer.CameraMatrix(World, Camera, Bounds.Width / Bounds.Height),
-            SceneRenderer.ResolveSkyRadiance(World), Lights, Instances,
-            World.Entities.Count, Camera.Id, Diagnostics);
+        return new(Bounds, ViewProjection, SceneRenderer.ResolveSkyRadiance(World),
+            Lights, Instances, World.Entities.Count, CameraId, Diagnostics);
+    }
+
+    internal static GpuMeshPayload CreateProceduralStaticPayload(string ResourceKey,
+        IReadOnlyList<Vector3> Positions, IReadOnlyList<int> Indices)
+    {
+        var Builder = new StringBuilder(ResourceKey.Length + Positions.Count * 24 + Indices.Count * 8);
+        Builder.Append(ResourceKey);
+        foreach (var Position in Positions)
+        {
+            Builder.Append('|');
+            Builder.Append(BitConverter.SingleToInt32Bits(Position.X));
+            Builder.Append(',');
+            Builder.Append(BitConverter.SingleToInt32Bits(Position.Y));
+            Builder.Append(',');
+            Builder.Append(BitConverter.SingleToInt32Bits(Position.Z));
+        }
+        foreach (var Index in Indices)
+        {
+            Builder.Append(';');
+            Builder.Append(Index);
+        }
+        var HashValue = Hash("procedural-static", Builder.ToString());
+        return BuildExpanded(ResourceKey, HashValue, false, null, Positions, Indices, null);
     }
 
     public static GpuPayloadCacheSnapshot DescribeCache(AssetRegistry Assets) =>

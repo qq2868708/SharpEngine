@@ -199,6 +199,27 @@ void GpuSceneRenderer_OpenGL::Shutdown()
     State->SkinnedProgram = 0;
 }
 
+void GpuSceneRenderer_OpenGL::BeginFrame()
+{
+    if (!State)
+    {
+        return;
+    }
+    ++State->FrameNumber;
+    for (auto Iterator = State->Meshes.begin(); Iterator != State->Meshes.end();)
+    {
+        if (State->FrameNumber > Iterator->second.LastUsedFrame + 3)
+        {
+            State->DestroyMesh(Iterator->second);
+            Iterator = State->Meshes.erase(Iterator);
+        }
+        else
+        {
+            ++Iterator;
+        }
+    }
+}
+
 bool GpuSceneRenderer_OpenGL::EnsureMesh(const GpuMeshUpload* Upload)
 {
     if (!IsReady() || !Upload || !Upload->Vertices || Upload->VertexCount == 0)
@@ -283,7 +304,6 @@ bool GpuSceneRenderer_OpenGL::Render(const GpuSceneFrame* Frame)
     glClearColor(0.055f, 0.065f, 0.08f, 1.0f);
     glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
 
-    ++State->FrameNumber;
     std::unordered_map<GpuResourceId, std::vector<const GpuSceneDraw*>, ResourceHash>
         StaticDraws;
     std::vector<const GpuSceneDraw*> SkinnedDraws;
@@ -402,16 +422,6 @@ bool GpuSceneRenderer_OpenGL::Render(const GpuSceneFrame* Frame)
     glLineWidth(1.0f);
     glDisable(GL_POLYGON_OFFSET_LINE);
     glPolygonMode(GL_FRONT_AND_BACK, GL_FILL);
-
-    for (auto Iterator = State->Meshes.begin(); Iterator != State->Meshes.end();)
-    {
-        if (State->FrameNumber > Iterator->second.LastUsedFrame + 3)
-        {
-            State->DestroyMesh(Iterator->second);
-            Iterator = State->Meshes.erase(Iterator);
-        }
-        else ++Iterator;
-    }
 
     glUseProgram(static_cast<GLuint>(PreviousProgram));
     glBindVertexArray(static_cast<GLuint>(PreviousVertexArray));

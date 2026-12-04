@@ -29,6 +29,11 @@ public sealed class WorldViewportContent : IViewport3DContent
             return "world:" + World.Data.WorldId;
         }
     }
+    public string? SelectedEntityId
+    {
+        get;
+        set;
+    }
     public Func<ViewportRenderContext, ViewportFrame, ViewportFrame>? Overlay
     {
         get;
@@ -39,5 +44,45 @@ public sealed class WorldViewportContent : IViewport3DContent
     {
         var Frame = WorldViewportRenderer.BuildPreviewFrame(World, Context.Bounds, Context.Camera, Assets);
         return Overlay is null ? Frame : Overlay(Context, Frame);
+    }
+
+    public bool TryRenderGpu(ViewportRenderContext Context, out ViewportGpuContribution Contribution)
+    {
+        if (Assets is null)
+        {
+            Contribution = default;
+            return false;
+        }
+        var GpuFrame = GpuSceneBuilder.BuildPreviewFrame(World, Context.Bounds, Context.Camera,
+            Assets, SelectedEntityId);
+        ViewportFrame OverlayFrame = WorldViewportRenderer.BuildPreviewOverlayFrame(World,
+            Context.Bounds, Context.Camera) with
+        {
+            Diagnostics = GpuFrame.Diagnostics,
+        };
+        if (Overlay is not null)
+        {
+            OverlayFrame = Overlay(Context, OverlayFrame);
+        }
+        if (OverlayFrame.Triangles.Length != 0)
+        {
+            Contribution = default;
+            return false;
+        }
+        var Lights = new ViewportGpuLight[GpuFrame.Lights.Count];
+        for (var Index = 0; Index < GpuFrame.Lights.Count; Index++)
+        {
+            var Light = GpuFrame.Lights[Index];
+            Lights[Index] = new ViewportGpuLight(Light.Direction, Light.Radiance);
+        }
+        var Draws = new ViewportGpuDraw[GpuFrame.Instances.Count];
+        for (var Index = 0; Index < GpuFrame.Instances.Count; Index++)
+        {
+            var Instance = GpuFrame.Instances[Index];
+            Draws[Index] = new ViewportGpuDraw(ViewportGpuMesh.FromPayload(Instance.Mesh),
+                Instance.Model, Instance.Color, Instance.SkinMatrices, Instance.Selected);
+        }
+        Contribution = new ViewportGpuContribution(GpuFrame.SkyRadiance, Lights, Draws, OverlayFrame);
+        return true;
     }
 }

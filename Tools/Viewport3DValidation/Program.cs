@@ -81,6 +81,40 @@ var Submissions = Host.Submissions;
 Host.Bounds = new UiRect(0, 0, 0, 0);
 Viewport.Render(Host);
 Check(Host.Submissions == Submissions, "Collapsed surfaces do not submit frames");
+
+var GpuHost = new GpuRecordingHost();
+var GpuViewport = new Viewport3D("gpu-surface", "generic-gpu");
+var GpuLayer = new GpuTriangleContent("gpu-triangle");
+GpuViewport.AddContent(GpuLayer);
+GpuViewport.Frame([new Vector3(-1), new Vector3(1)]);
+GpuViewport.Render(GpuHost);
+Check(GpuViewport.LastFrameUsedGpuScene && GpuHost.GpuSubmissions == 1 &&
+    GpuHost.LastGpuScene?.Draws.Count == 1 && GpuHost.LastGpuScene.Lights.Count == 1 &&
+    GpuHost.Frame?.Triangles.Length == 0 && GpuHost.Frame.Lines.Length == 2,
+    "World-free GPU content submits retained GPU draws cleanly with line-only overlay");
+
+var SecondGpuLayer = new GpuTriangleContent("gpu-triangle-overlay");
+GpuViewport.AddContent(SecondGpuLayer);
+GpuViewport.Render(GpuHost);
+Check(GpuViewport.LastFrameUsedGpuScene && GpuHost.GpuSubmissions == 2 &&
+    GpuHost.LastGpuScene?.Draws.Count == 2 && GpuHost.LastGpuScene.Lights.Count == 2 &&
+    GpuHost.Frame?.Triangles.Length == 0 && GpuHost.Frame.Lines.Length == 4,
+    "Multiple world-free GPU layers compose into one ViewportGpuScene and combined line overlay");
+
+GpuViewport.AddContent(new TriangleContent("cpu-triangle"));
+GpuViewport.Render(GpuHost);
+Check(!GpuViewport.LastFrameUsedGpuScene && GpuHost.GpuSubmissions == 2 &&
+    GpuHost.Frame?.Triangles.Length == 9,
+    "Mixed GPU and CPU-only layers fall back cleanly to full CPU frame submission");
+
+GpuViewport.RemoveContent("cpu-triangle");
+GpuHost.AcceptGpuSubmission = false;
+GpuViewport.Render(GpuHost);
+Check(!GpuViewport.LastFrameUsedGpuScene && GpuHost.Frame?.Triangles.Length == 6 &&
+    GpuHost.Frame.Lines.Length == 4,
+    "Declining host GPU submission triggers automatic CPU fallback without losing geometry");
+Check(GpuViewport.Describe()["schemaVersion"]!.GetValue<int>() == 1,
+    "Viewport3D Describe retains schemaVersion 1 across GPU capability negotiation");
 Console.WriteLine($"PASS: {Assertions} world-free Viewport3D assertions");
 
 sealed class TriangleContent(string ContentId) : IViewport3DContent
@@ -138,5 +172,108 @@ sealed class RecordingHost : IViewport3DHost
         this.Kind = Kind;
         this.Frame = Frame;
         Submissions++;
+    }
+}
+
+sealed class GpuTriangleContent(string ContentId) : IViewport3DContent
+{
+    private readonly ViewportGpuMesh Mesh = ViewportGpuMesh.CreateStatic(
+        "validation:" + ContentId,
+        [new Vector3(-1, -1, 0), new Vector3(1, -1, 0), new Vector3(0, 1, 0)],
+        [0, 1, 2]);
+
+    public string ContentId
+    {
+        get;
+    } = ContentId;
+
+    public ViewportFrame Render(ViewportRenderContext Context)
+    {
+        return new ViewportFrame(Context.Bounds,
+            [
+                new ViewportVertex(0, 0, 0.5f, 1, 0, 0, 1),
+                new ViewportVertex(10, 0, 0.5f, 1, 0, 0, 1),
+                new ViewportVertex(5, 10, 0.5f, 1, 0, 0, 1),
+            ],
+            [
+                new ViewportVertex(0, 0, 0.1f, 0, 1, 0, 1),
+                new ViewportVertex(10, 10, 0.1f, 0, 1, 0, 1),
+            ]);
+    }
+
+    public bool TryRenderGpu(ViewportRenderContext Context, out ViewportGpuContribution Contribution)
+    {
+        var Lights = new[]
+        {
+            new ViewportGpuLight(Vector3.Normalize(new Vector3(0, -1, -1)), Vector3.One),
+        };
+        var Draws = new[]
+        {
+            new ViewportGpuDraw(Mesh, Matrix4x4.Identity, Vector4.One),
+        };
+        var Overlay = new ViewportFrame(Context.Bounds, [],
+            [
+                new ViewportVertex(0, 0, 0.1f, 0, 1, 0, 1),
+                new ViewportVertex(10, 10, 0.1f, 0, 1, 0, 1),
+            ]);
+        Contribution = new ViewportGpuContribution(new Vector3(0.2f), Lights, Draws, Overlay);
+        return true;
+    }
+}
+
+sealed class GpuRecordingHost : IViewport3DHost
+{
+    internal bool AcceptGpuSubmission
+    {
+        get;
+        set;
+    } = true;
+
+    internal int GpuSubmissions
+    {
+        get;
+        private set;
+    }
+
+    internal ViewportGpuScene? LastGpuScene
+    {
+        get;
+        private set;
+    }
+
+    internal ViewportFrame? Frame
+    {
+        get;
+        private set;
+    }
+
+    public bool SupportsGpuScene
+    {
+        get
+        {
+            return true;
+        }
+    }
+
+    public bool TryGetElementRect(string ElementId, out UiRect Bounds)
+    {
+        Bounds = new UiRect(0, 0, 640, 480);
+        return true;
+    }
+
+    public bool TrySubmitViewportGpuScene(string Kind, ViewportGpuScene Scene)
+    {
+        if (!AcceptGpuSubmission)
+        {
+            return false;
+        }
+        LastGpuScene = Scene;
+        GpuSubmissions++;
+        return true;
+    }
+
+    public void SubmitViewportFrame(string Kind, ViewportFrame Frame)
+    {
+        this.Frame = Frame;
     }
 }
