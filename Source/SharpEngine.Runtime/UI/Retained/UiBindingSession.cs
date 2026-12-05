@@ -16,16 +16,19 @@ internal interface IUiBindingDataSource
 internal sealed class UiBindingDataSource : IUiBindingDataSource
 {
     private readonly object? Target;
+    private readonly object? SecondaryTarget;
     private readonly IUiGeneratedViewModel? Generated;
     private readonly JsonObject? JsonData;
     private readonly IReadOnlyDictionary<string, string>? ParameterOverrides;
 
     internal UiBindingDataSource(
         object? Target,
-        IReadOnlyDictionary<string, string>? ParameterOverrides = null)
+        IReadOnlyDictionary<string, string>? ParameterOverrides = null,
+        object? SecondaryTarget = null)
     {
         this.Target = Target;
         this.ParameterOverrides = ParameterOverrides;
+        this.SecondaryTarget = SecondaryTarget;
         Generated = Target as IUiGeneratedViewModel;
         JsonData = Target as JsonObject;
     }
@@ -55,11 +58,21 @@ internal sealed class UiBindingDataSource : IUiBindingDataSource
         }
         if (JsonData is not null)
         {
-            return TryResolveJsonPath(JsonData, Path, out Value);
+            if (TryResolveJsonPath(JsonData, Path, out Value))
+            {
+                return true;
+            }
         }
-        if (Target is not null)
+        else if (Target is not null)
         {
-            return TryResolveReflectionPath(Target, Path, out Value);
+            if (TryResolveReflectionPath(Target, Path, out Value))
+            {
+                return true;
+            }
+        }
+        if (SecondaryTarget is not null)
+        {
+            return TryResolveReflectionPath(SecondaryTarget, Path, out Value);
         }
         return false;
     }
@@ -72,15 +85,28 @@ internal sealed class UiBindingDataSource : IUiBindingDataSource
         }
         if (Generated is not null)
         {
-            return Generated.TrySetValue(Path, Value);
+            if (Generated.TrySetValue(Path, Value))
+            {
+                return true;
+            }
         }
         if (JsonData is not null)
         {
-            return TrySetJsonPath(JsonData, Path, Value);
+            if (TrySetJsonPath(JsonData, Path, Value))
+            {
+                return true;
+            }
         }
-        if (Target is not null)
+        else if (Target is not null)
         {
-            return TrySetReflectionPath(Target, Path, Value);
+            if (TrySetReflectionPath(Target, Path, Value))
+            {
+                return true;
+            }
+        }
+        if (SecondaryTarget is not null)
+        {
+            return TrySetReflectionPath(SecondaryTarget, Path, Value);
         }
         return false;
     }
@@ -91,11 +117,15 @@ internal sealed class UiBindingDataSource : IUiBindingDataSource
         {
             return false;
         }
-        if (Generated is not null)
+        if (Generated is not null && Generated.CanInvokeCommand(CommandName))
         {
-            return Generated.CanInvokeCommand(CommandName);
+            return true;
         }
-        return Target is not null && FindCommandMethod(Target.GetType(), CommandName) is not null;
+        if (Target is not null && FindCommandMethod(Target.GetType(), CommandName) is not null)
+        {
+            return true;
+        }
+        return SecondaryTarget is not null && FindCommandMethod(SecondaryTarget.GetType(), CommandName) is not null;
     }
 
     public bool TryInvokeCommand(string CommandName, object? Parameter)
@@ -104,15 +134,24 @@ internal sealed class UiBindingDataSource : IUiBindingDataSource
         {
             return false;
         }
-        if (Generated is not null)
+        if (Generated is not null && Generated.TryInvokeCommand(CommandName, Parameter))
         {
-            return Generated.TryInvokeCommand(CommandName, Parameter);
+            return true;
         }
-        if (Target is null)
+        if (Target is not null && TryInvokeReflectionCommand(Target, CommandName, Parameter))
         {
-            return false;
+            return true;
         }
-        var Method = FindCommandMethod(Target.GetType(), CommandName);
+        if (SecondaryTarget is not null && TryInvokeReflectionCommand(SecondaryTarget, CommandName, Parameter))
+        {
+            return true;
+        }
+        return false;
+    }
+
+    private static bool TryInvokeReflectionCommand(object Instance, string CommandName, object? Parameter)
+    {
+        var Method = FindCommandMethod(Instance.GetType(), CommandName);
         if (Method is null)
         {
             return false;
@@ -120,7 +159,7 @@ internal sealed class UiBindingDataSource : IUiBindingDataSource
         var Parameters = Method.GetParameters();
         if (Parameters.Length == 0)
         {
-            Method.Invoke(Target, null);
+            Method.Invoke(Instance, null);
             return true;
         }
         if (Parameters.Length == 1)
@@ -133,7 +172,7 @@ internal sealed class UiBindingDataSource : IUiBindingDataSource
                 {
                     Typed,
                 };
-                Method.Invoke(Target, Args);
+                Method.Invoke(Instance, Args);
                 return true;
             }
         }
@@ -436,6 +475,7 @@ public sealed class UiBindingSession : IDisposable
     private readonly Dictionary<string, List<Action>> PathSubscribers = new(StringComparer.OrdinalIgnoreCase);
     private readonly List<Action> AllUpdaters = new();
     private readonly HashSet<string> DirtyPaths = new(StringComparer.OrdinalIgnoreCase);
+    private readonly List<(INotifyUiChanged Source, Action<string> Handler)> ExtraSubscriptions = new();
     private readonly INotifyUiChanged? NotifySource;
     private readonly bool SupportsDifferential;
     private bool FullRefreshPending = true;
@@ -478,6 +518,34 @@ public sealed class UiBindingSession : IDisposable
     internal void RegisterUpdater(Action Updater)
     {
         AllUpdaters.Add(Updater);
+    }
+
+    internal void SubscribeChanged(INotifyUiChanged Source, Action<string> Handler)
+    {
+        Source.PropertyChanged += Handler;
+        ExtraSubscriptions.Add((Source, Handler));
+    }
+
+    internal int UpdaterCount
+    {
+        get
+        {
+            return AllUpdaters.Count;
+        }
+    }
+
+    internal void RunUpdaterRange(int StartIndex, int Count)
+    {
+        if (Count <= 0)
+        {
+            return;
+        }
+        var Start = Math.Max(0, StartIndex);
+        var End = Math.Min(AllUpdaters.Count, Start + Count);
+        for (var Index = Start; Index < End; Index++)
+        {
+            AllUpdaters[Index]();
+        }
     }
 
     internal void RaiseCommand(string Name, string? Parameter)
@@ -537,6 +605,12 @@ public sealed class UiBindingSession : IDisposable
         {
             NotifySource.PropertyChanged -= OnSourcePropertyChanged;
         }
+        for (var Index = 0; Index < ExtraSubscriptions.Count; Index++)
+        {
+            var Pair = ExtraSubscriptions[Index];
+            Pair.Source.PropertyChanged -= Pair.Handler;
+        }
+        ExtraSubscriptions.Clear();
         PathSubscribers.Clear();
         AllUpdaters.Clear();
         DirtyPaths.Clear();

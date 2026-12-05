@@ -137,6 +137,8 @@ public sealed partial class EditorRuntime
         Services = new EditorServiceHub(this);
         System.Runtime.CompilerServices.RuntimeHelpers.RunModuleConstructor(typeof(EditorRuntime).Assembly.ManifestModule.ModuleHandle);
         SharpEngine.UI.UiCustomWidgetRegistry.RegisterAssembly(typeof(EditorRuntime).Assembly);
+        SharpEngine.UI.UiControllerRegistry.RegisterAssembly(typeof(EditorRuntime).Assembly);
+        SharpEngine.UI.UiBehaviorRegistry.RegisterAssembly(typeof(EditorRuntime).Assembly);
         _commandContext = new EditorCommandContext(this);
         PopupMenus = new EditorPopupMenu(_nativeApi, _commands);
         _context = new EditorContext(this, _commands, _menus, _toolbar, _contextMenus,

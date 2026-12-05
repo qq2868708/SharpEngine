@@ -285,6 +285,12 @@ internal sealed partial class UiAssetEditorInstance
 
     private void UpdateCanvas(float DeltaSeconds)
     {
+        if (DeltaSeconds > 0.0f &&
+            string.Equals(Mode, "Preview", StringComparison.Ordinal) &&
+            ActiveScreenInstance is not null)
+        {
+            ActiveScreenInstance.Tick(DeltaSeconds);
+        }
         UiEditorHostBridge.UpdateCanvasHost(
             Context,
             CanvasHost,
@@ -340,20 +346,35 @@ internal sealed partial class UiAssetEditorInstance
         }
 
         var Assets = Context.Runtime.Assets ?? throw new InvalidOperationException("Asset registry unavailable");
-        var SampleJson = ResolveActiveSampleJson(CurrentDocument);
+        var RawSampleJson = ResolveActiveSampleJson(CurrentDocument);
+        var IsPreviewMode = string.Equals(Mode, "Preview", StringComparison.Ordinal);
+        var EffectiveSampleJson = IsPreviewMode
+            ? (RawSampleJson?.DeepClone() as JsonObject ?? new JsonObject())
+            : (RawSampleJson ?? new JsonObject());
         object? PreviewVm = null;
-        if (string.Equals(Mode, "Preview", StringComparison.Ordinal) &&
-            SampleJson is null &&
-            !string.IsNullOrWhiteSpace(CurrentDocument.ViewModelContract))
+        if (IsPreviewMode && !string.IsNullOrWhiteSpace(CurrentDocument.ViewModelContract))
         {
             PreviewVm = UiViewModelRegistry.TryCreateDefault(CurrentDocument.ViewModelContract);
+            if (PreviewVm is not null && RawSampleJson is not null)
+            {
+                var SeedTarget = new UiBindingDataSource(PreviewVm);
+                foreach (var SamplePair in RawSampleJson)
+                {
+                    object? SampleValue;
+                    if (SamplePair.Value is not null &&
+                        UiBindingDataSource.TryResolveJsonPath(RawSampleJson, SamplePair.Key, out SampleValue))
+                    {
+                        SeedTarget.TrySetValue(SamplePair.Key, SampleValue);
+                    }
+                }
+            }
         }
 
         var Instantiator = new UiScreenInstantiator(Assets);
         ActiveScreenInstance = Instantiator.Instantiate(
             CurrentDocument,
             PreviewVm,
-            SampleJson ?? new JsonObject(),
+            EffectiveSampleJson,
             DocumentAssetId: Context.Asset.Id);
         ActiveScreenInstance.Session.RefreshAll();
 
@@ -383,7 +404,7 @@ internal sealed partial class UiAssetEditorInstance
             PanY = PanY,
             PanOffsetX = PanOffsetX,
             PanOffsetY = PanOffsetY,
-            PaintOverlay = PaintDesignSelection,
+            PaintOverlay = IsPreviewMode ? null : PaintDesignSelection,
         };
         Viewport.SetScreenRoot(ActiveScreenInstance.Root);
         ArtboardViewport = Viewport;

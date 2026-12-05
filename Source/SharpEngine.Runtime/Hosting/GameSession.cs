@@ -68,6 +68,8 @@ internal sealed class GameSession : IComponentRuntime, ISubsystemRuntime, IDispo
             {
                 System.Runtime.CompilerServices.RuntimeHelpers.RunModuleConstructor(EngineAsm.ManifestModule.ModuleHandle);
                 UiCustomWidgetRegistry.RegisterAssembly(EngineAsm);
+                UiControllerRegistry.RegisterAssembly(EngineAsm);
+                UiBehaviorRegistry.RegisterAssembly(EngineAsm);
             }
             _engineModules = EngineModuleHost.Prepare("Game", engineModuleAssemblies);
             _engineModules.Start((id, type) =>
@@ -78,6 +80,8 @@ internal sealed class GameSession : IComponentRuntime, ISubsystemRuntime, IDispo
                 if (type != "Runtime") throw new InvalidDataException("Game may only start Runtime Modules");
                 System.Runtime.CompilerServices.RuntimeHelpers.RunModuleConstructor(assembly.ManifestModule.ModuleHandle);
                 UiCustomWidgetRegistry.RegisterAssembly(assembly);
+                UiControllerRegistry.RegisterAssembly(assembly);
+                UiBehaviorRegistry.RegisterAssembly(assembly);
                 registry.RegisterAssembly(assembly, id, hash);
                 _settings.RegisterAssembly(assembly, SettingsScope.Project);
             }

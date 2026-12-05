@@ -47,10 +47,16 @@ public static class HostEntrypoint
                 Path.Combine(s_runtime.EngineRoot, "engine.json"))!;
             System.Runtime.CompilerServices.RuntimeHelpers.RunModuleConstructor(typeof(TimelineRuntimeModule).Assembly.ManifestModule.ModuleHandle);
             SharpEngine.UI.UiCustomWidgetRegistry.RegisterAssembly(typeof(TimelineRuntimeModule).Assembly);
+            SharpEngine.UI.UiControllerRegistry.RegisterAssembly(typeof(TimelineRuntimeModule).Assembly);
+            SharpEngine.UI.UiBehaviorRegistry.RegisterAssembly(typeof(TimelineRuntimeModule).Assembly);
             System.Runtime.CompilerServices.RuntimeHelpers.RunModuleConstructor(typeof(TimelineEditorModule).Assembly.ManifestModule.ModuleHandle);
             SharpEngine.UI.UiCustomWidgetRegistry.RegisterAssembly(typeof(TimelineEditorModule).Assembly);
+            SharpEngine.UI.UiControllerRegistry.RegisterAssembly(typeof(TimelineEditorModule).Assembly);
+            SharpEngine.UI.UiBehaviorRegistry.RegisterAssembly(typeof(TimelineEditorModule).Assembly);
             System.Runtime.CompilerServices.RuntimeHelpers.RunModuleConstructor(typeof(AnimationEditorModule).Assembly.ManifestModule.ModuleHandle);
             SharpEngine.UI.UiCustomWidgetRegistry.RegisterAssembly(typeof(AnimationEditorModule).Assembly);
+            SharpEngine.UI.UiControllerRegistry.RegisterAssembly(typeof(AnimationEditorModule).Assembly);
+            SharpEngine.UI.UiBehaviorRegistry.RegisterAssembly(typeof(AnimationEditorModule).Assembly);
             s_engineModules = EngineModuleHost.Prepare("Editor",
                 typeof(TimelineRuntimeModule).Assembly,
                 typeof(TimelineEditorModule).Assembly,

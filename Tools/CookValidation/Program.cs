@@ -210,6 +210,47 @@ try
         EngineRoot,
         Check);
 
+    VerifyCookBlocker(
+        ValidationRoot,
+        ProjectRoot,
+        "MissingControllerWidget",
+        ManifestPath,
+        "SECOOK_UI_CONTROLLER_INVALID",
+        CopyRoot =>
+        {
+            var HudPath = Path.Combine(CopyRoot, "Content", "UI", "Hud.sui");
+            var Doc = JsonNode.Parse(File.ReadAllText(HudPath))!.AsObject();
+            Doc.Remove("viewModelContract");
+            Doc["controller"] = "cook.broken-ctrl";
+            File.WriteAllText(HudPath, Doc.ToJsonString(new JsonSerializerOptions { WriteIndented = true }));
+        },
+        RunCookCli,
+        EngineRoot,
+        Check);
+
+    VerifyCookBlocker(
+        ValidationRoot,
+        ProjectRoot,
+        "UnregisteredUiBehavior",
+        ManifestPath,
+        "SECOOK_UI_BEHAVIOR_INVALID",
+        CopyRoot =>
+        {
+            var HudPath = Path.Combine(CopyRoot, "Content", "UI", "Hud.sui");
+            var Doc = JsonNode.Parse(File.ReadAllText(HudPath))!.AsObject();
+            Doc["root"]!["behaviors"] = new JsonArray
+            {
+                new JsonObject
+                {
+                    ["type"] = "cook.missing-behavior",
+                },
+            };
+            File.WriteAllText(HudPath, Doc.ToJsonString(new JsonSerializerOptions { WriteIndented = true }));
+        },
+        RunCookCli,
+        EngineRoot,
+        Check);
+
     // 2. Deterministic output & contentHash vs cookInputFingerprint separation.
     var CookDirA = Path.Combine(ValidationRoot, "CookA");
     var CookDirB = Path.Combine(ValidationRoot, "CookB");
@@ -460,6 +501,17 @@ static string CreateFixtureProject(string EngineRoot, string ProjectRoot)
             public void Reset()
             {
                 Title = "Reset HUD";
+            }
+        }
+
+        [SharpEngine.UI.UiController("cook.broken-ctrl", "Cook Broken Controller")]
+        public sealed class CookBrokenController : SharpEngine.UI.UiControllerBase
+        {
+            [SharpEngine.UI.UiBindWidget("nonexistent-required-slot")]
+            private SharpEngine.UI.ButtonWidget? MissingButton
+            {
+                get;
+                set;
             }
         }
         """);

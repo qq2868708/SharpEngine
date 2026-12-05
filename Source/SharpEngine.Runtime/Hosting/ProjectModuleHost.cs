@@ -223,6 +223,8 @@ internal sealed class ProjectModuleHost : IDisposable
         {
             var UnloadingAssembly = Assemblies[Index].Assembly;
             SharpEngine.UI.UiCustomWidgetRegistry.UnregisterAssembly(UnloadingAssembly);
+            SharpEngine.UI.UiControllerRegistry.UnregisterAssembly(UnloadingAssembly);
+            SharpEngine.UI.UiBehaviorRegistry.UnregisterAssembly(UnloadingAssembly);
             SharpEngine.UI.UiViewModelRegistry.UnregisterAssembly(UnloadingAssembly);
         }
         Assemblies.Clear();

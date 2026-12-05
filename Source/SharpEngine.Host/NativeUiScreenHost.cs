@@ -102,7 +102,7 @@ internal sealed unsafe class NativeUiScreenHost : IUiScreenHost
         }
         if (ActiveInstance is not null)
         {
-            ActiveInstance.Session.FlushDirty();
+            ActiveInstance.Tick(DeltaSeconds);
         }
         Host.Update(DeltaSeconds, LastWidth, LastHeight);
     }

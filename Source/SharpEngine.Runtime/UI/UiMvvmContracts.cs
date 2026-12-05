@@ -79,6 +79,87 @@ public sealed class UiWidgetAttribute : Attribute
     }
 }
 
+[AttributeUsage(AttributeTargets.Class, Inherited = false)]
+public sealed class UiControllerAttribute : Attribute
+{
+    public UiControllerAttribute(string TypeId, string? DisplayName = null)
+    {
+        this.TypeId = TypeId;
+        this.DisplayName = string.IsNullOrWhiteSpace(DisplayName) ? TypeId : DisplayName;
+    }
+
+    public new string TypeId
+    {
+        get;
+    }
+    public string DisplayName
+    {
+        get;
+    }
+}
+
+[AttributeUsage(AttributeTargets.Field | AttributeTargets.Property, Inherited = false)]
+public sealed class UiBindWidgetAttribute : Attribute
+{
+    public UiBindWidgetAttribute(string? WidgetId = null)
+    {
+        this.WidgetId = WidgetId;
+    }
+
+    public string? WidgetId
+    {
+        get;
+    }
+    public bool Optional
+    {
+        get;
+        set;
+    }
+}
+
+[AttributeUsage(AttributeTargets.Field | AttributeTargets.Property, Inherited = false)]
+public sealed class UiBindControllerAttribute : Attribute
+{
+    public UiBindControllerAttribute(string? NodeId = null)
+    {
+        this.NodeId = NodeId;
+    }
+
+    public string? NodeId
+    {
+        get;
+    }
+    public bool Optional
+    {
+        get;
+        set;
+    }
+}
+
+[AttributeUsage(AttributeTargets.Class, Inherited = false)]
+public sealed class UiBehaviorAttribute : Attribute
+{
+    public UiBehaviorAttribute(string TypeId, string DisplayName, string Category = "Interaction")
+    {
+        this.TypeId = TypeId;
+        this.DisplayName = DisplayName;
+        this.Category = Category;
+    }
+
+    public new string TypeId
+    {
+        get;
+    }
+    public string DisplayName
+    {
+        get;
+    }
+    public string Category
+    {
+        get;
+    }
+}
+
 public interface INotifyUiChanged
 {
     event Action<string>? PropertyChanged;

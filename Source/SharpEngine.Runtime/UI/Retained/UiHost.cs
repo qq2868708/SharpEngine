@@ -9,6 +9,8 @@ public sealed class UiHost
     private readonly Dictionary<string, (int TextureId, int Width, int Height)> TextureCache = new(StringComparer.Ordinal);
     private readonly UiCanvasDrawList DrawList = new();
     private readonly List<UiWidget> FlatElements = new();
+    private readonly HashSet<UiWidget> BehaviorHoveredWidgets = new();
+    private readonly List<UiWidget> ActivePointerBehaviorWidgets = new();
 
     private UiWidget? RootValue;
     private UiWidget? ActivePopupValue;
@@ -137,6 +139,8 @@ public sealed class UiHost
             PressedWidget = null;
             CapturedWidget = null;
             FocusedWidget = null;
+            BehaviorHoveredWidgets.Clear();
+            ActivePointerBehaviorWidgets.Clear();
             ClosePopup();
             if (RootValue is not null)
             {
@@ -348,6 +352,8 @@ public sealed class UiHost
 
         if (EventKind == 3)
         {
+            UpdateBehaviorHoverChain(null);
+            ReleaseActiveBehaviorPointers(Fx, Fy, Button);
             if (CapturedWidget is not null)
             {
                 var Cancelled = CapturedWidget;
@@ -395,6 +401,7 @@ public sealed class UiHost
         }
 
         UpdateHover(InteractiveTarget);
+        UpdateBehaviorHoverChain(RawTarget);
 
         if (EventKind == 0)
         {
@@ -413,6 +420,7 @@ public sealed class UiHost
             {
                 Focus(InteractiveTarget.Focusable ? InteractiveTarget : null);
                 Handled = InteractiveTarget.OnPointerDown(Fx, Fy, Button, Modifiers);
+                NotifyActiveBehaviorPointerDown(RawTarget, Fx, Fy, Button);
                 if (Handled)
                 {
                     MarkPaintDirty();
@@ -427,6 +435,7 @@ public sealed class UiHost
                 Handled = UpTarget.OnPointerUp(Fx, Fy, Button, Modifiers);
                 MarkPaintDirty();
             }
+            ReleaseActiveBehaviorPointers(Fx, Fy, Button);
         }
         else if (EventKind == 4)
         {
@@ -738,6 +747,78 @@ public sealed class UiHost
             HoveredWidget.IsHovered = true;
         }
         MarkPaintDirty();
+    }
+
+    private void UpdateBehaviorHoverChain(UiWidget? RawTarget)
+    {
+        var NextSet = new HashSet<UiWidget>();
+        for (var Cursor = RawTarget; Cursor is not null; Cursor = Cursor.Parent)
+        {
+            if (Cursor.Enabled && Cursor.Visible && Cursor.Behaviors.Count > 0)
+            {
+                NextSet.Add(Cursor);
+            }
+        }
+
+        var Changed = false;
+        if (BehaviorHoveredWidgets.Count > 0)
+        {
+            var ToRemove = new List<UiWidget>();
+            foreach (var Previous in BehaviorHoveredWidgets)
+            {
+                if (!NextSet.Contains(Previous))
+                {
+                    ToRemove.Add(Previous);
+                }
+            }
+            for (var Index = 0; Index < ToRemove.Count; Index++)
+            {
+                var Widget = ToRemove[Index];
+                BehaviorHoveredWidgets.Remove(Widget);
+                Widget.NotifyBehaviorHoverChanged(false);
+                Changed = true;
+            }
+        }
+
+        foreach (var Current in NextSet)
+        {
+            if (BehaviorHoveredWidgets.Add(Current))
+            {
+                Current.NotifyBehaviorHoverChanged(true);
+                Changed = true;
+            }
+        }
+
+        if (Changed)
+        {
+            MarkPaintDirty();
+        }
+    }
+
+    private void NotifyActiveBehaviorPointerDown(UiWidget? RawTarget, float X, float Y, uint Button)
+    {
+        ActivePointerBehaviorWidgets.Clear();
+        for (var Cursor = RawTarget; Cursor is not null; Cursor = Cursor.Parent)
+        {
+            if (Cursor.Enabled && Cursor.Visible && Cursor.Behaviors.Count > 0)
+            {
+                ActivePointerBehaviorWidgets.Add(Cursor);
+                Cursor.NotifyBehaviorPointerDown(X, Y, Button);
+            }
+        }
+    }
+
+    private void ReleaseActiveBehaviorPointers(float X, float Y, uint Button)
+    {
+        if (ActivePointerBehaviorWidgets.Count == 0)
+        {
+            return;
+        }
+        for (var Index = 0; Index < ActivePointerBehaviorWidgets.Count; Index++)
+        {
+            ActivePointerBehaviorWidgets[Index].NotifyBehaviorPointerUp(X, Y, Button);
+        }
+        ActivePointerBehaviorWidgets.Clear();
     }
 
     private string ResolveElementId(UiWidget Widget)

@@ -17,6 +17,10 @@ public sealed record UiCommandBindingData(string Name, string? Parameter = null)
 
 public sealed record UiParameterDefinition(string Name, string Type, JsonNode? DefaultValue = null);
 
+public sealed record UiBehaviorAttachmentData(
+    string TypeId,
+    IReadOnlyDictionary<string, string>? Properties = null);
+
 public sealed record UiWidgetSlotData
 {
     public string WidthMode
@@ -390,6 +394,11 @@ public sealed record UiWidgetNode
         get;
         init;
     }
+    public IReadOnlyList<UiBehaviorAttachmentData> Behaviors
+    {
+        get;
+        init;
+    } = Array.Empty<UiBehaviorAttachmentData>();
     public IReadOnlyList<UiWidgetNode> Children
     {
         get;
@@ -420,13 +429,18 @@ public sealed class UiDocumentAsset
     private static readonly HashSet<string> AllowedRootFields = new(StringComparer.Ordinal)
     {
         "$schema", "schemaVersion", "name", "referenceSize", "theme", "styles",
-        "viewModelContract", "parameters", "designSamples", "root",
+        "viewModelContract", "controller", "parameters", "designSamples", "root",
     };
 
     private static readonly HashSet<string> AllowedNodeFields = new(StringComparer.Ordinal)
     {
         "id", "type", "name", "styleId", "visible", "enabled", "tooltip",
-        "slot", "props", "localStyle", "bindings", "command", "children",
+        "slot", "props", "localStyle", "bindings", "command", "behaviors", "children",
+    };
+
+    private static readonly HashSet<string> AllowedBehaviorFields = new(StringComparer.Ordinal)
+    {
+        "type", "props",
     };
 
     private static readonly HashSet<string> AllowedLocalStyleFields = new(StringComparer.Ordinal)
@@ -444,7 +458,8 @@ public sealed class UiDocumentAsset
         string? ViewModelContract,
         IReadOnlyList<UiParameterDefinition> Parameters,
         IReadOnlyDictionary<string, JsonObject> DesignSamples,
-        UiWidgetNode Root)
+        UiWidgetNode Root,
+        string? Controller = null)
     {
         this.Name = Name;
         this.ReferenceSize = ReferenceSize;
@@ -454,6 +469,7 @@ public sealed class UiDocumentAsset
         this.Parameters = Parameters;
         this.DesignSamples = DesignSamples;
         this.Root = Root;
+        this.Controller = Controller;
     }
 
     public string Name
@@ -473,6 +489,10 @@ public sealed class UiDocumentAsset
         get;
     }
     public string? ViewModelContract
+    {
+        get;
+    }
+    public string? Controller
     {
         get;
     }
@@ -497,7 +517,8 @@ public sealed class UiDocumentAsset
         IReadOnlyList<string>? Styles = null,
         string? ViewModelContract = null,
         IReadOnlyList<UiParameterDefinition>? Parameters = null,
-        IReadOnlyDictionary<string, JsonObject>? DesignSamples = null)
+        IReadOnlyDictionary<string, JsonObject>? DesignSamples = null,
+        string? Controller = null)
     {
         var Asset = new UiDocumentAsset(
             string.IsNullOrWhiteSpace(Name) ? "Untitled Screen" : Name.Trim(),
@@ -507,7 +528,8 @@ public sealed class UiDocumentAsset
             string.IsNullOrWhiteSpace(ViewModelContract) ? null : ViewModelContract.Trim(),
             Parameters ?? Array.Empty<UiParameterDefinition>(),
             DesignSamples ?? new Dictionary<string, JsonObject>(StringComparer.Ordinal),
-            Root);
+            Root,
+            string.IsNullOrWhiteSpace(Controller) ? null : Controller.Trim());
         return Parse(Asset.Serialize());
     }
 
@@ -521,7 +543,8 @@ public sealed class UiDocumentAsset
             ViewModelContract,
             Parameters,
             new Dictionary<string, JsonObject>(StringComparer.Ordinal),
-            Root);
+            Root,
+            Controller);
     }
 
     public UiDocumentAsset WithRoot(UiWidgetNode NextRoot)
@@ -534,7 +557,8 @@ public sealed class UiDocumentAsset
             ViewModelContract,
             Parameters,
             DesignSamples,
-            NextRoot).Serialize());
+            NextRoot,
+            Controller).Serialize());
     }
 
     public JsonObject ToJson()
@@ -561,6 +585,10 @@ public sealed class UiDocumentAsset
         if (!string.IsNullOrWhiteSpace(ViewModelContract))
         {
             Result["viewModelContract"] = ViewModelContract;
+        }
+        if (!string.IsNullOrWhiteSpace(Controller))
+        {
+            Result["controller"] = Controller;
         }
         if (Parameters.Count > 0)
         {
@@ -675,6 +703,22 @@ public sealed class UiDocumentAsset
         }
 
         var Contract = (Root["viewModelContract"] as JsonValue)?.GetValue<string?>()?.Trim();
+        string? Controller = null;
+        var ControllerNode = Root["controller"];
+        if (ControllerNode is not null)
+        {
+            var ControllerVal = ControllerNode as JsonValue;
+            string? RawController = null;
+            var HasControllerStr = ControllerVal is not null && ControllerVal.TryGetValue<string>(out RawController);
+            if (!HasControllerStr)
+            {
+                throw Error("SEUI_FIELD_INVALID", Source, "'controller' must be a string");
+            }
+            if (!string.IsNullOrWhiteSpace(RawController))
+            {
+                Controller = RawController.Trim();
+            }
+        }
         var Parameters = ParseParameters(Root["parameters"], Source);
         var Samples = ParseSamples(Root["designSamples"], Source);
 
@@ -695,7 +739,8 @@ public sealed class UiDocumentAsset
             string.IsNullOrWhiteSpace(Contract) ? null : Contract,
             Parameters,
             Samples,
-            RootNode);
+            RootNode,
+            Controller);
     }
 
     public static UiDocumentAsset Load(string Path)
@@ -803,6 +848,7 @@ public sealed class UiDocumentAsset
         var LocalStyle = ParseLocalStyle(Obj["localStyle"] as JsonObject, Source);
         var Bindings = ParseBindings(Obj["bindings"] as JsonObject, Source);
         var Command = ParseCommand(Obj["command"] as JsonObject);
+        var Behaviors = ParseBehaviors(Obj["behaviors"], Source, Id);
 
         var Children = new List<UiWidgetNode>();
         var ChildrenArr = Obj["children"] as JsonArray;
@@ -833,8 +879,91 @@ public sealed class UiDocumentAsset
             LocalStyle = LocalStyle,
             Bindings = Bindings,
             Command = Command,
+            Behaviors = Behaviors,
             Children = Children,
         };
+    }
+
+    private static IReadOnlyList<UiBehaviorAttachmentData> ParseBehaviors(
+        JsonNode? Node,
+        string Source,
+        string NodeId)
+    {
+        if (Node is null)
+        {
+            return Array.Empty<UiBehaviorAttachmentData>();
+        }
+        var Arr = Node as JsonArray;
+        if (Arr is null)
+        {
+            throw Error("SEUI_BEHAVIOR_INVALID", Source, $"Node '{NodeId}' field 'behaviors' must be an array");
+        }
+        var Result = new List<UiBehaviorAttachmentData>(Arr.Count);
+        var SeenTypes = new HashSet<string>(StringComparer.Ordinal);
+        for (var Index = 0; Index < Arr.Count; Index++)
+        {
+            var ItemObj = Arr[Index] as JsonObject;
+            if (ItemObj is null)
+            {
+                throw Error("SEUI_BEHAVIOR_INVALID", Source, $"Node '{NodeId}' behavior entry at index {Index} must be an object");
+            }
+            foreach (var Key in ItemObj.Select(Pair => Pair.Key))
+            {
+                if (!AllowedBehaviorFields.Contains(Key))
+                {
+                    throw Error("SEUI_BEHAVIOR_INVALID", Source, $"Unknown behavior field '{Key}' on node '{NodeId}'");
+                }
+            }
+            var TypeVal = ItemObj["type"] as JsonValue;
+            string? RawType = null;
+            var HasType = TypeVal is not null && TypeVal.TryGetValue<string>(out RawType);
+            if (!HasType || string.IsNullOrWhiteSpace(RawType))
+            {
+                throw Error("SEUI_BEHAVIOR_INVALID", Source, $"Node '{NodeId}' behavior at index {Index} requires a non-empty 'type'");
+            }
+            var TypeId = RawType.Trim();
+            if (!SeenTypes.Add(TypeId))
+            {
+                throw Error("SEUI_BEHAVIOR_INVALID", Source, $"Duplicate behavior '{TypeId}' on node '{NodeId}'");
+            }
+            Dictionary<string, string>? PropsMap = null;
+            var PropsNode = ItemObj["props"];
+            if (PropsNode is not null)
+            {
+                var PropsObj = PropsNode as JsonObject;
+                if (PropsObj is null)
+                {
+                    throw Error("SEUI_BEHAVIOR_INVALID", Source, $"Behavior '{TypeId}' on node '{NodeId}' field 'props' must be an object");
+                }
+                PropsMap = new Dictionary<string, string>(StringComparer.Ordinal);
+                foreach (var Pair in PropsObj)
+                {
+                    PropsMap[Pair.Key] = ExtractScalarString(Pair.Value);
+                }
+            }
+            Result.Add(new UiBehaviorAttachmentData(TypeId, PropsMap));
+        }
+        return Result;
+    }
+
+    private static string ExtractScalarString(JsonNode? Node)
+    {
+        var Val = Node as JsonValue;
+        if (Val is null)
+        {
+            return string.Empty;
+        }
+        string? Str = null;
+        if (Val.TryGetValue<string>(out Str) && Str is not null)
+        {
+            return Str;
+        }
+        bool BoolVal = false;
+        if (Val.TryGetValue<bool>(out BoolVal))
+        {
+            return BoolVal ? "true" : "false";
+        }
+        return Val.ToJsonString().Trim('"');
     }
 
     private static UiWidgetSlotData ParseSlot(JsonObject? Obj)
@@ -1100,6 +1229,29 @@ public sealed class UiDocumentAsset
                 CmdObj["parameter"] = Node.Command.Parameter;
             }
             Obj["command"] = CmdObj;
+        }
+        if (Node.Behaviors.Count > 0)
+        {
+            var BehaviorArray = new JsonArray();
+            for (var Index = 0; Index < Node.Behaviors.Count; Index++)
+            {
+                var Behavior = Node.Behaviors[Index];
+                var BehaviorObj = new JsonObject
+                {
+                    ["type"] = Behavior.TypeId,
+                };
+                if (Behavior.Properties is not null && Behavior.Properties.Count > 0)
+                {
+                    var PropsObj = new JsonObject();
+                    foreach (var Pair in Behavior.Properties.OrderBy(P => P.Key, StringComparer.Ordinal))
+                    {
+                        PropsObj[Pair.Key] = Pair.Value;
+                    }
+                    BehaviorObj["props"] = PropsObj;
+                }
+                BehaviorArray.Add(BehaviorObj);
+            }
+            Obj["behaviors"] = BehaviorArray;
         }
         if (Node.Children.Count > 0)
         {

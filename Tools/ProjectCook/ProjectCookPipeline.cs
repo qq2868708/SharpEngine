@@ -762,7 +762,7 @@ internal static class ProjectCookPipeline
                 }
 
                 CollectRetainedUiDependencies(Descriptor, Document, Assets, Dependencies);
-                ValidateRetainedUiContract(Descriptor, Document, UiContracts);
+                ValidateRetainedUiContract(Descriptor, Document, Assets, UiContracts);
 
                 var CookedDocument = Document;
                 if (Document.DesignSamples.Count > 0)
@@ -933,23 +933,52 @@ internal static class ProjectCookPipeline
     private static void ValidateRetainedUiContract(
         AssetDescriptor Descriptor,
         UiDocumentAsset Document,
+        AssetRegistry Assets,
         CookUiContractCatalog Catalog)
     {
-        if (string.IsNullOrWhiteSpace(Document.ViewModelContract))
+        foreach (var Node in Document.DescendantsAndSelf())
         {
-            return;
+            for (var Index = 0; Index < Node.Behaviors.Count; Index++)
+            {
+                var BehaviorType = Node.Behaviors[Index].TypeId;
+                UiBehaviorMetadata? BehMeta = null;
+                if (!Catalog.TryFindBehavior(BehaviorType, out BehMeta) || BehMeta is null)
+                {
+                    throw new CookException("SECOOK_UI_BEHAVIOR_INVALID",
+                        $"UI document '{Descriptor.Id}' node '{Node.Id}' attaches unregistered UiBehavior '{BehaviorType}'.");
+                }
+            }
         }
 
-        CookUiViewModelEntry? CompiledEntry;
-        UiViewModelContract? RuntimeEntry;
-        if (!Catalog.TryFindContract(Document.ViewModelContract, out CompiledEntry, out RuntimeEntry) ||
-            CompiledEntry is null)
+        UiControllerMetadata? ControllerMeta = null;
+        if (!string.IsNullOrWhiteSpace(Document.Controller))
         {
-            if (RuntimeEntry is null)
+            if (!Catalog.TryFindController(Document.Controller, out ControllerMeta) || ControllerMeta is null)
             {
-                throw new CookException("SECOOK_UI_CONTRACT_NOT_FOUND",
-                    $"UI document '{Descriptor.Id}' references unregistered ViewModel contract '{Document.ViewModelContract}'.");
+                throw new CookException("SECOOK_UI_CONTROLLER_INVALID",
+                    $"UI document '{Descriptor.Id}' references unregistered UiController '{Document.Controller}'.");
             }
+            ValidateDocumentControllerForCook(Descriptor, Document, ControllerMeta, Assets, Catalog);
+        }
+
+        CookUiViewModelEntry? CompiledEntry = null;
+        UiViewModelContract? RuntimeEntry = null;
+        if (!string.IsNullOrWhiteSpace(Document.ViewModelContract))
+        {
+            if (!Catalog.TryFindContract(Document.ViewModelContract, out CompiledEntry, out RuntimeEntry) ||
+                CompiledEntry is null)
+            {
+                if (RuntimeEntry is null)
+                {
+                    throw new CookException("SECOOK_UI_CONTRACT_NOT_FOUND",
+                        $"UI document '{Descriptor.Id}' references unregistered ViewModel contract '{Document.ViewModelContract}'.");
+                }
+                return;
+            }
+        }
+
+        if (CompiledEntry is null && ControllerMeta is null)
+        {
             return;
         }
 
@@ -957,16 +986,107 @@ internal static class ProjectCookPipeline
             .Select(P => P.Name)
             .ToHashSet(StringComparer.OrdinalIgnoreCase);
 
+        var CombinedCommands = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        if (CompiledEntry is not null)
+        {
+            foreach (var Cmd in CompiledEntry.Commands)
+            {
+                CombinedCommands.Add(Cmd);
+            }
+        }
+        if (ControllerMeta is not null)
+        {
+            foreach (var Cmd in CookUiContractCatalog.ExtractCommands(ControllerMeta.ControllerType))
+            {
+                CombinedCommands.Add(Cmd);
+            }
+        }
+
         var Scopes = new Stack<Type>();
-        Scopes.Push(CompiledEntry.ClrType);
-        ValidateNodeRecursive(Descriptor, Document.Root, CompiledEntry, ParameterNames, Scopes);
+        if (ControllerMeta is not null)
+        {
+            Scopes.Push(ControllerMeta.ControllerType);
+        }
+        if (CompiledEntry is not null)
+        {
+            Scopes.Push(CompiledEntry.ClrType);
+        }
+        var ContractLabel = CompiledEntry?.Key ?? ControllerMeta!.TypeId;
+        ValidateNodeRecursive(Descriptor, Document.Root, ContractLabel, ParameterNames, CombinedCommands, Scopes);
+    }
+
+    private static void ValidateDocumentControllerForCook(
+        AssetDescriptor Descriptor,
+        UiDocumentAsset Document,
+        UiControllerMetadata ControllerMeta,
+        AssetRegistry Assets,
+        CookUiContractCatalog Catalog)
+    {
+        var LocalNodes = Document.DescendantsAndSelf().ToDictionary(Node => Node.Id, StringComparer.Ordinal);
+        for (var Index = 0; Index < ControllerMeta.WidgetSlots.Count; Index++)
+        {
+            var Slot = ControllerMeta.WidgetSlots[Index];
+            UiWidgetNode? TargetNode = null;
+            if (!LocalNodes.TryGetValue(Slot.WidgetId, out TargetNode) || TargetNode is null)
+            {
+                if (!Slot.Optional)
+                {
+                    throw new CookException("SECOOK_UI_CONTROLLER_INVALID",
+                        $"UI document '{Descriptor.Id}' controller '{ControllerMeta.TypeId}' slot '{Slot.MemberName}' requires widget '#{Slot.WidgetId}'.");
+                }
+                continue;
+            }
+            if (!UiControllerRegistry.IsNodeCompatibleWithSlot(TargetNode, Slot))
+            {
+                throw new CookException("SECOOK_UI_CONTROLLER_INVALID",
+                    $"UI document '{Descriptor.Id}' controller '{ControllerMeta.TypeId}' slot '{Slot.MemberName}' expects {Slot.ExpectedWidgetType.Name}, got {TargetNode.Type} '#{Slot.WidgetId}'.");
+            }
+        }
+
+        for (var Index = 0; Index < ControllerMeta.ControllerSlots.Count; Index++)
+        {
+            var CtrlSlot = ControllerMeta.ControllerSlots[Index];
+            UiWidgetNode? TargetNode = null;
+            if (!LocalNodes.TryGetValue(CtrlSlot.NodeId, out TargetNode) || TargetNode is null)
+            {
+                if (!CtrlSlot.Optional)
+                {
+                    throw new CookException("SECOOK_UI_CONTROLLER_INVALID",
+                        $"UI document '{Descriptor.Id}' controller '{ControllerMeta.TypeId}' slot '{CtrlSlot.MemberName}' requires child WidgetUse '#{CtrlSlot.NodeId}'.");
+                }
+                continue;
+            }
+            if (!string.Equals(TargetNode.Type, "WidgetUse", StringComparison.Ordinal))
+            {
+                throw new CookException("SECOOK_UI_CONTROLLER_INVALID",
+                    $"UI document '{Descriptor.Id}' controller '{ControllerMeta.TypeId}' slot '{CtrlSlot.MemberName}' node '#{CtrlSlot.NodeId}' must be WidgetUse.");
+            }
+            var ChildAsset = Assets.Find(TargetNode.Props.ComponentAsset ?? string.Empty);
+            var ChildPath = ChildAsset is null ? null : Assets.ResolvePath(ChildAsset);
+            if (ChildAsset is null || !ChildAsset.Exists || ChildPath is null || !File.Exists(ChildPath))
+            {
+                throw new CookException("SECOOK_UI_CONTROLLER_INVALID",
+                    $"UI document '{Descriptor.Id}' controller '{ControllerMeta.TypeId}' slot '{CtrlSlot.MemberName}' could not load WidgetUse component.");
+            }
+            var ChildDoc = UiDocumentAsset.Parse(File.ReadAllText(ChildPath), ChildPath);
+            UiControllerMetadata? ChildMeta = null;
+            if (string.IsNullOrWhiteSpace(ChildDoc.Controller) ||
+                !Catalog.TryFindController(ChildDoc.Controller, out ChildMeta) ||
+                ChildMeta is null ||
+                !CtrlSlot.ExpectedControllerType.IsAssignableFrom(ChildMeta.ControllerType))
+            {
+                throw new CookException("SECOOK_UI_CONTROLLER_INVALID",
+                    $"UI document '{Descriptor.Id}' WidgetUse '#{CtrlSlot.NodeId}' controller '{ChildDoc.Controller ?? "(none)"}' does not match {CtrlSlot.ExpectedControllerType.Name}.");
+            }
+        }
     }
 
     private static void ValidateNodeRecursive(
         AssetDescriptor Descriptor,
         UiWidgetNode Node,
-        CookUiViewModelEntry Contract,
+        string ContractLabel,
         HashSet<string> ParameterNames,
+        HashSet<string> CombinedCommands,
         Stack<Type> Scopes)
     {
         if (string.Equals(Node.Type, "If", StringComparison.Ordinal))
@@ -992,7 +1112,7 @@ internal static class ProjectCookPipeline
             if (!TryResolveEnumerableInScopes(Scopes, ItemsPath, out PushedRepeatItem) || PushedRepeatItem is null)
             {
                 throw new CookException("SECOOK_UI_BINDING_INVALID",
-                    $"UI document '{Descriptor.Id}' Repeat node '{Node.Id}' itemsPath '{ItemsPath}' does not resolve to a readable collection on ViewModel '{Contract.Key}'.");
+                    $"UI document '{Descriptor.Id}' Repeat node '{Node.Id}' itemsPath '{ItemsPath}' does not resolve to a readable collection on contract '{ContractLabel}'.");
             }
         }
 
@@ -1006,10 +1126,10 @@ internal static class ProjectCookPipeline
 
         if (Node.Command is not null && !string.IsNullOrWhiteSpace(Node.Command.Name))
         {
-            if (!Contract.Commands.Contains(Node.Command.Name))
+            if (!CombinedCommands.Contains(Node.Command.Name))
             {
                 throw new CookException("SECOOK_UI_COMMAND_INVALID",
-                    $"UI document '{Descriptor.Id}' node '{Node.Id}' invokes unknown [UiCommand] '{Node.Command.Name}' on ViewModel '{Contract.Key}'.");
+                    $"UI document '{Descriptor.Id}' node '{Node.Id}' invokes unknown [UiCommand] '{Node.Command.Name}' on contract '{ContractLabel}'.");
             }
         }
 
@@ -1021,7 +1141,7 @@ internal static class ProjectCookPipeline
         {
             for (var Index = 0; Index < Node.Children.Count; Index++)
             {
-                ValidateNodeRecursive(Descriptor, Node.Children[Index], Contract, ParameterNames, Scopes);
+                ValidateNodeRecursive(Descriptor, Node.Children[Index], ContractLabel, ParameterNames, CombinedCommands, Scopes);
             }
         }
         finally

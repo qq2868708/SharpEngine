@@ -20,6 +20,7 @@ public abstract class UiWidget
 {
     private readonly List<UiWidget> ChildList = new();
     private readonly List<string> ClassList = new();
+    private readonly List<UiBehaviorBase> AttachedBehaviors = new();
     private bool VisibleValue = true;
     private bool EnabledValue = true;
     private UiLayoutSlot SlotValue = UiLayoutSlot.Default;
@@ -171,6 +172,14 @@ public abstract class UiWidget
         }
     }
 
+    public IReadOnlyList<UiBehaviorBase> Behaviors
+    {
+        get
+        {
+            return AttachedBehaviors;
+        }
+    }
+
     public UiWidget? Parent
     {
         get;
@@ -293,6 +302,47 @@ public abstract class UiWidget
         InvalidateLayout();
     }
 
+    public void AddBehavior(UiBehaviorBase Behavior)
+    {
+        ArgumentNullException.ThrowIfNull(Behavior);
+        if (AttachedBehaviors.Contains(Behavior))
+        {
+            return;
+        }
+        AttachedBehaviors.Add(Behavior);
+        if (Host is not null)
+        {
+            Behavior.AttachInternal(this);
+        }
+        InvalidatePaint();
+    }
+
+    public bool RemoveBehavior(UiBehaviorBase Behavior)
+    {
+        ArgumentNullException.ThrowIfNull(Behavior);
+        if (!AttachedBehaviors.Remove(Behavior))
+        {
+            return false;
+        }
+        Behavior.DetachInternal();
+        InvalidatePaint();
+        return true;
+    }
+
+    public void ClearBehaviors()
+    {
+        if (AttachedBehaviors.Count == 0)
+        {
+            return;
+        }
+        for (var I = AttachedBehaviors.Count - 1; I >= 0; I--)
+        {
+            AttachedBehaviors[I].DetachInternal();
+        }
+        AttachedBehaviors.Clear();
+        InvalidatePaint();
+    }
+
     public void InvalidateLayout()
     {
         Host?.MarkLayoutDirty();
@@ -301,6 +351,16 @@ public abstract class UiWidget
     public void InvalidatePaint()
     {
         Host?.MarkPaintDirty();
+    }
+
+    protected void CapturePointer()
+    {
+        Host?.CapturePointer(this);
+    }
+
+    protected void ReleasePointerCapture()
+    {
+        Host?.ReleasePointerCapture(this);
     }
 
     public UiSize Measure(UiSize Available)
@@ -565,9 +625,42 @@ public abstract class UiWidget
             KeepAnimating = true;
             InvalidatePaint();
         }
+        for (var I = 0; I < AttachedBehaviors.Count; I++)
+        {
+            var BehaviorKeep = false;
+            AttachedBehaviors[I].TickInternal(DeltaSeconds, ref BehaviorKeep);
+            if (BehaviorKeep)
+            {
+                KeepAnimating = true;
+            }
+        }
         for (var I = 0; I < ChildList.Count; I++)
         {
             ChildList[I].AdvanceAnimation(DeltaSeconds, ref KeepAnimating);
+        }
+    }
+
+    internal void NotifyBehaviorHoverChanged(bool Hovered)
+    {
+        for (var I = 0; I < AttachedBehaviors.Count; I++)
+        {
+            AttachedBehaviors[I].HoverChangedInternal(Hovered);
+        }
+    }
+
+    internal void NotifyBehaviorPointerDown(float X, float Y, uint Button)
+    {
+        for (var I = 0; I < AttachedBehaviors.Count; I++)
+        {
+            AttachedBehaviors[I].PointerDownInternal(X, Y, Button);
+        }
+    }
+
+    internal void NotifyBehaviorPointerUp(float X, float Y, uint Button)
+    {
+        for (var I = 0; I < AttachedBehaviors.Count; I++)
+        {
+            AttachedBehaviors[I].PointerUpInternal(X, Y, Button);
         }
     }
 
@@ -726,7 +819,25 @@ public abstract class UiWidget
 
     internal void AttachHostRecursive(UiHost? NewHost)
     {
+        var PreviousHost = Host;
         Host = NewHost;
+        if (NewHost is null && PreviousHost is not null)
+        {
+            for (var I = AttachedBehaviors.Count - 1; I >= 0; I--)
+            {
+                AttachedBehaviors[I].DetachInternal();
+            }
+        }
+        else if (NewHost is not null)
+        {
+            for (var I = 0; I < AttachedBehaviors.Count; I++)
+            {
+                if (!AttachedBehaviors[I].IsAttached)
+                {
+                    AttachedBehaviors[I].AttachInternal(this);
+                }
+            }
+        }
         for (var I = 0; I < ChildList.Count; I++)
         {
             ChildList[I].AttachHostRecursive(NewHost);

@@ -756,6 +756,7 @@ try
 
     BasicAssetEditorsValidation.Run(runtime, temporary.FullName, Require);
     CollectionEditorsValidation.Run(runtime, temporary.FullName, Require);
+    SharpEngine.EditorValidation.UiCompositionAuthoringValidation.RunEditorIntegration(runtime, temporary.FullName, Require);
     MapEditorsValidation.Run(runtime, temporary.FullName, Require);
     StructEditorsValidation.Run(runtime, temporary.FullName, Require);
     StructPresentationPerformanceValidation.Run(runtime, temporary.FullName, Require);

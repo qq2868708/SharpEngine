@@ -466,6 +466,14 @@ public sealed class ButtonWidget : UiWidget
         return false;
     }
 
+    public void PerformClick()
+    {
+        if (Enabled && Visible)
+        {
+            TriggerClick();
+        }
+    }
+
     private void TriggerClick()
     {
         Clicked?.Invoke();

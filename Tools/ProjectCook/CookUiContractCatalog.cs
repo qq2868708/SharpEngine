@@ -22,17 +22,23 @@ internal sealed class CookUiContractCatalog
     private readonly Dictionary<string, CookUiViewModelEntry> LatestById;
     private readonly Dictionary<string, UiViewModelContract> RuntimeContractsByKey;
     private readonly Dictionary<string, UiViewModelContract> RuntimeLatestById;
+    private readonly Dictionary<string, UiControllerMetadata> ControllersById;
+    private readonly Dictionary<string, UiBehaviorMetadata> BehaviorsById;
 
     private CookUiContractCatalog(
         Dictionary<string, CookUiViewModelEntry> ByKey,
         Dictionary<string, CookUiViewModelEntry> LatestById,
         Dictionary<string, UiViewModelContract> RuntimeContractsByKey,
-        Dictionary<string, UiViewModelContract> RuntimeLatestById)
+        Dictionary<string, UiViewModelContract> RuntimeLatestById,
+        Dictionary<string, UiControllerMetadata> ControllersById,
+        Dictionary<string, UiBehaviorMetadata> BehaviorsById)
     {
         this.ByKey = ByKey;
         this.LatestById = LatestById;
         this.RuntimeContractsByKey = RuntimeContractsByKey;
         this.RuntimeLatestById = RuntimeLatestById;
+        this.ControllersById = ControllersById;
+        this.BehaviorsById = BehaviorsById;
     }
 
     internal static CookUiContractCatalog Discover(IEnumerable<Assembly> Assemblies)
@@ -41,6 +47,8 @@ internal sealed class CookUiContractCatalog
         var LatestById = new Dictionary<string, CookUiViewModelEntry>(StringComparer.Ordinal);
         var RuntimeByKey = new Dictionary<string, UiViewModelContract>(StringComparer.Ordinal);
         var RuntimeLatestById = new Dictionary<string, UiViewModelContract>(StringComparer.Ordinal);
+        var ControllersById = new Dictionary<string, UiControllerMetadata>(StringComparer.Ordinal);
+        var BehaviorsById = new Dictionary<string, UiBehaviorMetadata>(StringComparer.Ordinal);
 
         var AllAssemblies = Assemblies
             .Append(typeof(UiViewModelAttribute).Assembly)
@@ -65,6 +73,17 @@ internal sealed class CookUiContractCatalog
                 {
                     continue;
                 }
+                var CtrlMeta = UiControllerRegistry.InspectControllerType(Candidate);
+                if (CtrlMeta is not null)
+                {
+                    ControllersById[CtrlMeta.TypeId] = CtrlMeta;
+                }
+                var BehMeta = UiBehaviorRegistry.InspectBehaviorType(Candidate);
+                if (BehMeta is not null)
+                {
+                    BehaviorsById[BehMeta.TypeId] = BehMeta;
+                }
+
                 var Attr = Candidate.GetCustomAttributes(inherit: false)
                     .OfType<UiViewModelAttribute>()
                     .FirstOrDefault();
@@ -73,21 +92,7 @@ internal sealed class CookUiContractCatalog
                     continue;
                 }
 
-                var Commands = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-                foreach (var Method in Candidate.GetMethods(BindingFlags.Public | BindingFlags.Instance))
-                {
-                    var CmdAttr = Method.GetCustomAttributes(inherit: false)
-                        .OfType<UiCommandAttribute>()
-                        .FirstOrDefault();
-                    if (CmdAttr is null)
-                    {
-                        continue;
-                    }
-                    var CmdName = string.IsNullOrWhiteSpace(CmdAttr.Name)
-                        ? ToCamelCase(Method.Name)
-                        : CmdAttr.Name.Trim();
-                    Commands.Add(CmdName);
-                }
+                var Commands = ExtractCommands(Candidate);
 
                 var Entry = new CookUiViewModelEntry(
                     Attr.Id,
@@ -115,7 +120,56 @@ internal sealed class CookUiContractCatalog
             }
         }
 
-        return new CookUiContractCatalog(ByKey, LatestById, RuntimeByKey, RuntimeLatestById);
+        foreach (var RegisteredCtrl in UiControllerRegistry.AllMetadata())
+        {
+            ControllersById.TryAdd(RegisteredCtrl.TypeId, RegisteredCtrl);
+        }
+        foreach (var RegisteredBeh in UiBehaviorRegistry.AllMetadata())
+        {
+            BehaviorsById.TryAdd(RegisteredBeh.TypeId, RegisteredBeh);
+        }
+
+        return new CookUiContractCatalog(ByKey, LatestById, RuntimeByKey, RuntimeLatestById, ControllersById, BehaviorsById);
+    }
+
+    internal bool TryFindController(string TypeId, out UiControllerMetadata? Metadata)
+    {
+        Metadata = null;
+        if (string.IsNullOrWhiteSpace(TypeId))
+        {
+            return false;
+        }
+        return ControllersById.TryGetValue(TypeId.Trim(), out Metadata);
+    }
+
+    internal bool TryFindBehavior(string TypeId, out UiBehaviorMetadata? Metadata)
+    {
+        Metadata = null;
+        if (string.IsNullOrWhiteSpace(TypeId))
+        {
+            return false;
+        }
+        return BehaviorsById.TryGetValue(TypeId.Trim(), out Metadata);
+    }
+
+    internal static HashSet<string> ExtractCommands(Type TargetType)
+    {
+        var Commands = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var Method in TargetType.GetMethods(BindingFlags.Public | BindingFlags.Instance))
+        {
+            var CmdAttr = Method.GetCustomAttributes(inherit: false)
+                .OfType<UiCommandAttribute>()
+                .FirstOrDefault();
+            if (CmdAttr is null)
+            {
+                continue;
+            }
+            var CmdName = string.IsNullOrWhiteSpace(CmdAttr.Name)
+                ? ToCamelCase(Method.Name)
+                : CmdAttr.Name.Trim();
+            Commands.Add(CmdName);
+        }
+        return Commands;
     }
 
     internal bool TryFindContract(string KeyOrId, out CookUiViewModelEntry? CompiledEntry, out UiViewModelContract? RuntimeEntry)

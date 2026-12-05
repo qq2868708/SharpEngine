@@ -93,6 +93,23 @@ internal sealed partial class UiAssetEditorInstance
             return "<div class=\"ui-editor-empty\">Parse error in .sui document.</div>";
         }
 
+        var BoundNodeIds = new HashSet<string>(StringComparer.Ordinal);
+        if (!string.IsNullOrWhiteSpace(CurrentDocument.Controller))
+        {
+            UiControllerMetadata? CtrlMeta = null;
+            if (UiControllerRegistry.TryGetMetadata(CurrentDocument.Controller, out CtrlMeta) && CtrlMeta is not null)
+            {
+                for (var Index = 0; Index < CtrlMeta.WidgetSlots.Count; Index++)
+                {
+                    BoundNodeIds.Add(CtrlMeta.WidgetSlots[Index].WidgetId);
+                }
+                for (var Index = 0; Index < CtrlMeta.ControllerSlots.Count; Index++)
+                {
+                    BoundNodeIds.Add(CtrlMeta.ControllerSlots[Index].NodeId);
+                }
+            }
+        }
+
         var TreeNodes = new List<UiTreeNode>();
         var ByKey = new Dictionary<string, UiWidgetNode>(StringComparer.Ordinal);
         CollectTreeNodes(CurrentDocument.Root, null, TreeNodes, ByKey);
@@ -107,6 +124,18 @@ internal sealed partial class UiAssetEditorInstance
             var Detail = IsRef
                 ? $"REF / {Node.Props.ComponentAsset} / #{Node.Id}"
                 : $"{Node.Type} / #{Node.Id}";
+            if (BoundNodeIds.Contains(Node.Id))
+            {
+                Detail += " · [C# Bound]";
+            }
+            if (Node.Behaviors.Count == 1)
+            {
+                Detail += " · [1 Behavior]";
+            }
+            else if (Node.Behaviors.Count > 1)
+            {
+                Detail += $" · [{Node.Behaviors.Count} Behaviors]";
+            }
             return new UiTreeRow(
                 Node.Id,
                 Display,
@@ -589,6 +618,61 @@ internal sealed partial class UiAssetEditorInstance
             "editor.ui-doc:contract:",
             IsReadOnly));
 
+        var ControllerOptions = new List<(string Id, string Label)>
+        {
+            (string.Empty, "(None)"),
+        };
+        var RegisteredControllers = UiControllerRegistry.AllMetadata();
+        for (var Index = 0; Index < RegisteredControllers.Count; Index++)
+        {
+            var Item = RegisteredControllers[Index];
+            ControllerOptions.Add((Item.TypeId, $"{Item.DisplayName} ({Item.TypeId})"));
+        }
+        UiControllerMetadata? ActiveCtrlMeta = null;
+        if (!string.IsNullOrWhiteSpace(Doc.Controller) &&
+            !UiControllerRegistry.TryGetMetadata(Doc.Controller, out ActiveCtrlMeta))
+        {
+            ControllerOptions.Add((Doc.Controller, $"{Doc.Controller} (Unregistered)"));
+        }
+        Markup.Append(UiValueEditors.Choice(
+            "UI Controller",
+            "uiDocController",
+            Doc.Controller ?? string.Empty,
+            ControllerOptions,
+            "editor.ui-doc:controller:",
+            IsReadOnly));
+
+        if (ActiveCtrlMeta is not null && ActiveCtrlMeta.WidgetSlots.Count > 0)
+        {
+            var BoundCount = 0;
+            var MissingCount = 0;
+            for (var Index = 0; Index < ActiveCtrlMeta.WidgetSlots.Count; Index++)
+            {
+                if (FindNodeById(Doc.Root, ActiveCtrlMeta.WidgetSlots[Index].WidgetId) is not null)
+                {
+                    BoundCount++;
+                }
+                else
+                {
+                    MissingCount++;
+                }
+            }
+            Markup.Append(AssetEditorInstanceUtilities.ReadOnlyField(
+                "Bound Widget Slots",
+                $"{BoundCount} / {ActiveCtrlMeta.WidgetSlots.Count} bound"));
+            if (MissingCount > 0)
+            {
+                Markup.Append("<div class=\"ui-element-tools\">")
+                    .Append(UiEditorHostBridge.BuildButton(
+                        "uiDocSyncControllerSlots",
+                        $"Create Missing Bound Widgets ({MissingCount})",
+                        "editor.ui-doc:syncControllerSlots",
+                        !IsReadOnly,
+                        "asset-button"))
+                    .Append("</div>");
+            }
+        }
+
         Markup.Append("<div class=\"ui-section-subtitle\">Style Sheets</div>");
         var AvailableStyles = UiEditorHostBridge.BuildAssetOptions(Context.Runtime.Assets, "UiStyle", string.Empty)
             .Where(Option => !string.IsNullOrEmpty(Option.Id));
@@ -631,6 +715,7 @@ internal sealed partial class UiAssetEditorInstance
 
         AppendSlotSection(Markup, Node.Slot, Parent?.Type);
         AppendPropsSection(Markup, Doc, Node);
+        AppendBehaviorsSection(Markup, Node);
         AppendLocalStyleSection(Markup, Node);
         AppendBindingsAndCommandSection(Markup, Doc, Node);
     }
@@ -739,27 +824,47 @@ internal sealed partial class UiAssetEditorInstance
     private void AppendCustomWidgetProperties(StringBuilder Markup, UiWidgetNode Node)
     {
         var TypeId = Node.Props.CustomWidgetType ?? string.Empty;
-        UiCustomWidgetMetadata? Meta;
+        UiCustomWidgetMetadata? Meta = null;
         if (!UiCustomWidgetRegistry.TryGetMetadata(TypeId, out Meta) || Meta is null)
         {
             return;
         }
-        for (var Index = 0; Index < Meta.Properties.Count; Index++)
+        AppendTypedPropertyEditors(
+            Markup,
+            Meta.Properties,
+            Node.Props.ParameterOverrides,
+            "uiPropCustom-",
+            "editor.ui-prop:paramOverride:");
+    }
+
+    private void AppendTypedPropertyEditors(
+        StringBuilder Markup,
+        IReadOnlyList<UiCustomWidgetProperty> Properties,
+        IReadOnlyDictionary<string, string>? Values,
+        string IdPrefix,
+        string ActionPrefix,
+        HashSet<string>? SkipNames = null)
+    {
+        for (var Index = 0; Index < Properties.Count; Index++)
         {
-            var PropDesc = Meta.Properties[Index];
+            var PropDesc = Properties[Index];
             if (!PropDesc.CanWrite)
             {
                 continue;
             }
-            string? Current = null;
-            if (Node.Props.ParameterOverrides is not null)
+            if (SkipNames is not null && SkipNames.Contains(PropDesc.Name))
             {
-                Node.Props.ParameterOverrides.TryGetValue(PropDesc.Name, out Current);
+                continue;
+            }
+            string? Current = null;
+            if (Values is not null)
+            {
+                Values.TryGetValue(PropDesc.Name, out Current);
             }
             var Underlying = Nullable.GetUnderlyingType(PropDesc.Property.PropertyType) ?? PropDesc.Property.PropertyType;
             var Enc = Uri.EscapeDataString(PropDesc.Name);
-            var ActionPrefix = "editor.ui-prop:paramOverride:" + Enc + ":";
-            var ControlId = "uiPropCustom-" + SanitizeDomId(PropDesc.Name);
+            var ItemAction = ActionPrefix + Enc + ":";
+            var ControlId = IdPrefix + SanitizeDomId(PropDesc.Name);
             if (Underlying == typeof(bool))
             {
                 var SelectedBool = string.Equals(Current, "true", StringComparison.OrdinalIgnoreCase) ? "true" : "false";
@@ -768,7 +873,7 @@ internal sealed partial class UiAssetEditorInstance
                     ControlId,
                     SelectedBool,
                     new[] { ("true", "True"), ("false", "False") },
-                    ActionPrefix,
+                    ItemAction,
                     IsReadOnly));
             }
             else if (Underlying.IsEnum)
@@ -784,7 +889,7 @@ internal sealed partial class UiAssetEditorInstance
                     ControlId,
                     Current ?? EnumNames.FirstOrDefault() ?? string.Empty,
                     EnumOptions,
-                    ActionPrefix,
+                    ItemAction,
                     IsReadOnly));
             }
             else
@@ -792,11 +897,70 @@ internal sealed partial class UiAssetEditorInstance
                 Markup.Append(AssetEditorInstanceUtilities.Field(
                     PropDesc.Name,
                     Current ?? string.Empty,
-                    ActionPrefix,
+                    ItemAction,
                     IsReadOnly,
                     Id: ControlId));
             }
         }
+    }
+
+    private void AppendBehaviorsSection(StringBuilder Markup, UiWidgetNode Node)
+    {
+        Markup.Append("<div class=\"ui-section-title\">Behaviors</div>");
+        var AttachedIds = new HashSet<string>(StringComparer.Ordinal);
+        for (var Index = 0; Index < Node.Behaviors.Count; Index++)
+        {
+            var Attachment = Node.Behaviors[Index];
+            AttachedIds.Add(Attachment.TypeId);
+            UiBehaviorMetadata? Meta = null;
+            var Registered = UiBehaviorRegistry.TryGetMetadata(Attachment.TypeId, out Meta) && Meta is not null;
+            var Header = Registered
+                ? $"{Meta!.DisplayName} ({Attachment.TypeId})"
+                : $"{Attachment.TypeId} (Unregistered)";
+            var EscType = Uri.EscapeDataString(Attachment.TypeId);
+            var SafeType = SanitizeDomId(Attachment.TypeId);
+            Markup.Append("<div class=\"ui-section-subtitle\">")
+                .Append(AssetEditorInstanceUtilities.Escape(Header))
+                .Append("</div>");
+            Markup.Append("<div class=\"ui-element-tools\">")
+                .Append(UiEditorHostBridge.BuildButton(
+                    "uiBehaviorRemove-" + SafeType,
+                    "Remove",
+                    "editor.ui-behavior:remove:" + EscType,
+                    !IsReadOnly,
+                    "ui-tool-button"))
+                .Append("</div>");
+            if (Registered && Meta is not null && Meta.Properties.Count > 0)
+            {
+                AppendTypedPropertyEditors(
+                    Markup,
+                    Meta.Properties,
+                    Attachment.Properties,
+                    "uiBehaviorProp-" + SafeType + "-",
+                    "editor.ui-behavior:prop:" + EscType + ":");
+            }
+        }
+
+        var AddOptions = new List<(string Id, string Label)>
+        {
+            (string.Empty, "(Add Behavior)"),
+        };
+        var AllBehaviors = UiBehaviorRegistry.AllMetadata();
+        for (var Index = 0; Index < AllBehaviors.Count; Index++)
+        {
+            var Item = AllBehaviors[Index];
+            if (!AttachedIds.Contains(Item.TypeId))
+            {
+                AddOptions.Add((Item.TypeId, $"{Item.Category}: {Item.DisplayName} ({Item.TypeId})"));
+            }
+        }
+        Markup.Append(UiValueEditors.Choice(
+            "Add Behavior",
+            "uiBehaviorAdd",
+            string.Empty,
+            AddOptions,
+            "editor.ui-behavior:add:",
+            IsReadOnly || AddOptions.Count <= 1));
     }
 
     private void AppendWidgetUseParameters(StringBuilder Markup, UiWidgetNode Node)
@@ -814,8 +978,10 @@ internal sealed partial class UiAssetEditorInstance
         try
         {
             var CompDoc = UiDocumentAsset.Load(CompPath);
+            var RenderedNames = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             foreach (var Param in CompDoc.Parameters)
             {
+                RenderedNames.Add(Param.Name);
                 string? Current = null;
                 if (Node.Props.ParameterOverrides is not null)
                 {
@@ -829,6 +995,20 @@ internal sealed partial class UiAssetEditorInstance
                     "editor.ui-prop:paramOverride:" + Enc + ":",
                     IsReadOnly,
                     Id: "uiPropParam-" + Enc));
+            }
+            if (!string.IsNullOrWhiteSpace(CompDoc.Controller))
+            {
+                UiControllerMetadata? CompCtrlMeta = null;
+                if (UiControllerRegistry.TryGetMetadata(CompDoc.Controller, out CompCtrlMeta) && CompCtrlMeta is not null)
+                {
+                    AppendTypedPropertyEditors(
+                        Markup,
+                        CompCtrlMeta.Properties,
+                        Node.Props.ParameterOverrides,
+                        "uiPropCtrl-",
+                        "editor.ui-prop:paramOverride:",
+                        RenderedNames);
+                }
             }
         }
         catch
@@ -881,6 +1061,57 @@ internal sealed partial class UiAssetEditorInstance
             }
             BindableProps.Add("visible");
             BindableProps.Add("enabled");
+        }
+        else if (string.Equals(Node.Type, "WidgetUse", StringComparison.Ordinal))
+        {
+            if (!string.IsNullOrWhiteSpace(Node.Props.ComponentAsset) && Context.Runtime.Assets is not null)
+            {
+                var CompDesc = Context.Runtime.Assets.Find(Node.Props.ComponentAsset);
+                var CompPath = CompDesc is null ? null : Context.Runtime.Assets.ResolvePath(CompDesc);
+                if (CompPath is not null && File.Exists(CompPath))
+                {
+                    try
+                    {
+                        var CompDoc = UiDocumentAsset.Load(CompPath);
+                        for (var Index = 0; Index < CompDoc.Parameters.Count; Index++)
+                        {
+                            var ParamName = CompDoc.Parameters[Index].Name;
+                            if (!string.IsNullOrWhiteSpace(ParamName) &&
+                                !BindableProps.Contains(ParamName, StringComparer.OrdinalIgnoreCase))
+                            {
+                                BindableProps.Add(ParamName);
+                            }
+                        }
+                        if (!string.IsNullOrWhiteSpace(CompDoc.Controller))
+                        {
+                            UiControllerMetadata? CompCtrlMeta = null;
+                            if (UiControllerRegistry.TryGetMetadata(CompDoc.Controller, out CompCtrlMeta) && CompCtrlMeta is not null)
+                            {
+                                for (var Index = 0; Index < CompCtrlMeta.Properties.Count; Index++)
+                                {
+                                    var CtrlProp = CompCtrlMeta.Properties[Index];
+                                    if (CtrlProp.CanWrite &&
+                                        !BindableProps.Contains(CtrlProp.Name, StringComparer.OrdinalIgnoreCase))
+                                    {
+                                        BindableProps.Add(CtrlProp.Name);
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    catch
+                    {
+                    }
+                }
+            }
+            if (!BindableProps.Contains("visible", StringComparer.OrdinalIgnoreCase))
+            {
+                BindableProps.Add("visible");
+            }
+            if (!BindableProps.Contains("enabled", StringComparer.OrdinalIgnoreCase))
+            {
+                BindableProps.Add("enabled");
+            }
         }
         else
         {
@@ -1027,29 +1258,57 @@ internal sealed partial class UiAssetEditorInstance
         {
             Result.Add(new SchemaBindingOption(Param.Name, Param.Type, false));
         }
+        if (!string.IsNullOrWhiteSpace(Doc.Controller))
+        {
+            UiControllerMetadata? CtrlMeta = null;
+            if (UiControllerRegistry.TryGetMetadata(Doc.Controller, out CtrlMeta) && CtrlMeta is not null)
+            {
+                for (var Index = 0; Index < CtrlMeta.Properties.Count; Index++)
+                {
+                    var PropDesc = CtrlMeta.Properties[Index];
+                    if (!Result.Any(Item => string.Equals(Item.Path, PropDesc.Name, StringComparison.OrdinalIgnoreCase)))
+                    {
+                        Result.Add(new SchemaBindingOption(PropDesc.Name, PropDesc.Property.PropertyType.Name, PropDesc.CanWrite));
+                    }
+                }
+            }
+        }
         return Result;
     }
 
     private IReadOnlyList<string> ResolveContractCommands(UiDocumentAsset Doc)
     {
         var CommandsList = new List<string>();
-        if (string.IsNullOrWhiteSpace(Doc.ViewModelContract))
+        if (!string.IsNullOrWhiteSpace(Doc.ViewModelContract))
         {
-            return CommandsList;
+            var Contract = Context.Runtime.UiRuntime.ViewModelContracts
+                .FirstOrDefault(C => string.Equals(C.Key, Doc.ViewModelContract, StringComparison.Ordinal) ||
+                    string.Equals(C.Id, Doc.ViewModelContract, StringComparison.Ordinal));
+            if (Contract is not null)
+            {
+                var ClrType = ResolveContractClrType(Contract.RuntimeType);
+                if (ClrType is not null)
+                {
+                    CollectUiCommands(ClrType, CommandsList);
+                }
+            }
         }
-        var Contract = Context.Runtime.UiRuntime.ViewModelContracts
-            .FirstOrDefault(C => string.Equals(C.Key, Doc.ViewModelContract, StringComparison.Ordinal) ||
-                string.Equals(C.Id, Doc.ViewModelContract, StringComparison.Ordinal));
-        if (Contract is null)
+        if (!string.IsNullOrWhiteSpace(Doc.Controller))
         {
-            return CommandsList;
+            UiControllerMetadata? CtrlMeta = null;
+            if (UiControllerRegistry.TryGetMetadata(Doc.Controller, out CtrlMeta) && CtrlMeta is not null)
+            {
+                CollectUiCommands(CtrlMeta.ControllerType, CommandsList);
+            }
         }
-        var ClrType = ResolveContractClrType(Contract.RuntimeType);
-        if (ClrType is null)
-        {
-            return CommandsList;
-        }
-        foreach (var Method in ClrType.GetMethods(BindingFlags.Public | BindingFlags.Instance))
+        return CommandsList.Distinct(StringComparer.OrdinalIgnoreCase)
+            .OrderBy(C => C, StringComparer.OrdinalIgnoreCase)
+            .ToArray();
+    }
+
+    private static void CollectUiCommands(Type TargetType, List<string> Output)
+    {
+        foreach (var Method in TargetType.GetMethods(BindingFlags.Public | BindingFlags.Instance))
         {
             var Attr = Method.GetCustomAttributes(inherit: false).OfType<UiCommandAttribute>().FirstOrDefault();
             if (Attr is null)
@@ -1059,9 +1318,8 @@ internal sealed partial class UiAssetEditorInstance
             var Name = string.IsNullOrWhiteSpace(Attr.Name)
                 ? char.ToLowerInvariant(Method.Name[0]) + Method.Name[1..]
                 : Attr.Name.Trim();
-            CommandsList.Add(Name);
+            Output.Add(Name);
         }
-        return CommandsList.OrderBy(C => C, StringComparer.OrdinalIgnoreCase).ToArray();
     }
 
     private static Type? ResolveContractClrType(string FullName)
@@ -1207,13 +1465,23 @@ internal sealed partial class UiAssetEditorInstance
 
     private void ValidateDocumentAgainstSchema(UiDocumentAsset Doc, List<AssetDocumentDiagnostic> Diags)
     {
-        var Contract = Context.Runtime.UiRuntime.ViewModelContracts
-            .FirstOrDefault(C => string.Equals(C.Key, Doc.ViewModelContract, StringComparison.Ordinal) ||
-                string.Equals(C.Id, Doc.ViewModelContract, StringComparison.Ordinal));
-        if (Contract is null)
+        var ContractName = Doc.Controller ?? string.Empty;
+        if (!string.IsNullOrWhiteSpace(Doc.ViewModelContract))
         {
-            Diags.Add(new AssetDocumentDiagnostic("warning", "SEUI_CONTRACT_MISSING",
-                $"ViewModel contract '{Doc.ViewModelContract}' is not currently loaded"));
+            var Contract = Context.Runtime.UiRuntime.ViewModelContracts
+                .FirstOrDefault(C => string.Equals(C.Key, Doc.ViewModelContract, StringComparison.Ordinal) ||
+                    string.Equals(C.Id, Doc.ViewModelContract, StringComparison.Ordinal));
+            if (Contract is null)
+            {
+                Diags.Add(new AssetDocumentDiagnostic("warning", "SEUI_CONTRACT_MISSING",
+                    $"ViewModel contract '{Doc.ViewModelContract}' is not currently loaded"));
+                return;
+            }
+            ContractName = Contract.Key;
+        }
+        else if (string.IsNullOrWhiteSpace(Doc.Controller) ||
+            !UiControllerRegistry.TryGetMetadata(Doc.Controller, out _))
+        {
             return;
         }
         var Cmds = ResolveContractCommands(Doc).ToHashSet(StringComparer.OrdinalIgnoreCase);
@@ -1229,7 +1497,7 @@ internal sealed partial class UiAssetEditorInstance
                     if (Match is null)
                     {
                         Diags.Add(new AssetDocumentDiagnostic("warning", "SEUI_BINDING_INVALID",
-                            $"Node '{Node.Id}' binding '{Pair.Value.Path}' not found in '{Contract.Key}'"));
+                            $"Node '{Node.Id}' binding '{Pair.Value.Path}' not found in '{ContractName}'"));
                     }
                     else if (Pair.Value.Mode == UiBindingMode.TwoWay && !Match.Writable)
                     {
@@ -1268,6 +1536,10 @@ internal sealed partial class UiAssetEditorInstance
         if (Action.StartsWith("editor.ui-prop:", StringComparison.Ordinal))
         {
             return HandlePropAction(Action["editor.ui-prop:".Length..]);
+        }
+        if (Action.StartsWith("editor.ui-behavior:", StringComparison.Ordinal))
+        {
+            return HandleBehaviorAction(Action["editor.ui-behavior:".Length..]);
         }
         if (Action.StartsWith("editor.ui-local:", StringComparison.Ordinal))
         {
@@ -1336,6 +1608,10 @@ internal sealed partial class UiAssetEditorInstance
     private bool HandleDocAction(string Payload)
     {
         var Doc = CurrentDocument!;
+        if (string.Equals(Payload, "syncControllerSlots", StringComparison.Ordinal))
+        {
+            return SyncMissingControllerWidgetSlots(Doc);
+        }
         if (Payload.StartsWith("toggleStyle:", StringComparison.Ordinal))
         {
             var UriVal = Payload["toggleStyle:".Length..].Trim();
@@ -1349,7 +1625,7 @@ internal sealed partial class UiAssetEditorInstance
             {
                 Styles.Add(UriVal);
             }
-            CommitDocument(UiDocumentAsset.Create(Doc.Name, Doc.Root, Doc.ReferenceSize, Doc.Theme, Styles, Doc.ViewModelContract, Doc.Parameters, Doc.DesignSamples));
+            CommitDocument(UiDocumentAsset.Create(Doc.Name, Doc.Root, Doc.ReferenceSize, Doc.Theme, Styles, Doc.ViewModelContract, Doc.Parameters, Doc.DesignSamples, Doc.Controller));
             return true;
         }
 
@@ -1365,7 +1641,7 @@ internal sealed partial class UiAssetEditorInstance
             case "name":
                 if (!string.IsNullOrWhiteSpace(Val))
                 {
-                    CommitDocument(UiDocumentAsset.Create(Val, Doc.Root, Doc.ReferenceSize, Doc.Theme, Doc.Styles, Doc.ViewModelContract, Doc.Parameters, Doc.DesignSamples));
+                    CommitDocument(UiDocumentAsset.Create(Val, Doc.Root, Doc.ReferenceSize, Doc.Theme, Doc.Styles, Doc.ViewModelContract, Doc.Parameters, Doc.DesignSamples, Doc.Controller));
                 }
                 return true;
             case "refWidth":
@@ -1373,7 +1649,7 @@ internal sealed partial class UiAssetEditorInstance
                 float W;
                 if (float.TryParse(Val, NumberStyles.Float, CultureInfo.InvariantCulture, out W) && W > 64.0f)
                 {
-                    CommitDocument(UiDocumentAsset.Create(Doc.Name, Doc.Root, new UiSize(W, Doc.ReferenceSize.Height), Doc.Theme, Doc.Styles, Doc.ViewModelContract, Doc.Parameters, Doc.DesignSamples));
+                    CommitDocument(UiDocumentAsset.Create(Doc.Name, Doc.Root, new UiSize(W, Doc.ReferenceSize.Height), Doc.Theme, Doc.Styles, Doc.ViewModelContract, Doc.Parameters, Doc.DesignSamples, Doc.Controller));
                 }
                 return true;
             }
@@ -1382,16 +1658,211 @@ internal sealed partial class UiAssetEditorInstance
                 float H;
                 if (float.TryParse(Val, NumberStyles.Float, CultureInfo.InvariantCulture, out H) && H > 64.0f)
                 {
-                    CommitDocument(UiDocumentAsset.Create(Doc.Name, Doc.Root, new UiSize(Doc.ReferenceSize.Width, H), Doc.Theme, Doc.Styles, Doc.ViewModelContract, Doc.Parameters, Doc.DesignSamples));
+                    CommitDocument(UiDocumentAsset.Create(Doc.Name, Doc.Root, new UiSize(Doc.ReferenceSize.Width, H), Doc.Theme, Doc.Styles, Doc.ViewModelContract, Doc.Parameters, Doc.DesignSamples, Doc.Controller));
                 }
                 return true;
             }
             case "theme":
-                CommitDocument(UiDocumentAsset.Create(Doc.Name, Doc.Root, Doc.ReferenceSize, string.IsNullOrEmpty(Val) ? null : Val, Doc.Styles, Doc.ViewModelContract, Doc.Parameters, Doc.DesignSamples));
+                CommitDocument(UiDocumentAsset.Create(Doc.Name, Doc.Root, Doc.ReferenceSize, string.IsNullOrEmpty(Val) ? null : Val, Doc.Styles, Doc.ViewModelContract, Doc.Parameters, Doc.DesignSamples, Doc.Controller));
                 return true;
             case "contract":
-                CommitDocument(UiDocumentAsset.Create(Doc.Name, Doc.Root, Doc.ReferenceSize, Doc.Theme, Doc.Styles, string.IsNullOrEmpty(Val) ? null : Val, Doc.Parameters, Doc.DesignSamples));
+                CommitDocument(UiDocumentAsset.Create(Doc.Name, Doc.Root, Doc.ReferenceSize, Doc.Theme, Doc.Styles, string.IsNullOrEmpty(Val) ? null : Val, Doc.Parameters, Doc.DesignSamples, Doc.Controller));
                 return true;
+            case "controller":
+                CommitDocument(UiDocumentAsset.Create(Doc.Name, Doc.Root, Doc.ReferenceSize, Doc.Theme, Doc.Styles, Doc.ViewModelContract, Doc.Parameters, Doc.DesignSamples, string.IsNullOrEmpty(Val) ? null : Val));
+                return true;
+        }
+        return false;
+    }
+
+    private bool SyncMissingControllerWidgetSlots(UiDocumentAsset Doc)
+    {
+        if (string.IsNullOrWhiteSpace(Doc.Controller))
+        {
+            return false;
+        }
+        UiControllerMetadata? Meta = null;
+        if (!UiControllerRegistry.TryGetMetadata(Doc.Controller, out Meta) || Meta is null)
+        {
+            return false;
+        }
+        var Selected = FindSelectedNode() ?? Doc.Root;
+        var TargetContainer = CanAcceptChildren(Selected.Type)
+            ? Selected
+            : (CanAcceptChildren(Doc.Root.Type) ? Doc.Root : FindFirstContainerNode(Doc.Root));
+        if (TargetContainer is null)
+        {
+            return false;
+        }
+        var GeneratedNodes = new List<UiWidgetNode>();
+        for (var Index = 0; Index < Meta.WidgetSlots.Count; Index++)
+        {
+            var Slot = Meta.WidgetSlots[Index];
+            if (FindNodeById(Doc.Root, Slot.WidgetId) is not null)
+            {
+                continue;
+            }
+            string NodeType;
+            string? CustomWidgetType;
+            UiControllerRegistry.ResolveDefaultNodeSpec(Slot.ExpectedWidgetType, out NodeType, out CustomWidgetType);
+            var DefaultProps = new UiWidgetPropsData();
+            if (NodeType is "Text" or "Button" or "CheckBox")
+            {
+                DefaultProps = DefaultProps with
+                {
+                    Text = Slot.MemberName,
+                };
+            }
+            else if (NodeType is "ProgressBar" or "Slider")
+            {
+                DefaultProps = DefaultProps with
+                {
+                    Min = 0.0,
+                    Max = 100.0,
+                    Value = 100.0,
+                };
+            }
+            else if (NodeType == "CustomWidget")
+            {
+                DefaultProps = DefaultProps with
+                {
+                    CustomWidgetType = CustomWidgetType ?? string.Empty,
+                };
+            }
+            GeneratedNodes.Add(new UiWidgetNode
+            {
+                Id = Slot.WidgetId,
+                Type = NodeType,
+                Name = Slot.MemberName,
+                Props = DefaultProps,
+            });
+        }
+        if (GeneratedNodes.Count == 0)
+        {
+            return false;
+        }
+        var NextRoot = ReplaceNodeRecursive(Doc.Root, TargetContainer.Id, Container =>
+        {
+            var NextChildren = new List<UiWidgetNode>(Container.Children);
+            NextChildren.AddRange(GeneratedNodes);
+            return Container with
+            {
+                Children = NextChildren,
+            };
+        });
+        CommitDocument(Doc.WithRoot(NextRoot), GeneratedNodes[0].Id);
+        return true;
+    }
+
+    private static UiWidgetNode? FindFirstContainerNode(UiWidgetNode Node)
+    {
+        if (CanAcceptChildren(Node.Type))
+        {
+            return Node;
+        }
+        for (var Index = 0; Index < Node.Children.Count; Index++)
+        {
+            var Found = FindFirstContainerNode(Node.Children[Index]);
+            if (Found is not null)
+            {
+                return Found;
+            }
+        }
+        return null;
+    }
+
+    private bool HandleBehaviorAction(string Payload)
+    {
+        if (Payload.StartsWith("add:", StringComparison.Ordinal))
+        {
+            var TypeId = Payload["add:".Length..].Trim();
+            if (string.IsNullOrEmpty(TypeId))
+            {
+                return false;
+            }
+            EditSelectedNode(Node =>
+            {
+                for (var Index = 0; Index < Node.Behaviors.Count; Index++)
+                {
+                    if (string.Equals(Node.Behaviors[Index].TypeId, TypeId, StringComparison.Ordinal))
+                    {
+                        return Node;
+                    }
+                }
+                var NextBehaviors = new List<UiBehaviorAttachmentData>(Node.Behaviors)
+                {
+                    new UiBehaviorAttachmentData(TypeId),
+                };
+                return Node with
+                {
+                    Behaviors = NextBehaviors,
+                };
+            });
+            return true;
+        }
+        if (Payload.StartsWith("remove:", StringComparison.Ordinal))
+        {
+            var TypeId = Uri.UnescapeDataString(Payload["remove:".Length..]).Trim();
+            if (string.IsNullOrEmpty(TypeId))
+            {
+                return false;
+            }
+            EditSelectedNode(Node =>
+            {
+                var NextBehaviors = Node.Behaviors
+                    .Where(Item => !string.Equals(Item.TypeId, TypeId, StringComparison.Ordinal))
+                    .ToList();
+                return Node with
+                {
+                    Behaviors = NextBehaviors,
+                };
+            });
+            return true;
+        }
+        if (Payload.StartsWith("prop:", StringComparison.Ordinal))
+        {
+            var Rest = Payload["prop:".Length..];
+            var FirstSep = Rest.IndexOf(':');
+            if (FirstSep <= 0)
+            {
+                return false;
+            }
+            var EscType = Rest[..FirstSep];
+            var Remainder = Rest[(FirstSep + 1)..];
+            var SecondSep = Remainder.IndexOf(':');
+            if (SecondSep <= 0)
+            {
+                return false;
+            }
+            var TypeId = Uri.UnescapeDataString(EscType);
+            var PropName = Uri.UnescapeDataString(Remainder[..SecondSep]);
+            var PropVal = Remainder[(SecondSep + 1)..];
+            EditSelectedNode(Node =>
+            {
+                var NextBehaviors = new List<UiBehaviorAttachmentData>(Node.Behaviors.Count);
+                for (var Index = 0; Index < Node.Behaviors.Count; Index++)
+                {
+                    var Item = Node.Behaviors[Index];
+                    if (!string.Equals(Item.TypeId, TypeId, StringComparison.Ordinal))
+                    {
+                        NextBehaviors.Add(Item);
+                        continue;
+                    }
+                    var NextProps = Item.Properties is null
+                        ? new Dictionary<string, string>(StringComparer.Ordinal)
+                        : new Dictionary<string, string>(Item.Properties, StringComparer.Ordinal);
+                    NextProps[PropName] = PropVal;
+                    NextBehaviors.Add(Item with
+                    {
+                        Properties = NextProps,
+                    });
+                }
+                return Node with
+                {
+                    Behaviors = NextBehaviors,
+                };
+            });
+            return true;
         }
         return false;
     }

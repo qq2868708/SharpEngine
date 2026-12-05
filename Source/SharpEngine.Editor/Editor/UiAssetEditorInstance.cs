@@ -527,9 +527,9 @@ internal sealed partial class UiAssetEditorInstance : IAssetEditorInstance
         return PaneId switch
         {
             "design" => $"{Document.Revision}|{Mode}|{ActiveSampleName}|{PreviewWidth:0.##}|{PreviewHeight:0.##}|{Zoom:0.###}|{AutoFit}",
-            "elements" => $"{Document.Revision}|{SelectedNodeId}|{IsReadOnly}|{TreeSearch}|{TreeStateRevision}",
+            "elements" => $"{Document.Revision}|{SelectedNodeId}|{IsReadOnly}|{TreeSearch}|{TreeStateRevision}|{CurrentDocument?.Controller}|{UiControllerRegistry.AllMetadata().Count}|{UiBehaviorRegistry.AllMetadata().Count}",
             "controls" => $"{IsReadOnly}|{PaletteSearch}|{PaletteStateRevision}|{Context.Runtime.Assets?.Assets.Count ?? 0}|{UiCustomWidgetRegistry.AllMetadata().Count}",
-            "inspector" => $"{Document.Revision}|{SelectedNodeId}|{IsReadOnly}|{Context.Runtime.Assets?.Assets.Count ?? 0}|{Context.Runtime.UiRuntime.ViewModelContracts.Count}",
+            "inspector" => $"{Document.Revision}|{SelectedNodeId}|{IsReadOnly}|{Context.Runtime.Assets?.Assets.Count ?? 0}|{Context.Runtime.UiRuntime.ViewModelContracts.Count}|{UiControllerRegistry.AllMetadata().Count}|{UiBehaviorRegistry.AllMetadata().Count}",
             "diagnostics" => $"{Document.Revision}|{Document.Diagnostics.Count}|{LiveDiagnostics.Count}",
             "source" => Document.Revision.ToString(CultureInfo.InvariantCulture),
             _ => string.Empty,
@@ -565,6 +565,7 @@ internal sealed partial class UiAssetEditorInstance : IAssetEditorInstance
             ["selectedNodeId"] = Selected?.Id,
             ["selectedNodeType"] = Selected?.Type,
             ["viewModelContract"] = CurrentDocument?.ViewModelContract,
+            ["controller"] = CurrentDocument?.Controller,
             ["activeSample"] = ActiveSampleName,
             ["nodeCount"] = NodeCount,
             ["diagnosticCount"] = AllDiags.Count,
@@ -702,11 +703,31 @@ internal sealed partial class UiAssetEditorInstance : IAssetEditorInstance
     private IReadOnlyList<AssetDocumentDiagnostic> GetCombinedDiagnostics()
     {
         var Merged = new List<AssetDocumentDiagnostic>(Document.Diagnostics);
+        var ExistingCodes = new HashSet<string>(StringComparer.Ordinal);
+        for (var Index = 0; Index < Document.Diagnostics.Count; Index++)
+        {
+            ExistingCodes.Add(Document.Diagnostics[Index].Code);
+        }
         for (var Index = 0; Index < LiveDiagnostics.Count; Index++)
         {
-            Merged.Add(LiveDiagnostics[Index]);
+            var Item = LiveDiagnostics[Index];
+            if (IsStaticOverlappingDiagnosticCode(Item.Code) && ExistingCodes.Contains(Item.Code))
+            {
+                continue;
+            }
+            Merged.Add(Item);
         }
         return Merged;
+    }
+
+    private static bool IsStaticOverlappingDiagnosticCode(string Code)
+    {
+        return Code is "SEUI_CONTROLLER_MISSING" or
+            "SEUI_BIND_WIDGET_MISSING" or
+            "SEUI_BIND_WIDGET_TYPE" or
+            "SEUI_BIND_CONTROLLER_MISSING" or
+            "SEUI_BIND_CONTROLLER_TYPE" or
+            "SEUI_BEHAVIOR_MISSING";
     }
 
     private IReadOnlyList<AssetDocumentDiagnostic> ValidateDocumentSource(string Source)
@@ -757,9 +778,34 @@ internal sealed partial class UiAssetEditorInstance : IAssetEditorInstance
                             List.Add(new AssetDocumentDiagnostic("warning", "SEUI_CUSTOM_WIDGET_MISSING", $"CustomWidget '{Node.Id}' type '{CustomType}' is not currently loaded"));
                         }
                     }
+                    for (var BIndex = 0; BIndex < Node.Behaviors.Count; BIndex++)
+                    {
+                        var BehaviorType = Node.Behaviors[BIndex].TypeId;
+                        UiBehaviorMetadata? BehaviorMeta = null;
+                        if (!UiBehaviorRegistry.TryGetMetadata(BehaviorType, out BehaviorMeta) || BehaviorMeta is null)
+                        {
+                            List.Add(new AssetDocumentDiagnostic("warning", "SEUI_BEHAVIOR_MISSING", $"Widget '{Node.Id}' behavior '{BehaviorType}' is not currently loaded"));
+                        }
+                    }
                 }
             }
-            if (!string.IsNullOrWhiteSpace(Doc.ViewModelContract))
+            else
+            {
+                foreach (var Node in Doc.DescendantsAndSelf())
+                {
+                    for (var BIndex = 0; BIndex < Node.Behaviors.Count; BIndex++)
+                    {
+                        var BehaviorType = Node.Behaviors[BIndex].TypeId;
+                        UiBehaviorMetadata? BehaviorMeta = null;
+                        if (!UiBehaviorRegistry.TryGetMetadata(BehaviorType, out BehaviorMeta) || BehaviorMeta is null)
+                        {
+                            List.Add(new AssetDocumentDiagnostic("warning", "SEUI_BEHAVIOR_MISSING", $"Widget '{Node.Id}' behavior '{BehaviorType}' is not currently loaded"));
+                        }
+                    }
+                }
+            }
+            ValidateDocumentController(Doc, Assets, List);
+            if (!string.IsNullOrWhiteSpace(Doc.ViewModelContract) || !string.IsNullOrWhiteSpace(Doc.Controller))
             {
                 ValidateDocumentAgainstSchema(Doc, List);
             }
@@ -769,5 +815,103 @@ internal sealed partial class UiAssetEditorInstance : IAssetEditorInstance
             List.Add(new AssetDocumentDiagnostic("error", "SEUI_SCHEMA_INVALID", Error.Message));
         }
         return List;
+    }
+
+    private static void ValidateDocumentController(
+        UiDocumentAsset Doc,
+        AssetRegistry? Assets,
+        List<AssetDocumentDiagnostic> Diags)
+    {
+        if (string.IsNullOrWhiteSpace(Doc.Controller))
+        {
+            return;
+        }
+        UiControllerMetadata? Meta = null;
+        if (!UiControllerRegistry.TryGetMetadata(Doc.Controller, out Meta) || Meta is null)
+        {
+            Diags.Add(new AssetDocumentDiagnostic(
+                "warning",
+                "SEUI_CONTROLLER_MISSING",
+                $"UiController '{Doc.Controller}' is not currently loaded"));
+            return;
+        }
+
+        var LocalNodes = Doc.DescendantsAndSelf().ToDictionary(Node => Node.Id, StringComparer.Ordinal);
+        for (var Index = 0; Index < Meta.WidgetSlots.Count; Index++)
+        {
+            var Slot = Meta.WidgetSlots[Index];
+            UiWidgetNode? TargetNode = null;
+            if (!LocalNodes.TryGetValue(Slot.WidgetId, out TargetNode) || TargetNode is null)
+            {
+                if (!Slot.Optional)
+                {
+                    Diags.Add(new AssetDocumentDiagnostic(
+                        "error",
+                        "SEUI_BIND_WIDGET_MISSING",
+                        $"Controller '{Meta.TypeId}' slot '{Slot.MemberName}' requires widget '#{Slot.WidgetId}'"));
+                }
+                continue;
+            }
+            if (!UiControllerRegistry.IsNodeCompatibleWithSlot(TargetNode, Slot))
+            {
+                Diags.Add(new AssetDocumentDiagnostic(
+                    "error",
+                    "SEUI_BIND_WIDGET_TYPE",
+                    $"Controller '{Meta.TypeId}' slot '{Slot.MemberName}' expects {Slot.ExpectedWidgetType.Name}, got {TargetNode.Type} '#{Slot.WidgetId}'"));
+            }
+        }
+
+        for (var Index = 0; Index < Meta.ControllerSlots.Count; Index++)
+        {
+            var CtrlSlot = Meta.ControllerSlots[Index];
+            UiWidgetNode? TargetNode = null;
+            if (!LocalNodes.TryGetValue(CtrlSlot.NodeId, out TargetNode) || TargetNode is null)
+            {
+                if (!CtrlSlot.Optional)
+                {
+                    Diags.Add(new AssetDocumentDiagnostic(
+                        "error",
+                        "SEUI_BIND_CONTROLLER_MISSING",
+                        $"Controller '{Meta.TypeId}' slot '{CtrlSlot.MemberName}' requires child WidgetUse '#{CtrlSlot.NodeId}'"));
+                }
+                continue;
+            }
+            if (!string.Equals(TargetNode.Type, "WidgetUse", StringComparison.Ordinal))
+            {
+                Diags.Add(new AssetDocumentDiagnostic(
+                    "error",
+                    "SEUI_BIND_CONTROLLER_TYPE",
+                    $"Controller '{Meta.TypeId}' slot '{CtrlSlot.MemberName}' target '#{CtrlSlot.NodeId}' must be WidgetUse, got {TargetNode.Type}"));
+                continue;
+            }
+            if (Assets is null || string.IsNullOrWhiteSpace(TargetNode.Props.ComponentAsset))
+            {
+                continue;
+            }
+            var ChildDesc = Assets.Find(TargetNode.Props.ComponentAsset);
+            var ChildPath = ChildDesc is null ? null : Assets.ResolvePath(ChildDesc);
+            if (ChildPath is null || !File.Exists(ChildPath))
+            {
+                continue;
+            }
+            try
+            {
+                var ChildDoc = UiDocumentAsset.Load(ChildPath);
+                UiControllerMetadata? ChildCtrlMeta = null;
+                if (string.IsNullOrWhiteSpace(ChildDoc.Controller) ||
+                    !UiControllerRegistry.TryGetMetadata(ChildDoc.Controller, out ChildCtrlMeta) ||
+                    ChildCtrlMeta is null ||
+                    !CtrlSlot.ExpectedControllerType.IsAssignableFrom(ChildCtrlMeta.ControllerType))
+                {
+                    Diags.Add(new AssetDocumentDiagnostic(
+                        "error",
+                        "SEUI_BIND_CONTROLLER_TYPE",
+                        $"WidgetUse '#{CtrlSlot.NodeId}' controller '{ChildDoc.Controller ?? "(none)"}' does not match {CtrlSlot.ExpectedControllerType.Name}"));
+                }
+            }
+            catch
+            {
+            }
+        }
     }
 }

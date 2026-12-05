@@ -13,16 +13,22 @@ public sealed record UiInstantiationDiagnostic(
 
 public sealed class UiScreenInstance : IDisposable
 {
+    private readonly IReadOnlyList<UiControllerBase> MountedControllers;
+
     internal UiScreenInstance(
         UiWidget Root,
         UiThemeTokens Theme,
         UiBindingSession Session,
-        IReadOnlyList<UiInstantiationDiagnostic> Diagnostics)
+        IReadOnlyList<UiInstantiationDiagnostic> Diagnostics,
+        IReadOnlyList<UiControllerBase>? MountedControllers = null,
+        UiControllerBase? RootController = null)
     {
         this.Root = Root;
         this.Theme = Theme;
         this.Session = Session;
         this.Diagnostics = Diagnostics;
+        this.MountedControllers = MountedControllers ?? Array.Empty<UiControllerBase>();
+        this.RootController = RootController;
     }
 
     public UiWidget Root
@@ -41,15 +47,50 @@ public sealed class UiScreenInstance : IDisposable
     {
         get;
     }
+    public UiControllerBase? RootController
+    {
+        get;
+    }
+
+    public TController? GetController<TController>() where TController : UiControllerBase
+    {
+        return RootController as TController;
+    }
+
+    public void Tick(float DeltaSeconds)
+    {
+        for (var Index = 0; Index < MountedControllers.Count; Index++)
+        {
+            MountedControllers[Index].TickInternal(DeltaSeconds);
+        }
+        Session.FlushDirty();
+    }
 
     public void Dispose()
     {
+        for (var Index = MountedControllers.Count - 1; Index >= 0; Index--)
+        {
+            MountedControllers[Index].UnmountInternal();
+        }
         Session.Dispose();
     }
 }
 
 public sealed class UiScreenInstantiator
 {
+    private sealed class DocumentBuildScope
+    {
+        public Dictionary<string, UiWidget> LocalWidgetsById
+        {
+            get;
+        } = new(StringComparer.Ordinal);
+
+        public Dictionary<string, UiControllerBase> DirectChildControllersByNodeId
+        {
+            get;
+        } = new(StringComparer.Ordinal);
+    }
+
     private readonly AssetRegistry Assets;
     private readonly Func<string, UiThemeAsset?>? ThemeOverride;
     private readonly Func<string, UiStyleAsset?>? StyleOverride;
@@ -80,10 +121,30 @@ public sealed class UiScreenInstantiator
         var Theme = LoadTheme(Document.Theme, Diagnostics);
         var StyleMap = LoadStyles(Document.Styles, Theme, Diagnostics);
 
+        var RootControllers = new List<UiControllerBase>();
+        UiControllerBase? RootController = null;
+        UiControllerMetadata? RootControllerMeta = null;
+        if (!string.IsNullOrWhiteSpace(Document.Controller))
+        {
+            if (!UiControllerRegistry.TryCreate(Document.Controller, out RootController, out RootControllerMeta) ||
+                RootController is null || RootControllerMeta is null)
+            {
+                Diagnostics.Add(new UiInstantiationDiagnostic(
+                    "SEUI_CONTROLLER_MISSING",
+                    "warning",
+                    Document.Root.Id,
+                    $"UiController '{Document.Controller}' is not registered"));
+            }
+            else
+            {
+                RootController.ViewModel = ViewModel;
+            }
+        }
+
         var RootTarget = ViewModel ?? (object?)SampleValues ?? new JsonObject();
         var ParameterDefaults = BuildParameterDefaults(Document);
-        var DataSource = new UiBindingDataSource(RootTarget, ParameterDefaults);
-        var Session = new UiBindingSession(ViewModel, DataSource);
+        var DataSource = new UiBindingDataSource(RootTarget, ParameterDefaults, RootController);
+        var Session = new UiBindingSession(ViewModel ?? (object?)RootController, DataSource);
 
         var ActiveAssetIds = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         if (!string.IsNullOrWhiteSpace(DocumentAssetId))
@@ -91,6 +152,7 @@ public sealed class UiScreenInstantiator
             ActiveAssetIds.Add(DocumentAssetId);
         }
 
+        var RootScope = new DocumentBuildScope();
         var RootWidget = BuildNode(
             Document.Root,
             Theme,
@@ -100,10 +162,33 @@ public sealed class UiScreenInstantiator
             WidgetSlots,
             LegacyParts,
             ActiveAssetIds,
-            Diagnostics);
+            Diagnostics,
+            RootScope,
+            true,
+            RootControllers);
+
+        if (RootController is not null && RootControllerMeta is not null)
+        {
+            BindDocumentController(
+                Document,
+                RootController,
+                RootControllerMeta,
+                RootWidget,
+                RootScope,
+                Diagnostics,
+                RootControllers);
+        }
 
         Session.RefreshAll();
-        return new UiScreenInstance(RootWidget, Theme, Session, Diagnostics);
+        for (var Index = 0; Index < RootControllers.Count; Index++)
+        {
+            RootControllers[Index].MountInternal();
+        }
+        if (RootControllers.Count > 0)
+        {
+            Session.FlushDirty();
+        }
+        return new UiScreenInstance(RootWidget, Theme, Session, Diagnostics, RootControllers, RootController);
     }
 
     private UiWidget BuildNode(
@@ -115,7 +200,10 @@ public sealed class UiScreenInstantiator
         IReadOnlyDictionary<string, UiWidget>? WidgetSlots,
         IReadOnlyDictionary<string, IUiLayoutPart>? LegacyParts,
         HashSet<string> CycleGuard,
-        List<UiInstantiationDiagnostic> Diagnostics)
+        List<UiInstantiationDiagnostic> Diagnostics,
+        DocumentBuildScope Scope,
+        bool RecordScopeIds,
+        List<UiControllerBase> AllControllers)
     {
         if (Node.Type == "WidgetUse")
         {
@@ -128,7 +216,10 @@ public sealed class UiScreenInstantiator
                 WidgetSlots,
                 LegacyParts,
                 CycleGuard,
-                Diagnostics);
+                Diagnostics,
+                Scope,
+                RecordScopeIds,
+                AllControllers);
         }
 
         if (Node.Type == "If")
@@ -142,7 +233,10 @@ public sealed class UiScreenInstantiator
                 WidgetSlots,
                 LegacyParts,
                 CycleGuard,
-                Diagnostics);
+                Diagnostics,
+                Scope,
+                RecordScopeIds,
+                AllControllers);
         }
 
         if (Node.Type == "Repeat")
@@ -156,12 +250,20 @@ public sealed class UiScreenInstantiator
                 WidgetSlots,
                 LegacyParts,
                 CycleGuard,
-                Diagnostics);
+                Diagnostics,
+                Scope,
+                RecordScopeIds,
+                AllControllers);
         }
 
         var Widget = CreateConcreteWidget(Node, Diagnostics);
         ConfigureBaseProperties(Widget, Node, Theme, Styles, Diagnostics);
         BindWidgetProperties(Widget, Node, DataSource, Session);
+        AttachBehaviors(Widget, Node, Diagnostics);
+        if (RecordScopeIds && !string.IsNullOrWhiteSpace(Node.Id))
+        {
+            Scope.LocalWidgetsById[Node.Id] = Widget;
+        }
 
         var SlotTarget = Widget as SlotWidget;
         if (SlotTarget is not null)
@@ -197,7 +299,10 @@ public sealed class UiScreenInstantiator
                 WidgetSlots,
                 LegacyParts,
                 CycleGuard,
-                Diagnostics);
+                Diagnostics,
+                Scope,
+                RecordScopeIds,
+                AllControllers);
             Widget.AddChild(Child);
         }
         return Widget;
@@ -212,7 +317,10 @@ public sealed class UiScreenInstantiator
         IReadOnlyDictionary<string, UiWidget>? WidgetSlots,
         IReadOnlyDictionary<string, IUiLayoutPart>? LegacyParts,
         HashSet<string> CycleGuard,
-        List<UiInstantiationDiagnostic> Diagnostics)
+        List<UiInstantiationDiagnostic> Diagnostics,
+        DocumentBuildScope ParentScope,
+        bool RecordScopeIds,
+        List<UiControllerBase> AllControllers)
     {
         var ComponentUri = Node.Props.ComponentAsset ?? string.Empty;
         var Container = new UiCompositeWidget
@@ -224,6 +332,11 @@ public sealed class UiScreenInstantiator
             Visible = Node.Visible,
             Enabled = Node.Enabled,
         };
+        AttachBehaviors(Container, Node, Diagnostics);
+        if (RecordScopeIds && !string.IsNullOrWhiteSpace(Node.Id))
+        {
+            ParentScope.LocalWidgetsById[Node.Id] = Container;
+        }
         if (string.IsNullOrWhiteSpace(ComponentUri))
         {
             Diagnostics.Add(new UiInstantiationDiagnostic(
@@ -256,12 +369,72 @@ public sealed class UiScreenInstantiator
                 MergedStyles[Pair.Key] = Pair.Value;
             }
 
-            var MergedParams = BuildParameterDefaults(ChildDoc);
+            var MergedParams = new Dictionary<string, string>(
+                BuildParameterDefaults(ChildDoc),
+                StringComparer.OrdinalIgnoreCase);
             if (Node.Props.ParameterOverrides is not null)
             {
                 foreach (var Pair in Node.Props.ParameterOverrides)
                 {
                     MergedParams[Pair.Key] = Pair.Value;
+                }
+            }
+
+            UiControllerBase? ChildController = null;
+            UiControllerMetadata? ChildControllerMeta = null;
+            if (!string.IsNullOrWhiteSpace(ChildDoc.Controller))
+            {
+                if (!UiControllerRegistry.TryCreate(ChildDoc.Controller, out ChildController, out ChildControllerMeta) ||
+                    ChildController is null || ChildControllerMeta is null)
+                {
+                    Diagnostics.Add(new UiInstantiationDiagnostic(
+                        "SEUI_CONTROLLER_MISSING",
+                        "warning",
+                        Node.Id,
+                        $"UiController '{ChildDoc.Controller}' is not registered"));
+                }
+                else
+                {
+                    UiCustomWidgetRegistry.ApplyPropertyOverrides(
+                        ChildController,
+                        ChildControllerMeta.Properties,
+                        MergedParams);
+                }
+            }
+
+            var DeclaredParams = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            for (var ParamIndex = 0; ParamIndex < ChildDoc.Parameters.Count; ParamIndex++)
+            {
+                DeclaredParams.Add(ChildDoc.Parameters[ParamIndex].Name);
+            }
+            if (ChildControllerMeta is not null)
+            {
+                for (var PropIndex = 0; PropIndex < ChildControllerMeta.Properties.Count; PropIndex++)
+                {
+                    DeclaredParams.Add(ChildControllerMeta.Properties[PropIndex].Name);
+                }
+            }
+
+            if (Node.Bindings is not null)
+            {
+                foreach (var Pair in Node.Bindings)
+                {
+                    var IsStandardNodeState =
+                        !DeclaredParams.Contains(Pair.Key) &&
+                        (string.Equals(Pair.Key, "visible", StringComparison.OrdinalIgnoreCase) ||
+                         string.Equals(Pair.Key, "enabled", StringComparison.OrdinalIgnoreCase));
+                    if (!IsStandardNodeState)
+                    {
+                        object? InitRaw;
+                        if (ParentSource.TryGetValue(Pair.Value.Path, out InitRaw))
+                        {
+                            MergedParams[Pair.Key] = Convert.ToString(InitRaw, CultureInfo.InvariantCulture) ?? string.Empty;
+                            if (ChildController is not null && ChildControllerMeta is not null)
+                            {
+                                ApplyControllerPropertyValue(ChildController, ChildControllerMeta, Pair.Key, InitRaw);
+                            }
+                        }
+                    }
                 }
             }
 
@@ -290,11 +463,16 @@ public sealed class UiScreenInstantiator
                         WidgetSlots,
                         LegacyParts,
                         CycleGuard,
-                        Diagnostics);
+                        Diagnostics,
+                        ParentScope,
+                        RecordScopeIds,
+                        AllControllers);
                 }
             }
 
-            var WrappedSource = new UiBindingDataSource(Session.RootSource, MergedParams);
+            var WrappedSource = new UiBindingDataSource(Session.RootSource, MergedParams, ChildController);
+            var ChildScope = new DocumentBuildScope();
+            var InnerStart = Session.UpdaterCount;
             var InnerRoot = BuildNode(
                 ChildDoc.Root,
                 Theme,
@@ -304,7 +482,98 @@ public sealed class UiScreenInstantiator
                 NestedSlots,
                 LegacyParts,
                 CycleGuard,
-                Diagnostics);
+                Diagnostics,
+                ChildScope,
+                true,
+                AllControllers);
+            var InnerCount = Session.UpdaterCount - InnerStart;
+
+            if (ChildController is not null && ChildControllerMeta is not null)
+            {
+                BindDocumentController(
+                    ChildDoc,
+                    ChildController,
+                    ChildControllerMeta,
+                    InnerRoot,
+                    ChildScope,
+                    Diagnostics,
+                    AllControllers);
+                if (RecordScopeIds && !string.IsNullOrWhiteSpace(Node.Id))
+                {
+                    ParentScope.DirectChildControllersByNodeId[Node.Id] = ChildController;
+                }
+            }
+
+            if (Node.Bindings is not null)
+            {
+                foreach (var Pair in Node.Bindings)
+                {
+                    var PropName = Pair.Key;
+                    var Binding = Pair.Value;
+                    if (!DeclaredParams.Contains(PropName) &&
+                        string.Equals(PropName, "visible", StringComparison.OrdinalIgnoreCase))
+                    {
+                        Session.RegisterBinding(Binding.Path, () =>
+                        {
+                            object? Raw;
+                            bool Vis = true;
+                            if (ParentSource.TryGetValue(Binding.Path, out Raw) &&
+                                UiValueConverter.TryConvert<bool>(Raw, out Vis))
+                            {
+                                Container.Visible = Vis;
+                            }
+                        });
+                    }
+                    else if (!DeclaredParams.Contains(PropName) &&
+                        string.Equals(PropName, "enabled", StringComparison.OrdinalIgnoreCase))
+                    {
+                        Session.RegisterBinding(Binding.Path, () =>
+                        {
+                            object? Raw;
+                            bool EnabledVal = true;
+                            if (ParentSource.TryGetValue(Binding.Path, out Raw) &&
+                                UiValueConverter.TryConvert<bool>(Raw, out EnabledVal))
+                            {
+                                Container.Enabled = EnabledVal;
+                            }
+                        });
+                    }
+                    else
+                    {
+                        Session.RegisterBinding(Binding.Path, () =>
+                        {
+                            object? Raw;
+                            if (ParentSource.TryGetValue(Binding.Path, out Raw))
+                            {
+                                MergedParams[PropName] = Convert.ToString(Raw, CultureInfo.InvariantCulture) ?? string.Empty;
+                                if (ChildController is not null && ChildControllerMeta is not null)
+                                {
+                                    ApplyControllerPropertyValue(ChildController, ChildControllerMeta, PropName, Raw);
+                                }
+                                Session.RunUpdaterRange(InnerStart, InnerCount);
+                            }
+                        });
+
+                        if (Binding.Mode == UiBindingMode.TwoWay &&
+                            ChildController is not null && ChildControllerMeta is not null)
+                        {
+                            UiCustomWidgetProperty? BoundProp = FindMatchingProperty(ChildControllerMeta.Properties, PropName);
+                            if (BoundProp is not null)
+                            {
+                                Session.SubscribeChanged(ChildController, ChangedName =>
+                                {
+                                    if (string.Equals(ChangedName, BoundProp.Property.Name, StringComparison.OrdinalIgnoreCase) ||
+                                        string.Equals(ChangedName, BoundProp.Name, StringComparison.OrdinalIgnoreCase))
+                                    {
+                                        ParentSource.TrySetValue(Binding.Path, BoundProp.Property.GetValue(ChildController));
+                                    }
+                                });
+                            }
+                        }
+                    }
+                }
+            }
+
             Container.AddChild(InnerRoot);
             return Container;
         }
@@ -323,7 +592,10 @@ public sealed class UiScreenInstantiator
         IReadOnlyDictionary<string, UiWidget>? WidgetSlots,
         IReadOnlyDictionary<string, IUiLayoutPart>? LegacyParts,
         HashSet<string> CycleGuard,
-        List<UiInstantiationDiagnostic> Diagnostics)
+        List<UiInstantiationDiagnostic> Diagnostics,
+        DocumentBuildScope Scope,
+        bool RecordScopeIds,
+        List<UiControllerBase> AllControllers)
     {
         var Wrapper = new OverlayWidget
         {
@@ -332,6 +604,11 @@ public sealed class UiScreenInstantiator
             Visible = Node.Visible,
             Enabled = Node.Enabled,
         };
+        AttachBehaviors(Wrapper, Node, Diagnostics);
+        if (RecordScopeIds && !string.IsNullOrWhiteSpace(Node.Id))
+        {
+            Scope.LocalWidgetsById[Node.Id] = Wrapper;
+        }
         for (var I = 0; I < Node.Children.Count; I++)
         {
             Wrapper.AddChild(BuildNode(
@@ -343,7 +620,10 @@ public sealed class UiScreenInstantiator
                 WidgetSlots,
                 LegacyParts,
                 CycleGuard,
-                Diagnostics));
+                Diagnostics,
+                Scope,
+                RecordScopeIds,
+                AllControllers));
         }
 
         var CondPath = Node.Props.ConditionPath;
@@ -351,7 +631,8 @@ public sealed class UiScreenInstantiator
         {
             void UpdateVisibility()
             {
-                var Found = DataSource.TryGetValue(CondPath, out var Raw);
+                object? Raw;
+                var Found = DataSource.TryGetValue(CondPath, out Raw);
                 Wrapper.Visible = Found && EvaluateTruthy(Raw);
             }
             Session.RegisterBinding(CondPath, UpdateVisibility);
@@ -369,7 +650,10 @@ public sealed class UiScreenInstantiator
         IReadOnlyDictionary<string, UiWidget>? WidgetSlots,
         IReadOnlyDictionary<string, IUiLayoutPart>? LegacyParts,
         HashSet<string> CycleGuard,
-        List<UiInstantiationDiagnostic> Diagnostics)
+        List<UiInstantiationDiagnostic> Diagnostics,
+        DocumentBuildScope Scope,
+        bool RecordScopeIds,
+        List<UiControllerBase> AllControllers)
     {
         var HostStack = new VerticalStackWidget
         {
@@ -380,6 +664,11 @@ public sealed class UiScreenInstantiator
             Visible = Node.Visible,
             Enabled = Node.Enabled,
         };
+        AttachBehaviors(HostStack, Node, Diagnostics);
+        if (RecordScopeIds && !string.IsNullOrWhiteSpace(Node.Id))
+        {
+            Scope.LocalWidgetsById[Node.Id] = HostStack;
+        }
 
         var ItemsPath = Node.Props.ItemsPath;
         if (string.IsNullOrWhiteSpace(ItemsPath) || Node.Children.Count == 0)
@@ -419,7 +708,10 @@ public sealed class UiScreenInstantiator
                         WidgetSlots,
                         LegacyParts,
                         CycleGuard,
-                        Diagnostics);
+                        Diagnostics,
+                        Scope,
+                        false,
+                        AllControllers);
                     if (!string.IsNullOrEmpty(Child.Id))
                     {
                         Child.Id = Child.Id + "-" + Index;
@@ -874,35 +1166,182 @@ public sealed class UiScreenInstantiator
             {
                 if (Node.Enabled && !Widget.BindingsHave("enabled", Node))
                 {
-                    var RootDs = Session.RootSource as UiBindingDataSource;
-                    if (RootDs is not null)
+                    var HasTarget = DataSource.CanInvokeCommand(Cmd.Name);
+                    if (!HasTarget)
                     {
-                        var HasTarget = RootDs.CanInvokeCommand(Cmd.Name);
-                        if (HasTarget)
+                        var RootDs = Session.RootSource as UiBindingDataSource;
+                        if (RootDs is not null)
                         {
-                            Widget.Enabled = true;
+                            HasTarget = RootDs.CanInvokeCommand(Cmd.Name);
                         }
+                    }
+                    if (HasTarget)
+                    {
+                        Widget.Enabled = true;
                     }
                 }
             });
+
+            void DispatchCommand(object? Param)
+            {
+                var InvokedLocal = DataSource.TryInvokeCommand(Cmd.Name, Param);
+                if (!InvokedLocal)
+                {
+                    var ParamStr = Param is null ? Cmd.Parameter : Convert.ToString(Param, CultureInfo.InvariantCulture);
+                    Session.RaiseCommand(Cmd.Name, ParamStr);
+                }
+                else
+                {
+                    Session.FlushDirty();
+                }
+            }
 
             var Btn = Widget as ButtonWidget;
             var Cb = Widget as CheckBoxWidget;
             var CmdWidget = Widget as IUiCommandWidget;
             if (Btn is not null)
             {
-                Btn.Clicked += () => Session.RaiseCommand(Cmd.Name, Cmd.Parameter);
+                Btn.Clicked += () => DispatchCommand(Cmd.Parameter);
             }
             else if (Cb is not null)
             {
-                Cb.CheckedChanged += _ => Session.RaiseCommand(Cmd.Name, Cmd.Parameter);
+                Cb.CheckedChanged += _ => DispatchCommand(Cmd.Parameter);
             }
             else if (CmdWidget is not null)
             {
-                CmdWidget.CommandTriggered += Param => Session.RaiseCommand(
-                    Cmd.Name,
-                    Param is null ? Cmd.Parameter : Convert.ToString(Param, CultureInfo.InvariantCulture));
+                CmdWidget.CommandTriggered += Param => DispatchCommand(Param);
             }
+        }
+    }
+
+    private static void BindDocumentController(
+        UiDocumentAsset Doc,
+        UiControllerBase Controller,
+        UiControllerMetadata Meta,
+        UiWidget DocRootWidget,
+        DocumentBuildScope Scope,
+        List<UiInstantiationDiagnostic> Diagnostics,
+        List<UiControllerBase> AllControllers)
+    {
+        Controller.Root = DocRootWidget;
+
+        for (var Index = 0; Index < Meta.WidgetSlots.Count; Index++)
+        {
+            var Slot = Meta.WidgetSlots[Index];
+            UiWidget? BoundWidget = null;
+            if (!Scope.LocalWidgetsById.TryGetValue(Slot.WidgetId, out BoundWidget) || BoundWidget is null)
+            {
+                if (!Slot.Optional)
+                {
+                    Diagnostics.Add(new UiInstantiationDiagnostic(
+                        "SEUI_BIND_WIDGET_MISSING",
+                        "error",
+                        Doc.Root.Id,
+                        $"UiController '{Meta.TypeId}' slot '{Slot.MemberName}' requires widget '#{Slot.WidgetId}' in the local .sui document."));
+                }
+                continue;
+            }
+            if (!Slot.ExpectedWidgetType.IsInstanceOfType(BoundWidget))
+            {
+                Diagnostics.Add(new UiInstantiationDiagnostic(
+                    "SEUI_BIND_WIDGET_TYPE",
+                    "error",
+                    BoundWidget.Id,
+                    $"UiController '{Meta.TypeId}' slot '{Slot.MemberName}' expects {Slot.ExpectedWidgetType.Name}, but '#{Slot.WidgetId}' is {BoundWidget.GetType().Name}."));
+                continue;
+            }
+            Slot.Assign(Controller, BoundWidget);
+        }
+
+        for (var Index = 0; Index < Meta.ControllerSlots.Count; Index++)
+        {
+            var CtrlSlot = Meta.ControllerSlots[Index];
+            UiControllerBase? BoundChild = null;
+            if (!Scope.DirectChildControllersByNodeId.TryGetValue(CtrlSlot.NodeId, out BoundChild) || BoundChild is null)
+            {
+                if (!CtrlSlot.Optional)
+                {
+                    Diagnostics.Add(new UiInstantiationDiagnostic(
+                        "SEUI_BIND_CONTROLLER_MISSING",
+                        "error",
+                        Doc.Root.Id,
+                        $"UiController '{Meta.TypeId}' slot '{CtrlSlot.MemberName}' requires child WidgetUse '#{CtrlSlot.NodeId}' with a registered controller."));
+                }
+                continue;
+            }
+            if (!CtrlSlot.ExpectedControllerType.IsInstanceOfType(BoundChild))
+            {
+                Diagnostics.Add(new UiInstantiationDiagnostic(
+                    "SEUI_BIND_CONTROLLER_TYPE",
+                    "error",
+                    CtrlSlot.NodeId,
+                    $"UiController '{Meta.TypeId}' slot '{CtrlSlot.MemberName}' expects {CtrlSlot.ExpectedControllerType.Name}, but child '#{CtrlSlot.NodeId}' has {BoundChild.GetType().Name}."));
+                continue;
+            }
+            CtrlSlot.Assign(Controller, BoundChild);
+        }
+
+        AllControllers.Add(Controller);
+    }
+
+    private static void AttachBehaviors(
+        UiWidget Widget,
+        UiWidgetNode Node,
+        List<UiInstantiationDiagnostic> Diagnostics)
+    {
+        if (Node.Behaviors.Count == 0)
+        {
+            return;
+        }
+        for (var Index = 0; Index < Node.Behaviors.Count; Index++)
+        {
+            var Attachment = Node.Behaviors[Index];
+            UiBehaviorBase? Behavior = null;
+            UiBehaviorMetadata? Meta = null;
+            if (!UiBehaviorRegistry.TryCreate(Attachment.TypeId, out Behavior, out Meta) ||
+                Behavior is null || Meta is null)
+            {
+                Diagnostics.Add(new UiInstantiationDiagnostic(
+                    "SEUI_BEHAVIOR_MISSING",
+                    "warning",
+                    Node.Id,
+                    $"UiBehavior '{Attachment.TypeId}' on widget '#{Node.Id}' is not registered."));
+                continue;
+            }
+            UiCustomWidgetRegistry.ApplyPropertyOverrides(Behavior, Meta.Properties, Attachment.Properties);
+            Widget.AddBehavior(Behavior);
+        }
+    }
+
+    private static UiCustomWidgetProperty? FindMatchingProperty(
+        IReadOnlyList<UiCustomWidgetProperty> Properties,
+        string PropertyName)
+    {
+        for (var Index = 0; Index < Properties.Count; Index++)
+        {
+            if (string.Equals(Properties[Index].Name, PropertyName, StringComparison.OrdinalIgnoreCase))
+            {
+                return Properties[Index];
+            }
+        }
+        return null;
+    }
+
+    private static void ApplyControllerPropertyValue(
+        UiControllerBase Controller,
+        UiControllerMetadata Meta,
+        string PropertyName,
+        object? Value)
+    {
+        var Match = FindMatchingProperty(Meta.Properties, PropertyName);
+        if (Match is null || !Match.CanWrite)
+        {
+            return;
+        }
+        object? Converted = null;
+        if (UiValueConverter.TryConvertObject(Value, Match.Property.PropertyType, out Converted))
+        {
+            Match.Property.SetValue(Controller, Converted);
         }
     }
 
@@ -920,28 +1359,7 @@ public sealed class UiScreenInstantiator
         {
             return;
         }
-        foreach (var Pair in Overrides)
-        {
-            UiCustomWidgetProperty? Match = null;
-            for (var Index = 0; Index < Meta.Properties.Count; Index++)
-            {
-                var Candidate = Meta.Properties[Index];
-                if (Candidate.CanWrite && string.Equals(Candidate.Name, Pair.Key, StringComparison.OrdinalIgnoreCase))
-                {
-                    Match = Candidate;
-                    break;
-                }
-            }
-            if (Match is null)
-            {
-                continue;
-            }
-            object? Converted;
-            if (UiValueConverter.TryConvertObject(Pair.Value, Match.Property.PropertyType, out Converted))
-            {
-                Match.Property.SetValue(Custom, Converted);
-            }
-        }
+        UiCustomWidgetRegistry.ApplyPropertyOverrides(Custom, Meta.Properties, Overrides);
     }
 
     private static bool TryBindCustomWidgetProperty(

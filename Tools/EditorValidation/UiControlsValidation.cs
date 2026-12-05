@@ -305,6 +305,19 @@ internal static class UiControlsValidation
         Check(KnobVm.CommandCount == 1 &&
             string.Equals(KnobVm.LastCommandParam, "knob-step", StringComparison.Ordinal),
             "CustomWidget implementing IUiCommandWidget invokes [UiCommand] bindings on the ViewModel");
+
+        var KnobCaptureWorked = false;
+        if (Knob is not null)
+        {
+            var KnobX = (int)(Knob.ArrangedBounds.X + Knob.ArrangedBounds.Width * 0.5f);
+            var KnobY = (int)(Knob.ArrangedBounds.Y + Knob.ArrangedBounds.Height * 0.5f);
+            Host.DispatchPointer(1, KnobX, KnobY, 1, 1, 0, 0.0f, 0.0f, string.Empty, out _, out _);
+            Host.DispatchPointer(0, KnobX + 200, KnobY + 200, 0, 1, 0, 0.0f, 0.0f, string.Empty, out _, out _);
+            Host.DispatchPointer(2, KnobX + 200, KnobY + 200, 1, 0, 0, 0.0f, 0.0f, string.Empty, out _, out _);
+            KnobCaptureWorked = Knob.WasCaptureExercised && !Knob.IsCapturing;
+        }
+        Check(KnobCaptureWorked,
+            "CustomWidget subclasses can use protected CapturePointer and ReleasePointerCapture across pointer drags");
     }
 
     [UiWidget("validation.knob", "Validation Knob", "Audio")]
@@ -314,10 +327,23 @@ internal static class UiControlsValidation
 
         public ValidationKnobWidget() : base("CustomWidget", "slider")
         {
+            Interactive = true;
         }
 
         public event Action<string>? PropertyChanged;
         public event Action<object?>? CommandTriggered;
+
+        public bool IsCapturing
+        {
+            get;
+            private set;
+        }
+
+        public bool WasCaptureExercised
+        {
+            get;
+            private set;
+        }
 
         [UiProperty]
         public double Gain
@@ -357,6 +383,35 @@ internal static class UiControlsValidation
         protected override UiSize MeasureCore(UiSize Available)
         {
             return new UiSize(120.0f, 44.0f);
+        }
+
+        protected internal override bool OnPointerDown(float X, float Y, uint Button, uint Modifiers)
+        {
+            IsCapturing = true;
+            WasCaptureExercised = false;
+            CapturePointer();
+            return true;
+        }
+
+        protected internal override bool OnPointerMove(float X, float Y, uint Buttons, uint Modifiers)
+        {
+            if (!IsCapturing)
+            {
+                return false;
+            }
+            WasCaptureExercised = true;
+            return true;
+        }
+
+        protected internal override bool OnPointerUp(float X, float Y, uint Button, uint Modifiers)
+        {
+            if (!IsCapturing)
+            {
+                return false;
+            }
+            IsCapturing = false;
+            ReleasePointerCapture();
+            return true;
         }
     }
 

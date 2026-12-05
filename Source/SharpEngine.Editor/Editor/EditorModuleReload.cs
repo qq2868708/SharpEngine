@@ -44,6 +44,8 @@ public sealed partial class EditorRuntime
             {
                 System.Runtime.CompilerServices.RuntimeHelpers.RunModuleConstructor(Module.Assembly.ManifestModule.ModuleHandle);
                 SharpEngine.UI.UiCustomWidgetRegistry.RegisterAssembly(Module.Assembly);
+                SharpEngine.UI.UiControllerRegistry.RegisterAssembly(Module.Assembly);
+                SharpEngine.UI.UiBehaviorRegistry.RegisterAssembly(Module.Assembly);
                 if (Module.Type == "Runtime") registry.RegisterAssembly(Module.Assembly, Module.Id, Module.Hash);
                 settings.RegisterAssembly(Module.Assembly, SettingsScope.Project);
             }

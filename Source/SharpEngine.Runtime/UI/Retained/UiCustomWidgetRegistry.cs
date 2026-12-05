@@ -60,7 +60,7 @@ public static class UiCustomWidgetRegistry
                     continue;
                 }
                 var TypeId = Attr.TypeId.Trim();
-                var DiscoveredProps = DiscoverCustomProperties(Candidate);
+                var DiscoveredProps = DiscoverProperties(Candidate);
                 var SupportsCommand = typeof(IUiCommandWidget).IsAssignableFrom(Candidate);
                 MetadataById[TypeId] = new UiCustomWidgetMetadata(
                     TypeId,
@@ -136,11 +136,11 @@ public static class UiCustomWidgetRegistry
         }
     }
 
-    private static IReadOnlyList<UiCustomWidgetProperty> DiscoverCustomProperties(Type WidgetType)
+    internal static IReadOnlyList<UiCustomWidgetProperty> DiscoverProperties(Type TargetType)
     {
         var Result = new List<UiCustomWidgetProperty>();
         var Seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-        var Props = WidgetType.GetProperties(BindingFlags.Public | BindingFlags.Instance);
+        var Props = TargetType.GetProperties(BindingFlags.Public | BindingFlags.Instance);
         for (var Index = 0; Index < Props.Length; Index++)
         {
             var Prop = Props[Index];
@@ -165,5 +165,38 @@ public static class UiCustomWidgetRegistry
             Result.Add(new UiCustomWidgetProperty(Name, Prop, CanWrite));
         }
         return Result;
+    }
+
+    internal static void ApplyPropertyOverrides(
+        object Target,
+        IReadOnlyList<UiCustomWidgetProperty> Properties,
+        IReadOnlyDictionary<string, string>? Overrides)
+    {
+        if (Overrides is null || Overrides.Count == 0 || Properties.Count == 0)
+        {
+            return;
+        }
+        foreach (var Pair in Overrides)
+        {
+            UiCustomWidgetProperty? Match = null;
+            for (var Index = 0; Index < Properties.Count; Index++)
+            {
+                var Candidate = Properties[Index];
+                if (Candidate.CanWrite && string.Equals(Candidate.Name, Pair.Key, StringComparison.OrdinalIgnoreCase))
+                {
+                    Match = Candidate;
+                    break;
+                }
+            }
+            if (Match is null)
+            {
+                continue;
+            }
+            object? Converted;
+            if (UiValueConverter.TryConvertObject(Pair.Value, Match.Property.PropertyType, out Converted))
+            {
+                Match.Property.SetValue(Target, Converted);
+            }
+        }
     }
 }
