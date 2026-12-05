@@ -66,6 +66,9 @@ internal sealed partial class UiAssetEditorInstance : IAssetEditorInstance
     private readonly HashSet<string> CollapsedTreeNodes = new(StringComparer.Ordinal);
     private readonly UiTreeView WidgetTreeView = new([]);
     private int TreeStateRevision = 1;
+    private string PaletteSearch = string.Empty;
+    private readonly HashSet<string> CollapsedPaletteCategories = new(StringComparer.Ordinal);
+    private int PaletteStateRevision = 1;
     private readonly Dictionary<string, (string Signature, string Markup)> PaneMarkupCache = new(StringComparer.Ordinal);
     private string LastCanvasSignature = string.Empty;
     private readonly List<AssetDocumentDiagnostic> LiveDiagnostics = new();
@@ -436,6 +439,22 @@ internal sealed partial class UiAssetEditorInstance : IAssetEditorInstance
             SyncArtboardParameters();
             return true;
         }
+        if (Action.StartsWith("editor.ui-palette-search:", StringComparison.Ordinal))
+        {
+            PaletteSearch = Action["editor.ui-palette-search:".Length..].Trim();
+            PaletteStateRevision++;
+            return true;
+        }
+        if (Action.StartsWith("editor.ui-palette-toggle:", StringComparison.Ordinal))
+        {
+            var CategoryKey = Uri.UnescapeDataString(Action["editor.ui-palette-toggle:".Length..]);
+            if (!CollapsedPaletteCategories.Remove(CategoryKey))
+            {
+                CollapsedPaletteCategories.Add(CategoryKey);
+            }
+            PaletteStateRevision++;
+            return true;
+        }
         if (Action.StartsWith("editor.ui-open-ref:", StringComparison.Ordinal))
         {
             var TargetAssetId = Uri.UnescapeDataString(Action["editor.ui-open-ref:".Length..]);
@@ -449,6 +468,13 @@ internal sealed partial class UiAssetEditorInstance : IAssetEditorInstance
         if (IsReadOnly || CurrentDocument is null)
         {
             return false;
+        }
+
+        if (Action.StartsWith("editor.ui-add-ref:", StringComparison.Ordinal))
+        {
+            var TargetAssetId = Uri.UnescapeDataString(Action["editor.ui-add-ref:".Length..]);
+            AddWidgetUseNode(TargetAssetId);
+            return true;
         }
 
         if (Action.StartsWith("editor.ui-add:", StringComparison.Ordinal))
@@ -502,7 +528,7 @@ internal sealed partial class UiAssetEditorInstance : IAssetEditorInstance
         {
             "design" => $"{Document.Revision}|{Mode}|{ActiveSampleName}|{PreviewWidth:0.##}|{PreviewHeight:0.##}|{Zoom:0.###}|{AutoFit}",
             "elements" => $"{Document.Revision}|{SelectedNodeId}|{IsReadOnly}|{TreeSearch}|{TreeStateRevision}",
-            "controls" => $"{IsReadOnly}|{UiCustomWidgetRegistry.AllMetadata().Count}",
+            "controls" => $"{IsReadOnly}|{PaletteSearch}|{PaletteStateRevision}|{Context.Runtime.Assets?.Assets.Count ?? 0}|{UiCustomWidgetRegistry.AllMetadata().Count}",
             "inspector" => $"{Document.Revision}|{SelectedNodeId}|{IsReadOnly}|{Context.Runtime.Assets?.Assets.Count ?? 0}|{Context.Runtime.UiRuntime.ViewModelContracts.Count}",
             "diagnostics" => $"{Document.Revision}|{Document.Diagnostics.Count}|{LiveDiagnostics.Count}",
             "source" => Document.Revision.ToString(CultureInfo.InvariantCulture),

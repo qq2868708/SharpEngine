@@ -84,6 +84,11 @@ public interface INotifyUiChanged
     event Action<string>? PropertyChanged;
 }
 
+public interface IUiCommandWidget
+{
+    event Action<object?>? CommandTriggered;
+}
+
 public abstract class UiViewModelBase : INotifyUiChanged
 {
     public event Action<string>? PropertyChanged;

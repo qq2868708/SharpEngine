@@ -164,6 +164,57 @@ internal static class UiEditorUiValidation
             },
         }.ToJsonString(new System.Text.Json.JsonSerializerOptions { WriteIndented = true }));
 
+        File.WriteAllText(Path.Combine(Folder, "Content/UI/SubBadge.sui"), new JsonObject
+        {
+            ["$schema"] = "https://sharpengine.dev/schemas/ui-document-v2.json",
+            ["schemaVersion"] = 2,
+            ["name"] = "Sub Badge",
+            ["referenceSize"] = new JsonObject
+            {
+                ["width"] = 240,
+                ["height"] = 48,
+            },
+            ["theme"] = ThemeId,
+            ["styles"] = new JsonArray(StyleId),
+            ["parameters"] = new JsonArray
+            {
+                new JsonObject
+                {
+                    ["name"] = "label",
+                    ["type"] = "string",
+                    ["defaultValue"] = "Badge",
+                },
+            },
+            ["root"] = new JsonObject
+            {
+                ["id"] = "badge-root",
+                ["type"] = "Panel",
+                ["slot"] = new JsonObject
+                {
+                    ["widthMode"] = "Fixed",
+                    ["width"] = 180,
+                    ["heightMode"] = "Fixed",
+                    ["height"] = 40,
+                },
+                ["children"] = new JsonArray
+                {
+                    new JsonObject
+                    {
+                        ["id"] = "badge-text",
+                        ["type"] = "Text",
+                        ["props"] = new JsonObject
+                        {
+                            ["text"] = "Badge",
+                        },
+                        ["bindings"] = new JsonObject
+                        {
+                            ["text"] = "label",
+                        },
+                    },
+                },
+            },
+        }.ToJsonString(new System.Text.Json.JsonSerializerOptions { WriteIndented = true }));
+
         File.WriteAllText(Path.Combine(Folder, "Content/Assets/assets.json"), new JsonObject
         {
             ["schemaVersion"] = 2,
@@ -175,6 +226,14 @@ internal static class UiEditorUiValidation
                     ["name"] = "Editor Screen",
                     ["type"] = "UiDocument",
                     ["path"] = "UI/Screen.sui",
+                    ["importer"] = "SharpEngine.UiDocumentJson",
+                },
+                new JsonObject
+                {
+                    ["id"] = "ui/sub-badge",
+                    ["name"] = "Sub Badge",
+                    ["type"] = "UiDocument",
+                    ["path"] = "UI/SubBadge.sui",
                     ["importer"] = "SharpEngine.UiDocumentJson",
                 },
                 new JsonObject
@@ -494,6 +553,74 @@ internal static class UiEditorUiValidation
             Math.Abs(Preview720["previewHeight"]!.GetValue<double>() - 720.0) < 0.5 &&
             !Preview720["dirty"]!.GetValue<bool>(),
             "Restoring 720p preview resolution keeps .sui clean");
+
+        Click("asset-menu-widgets-button");
+        var MenuOpened = Element(Observe(), "asset-menu-widgets");
+        Check(MenuOpened["visible"]!.GetValue<bool>(),
+            "Clicking Widgets top-level menu opens its popup menu");
+        var CanvasSnap = Observe();
+        var DismissRect = Element(CanvasSnap, "uiEditorDesignCanvas")["bounds"]!.AsObject();
+        var DismissX = (int)(DismissRect["x"]!.GetValue<double>() + DismissRect["width"]!.GetValue<double>() - 24);
+        var DismissY = (int)(DismissRect["y"]!.GetValue<double>() + DismissRect["height"]!.GetValue<double>() - 24);
+        foreach (var EventKind in new[] { "down", "up" })
+        {
+            for (var Attempt = 0; Attempt < 10; Attempt++)
+            {
+                var FrameUi = Observe();
+                var DismissResult = Invoke("ui.pointer", new JsonObject
+                {
+                    ["hostId"] = RootId,
+                    ["event"] = EventKind,
+                    ["button"] = "left",
+                    ["x"] = DismissX,
+                    ["y"] = DismissY,
+                    ["buttons"] = EventKind == "down" ? new JsonArray("left") : new JsonArray(),
+                    ["modifiers"] = new JsonArray(),
+                    ["pointerId"] = 0,
+                    ["expectedFrameId"] = FrameUi["frameId"]!.DeepClone(),
+                });
+                if (DismissResult["accepted"]?.GetValue<bool>() == true)
+                {
+                    break;
+                }
+                var DismissCode = DismissResult["diagnostics"]?.AsArray().FirstOrDefault()?["code"]?.GetValue<string>();
+                if (DismissCode != "UI_FRAME_STALE")
+                {
+                    throw new InvalidOperationException(DismissResult.ToJsonString());
+                }
+            }
+        }
+        var MenuClosed = Element(Observe(), "asset-menu-widgets");
+        Check(!MenuClosed["visible"]!.GetValue<bool>(),
+            "Clicking blank design canvas closes an open top-level menu popup");
+
+        EnsureVisibleInPane("uiPaletteCat-Primitives", "uiEditorPalette");
+        Click("uiPaletteCat-Primitives");
+        var CollapsedPrimitives = Observe();
+        Check(TryElement(CollapsedPrimitives, "uiPalette-Repeat") is null,
+            "Clicking a palette category header collapses its items");
+        EnsureVisibleInPane("uiPaletteCat-Primitives", "uiEditorPalette");
+        Click("uiPaletteCat-Primitives");
+        EnsureVisibleInPane("uiPalette-Repeat", "uiEditorPalette");
+        var ExpandedPrimitives = Observe();
+        Check(Element(ExpandedPrimitives, "uiPalette-Repeat")["visible"]!.GetValue<bool>(),
+            "Clicking a collapsed palette category header expands its items");
+
+        const string SubBadgeButtonId = "uiPaletteAsset-project---ui-sub-badge";
+        EnsureVisibleInPane(SubBadgeButtonId, "uiEditorPalette");
+        Click(SubBadgeButtonId);
+        var AddedSubUi = State();
+        Check(AddedSubUi["selectedNodeType"]!.GetValue<string>() == "WidgetUse" &&
+            AddedSubUi["nodeCount"]!.GetValue<int>() == 4,
+            "Clicking a User Created sub-UI asset in Palette inserts a WidgetUse node");
+        _ = Invoke("editor.action", new JsonObject
+        {
+            ["action"] = $"editor.host-action:{RootId}:editor.asset-command:undo",
+        });
+        var AfterUndoSubUi = State();
+        Check(AfterUndoSubUi["nodeCount"]!.GetValue<int>() == 3 &&
+            !AfterUndoSubUi["dirty"]!.GetValue<bool>(),
+            "Undoing Palette sub-UI insertion restores the clean 3-node document");
 
         EnsureVisibleInPane("uiPalette-CheckBox", "uiEditorPalette");
         Click("uiPalette-CheckBox");

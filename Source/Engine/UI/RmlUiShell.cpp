@@ -1585,6 +1585,54 @@ struct RmlUiShell::Impl
         }
     }
 
+    bool HasOpenPopup(const Host& host)
+    {
+        if (host.OpenPopup != nullptr)
+        {
+            return true;
+        }
+        if (!host.Document)
+        {
+            return false;
+        }
+        auto* Menu = host.Document->GetElementById("contextMenu");
+        if (Menu)
+        {
+            auto* Content = Menu->GetNumChildren() > 0 ? Menu->GetChild(0) : nullptr;
+            if ((Content && Content->HasAttribute("data-menu-session")) ||
+                Menu->GetProperty<Rml::String>("display") == "block")
+            {
+                return true;
+            }
+        }
+        Rml::ElementList Popups;
+        host.Document->GetElementsByClassName(Popups, "menu-popup");
+        for (auto* Popup : Popups)
+        {
+            if (Popup && Popup->GetId() != "contextMenu" &&
+                (Popup->HasAttribute("open") || Popup->GetProperty<Rml::String>("display") == "block"))
+            {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    static bool IsInsidePopupOrTrigger(Rml::Element* Target)
+    {
+        for (auto* Cursor = Target; Cursor != nullptr; Cursor = Cursor->GetParentNode())
+        {
+            if (Cursor->GetId() == "contextMenu" ||
+                Cursor->IsClassSet("menu-popup") ||
+                Cursor->IsClassSet("context-submenu") ||
+                !Cursor->GetAttribute<Rml::String>("data-popup-id", "").empty())
+            {
+                return true;
+            }
+        }
+        return false;
+    }
+
     void HidePopups(Host& host)
     {
         for (auto* Submenu : host.ContextSubmenus)
@@ -1594,9 +1642,22 @@ struct RmlUiShell::Impl
         host.SubmenusNeedLayout = false;
         if (host.OpenPopup)
         {
-            host.OpenPopup->SetAttribute("open", false);
+            host.OpenPopup->RemoveAttribute("open");
             host.OpenPopup->SetProperty("display", "none");
             host.OpenPopup = nullptr;
+        }
+        if (host.Document)
+        {
+            Rml::ElementList Popups;
+            host.Document->GetElementsByClassName(Popups, "menu-popup");
+            for (auto* Popup : Popups)
+            {
+                if (Popup && Popup->GetId() != "contextMenu")
+                {
+                    Popup->RemoveAttribute("open");
+                    Popup->SetProperty("display", "none");
+                }
+            }
         }
         auto* Menu = host.Document ? host.Document->GetElementById("contextMenu") : nullptr;
         if (Menu)
@@ -2615,16 +2676,12 @@ struct RmlUiShell::Impl
     {
         if (host.MarkupDepth != 0) return;
         if (event.GetId() == Rml::EventId::Keydown &&
-            event.GetParameter<int>("key_identifier", 0) == Rml::Input::KI_ESCAPE)
+            event.GetParameter<int>("key_identifier", 0) == Rml::Input::KI_ESCAPE &&
+            HasOpenPopup(host))
         {
-            auto* Menu = host.Document ? host.Document->GetElementById("contextMenu") : nullptr;
-            auto* Content = Menu && Menu->GetNumChildren() > 0 ? Menu->GetChild(0) : nullptr;
-            if (Content && Content->HasAttribute("data-menu-session"))
-            {
-                HidePopups(host);
-                event.StopPropagation();
-                return;
-            }
+            HidePopups(host);
+            event.StopPropagation();
+            return;
         }
         if (event.GetId() == Rml::EventId::Keydown &&
             event.GetParameter<int>("key_identifier", 0) == Rml::Input::KI_ESCAPE &&
@@ -3597,6 +3654,15 @@ LRESULT CALLBACK RmlUiShell::WindowProcedure(HWND window, UINT message,
         }
         return DefWindowProcW(window, message, wParam, lParam);
     }
+    if (message == WM_ACTIVATE && LOWORD(wParam) == WA_INACTIVE)
+    {
+        state.HidePopups(*host);
+    }
+    if (message == WM_KEYDOWN && wParam == VK_ESCAPE && state.HasOpenPopup(*host))
+    {
+        state.HidePopups(*host);
+        return 0;
+    }
     if (message == WM_KILLFOCUS)
     {
         host->Win32CanvasCaptureSlot.clear();
@@ -3769,9 +3835,37 @@ LRESULT CALLBACK RmlUiShell::WindowProcedure(HWND window, UINT message,
         if (!GameplayPointer)
             pointerMoveHandled = !host->Context->ProcessMouseMove(x, y, state.ModifierState());
 
+        bool PopupDismissedOnPress = false;
+        const bool IsAnyButtonDown =
+            message == WM_LBUTTONDOWN || message == WM_LBUTTONDBLCLK ||
+            message == WM_RBUTTONDOWN || message == WM_RBUTTONDBLCLK ||
+            message == WM_MBUTTONDOWN || message == WM_MBUTTONDBLCLK;
+        if (!GameplayPointer && IsAnyButtonDown && state.HasOpenPopup(*host))
+        {
+            Rml::Element* HitElement = host->Context
+                ? host->Context->GetElementAtPoint({static_cast<float>(x), static_cast<float>(y)})
+                : nullptr;
+            if (!HitElement && host->Context)
+            {
+                HitElement = host->Context->GetHoverElement();
+            }
+            if (!Impl::IsInsidePopupOrTrigger(HitElement))
+            {
+                state.HidePopups(*host);
+                std::string UnusedSlot;
+                if (Impl::FindNativeCanvasSlotElement(HitElement, UnusedSlot) != nullptr ||
+                    (HitElement && (HitElement->GetId() == "viewportCanvas" || HitElement->HasAttribute("data-input-surface"))))
+                {
+                    PopupDismissedOnPress = true;
+                    canvasPointerHandled = true;
+                    pointerMoveHandled = true;
+                }
+            }
+        }
+
         std::string ActiveCanvasSlot;
         Rml::Element* CanvasElement = nullptr;
-        if (state.InjectedModifiers < 0 && !GameplayPointer && state.CanvasPointer &&
+        if (!PopupDismissedOnPress && state.InjectedModifiers < 0 && !GameplayPointer && state.CanvasPointer &&
             !state.DockDrag.Active && !state.SplitterDrag.Active &&
             !host->TimelineScrubbing && !host->ViewportInput.IsCapturing())
         {
@@ -4377,10 +4471,10 @@ void RmlUiShell::SetMarkup(const char* id, const char* markup)
     Impl::Host* host = nullptr;
     if (auto* element = State->FindUniqueElement(id, &host))
     {
-        if (host && (strcmp(id, "topMenus") == 0 ||
-            strcmp(id, "toolbarLeft") == 0 ||
-            strcmp(id, "toolbarCenter") == 0 ||
-            strcmp(id, "toolbarRight") == 0)) host->OpenPopup = nullptr;
+        if (host && strcmp(id, "topMenus") == 0)
+        {
+            host->OpenPopup = nullptr;
+        }
         if (host) ++host->MarkupDepth;
         element->SetInnerRML(markup);
         if (host) --host->MarkupDepth;
@@ -4395,8 +4489,7 @@ bool RmlUiShell::SetHostMarkup(std::string_view hostId, const char* elementId,
     if (!host || !host->Document) return false;
     auto* element = host->Document->GetElementById(elementId);
     if (!element) return false;
-    if (strcmp(elementId, "assetEditorMenus") == 0 ||
-        strcmp(elementId, "assetEditorToolbar") == 0)
+    if (strcmp(elementId, "assetEditorMenus") == 0)
     {
         host->OpenPopup = nullptr;
     }
@@ -5027,6 +5120,11 @@ std::string RmlUiShell::PointerInput(std::string_view hostId, uint32_t event,
                     state.InjectedModifiers = -1;
                     return failure("UI_POINTER_CAPTURE_CONFLICT", "hostId",
                                    std::string(hostId), "another host", true);
+                }
+                if (state.HasOpenPopup(*host))
+                {
+                    state.HidePopups(*host);
+                    state.FlushDeferredActions();
                 }
             }
             uint32_t NextButtons = buttons | state.McpButtons;

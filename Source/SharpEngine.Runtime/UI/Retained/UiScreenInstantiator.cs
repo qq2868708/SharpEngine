@@ -607,9 +607,11 @@ public sealed class UiScreenInstantiator
             case "CustomWidget":
             {
                 var TypeId = Node.Props.CustomWidgetType ?? string.Empty;
-                var Created = UiCustomWidgetRegistry.TryCreate(TypeId, out var Custom);
+                UiWidget? Custom;
+                var Created = UiCustomWidgetRegistry.TryCreate(TypeId, out Custom);
                 if (Created && Custom is not null)
                 {
+                    ApplyCustomWidgetOverrides(Custom, TypeId, Node.Props.ParameterOverrides);
                     return Custom;
                 }
                 Diagnostics.Add(new UiInstantiationDiagnostic(
@@ -674,6 +676,36 @@ public sealed class UiScreenInstantiator
             {
                 var PropName = Pair.Key;
                 var Binding = Pair.Value;
+
+                if (string.Equals(PropName, "visible", StringComparison.OrdinalIgnoreCase))
+                {
+                    Session.RegisterBinding(Binding.Path, () =>
+                    {
+                        object? Raw;
+                        if (DataSource.TryGetValue(Binding.Path, out Raw))
+                        {
+                            Widget.Visible = EvaluateTruthy(Raw);
+                        }
+                    });
+                    continue;
+                }
+                if (string.Equals(PropName, "enabled", StringComparison.OrdinalIgnoreCase))
+                {
+                    Session.RegisterBinding(Binding.Path, () =>
+                    {
+                        object? Raw;
+                        if (DataSource.TryGetValue(Binding.Path, out Raw))
+                        {
+                            Widget.Enabled = EvaluateTruthy(Raw);
+                        }
+                    });
+                    continue;
+                }
+                if (string.Equals(Node.Type, "CustomWidget", StringComparison.Ordinal) &&
+                    TryBindCustomWidgetProperty(Widget, Node, PropName, Binding, DataSource, Session))
+                {
+                    continue;
+                }
 
                 if (string.Equals(PropName, "text", StringComparison.OrdinalIgnoreCase))
                 {
@@ -831,28 +863,6 @@ public sealed class UiScreenInstantiator
                         CheckW.CheckedChanged += Val => DataSource.TrySetValue(Binding.Path, Val);
                     }
                 }
-                else if (string.Equals(PropName, "visible", StringComparison.OrdinalIgnoreCase))
-                {
-                    Session.RegisterBinding(Binding.Path, () =>
-                    {
-                        object? Raw;
-                        if (DataSource.TryGetValue(Binding.Path, out Raw))
-                        {
-                            Widget.Visible = EvaluateTruthy(Raw);
-                        }
-                    });
-                }
-                else if (string.Equals(PropName, "enabled", StringComparison.OrdinalIgnoreCase))
-                {
-                    Session.RegisterBinding(Binding.Path, () =>
-                    {
-                        object? Raw;
-                        if (DataSource.TryGetValue(Binding.Path, out Raw))
-                        {
-                            Widget.Enabled = EvaluateTruthy(Raw);
-                        }
-                    });
-                }
             }
         }
 
@@ -878,6 +888,7 @@ public sealed class UiScreenInstantiator
 
             var Btn = Widget as ButtonWidget;
             var Cb = Widget as CheckBoxWidget;
+            var CmdWidget = Widget as IUiCommandWidget;
             if (Btn is not null)
             {
                 Btn.Clicked += () => Session.RaiseCommand(Cmd.Name, Cmd.Parameter);
@@ -886,7 +897,114 @@ public sealed class UiScreenInstantiator
             {
                 Cb.CheckedChanged += _ => Session.RaiseCommand(Cmd.Name, Cmd.Parameter);
             }
+            else if (CmdWidget is not null)
+            {
+                CmdWidget.CommandTriggered += Param => Session.RaiseCommand(
+                    Cmd.Name,
+                    Param is null ? Cmd.Parameter : Convert.ToString(Param, CultureInfo.InvariantCulture));
+            }
         }
+    }
+
+    private static void ApplyCustomWidgetOverrides(
+        UiWidget Custom,
+        string TypeId,
+        IReadOnlyDictionary<string, string>? Overrides)
+    {
+        if (Overrides is null || Overrides.Count == 0)
+        {
+            return;
+        }
+        UiCustomWidgetMetadata? Meta;
+        if (!UiCustomWidgetRegistry.TryGetMetadata(TypeId, out Meta) || Meta is null)
+        {
+            return;
+        }
+        foreach (var Pair in Overrides)
+        {
+            UiCustomWidgetProperty? Match = null;
+            for (var Index = 0; Index < Meta.Properties.Count; Index++)
+            {
+                var Candidate = Meta.Properties[Index];
+                if (Candidate.CanWrite && string.Equals(Candidate.Name, Pair.Key, StringComparison.OrdinalIgnoreCase))
+                {
+                    Match = Candidate;
+                    break;
+                }
+            }
+            if (Match is null)
+            {
+                continue;
+            }
+            object? Converted;
+            if (UiValueConverter.TryConvertObject(Pair.Value, Match.Property.PropertyType, out Converted))
+            {
+                Match.Property.SetValue(Custom, Converted);
+            }
+        }
+    }
+
+    private static bool TryBindCustomWidgetProperty(
+        UiWidget Widget,
+        UiWidgetNode Node,
+        string PropName,
+        UiPropertyBindingData Binding,
+        IUiBindingDataSource DataSource,
+        UiBindingSession Session)
+    {
+        var TypeId = Node.Props.CustomWidgetType ?? string.Empty;
+        UiCustomWidgetMetadata? Meta;
+        if (!UiCustomWidgetRegistry.TryGetMetadata(TypeId, out Meta) || Meta is null)
+        {
+            return false;
+        }
+        UiCustomWidgetProperty? Match = null;
+        for (var Index = 0; Index < Meta.Properties.Count; Index++)
+        {
+            var Candidate = Meta.Properties[Index];
+            if (Candidate.CanWrite && string.Equals(Candidate.Name, PropName, StringComparison.OrdinalIgnoreCase))
+            {
+                Match = Candidate;
+                break;
+            }
+        }
+        if (Match is null)
+        {
+            return false;
+        }
+
+        Session.RegisterBinding(Binding.Path, () =>
+        {
+            object? Raw;
+            if (!DataSource.TryGetValue(Binding.Path, out Raw))
+            {
+                return;
+            }
+            object? Typed;
+            if (UiValueConverter.TryConvertObject(Raw, Match.Property.PropertyType, out Typed))
+            {
+                Match.Property.SetValue(Widget, Typed);
+                Widget.InvalidateLayout();
+                Widget.InvalidatePaint();
+            }
+        });
+
+        if (Binding.Mode == UiBindingMode.TwoWay)
+        {
+            var NotifyCustom = Widget as INotifyUiChanged;
+            if (NotifyCustom is not null)
+            {
+                NotifyCustom.PropertyChanged += ChangedName =>
+                {
+                    if (string.Equals(ChangedName, Match.Property.Name, StringComparison.OrdinalIgnoreCase) ||
+                        string.Equals(ChangedName, Match.Name, StringComparison.OrdinalIgnoreCase))
+                    {
+                        DataSource.TrySetValue(Binding.Path, Match.Property.GetValue(Widget));
+                    }
+                };
+            }
+        }
+        return true;
     }
 
     private UiThemeTokens LoadTheme(string? ThemeId, List<UiInstantiationDiagnostic> Diagnostics)

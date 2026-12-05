@@ -241,5 +241,159 @@ internal static class UiControlsValidation
         Check(RejectedInvalidRange, "Invalid numeric bounds (Min > Max) are rejected at UiDocumentAsset validation");
         Check(CompiledStyle.Styles["btn.primary"].TargetKind == "Button",
             "UiStyleAsset preserves strongly-typed preset target kinds without CSS selectors");
+
+        UiCustomWidgetRegistry.RegisterAssembly(typeof(UiControlsValidation).Assembly);
+        var CustomDoc = UiDocumentAsset.Create(
+            "Custom Control Doc",
+            new UiWidgetNode
+            {
+                Id = "custom-root",
+                Type = "VerticalStack",
+                Slot = new UiWidgetSlotData
+                {
+                    WidthMode = "Fixed",
+                    Width = 300.0f,
+                    HeightMode = "Auto",
+                },
+                Children =
+                [
+                    new UiWidgetNode
+                    {
+                        Id = "master-knob",
+                        Type = "CustomWidget",
+                        Props = new UiWidgetPropsData
+                        {
+                            CustomWidgetType = "validation.knob",
+                            ParameterOverrides = new Dictionary<string, string>(StringComparer.Ordinal)
+                            {
+                                ["caption"] = "Master",
+                            },
+                        },
+                        Bindings = new Dictionary<string, UiPropertyBindingData>(StringComparer.Ordinal)
+                        {
+                            ["gain"] = new UiPropertyBindingData("gain", UiBindingMode.TwoWay),
+                        },
+                        Command = new UiCommandBindingData("adjustKnob", "step"),
+                    },
+                ],
+            },
+            new UiSize(640.0f, 360.0f));
+
+        var KnobVm = new KnobValidationViewModel
+        {
+            Gain = 0.75,
+        };
+        using var CustomInstance = Instantiator.Instantiate(
+            CustomDoc,
+            ViewModel: KnobVm);
+        Host.Root = CustomInstance.Root;
+        Host.Update(0.016f, 640.0f, 360.0f);
+
+        var Knob = Host.FindById("master-knob") as ValidationKnobWidget;
+        Check(Knob is not null &&
+            string.Equals(Knob.Caption, "Master", StringComparison.Ordinal) &&
+            MathF.Abs((float)Knob.Gain - 0.75f) < 0.001f &&
+            Knob.ArrangedBounds.Width > 0.0f &&
+            Knob.ArrangedBounds.Height > 0.0f,
+            "CustomWidget [UiWidget] applies ParameterOverrides, OneWay [UiProperty] binding, and custom measurement");
+
+        Knob?.SetGainFromUser(0.4);
+        Check(MathF.Abs((float)KnobVm.Gain - 0.4f) < 0.001f,
+            "CustomWidget implementing INotifyUiChanged pushes TwoWay [UiProperty] changes back to the ViewModel");
+
+        Knob?.FireCommand("knob-step");
+        Check(KnobVm.CommandCount == 1 &&
+            string.Equals(KnobVm.LastCommandParam, "knob-step", StringComparison.Ordinal),
+            "CustomWidget implementing IUiCommandWidget invokes [UiCommand] bindings on the ViewModel");
+    }
+
+    [UiWidget("validation.knob", "Validation Knob", "Audio")]
+    private sealed class ValidationKnobWidget : UiWidget, INotifyUiChanged, IUiCommandWidget
+    {
+        private double GainValue;
+
+        public ValidationKnobWidget() : base("CustomWidget", "slider")
+        {
+        }
+
+        public event Action<string>? PropertyChanged;
+        public event Action<object?>? CommandTriggered;
+
+        [UiProperty]
+        public double Gain
+        {
+            get
+            {
+                return GainValue;
+            }
+            set
+            {
+                if (Math.Abs(GainValue - value) > 0.0001)
+                {
+                    GainValue = value;
+                    InvalidatePaint();
+                }
+            }
+        }
+
+        [UiProperty]
+        public string Caption
+        {
+            get;
+            set;
+        } = string.Empty;
+
+        public void SetGainFromUser(double NextGain)
+        {
+            GainValue = NextGain;
+            PropertyChanged?.Invoke(nameof(Gain));
+        }
+
+        public void FireCommand(object? Parameter)
+        {
+            CommandTriggered?.Invoke(Parameter);
+        }
+
+        protected override UiSize MeasureCore(UiSize Available)
+        {
+            return new UiSize(120.0f, 44.0f);
+        }
+    }
+
+    private sealed class KnobValidationViewModel : UiViewModelBase
+    {
+        private double GainValue;
+
+        [UiProperty]
+        public double Gain
+        {
+            get
+            {
+                return GainValue;
+            }
+            set
+            {
+                SetField(ref GainValue, value);
+            }
+        }
+
+        public int CommandCount
+        {
+            get;
+            private set;
+        }
+
+        public string? LastCommandParam
+        {
+            get;
+            private set;
+        }
+
+        [UiCommand("adjustKnob")]
+        public void AdjustKnob(string? Parameter)
+        {
+            CommandCount++;
+            LastCommandParam = Parameter;
+        }
     }
 }

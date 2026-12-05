@@ -468,16 +468,6 @@ internal sealed class AssetEditorHost : IDisposable
         {
             LiveFloatingHosts.Add(HostId);
         }
-        var DocumentPreview = Instance as IAssetEditorDocumentPreview;
-        var PreviewDocument = DocumentPreview?.BuildPreviewDocument();
-        if (DocumentPreview is not null && PreviewDocument is not null)
-        {
-            Runtime.SetAssetEditorUiDocument(RootId, DocumentPreview.PreviewElementId, PreviewDocument);
-            foreach (var HostId in Desired)
-            {
-                Runtime.SetAssetEditorUiDocument(HostId, DocumentPreview.PreviewElementId, PreviewDocument);
-            }
-        }
     }
 
     private void ApplyLiveProperty(AssetEditorLiveProperty Property)
@@ -573,7 +563,8 @@ internal sealed class AssetEditorHost : IDisposable
     {
         var Id = "asset-menu-" + string.Concat(Label.ToLowerInvariant()
             .Where(Character => char.IsLetterOrDigit(Character)));
-        Markup.Append("<div class=\"top-menu\"><button class=\"menu-root\" data-popup-id=\"")
+        Markup.Append("<div class=\"top-menu\"><button id=\"")
+            .Append(Id).Append("-button\" class=\"menu-root\" data-popup-id=\"")
             .Append(Id).Append("\">").Append(WebUtility.HtmlEncode(Label))
             .Append("</button><div id=\"").Append(Id)
             .Append("\" class=\"menu-popup dynamic-popup\">");
@@ -797,9 +788,6 @@ public sealed partial class EditorRuntime
     internal bool SetAssetEditorElementProperty(string HostId, string ElementId,
         string Name, string Value) =>
         _nativeApi.SetHostUiProperty(HostId, ElementId, Name, Value);
-
-    internal bool SetAssetEditorUiDocument(string HostId, string AnchorId,
-        EditorUiPreviewDocument Document) => _nativeApi.SetHostUiDocument(HostId, AnchorId, Document);
 
     internal void SubmitAssetEditorViewportFrame(string HostId, string Kind,
         ViewportFrame Frame) =>

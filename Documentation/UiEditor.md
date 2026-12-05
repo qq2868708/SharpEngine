@@ -13,9 +13,9 @@ Editor 内部桌面壳本身仍使用内部 `.rml`/`.rcss` 承载外壳与面板
 | 面板 | 内容 |
 | --- | --- |
 | Design | 实时 `NativeUiCanvas` 画布，支持独立瞬态 Preview 分辨率（`720p`/`1080p`/`1440p`/`Wide`/`Portrait` 及自定义 `PreviewWidth`/`PreviewHeight`，基于 `.sui` `referenceSize` 呈现 DPI 等比效果而不改写源资产、不触发 dirty 且不影响 Runtime）、视口自适应 `Fit` / `1:1` 缩放、平移、`Preview` / `Design` 模式切换、覆盖层选中框与无重建流畅拖动/缩放（单次拖动合并为一条 Undo） |
-| Palette | 按分类渲染统一 `.ui-palette-item` 行（图标 + 名称 + 类型徽标），创建封闭容器与语义控件：`Canvas`、`HorizontalStack`、`VerticalStack`、`Overlay`、`ScrollView`、`Panel`、`Text`、`Image`、`Button`、`TextInput`、`NumberInput`、`CheckBox`、`Select`、`Slider`、`ProgressBar`、`ColorPicker`、`TreeView`、`WidgetUse`、`Slot`、`If`、`Repeat`、`CustomWidget` |
+| Palette | 仿 UE UMG 风格的搜索框 + 可折叠分类分组（`Panel`、`Common`、`Input`、`Primitives`、自定义 `[UiWidget]` 分类与自动扫描的 `User Created` 子 `.sui` 组件/C# 控件），统一展示图标、名称与分类徽标（点击 `User Created` 下的 `.sui` 一键创建 `WidgetUse`，自动检测循环引用） |
 | Elements / Tree | 采用共享全宽 `UiTreeView` / `UiTreeProjection` 呈现层级缩进树（折叠、搜索、上移/下移、复制、删除与 Ref 跳转），唯一 `id` 校验，重复 ID 为 error 并阻止保存 |
-| Inspector | 编辑 `name`、`styleId`、`visible`、`enabled`、`slot` 布局模式（`Auto`/`Fixed`/`Fill`/`Percent`、对齐、边距）、容器间距/对齐、控件文本/数值属性、有限 `localStyle` 与单向/双向 `bindings` |
+| Inspector | 编辑 `name`、`styleId`、`visible`、`enabled`、`slot` 布局模式（`Auto`/`Fixed`/`Fill`/`Percent`、对齐、边距）、容器间距/对齐、控件文本/数值与 `[UiWidget]` `[UiProperty]` 静态值/覆盖、有限 `localStyle` 与单向/双向 `bindings` / `command` |
 | Samples & ViewModel | 切换 `designSamples` 预览样本数据并检查 `[UiViewModel]` 编译期契约；`ProjectCook` 发布时会验证并在打包产物中剥离 `designSamples` |
 | Diagnostics | 显示解析、引用、样式缺失与绑定契约诊断；`error` 级别会阻止 Save |
 | Source | 当前序列化 JSON 文本（含未保存修改），原子写入前重新校验完整 schema 与源文件哈希 |

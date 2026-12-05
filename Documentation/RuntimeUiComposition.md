@@ -48,6 +48,83 @@ HostPanel?.AddChild(DynamicPanel);
 - `TextInputWidget` 在点击聚焦后保留焦点与中间文本光标；父容器文本更新或局部重排不会丢失输入草稿。
 - 调用 `Parent.RemoveChild(Child)` 后子树立即脱离命中测试与绘制列表，旧动作引用无法触发已移除控件的回调。
 
+## 自定义控件指南：布局与数据绑定（`.sui` 子组件 vs C# `[UiWidget]`）
+
+SharpEngine 提供两种互补方式封装可复用控件：
+
+### 方式 A：声明式 `.sui` 子 UI 组件（日常复用推荐）
+
+创建一个独立的 `.sui` 文档作为可复用子控件，在资产编辑器 Palette 的 `User Created` 分类中可一键作为 `WidgetUse` 插入到任何父界面中：
+
+- **布局（Layout）**：子 `.sui` 的根节点使用封闭 5 类容器之一，通过自身的 `slot`（`Auto` / `Fixed` / `Fill` / `Percent`、对齐、边距）声明期望尺寸规则；当父界面通过 `WidgetUse` 引用它时，父容器依据 `WidgetUse.slot` 与子根 `slot` 完成 `MeasureCore` / `ArrangeCore` 测量与排列，并通过 `Slot` / `WidgetSlots` 接受外部嵌入内容。
+- **数据绑定（Data Binding）**：子 `.sui` 通过顶层 `parameters` 声明可配置输入（例如 `label`、`value`），内部控件使用 `"bindings": { "text": "label" }` 消费。父界面选中 `WidgetUse` 节点后直接在 Inspector 中填写 `Param: ...` 或沿用外层 `ViewModel` 路径与 `[UiCommand]`。
+
+### 方式 B：C# `[UiWidget]` 自定义控件（自绘渲染与复杂交互）
+
+当需要自定义几何绘制、极坐标旋钮、波形曲线或复杂输入状态机时，在项目 Runtime Module 中继承 `UiWidget` 并添加 `[UiWidget]`：
+
+```csharp
+using SharpEngine.UI;
+
+[UiWidget("game.radial-gauge", "Radial Gauge", "Game")]
+public sealed class RadialGaugeWidget : UiWidget, INotifyUiChanged, IUiCommandWidget
+{
+    private double ValueStorage;
+
+    public RadialGaugeWidget() : base("CustomWidget", "slider")
+    {
+    }
+
+    public event Action<string>? PropertyChanged;
+    public event Action<object?>? CommandTriggered;
+
+    [UiProperty("value")]
+    public double Value
+    {
+        get
+        {
+            return ValueStorage;
+        }
+        set
+        {
+            if (Math.Abs(ValueStorage - value) > 0.0001)
+            {
+                ValueStorage = Math.Clamp(value, 0.0, 1.0);
+                InvalidatePaint();
+                PropertyChanged?.Invoke(nameof(Value));
+            }
+        }
+    }
+
+    protected override UiSize MeasureCore(UiSize Available)
+    {
+        return new UiSize(120.0f, 120.0f);
+    }
+
+    protected override void Paint(UiCanvasDrawList DrawList)
+    {
+        var FillW = ArrangedBounds.Width * (float)ValueStorage;
+        var Radius = new UiCornerRadius(8.0f);
+        DrawList.AddRoundedRectFilled(
+            ArrangedBounds,
+            UiColor.Parse("#1d2633ff", UiColor.Transparent),
+            Radius);
+        DrawList.AddRoundedRectFilled(
+            new UiRect(ArrangedBounds.X, ArrangedBounds.Y, FillW, ArrangedBounds.Height),
+            UiColor.Parse("#6cc7afff", UiColor.White),
+            Radius);
+    }
+
+    internal void ActivateStep()
+    {
+        CommandTriggered?.Invoke("step");
+    }
+}
+```
+
+- **布局职责**：引擎外壳永远负责标准 `UiLayoutSlot`、`ClipContent`、`ZOrder` 与主题解析；自定义控件继承 `UiWidget` 后只需实现 `MeasureCore(UiSize Available)` 返回期望内容尺寸（需要管理子控件排列时可同时重写 `ArrangeCore(UiRect Bounds, UiRect ChildClip)`），并在 `Paint(UiCanvasDrawList DrawList)` 中按 `ArrangedBounds` 提交 2D 图元。
+- **数据绑定职责**：使用 `[UiProperty]` 标记的可写属性会自动被 `UiCustomWidgetRegistry` 发现，不仅会在 UI 编辑器 Palette（按 `[UiWidget]` 指定的 `Category` 或 `User Created` 折叠分组）和 Inspector 中自动生成静态配置与 `Bind <Property>` 下拉列表，还在运行时由 `UiScreenInstantiator` 通过 `UiValueConverter` 自动驱动单向同步；实现 `INotifyUiChanged` 即可支持 `TwoWay` 回写 ViewModel，实现 `IUiCommandWidget` 即可在 Inspector 绑定 `[UiCommand]`。
+
 ## 验证
 
 ```powershell

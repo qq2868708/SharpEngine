@@ -3,11 +3,18 @@ using System.Runtime.CompilerServices;
 
 namespace SharpEngine.UI;
 
+public sealed record UiCustomWidgetProperty(
+    string Name,
+    PropertyInfo Property,
+    bool CanWrite);
+
 public sealed record UiCustomWidgetMetadata(
     string TypeId,
     string DisplayName,
     string Category,
-    Type WidgetType);
+    Type WidgetType,
+    IReadOnlyList<UiCustomWidgetProperty> Properties,
+    bool SupportsCommand);
 
 public static class UiCustomWidgetRegistry
 {
@@ -53,11 +60,15 @@ public static class UiCustomWidgetRegistry
                     continue;
                 }
                 var TypeId = Attr.TypeId.Trim();
+                var DiscoveredProps = DiscoverCustomProperties(Candidate);
+                var SupportsCommand = typeof(IUiCommandWidget).IsAssignableFrom(Candidate);
                 MetadataById[TypeId] = new UiCustomWidgetMetadata(
                     TypeId,
                     string.IsNullOrWhiteSpace(Attr.DisplayName) ? Candidate.Name : Attr.DisplayName.Trim(),
                     string.IsNullOrWhiteSpace(Attr.Category) ? "Custom" : Attr.Category.Trim(),
-                    Candidate);
+                    Candidate,
+                    DiscoveredProps,
+                    SupportsCommand);
                 RegisteredIds.Add(TypeId);
             }
             ScannedAssemblies.Add(TargetAssembly, RegisteredIds);
@@ -78,6 +89,19 @@ public static class UiCustomWidgetRegistry
                 MetadataById.Remove(KeysToRemove[Index]);
             }
             ScannedAssemblies.Remove(TargetAssembly);
+        }
+    }
+
+    public static bool TryGetMetadata(string TypeId, out UiCustomWidgetMetadata? Metadata)
+    {
+        Metadata = null;
+        if (string.IsNullOrWhiteSpace(TypeId))
+        {
+            return false;
+        }
+        lock (Sync)
+        {
+            return MetadataById.TryGetValue(TypeId.Trim(), out Metadata);
         }
     }
 
@@ -110,5 +134,36 @@ public static class UiCustomWidgetRegistry
                 .ThenBy(Item => Item.DisplayName, StringComparer.Ordinal)
                 .ToArray();
         }
+    }
+
+    private static IReadOnlyList<UiCustomWidgetProperty> DiscoverCustomProperties(Type WidgetType)
+    {
+        var Result = new List<UiCustomWidgetProperty>();
+        var Seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var Props = WidgetType.GetProperties(BindingFlags.Public | BindingFlags.Instance);
+        for (var Index = 0; Index < Props.Length; Index++)
+        {
+            var Prop = Props[Index];
+            if (Prop.GetIndexParameters().Length > 0 ||
+                Prop.GetCustomAttribute<UiIgnoreAttribute>(false) is not null)
+            {
+                continue;
+            }
+            var PropAttr = Prop.GetCustomAttribute<UiPropertyAttribute>(false);
+            if (PropAttr is null)
+            {
+                continue;
+            }
+            var Name = !string.IsNullOrWhiteSpace(PropAttr.Name)
+                ? PropAttr.Name.Trim()
+                : char.ToLowerInvariant(Prop.Name[0]) + Prop.Name[1..];
+            if (!Seen.Add(Name))
+            {
+                continue;
+            }
+            var CanWrite = Prop.SetMethod is not null && Prop.SetMethod.IsPublic;
+            Result.Add(new UiCustomWidgetProperty(Name, Prop, CanWrite));
+        }
+        return Result;
     }
 }

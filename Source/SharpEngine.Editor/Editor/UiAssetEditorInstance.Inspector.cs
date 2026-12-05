@@ -234,53 +234,273 @@ internal sealed partial class UiAssetEditorInstance
         };
     }
 
+    private sealed record PaletteEntry(
+        string Id,
+        string Label,
+        string Badge,
+        string Action,
+        string IconUri,
+        string SearchKey,
+        bool Enabled);
+
+    private static readonly (string Key, string Label, string Badge, string[] Types)[] BuiltinPaletteCategories =
+    [
+        ("Panel", "Panel", "Panel", ["Canvas", "Overlay", "HorizontalStack", "VerticalStack", "ScrollView"]),
+        ("Common", "Common", "Common", ["Panel", "Text", "Image", "Button", "CheckBox", "ProgressBar", "Slider"]),
+        ("Input", "Input", "Input", ["TextInput", "NumberInput", "Select", "ColorPicker", "TreeView"]),
+        ("Primitives", "Primitives", "Template", ["Slot", "WidgetUse", "If", "Repeat"]),
+    ];
+
     private string BuildPalettePaneMarkup()
     {
+        var HasQuery = !string.IsNullOrWhiteSpace(PaletteSearch);
+        var Query = PaletteSearch.Trim();
         var Markup = new StringBuilder("<div id=\"uiEditorPalette\" class=\"ui-control-palette\">");
-        AppendPaletteSection(Markup, "Layout Containers (Closed)", "Layout", BuiltinContainerTypes);
-        AppendPaletteSection(Markup, "Controls", "Control", BuiltinControlTypes);
-        AppendPaletteSection(Markup, "Composition", "Template", BuiltinCompositionTypes);
-
-        var Customs = UiCustomWidgetRegistry.AllMetadata();
-        if (Customs.Count > 0)
+        Markup.Append("<div class=\"ui-palette-search-bar\"><img class=\"ui-palette-search-icon\" src=\"")
+            .Append(AssetEditorInstanceUtilities.EscapeAttribute(EditorResourceUris.IconSource("search")))
+            .Append("\" /><input id=\"uiPaletteSearch\" type=\"text\" class=\"ui-palette-search\" value=\"")
+            .Append(AssetEditorInstanceUtilities.EscapeAttribute(PaletteSearch))
+            .Append("\" placeholder=\"Search Palette\" data-change-action=\"editor.ui-palette-search:\" />");
+        if (HasQuery)
         {
-            Markup.Append("<div class=\"ui-palette-category\">Custom Widgets ([UiWidget])</div><div class=\"ui-palette-group\">");
-            foreach (var Meta in Customs)
+            Markup.Append(UiEditorHostBridge.BuildButton("uiPaletteClear", "Clear", "editor.ui-palette-search:", true, "ui-tool-button"));
+        }
+        Markup.Append("</div><div class=\"ui-palette-scroll\">");
+
+        foreach (var Category in BuiltinPaletteCategories)
+        {
+            var Entries = new List<PaletteEntry>(Category.Types.Length);
+            for (var Index = 0; Index < Category.Types.Length; Index++)
             {
-                var Payload = "CustomWidget:" + Uri.EscapeDataString(Meta.TypeId);
-                AppendPaletteButton(
-                    Markup,
-                    "uiPaletteCustom-" + Meta.TypeId,
-                    Meta.DisplayName,
-                    Meta.Category,
-                    "editor.ui-add:" + Payload,
-                    EditorResourceUris.IconSource("ui"),
-                    !IsReadOnly);
+                var TypeName = Category.Types[Index];
+                Entries.Add(new PaletteEntry(
+                    "uiPalette-" + TypeName,
+                    TypeName,
+                    Category.Badge,
+                    "editor.ui-add:" + TypeName,
+                    EditorResourceUris.IconSource(ResolveWidgetIcon(TypeName)),
+                    $"{TypeName} {Category.Label}",
+                    !IsReadOnly));
             }
-            Markup.Append("</div>");
+            AppendPaletteCategory(Markup, Category.Key, Category.Label, Entries, HasQuery, Query, ShowEmptyNote: false);
         }
 
-        Markup.Append("</div>");
+        var Customs = UiCustomWidgetRegistry.AllMetadata();
+        var CustomGroups = new Dictionary<string, List<PaletteEntry>>(StringComparer.OrdinalIgnoreCase);
+        var UserCreatedEntries = new List<PaletteEntry>();
+
+        var Assets = Context.Runtime.Assets?.Assets;
+        if (Assets is not null)
+        {
+            var ReusableDocs = Assets
+                .Where(Item => Item.Exists &&
+                    string.Equals(Item.Type, "UiDocument", StringComparison.OrdinalIgnoreCase) &&
+                    !string.Equals(Item.Id, Asset.Id, StringComparison.OrdinalIgnoreCase) &&
+                    !string.Equals(Item.Id, "engine://ui/main", StringComparison.OrdinalIgnoreCase))
+                .OrderBy(Item => Item.Name, StringComparer.OrdinalIgnoreCase)
+                .ThenBy(Item => Item.Id, StringComparer.OrdinalIgnoreCase);
+            foreach (var DocDesc in ReusableDocs)
+            {
+                var Cyclic = WouldReferenceCreateCycle(DocDesc.Id);
+                UserCreatedEntries.Add(new PaletteEntry(
+                    "uiPaletteAsset-" + SanitizeDomId(DocDesc.Id),
+                    DocDesc.Name,
+                    Cyclic ? "Cycle" : "Sub-UI",
+                    "editor.ui-add-ref:" + Uri.EscapeDataString(DocDesc.Id),
+                    EditorResourceUris.IconSource("control-reference"),
+                    $"{DocDesc.Name} {DocDesc.Id} User Created Sub-UI",
+                    !IsReadOnly && !Cyclic));
+            }
+        }
+
+        for (var Index = 0; Index < Customs.Count; Index++)
+        {
+            var Meta = Customs[Index];
+            var Payload = "CustomWidget:" + Uri.EscapeDataString(Meta.TypeId);
+            var Entry = new PaletteEntry(
+                "uiPaletteCustom-" + SanitizeDomId(Meta.TypeId),
+                Meta.DisplayName,
+                "C#",
+                "editor.ui-add:" + Payload,
+                EditorResourceUris.IconSource("ui"),
+                $"{Meta.DisplayName} {Meta.TypeId} {Meta.Category}",
+                !IsReadOnly);
+            if (string.IsNullOrWhiteSpace(Meta.Category) ||
+                string.Equals(Meta.Category, "Custom", StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(Meta.Category, "User Created", StringComparison.OrdinalIgnoreCase))
+            {
+                UserCreatedEntries.Add(Entry);
+            }
+            else
+            {
+                List<PaletteEntry>? Bucket;
+                if (!CustomGroups.TryGetValue(Meta.Category, out Bucket))
+                {
+                    Bucket = new List<PaletteEntry>();
+                    CustomGroups[Meta.Category] = Bucket;
+                }
+                Bucket.Add(Entry);
+            }
+        }
+
+        foreach (var Group in CustomGroups.OrderBy(Pair => Pair.Key, StringComparer.OrdinalIgnoreCase))
+        {
+            AppendPaletteCategory(Markup, "Custom-" + Group.Key, Group.Key, Group.Value, HasQuery, Query, ShowEmptyNote: false);
+        }
+
+        AppendPaletteCategory(Markup, "UserCreated", "User Created", UserCreatedEntries, HasQuery, Query, ShowEmptyNote: true);
+
+        Markup.Append("</div></div>");
         return Markup.ToString();
     }
 
-    private void AppendPaletteSection(StringBuilder Markup, string Header, string Badge, string[] Types)
+    private void AppendPaletteCategory(
+        StringBuilder Markup,
+        string CategoryKey,
+        string CategoryLabel,
+        IReadOnlyList<PaletteEntry> Entries,
+        bool HasQuery,
+        string Query,
+        bool ShowEmptyNote)
     {
-        Markup.Append("<div class=\"ui-palette-category\">")
-            .Append(AssetEditorInstanceUtilities.Escape(Header))
-            .Append("</div><div class=\"ui-palette-group\">");
-        foreach (var TypeName in Types)
+        var Filtered = new List<PaletteEntry>(Entries.Count);
+        for (var Index = 0; Index < Entries.Count; Index++)
         {
-            AppendPaletteButton(
-                Markup,
-                "uiPalette-" + TypeName,
-                TypeName,
-                Badge,
-                "editor.ui-add:" + TypeName,
-                EditorResourceUris.IconSource(ResolveWidgetIcon(TypeName)),
-                !IsReadOnly);
+            var Entry = Entries[Index];
+            if (!HasQuery ||
+                Entry.Label.Contains(Query, StringComparison.OrdinalIgnoreCase) ||
+                Entry.SearchKey.Contains(Query, StringComparison.OrdinalIgnoreCase) ||
+                CategoryLabel.Contains(Query, StringComparison.OrdinalIgnoreCase))
+            {
+                Filtered.Add(Entry);
+            }
+        }
+
+        if (HasQuery && Filtered.Count == 0)
+        {
+            return;
+        }
+
+        var Expanded = HasQuery || !CollapsedPaletteCategories.Contains(CategoryKey);
+        var ChevronUri = EditorResourceUris.IconSource(Expanded ? "chevron-down" : "chevron-right");
+        var HeaderId = "uiPaletteCat-" + SanitizeDomId(CategoryKey);
+        Markup.Append("<button id=\"")
+            .Append(AssetEditorInstanceUtilities.EscapeAttribute(HeaderId))
+            .Append("\" class=\"ui-palette-header")
+            .Append(Expanded ? " expanded" : string.Empty)
+            .Append("\" data-action=\"")
+            .Append(AssetEditorInstanceUtilities.EscapeAttribute("editor.ui-palette-toggle:" + Uri.EscapeDataString(CategoryKey)))
+            .Append("\"><img class=\"ui-palette-chevron\" src=\"")
+            .Append(AssetEditorInstanceUtilities.EscapeAttribute(ChevronUri))
+            .Append("\" /><span class=\"ui-palette-title\">")
+            .Append(AssetEditorInstanceUtilities.Escape(CategoryLabel))
+            .Append("</span><span class=\"ui-palette-count\">")
+            .Append(Filtered.Count.ToString(CultureInfo.InvariantCulture))
+            .Append("</span></button>");
+
+        if (!Expanded)
+        {
+            return;
+        }
+
+        Markup.Append("<div class=\"ui-palette-group\">");
+        if (Filtered.Count == 0 && ShowEmptyNote)
+        {
+            Markup.Append("<div class=\"ui-palette-empty\">Create a sub .sui asset or [UiWidget] class to quick-add here.</div>");
+        }
+        else
+        {
+            for (var Index = 0; Index < Filtered.Count; Index++)
+            {
+                var Entry = Filtered[Index];
+                AppendPaletteButton(
+                    Markup,
+                    Entry.Id,
+                    Entry.Label,
+                    Entry.Badge,
+                    Entry.Action,
+                    Entry.IconUri,
+                    Entry.Enabled);
+            }
         }
         Markup.Append("</div>");
+    }
+
+    private static string SanitizeDomId(string Raw)
+    {
+        if (string.IsNullOrEmpty(Raw))
+        {
+            return "item";
+        }
+        var Builder = new StringBuilder(Raw.Length);
+        for (var Index = 0; Index < Raw.Length; Index++)
+        {
+            var Ch = Raw[Index];
+            if ((Ch >= 'a' && Ch <= 'z') || (Ch >= 'A' && Ch <= 'Z') || (Ch >= '0' && Ch <= '9') || Ch == '-' || Ch == '_')
+            {
+                Builder.Append(Ch);
+            }
+            else
+            {
+                Builder.Append('-');
+            }
+        }
+        return Builder.ToString();
+    }
+
+    private bool WouldReferenceCreateCycle(string CandidateAssetId)
+    {
+        if (string.Equals(CandidateAssetId, Asset.Id, StringComparison.OrdinalIgnoreCase))
+        {
+            return true;
+        }
+        var Assets = Context.Runtime.Assets;
+        if (Assets is null)
+        {
+            return false;
+        }
+        var Visited = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var Pending = new Queue<string>();
+        Pending.Enqueue(CandidateAssetId);
+        while (Pending.Count > 0)
+        {
+            var NextId = Pending.Dequeue();
+            if (!Visited.Add(NextId))
+            {
+                continue;
+            }
+            var Desc = Assets.Find(NextId);
+            var FilePath = Desc is null ? null : Assets.ResolvePath(Desc);
+            if (FilePath is null || !File.Exists(FilePath))
+            {
+                continue;
+            }
+            try
+            {
+                var SubDoc = UiDocumentAsset.Load(FilePath);
+                foreach (var Child in SubDoc.DescendantsAndSelf())
+                {
+                    if (!string.Equals(Child.Type, "WidgetUse", StringComparison.Ordinal))
+                    {
+                        continue;
+                    }
+                    var RefId = Child.Props.ComponentAsset;
+                    if (string.IsNullOrWhiteSpace(RefId))
+                    {
+                        continue;
+                    }
+                    if (string.Equals(RefId, Asset.Id, StringComparison.OrdinalIgnoreCase))
+                    {
+                        return true;
+                    }
+                    Pending.Enqueue(RefId);
+                }
+            }
+            catch
+            {
+            }
+        }
+        return false;
     }
 
     private static void AppendPaletteButton(
@@ -511,7 +731,71 @@ internal sealed partial class UiAssetEditorInstance
                 break;
             case "CustomWidget":
                 Markup.Append(AssetEditorInstanceUtilities.ReadOnlyField("Custom Type", Props.CustomWidgetType ?? string.Empty));
+                AppendCustomWidgetProperties(Markup, Node);
                 break;
+        }
+    }
+
+    private void AppendCustomWidgetProperties(StringBuilder Markup, UiWidgetNode Node)
+    {
+        var TypeId = Node.Props.CustomWidgetType ?? string.Empty;
+        UiCustomWidgetMetadata? Meta;
+        if (!UiCustomWidgetRegistry.TryGetMetadata(TypeId, out Meta) || Meta is null)
+        {
+            return;
+        }
+        for (var Index = 0; Index < Meta.Properties.Count; Index++)
+        {
+            var PropDesc = Meta.Properties[Index];
+            if (!PropDesc.CanWrite)
+            {
+                continue;
+            }
+            string? Current = null;
+            if (Node.Props.ParameterOverrides is not null)
+            {
+                Node.Props.ParameterOverrides.TryGetValue(PropDesc.Name, out Current);
+            }
+            var Underlying = Nullable.GetUnderlyingType(PropDesc.Property.PropertyType) ?? PropDesc.Property.PropertyType;
+            var Enc = Uri.EscapeDataString(PropDesc.Name);
+            var ActionPrefix = "editor.ui-prop:paramOverride:" + Enc + ":";
+            var ControlId = "uiPropCustom-" + SanitizeDomId(PropDesc.Name);
+            if (Underlying == typeof(bool))
+            {
+                var SelectedBool = string.Equals(Current, "true", StringComparison.OrdinalIgnoreCase) ? "true" : "false";
+                Markup.Append(UiValueEditors.Choice(
+                    PropDesc.Name,
+                    ControlId,
+                    SelectedBool,
+                    new[] { ("true", "True"), ("false", "False") },
+                    ActionPrefix,
+                    IsReadOnly));
+            }
+            else if (Underlying.IsEnum)
+            {
+                var EnumNames = Enum.GetNames(Underlying);
+                var EnumOptions = new (string Id, string Label)[EnumNames.Length];
+                for (var EnumIdx = 0; EnumIdx < EnumNames.Length; EnumIdx++)
+                {
+                    EnumOptions[EnumIdx] = (EnumNames[EnumIdx], EnumNames[EnumIdx]);
+                }
+                Markup.Append(UiValueEditors.Choice(
+                    PropDesc.Name,
+                    ControlId,
+                    Current ?? EnumNames.FirstOrDefault() ?? string.Empty,
+                    EnumOptions,
+                    ActionPrefix,
+                    IsReadOnly));
+            }
+            else
+            {
+                Markup.Append(AssetEditorInstanceUtilities.Field(
+                    PropDesc.Name,
+                    Current ?? string.Empty,
+                    ActionPrefix,
+                    IsReadOnly,
+                    Id: ControlId));
+            }
         }
     }
 
@@ -579,7 +863,30 @@ internal sealed partial class UiAssetEditorInstance
             PathDropdown.Add((Item.Path, $"{Item.Path} ({Item.TypeName})"));
         }
 
-        string[] BindableProps = ["text", "value", "checked", "visible", "enabled"];
+        var BindableProps = new List<string>();
+        if (string.Equals(Node.Type, "CustomWidget", StringComparison.Ordinal))
+        {
+            UiCustomWidgetMetadata? CustomMeta;
+            if (UiCustomWidgetRegistry.TryGetMetadata(Node.Props.CustomWidgetType ?? string.Empty, out CustomMeta) &&
+                CustomMeta is not null)
+            {
+                for (var Index = 0; Index < CustomMeta.Properties.Count; Index++)
+                {
+                    var PropDesc = CustomMeta.Properties[Index];
+                    if (PropDesc.CanWrite && !BindableProps.Contains(PropDesc.Name, StringComparer.OrdinalIgnoreCase))
+                    {
+                        BindableProps.Add(PropDesc.Name);
+                    }
+                }
+            }
+            BindableProps.Add("visible");
+            BindableProps.Add("enabled");
+        }
+        else
+        {
+            BindableProps.AddRange(["text", "value", "checked", "visible", "enabled"]);
+        }
+
         foreach (var Prop in BindableProps)
         {
             UiPropertyBindingData? Current = null;
@@ -610,7 +917,17 @@ internal sealed partial class UiAssetEditorInstance
             }
         }
 
-        if (Node.Type is "Button" or "CheckBox")
+        var SupportsNodeCommand = Node.Type is "Button" or "CheckBox";
+        if (!SupportsNodeCommand && string.Equals(Node.Type, "CustomWidget", StringComparison.Ordinal))
+        {
+            UiCustomWidgetMetadata? CmdMeta;
+            if (UiCustomWidgetRegistry.TryGetMetadata(Node.Props.CustomWidgetType ?? string.Empty, out CmdMeta) &&
+                CmdMeta is not null)
+            {
+                SupportsNodeCommand = CmdMeta.SupportsCommand;
+            }
+        }
+        if (SupportsNodeCommand)
         {
             var CommandsList = ResolveContractCommands(Doc);
             var CmdOptions = new List<(string Id, string Label)>
@@ -1632,6 +1949,49 @@ internal sealed partial class UiAssetEditorInstance
             Type = TypeName,
             Name = TypeName,
             Props = NewProps,
+        };
+        var NextRoot = ReplaceNodeRecursive(CurrentDocument.Root, ParentTarget.Id, P =>
+        {
+            var NextChildren = new List<UiWidgetNode>(P.Children)
+            {
+                NewNode,
+            };
+            return P with
+            {
+                Children = NextChildren,
+            };
+        });
+        CommitDocument(CurrentDocument.WithRoot(NextRoot), NewId);
+    }
+
+    private void AddWidgetUseNode(string TargetAssetId)
+    {
+        if (CurrentDocument is null ||
+            string.IsNullOrWhiteSpace(TargetAssetId) ||
+            WouldReferenceCreateCycle(TargetAssetId))
+        {
+            return;
+        }
+        var TargetDesc = Context.Runtime.Assets?.Find(TargetAssetId);
+        var DisplayName = string.IsNullOrWhiteSpace(TargetDesc?.Name) ? "SubWidget" : TargetDesc.Name.Trim();
+        var RawPrefix = SanitizeDomId(DisplayName.ToLowerInvariant()).Trim('-');
+        var IdPrefix = string.IsNullOrEmpty(RawPrefix) ? "widget-use" : RawPrefix;
+        var Selected = FindSelectedNode() ?? CurrentDocument.Root;
+        var ParentTarget = CanAcceptChildren(Selected.Type)
+            ? Selected
+            : (FindParentNode(CurrentDocument.Root, Selected.Id) ?? CurrentDocument.Root);
+
+        var UsedIds = CurrentDocument.DescendantsAndSelf().Select(N => N.Id).ToHashSet(StringComparer.Ordinal);
+        var NewId = NextUniqueId(UsedIds, IdPrefix);
+        var NewNode = new UiWidgetNode
+        {
+            Id = NewId,
+            Type = "WidgetUse",
+            Name = DisplayName,
+            Props = new UiWidgetPropsData
+            {
+                ComponentAsset = TargetAssetId,
+            },
         };
         var NextRoot = ReplaceNodeRecursive(CurrentDocument.Root, ParentTarget.Id, P =>
         {
