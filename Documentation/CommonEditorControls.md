@@ -1,6 +1,6 @@
-# 通用树与基础类型编辑控件
+# 通用树、基础类型编辑控件与统一属性检视器
 
-`SharpEngine.UI` 提供不依赖 World、资产编辑器或项目业务的通用控件。固定布局在 `Content/UI/Controls` 的 RML，外观在 `CommonControls.rcss`；编辑器仅提供数据、事件绑定、权限和事务适配，不再私建树节点或逗号分隔的 TRS 输入。
+`SharpEngine.UI` 提供不依赖 World、资产编辑器或项目业务的通用控件；`SharpEngine.Editor` 在此基础上提供统一的 `StructuredPropertyInspector`（`IPropertyTreeDataSource`、`PropertyNodeDescriptor`、`IPropertyDrawer`、`IComponentInspectorExtension`），使主场景 Component Inspector、DataAsset 反射编辑器与 Engine/Project DevelopmentSettings 共用同一套递归呈现、缓存与扩展管线。固定外壳布局位于 `Content/UI/Controls`，编辑器与设置领域仅提供数据适配、权限与事务提交。
 
 ## 树
 
@@ -62,7 +62,13 @@ null Map 显示为 `null`，空 Map 显示为 `0`；Add 将 null 初始化为 Ma
 
 新增值沿用所属领域的默认值规则；null 集合通过 Add 创建并加入第一项，Undo 可恢复 null，与空数组区分。移除或上下移动只影响目标元素，每次操作是所属文档的一次事务，保存仍须显式执行。元素输入继续采用草稿、Enter／失焦提交、Esc 取消。集合动作携带渲染时的集合指纹，集合发生变化后拒绝旧索引事件，避免旧输入修改排序后的另一个元素；没有在资产中新增元素 ID 或改变存储格式。DataAsset 的集合引用逐项校验存在性与类型，`List<T>` schema 与数组一样发布 items。
 
-DataAsset 按文档 revision 和类型描述符缓存 Properties 布局；结构体折叠只失效目标及祖先，未变化的兄弟结构体和集合行复用已有布局。嵌套集合折叠、Map 折叠和可视排序也会刷新包含它们的结构体；真实编辑、Undo/Redo 或类型描述符替换清空派生缓存。容器指纹在同一版本内复用，执行修改时仍重新核对当前数据，拒绝过期动作。未修改的重复读取不克隆文档或重建元素。缓存归属各编辑器实例，两个集合的折叠、输入和权限互不影响；共享布局定义保持只读。
+DataAsset、Component Inspector 与 DevelopmentSettings 均通过 `StructuredPropertyInspector`（按 `(SourceId, Revision, ReadOnly, SchemaStamp, AssetStamp, ViewStamp)` 缓存已验证呈现并使用流式 `StringBuilder` 构造标签守卫，消除每帧 `XElement.Parse` 重写开销）缓存未变化布局：结构体折叠只失效目标及祖先，未变化的兄弟结构体和集合行复用已有布局。嵌套集合折叠、Map 折叠和可视排序也会刷新包含它们的结构体；真实编辑、Undo/Redo 或类型描述符替换清空派生缓存（重载提交时自动失效缓存并使用弱引用 Stamp 避免固定旧 `AssemblyLoadContext`）。容器指纹在同一版本内复用，执行修改时仍重新核对当前数据，拒绝过期动作。未修改的重复读取不克隆文档或重建元素。缓存归属各检视器源实例，两个集合的折叠、输入和权限互不影响；共享定义保持只读。
+
+## 属性扩展与解耦域服务
+
+- **自定义属性绘制器**：实现 `IPropertyDrawer` 并通过 `EditorContext.Inspector.RegisterPropertyDrawer`（或 `IEditorInspectorService`）注册，即可在 Component Inspector、DataAsset 与 DevelopmentSettings 中统一接管匹配 `PropertyNodeDescriptor` 的呈现与交互动作；注册返回的 `IDisposable` 会在扩展卸载或关闭时自动注销并刷新缓存。
+- **组件面板扩展**：实现 `IComponentInspectorExtension` 并通过 `EditorContext.Inspector.RegisterComponentExtension` 按稳定 `TargetComponentTypeId` 追加结构化扩展区块与操作动作。
+- **解耦服务边界**：外部模块通过 `EditorContext` / `EditorCommandContext` 的 `SelectionService`、`WorldAuthoring`、`Play`、`Dock`、`Inspector` 与 `ViewportOverlays` 访问编辑器能力；`EditorRuntime` 对外保持 `internal`。
 
 模板输出和名称缩进使用流式 XML 处理，集合可保留已验证的行片段，减少嵌套布局反复解析与复制。固定结构仍以 RML 为准，不改变公共控件签名、字段动作、序列化、权限、Undo 或显式保存规则。
 
@@ -81,7 +87,7 @@ Range 的滑块和数值输入框共享本次编辑草稿：拖动或方向键�
 
 ## 验证入口
 
-`Tools/Viewport3DValidation` 只引用 Runtime，覆盖独立树/输入组合、转义、实例隔离与非法父引用。`Tools/EditorValidation` 验证适配后的领域语义与缓存，并检查 Range/Color/Reference 的共享标记。`Tools/McpUiValidation` 的 `--static-mesh-sockets-only`、`--skeleton-gizmo-only`、`--inspector-only` 和 `--ui-editor-only` 验证真实输入、焦点、草稿/提交/撤销及匹配 PNG；`--structs-only --render-offscreen` 验证结构体原生布局、实际输入、折叠、Undo、保存及 Settings，核对实际后端并保留 `Saved/Validation/Structures` 同帧证据。完整的 tools/resources/templates 目录仍保留于 `Saved/Validation/McpUiCatalogs`。界面和性能检查是不同证据，不能用语义测试代替原生可见/可点击验收。
+`Tools/Viewport3DValidation` 只引用 Runtime，覆盖独立树/输入组合、转义、实例隔离与非法父引用。`Tools/EditorValidation` 验证 `StructuredPropertyInspector` 缓存、`IPropertyDrawer` / `IComponentInspectorExtension` 扩展、域服务接口与 `EditorRuntime` 封装约束，并检查 Range/Color/Reference 的共享标记。`Tools/McpUiValidation` 的 `--static-mesh-sockets-only`、`--skeleton-gizmo-only`、`--inspector-only` 与 `--ui-editor-only` 验证真实输入、焦点、草稿/提交/撤销及匹配 PNG；`--structs-only --render-offscreen` 与 `--settings-only` 验证结构体原生布局、实际输入、折叠、Undo、保存及 Settings，核对实际后端并保留 `Saved/Validation` 同帧证据。完整的 tools/resources/templates 目录仍保留于 `Saved/Validation/McpUiCatalogs`。界面和性能检查是不同证据，不能用语义测试代替原生可见/可点击验收。
 
 `dotnet run --project Tools/EditorValidation/SharpEngine.EditorValidation.csproj -c Development -- . --property-performance-only` 单独验证 128 项、768 个输入框的结构体列表，输出初次生成、预热后展开耗时与分配；预热展开中位数预算为 18ms，P95 为 25ms，单次分配小于 16MiB，初次分配小于 180MiB。未变化布局读取 10,000 次要求复用同一字符串且零分配，同时核对编辑、过期输入拒绝、Undo/Redo 和保存后的缓存刷新。这是托管布局生成预算，不包含原生布局、绘制或 RPC 往返，也不表示初次打开能在一帧内完成；原生帧率仍通过既有性能入口单独验收。
 

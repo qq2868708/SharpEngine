@@ -1,208 +1,123 @@
-#include "RmlValueEditor.h"
-#include "RmlColorPicker.h"
 #include "GameUiShell.h"
-#include "RmlUiSourceUrl.h"
-#include "RmlUiResourcePath.h"
-#include "UiObservation.h"
+#include "NativeUiCanvas.h"
+#include "UiFontAtlas.h"
+#include "../Logging/EngineLog.h"
 #include "../RenderCore/Private/RenderBackend.h"
+
+#include <windowsx.h>
+#include <imm.h>
 #include <algorithm>
 #include <cmath>
 #include <cstring>
 #include <deque>
+#include <iomanip>
 #include <sstream>
 #include <vector>
-#include "../Logging/EngineLog.h"
-#include <RmlUi/Core.h>
-#include <RmlUi_Platform_Win32.h>
-#include <cstdio>
-#include <string>
+
+#pragma comment(lib, "imm32.lib")
 
 namespace
 {
-    class GameFileInterface final : public Rml::FileInterface
+    std::string QuoteJson(std::string_view Value)
     {
-    public:
-        explicit GameFileInterface(std::filesystem::path root) : Root(std::move(root)) {}
-
-        Rml::FileHandle Open(const Rml::String& path) override
+        std::ostringstream Result;
+        Result << '"';
+        for (const unsigned char Character : Value)
         {
-            auto requested = RmlUiResourcePath::Resolve(Root,
-                RmlUiResourcePath::ProjectRootFromEnvironment(), path);
-            if (requested.empty())
+            switch (Character)
             {
-                return 0;
-            }
-            if (requested.is_relative())
-            {
-                requested = Root / requested;
-            }
-            return reinterpret_cast<Rml::FileHandle>(_wfopen(requested.c_str(), L"rb"));
-        }
-
-        void Close(Rml::FileHandle file) override
-        {
-            if (file)
-            {
-                fclose(reinterpret_cast<FILE*>(file));
-            }
-        }
-
-        size_t Read(void* buffer, size_t size, Rml::FileHandle file) override
-        {
-            return file ? fread(buffer, 1, size, reinterpret_cast<FILE*>(file)) : 0;
-        }
-
-        bool Seek(Rml::FileHandle file, long offset, int origin) override
-        {
-            return file && fseek(reinterpret_cast<FILE*>(file), offset, origin) == 0;
-        }
-
-        size_t Tell(Rml::FileHandle file) override
-        {
-            return file ? static_cast<size_t>(ftell(reinterpret_cast<FILE*>(file))) : 0;
-        }
-
-    private:
-        std::filesystem::path Root;
-    };
-
-    class GameUiEvents final : public Rml::EventListener
-    {
-    public:
-        RmlColorPicker ColorPicker;
-        explicit GameUiEvents(Rml::ElementDocument** document,
-                              std::vector<std::string>* pending)
-            : Document(document), Pending(pending) {}
-
-        void ProcessEvent(Rml::Event& event) override
-        {
-            std::string ColorCommand;
-            std::string ColorCompletion;
-            if (ColorPicker.ProcessEvent(event, *Document, ColorCommand, ColorCompletion))
-            {
-                if (!ColorCommand.empty())
-                {
-                    Pending->push_back(ColorCommand);
-                }
-                if (!ColorCompletion.empty())
-                {
-                    Pending->push_back(ColorCompletion);
-                }
-                return;
-            }
-            if (event.GetId() == Rml::EventId::Mousedown)
-            {
-                PointerDown = true;
-            }
-            const bool ValueHandled = RmlValueEditor::ProcessEvent(event, PointerDown, RmlWin32::GetKeyModifierState(),
-                [&](const Rml::String& Action)
-                {
-                    if (Action == "ui.value-end-pointer")
+                case '"':
+                    Result << "\\\"";
+                    break;
+                case '\\':
+                    Result << "\\\\";
+                    break;
+                case '\b':
+                    Result << "\\b";
+                    break;
+                case '\f':
+                    Result << "\\f";
+                    break;
+                case '\n':
+                    Result << "\\n";
+                    break;
+                case '\r':
+                    Result << "\\r";
+                    break;
+                case '\t':
+                    Result << "\\t";
+                    break;
+                default:
+                    if (Character < 0x20)
                     {
-                        ValueEndOnRelease = true;
+                        Result << "\\u" << std::hex << std::setw(4)
+                               << std::setfill('0') << static_cast<int>(Character)
+                               << std::dec << std::setfill(' ');
                     }
-                    Pending->push_back(Action);
-                });
-            if (event.GetId() == Rml::EventId::Mouseup)
-            {
-                PointerDown = false;
-                if (ValueEndOnRelease)
-                {
-                    ValueEndOnRelease = false;
-                    Pending->push_back("ui.value-release");
-                }
-            }
-            if (ValueHandled)
-            {
-                return;
-            }
-            if (event.GetId() == Rml::EventId::Change)
-            {
-                auto* Target = event.GetTargetElement();
-                const auto Action = Target->GetAttribute<Rml::String>("data-change-action", "");
-                if (!Action.empty())
-                {
-                    Pending->push_back(Action + Target->GetAttribute<Rml::String>("value", ""));
-                }
-                return;
-            }
-            if (event.GetId() != Rml::EventId::Click || !Document || !*Document)
-            {
-                return;
-            }
-
-            // Resolve the semantic action from the nearest ancestor exactly like the
-            // editor shell does, so nested markup inside a composed part works.
-            for (auto* element = event.GetTargetElement(); element;
-                 element = element->GetParentNode())
-            {
-                auto action = element->GetAttribute<Rml::String>("action", "");
-                if (action.empty())
-                {
-                    action = element->GetAttribute<Rml::String>("data-action", "");
-                }
-                if (!action.empty())
-                {
-                    Pending->push_back(action.c_str());
-                    return;
-                }
+                    else
+                    {
+                        Result << static_cast<char>(Character);
+                    }
+                    break;
             }
         }
-
-    private:
-        Rml::ElementDocument** Document = nullptr;
-        std::vector<std::string>* Pending = nullptr;
-        bool PointerDown{};
-        bool ValueEndOnRelease{};
-    };
-
-    // RmlUi's font-family default is empty, and an unresolved family produces
-    // zero-width text. A project screen therefore needs a host default the way a
-    // browser needs a user-agent stylesheet. The block is inserted BEFORE the
-    // document's own styles, so any property the project declares wins by order.
-    constexpr const char* UserAgentStyle =
-        "<style>body { font-family: Segoe UI; }</style>";
-
-    std::string InjectUserAgentStyle(std::string_view rml)
-    {
-        const std::string text(rml);
-        const auto head = text.find("<head");
-        if (head != std::string::npos)
-        {
-            const auto end = text.find('>', head);
-            if (end != std::string::npos)
-            {
-                std::string result = text;
-                result.insert(end + 1, UserAgentStyle);
-                return result;
-            }
-        }
-        const auto body = text.find("<body");
-        if (body != std::string::npos)
-        {
-            std::string result = text;
-            result.insert(body, std::string("<head>") + UserAgentStyle + "</head>");
-            return result;
-        }
-        return text;
+        Result << '"';
+        return Result.str();
     }
 
-} // namespace
+    std::string WideToUtf8(std::wstring_view Wide)
+    {
+        if (Wide.empty())
+        {
+            return {};
+        }
+        const int Bytes = WideCharToMultiByte(
+            CP_UTF8,
+            0,
+            Wide.data(),
+            static_cast<int>(Wide.size()),
+            nullptr,
+            0,
+            nullptr,
+            nullptr);
+        if (Bytes <= 0)
+        {
+            return {};
+        }
+        std::string Utf8(static_cast<size_t>(Bytes), '\0');
+        WideCharToMultiByte(
+            CP_UTF8,
+            0,
+            Wide.data(),
+            static_cast<int>(Wide.size()),
+            Utf8.data(),
+            Bytes,
+            nullptr,
+            nullptr);
+        return Utf8;
+    }
+
+    uint32_t ReadModifiers()
+    {
+        uint32_t Flags = 0;
+        if (GetKeyState(VK_CONTROL) < 0)
+        {
+            Flags |= 1u;
+        }
+        if (GetKeyState(VK_SHIFT) < 0)
+        {
+            Flags |= 2u;
+        }
+        if (GetKeyState(VK_MENU) < 0)
+        {
+            Flags |= 4u;
+        }
+        return Flags;
+    }
+}
 
 struct GameUiShell::Impl
 {
-    explicit Impl(const std::filesystem::path& root)
-        : Files(root), Events(&Document, &PendingActions) {}
-    SystemInterface_Win32 System;
-    TextInputMethodEditor_Win32 Ime;
-    GameFileInterface Files;
-    std::vector<std::string> PendingActions;
-    GameUiEvents Events;
-    std::function<void(const char*, const char*)> ActionHandler;
-    Rml::Context* Context = nullptr;
-    Rml::ElementDocument* Document = nullptr;
-    HWND Window = nullptr;
-    bool Ready = false;
     struct Frame
     {
         uint64_t Id = 0;
@@ -211,22 +126,33 @@ struct GameUiShell::Impl
         uint32_t Height = 0;
         std::vector<unsigned char> Pixels;
     };
+
+    HWND Window = nullptr;
+    std::filesystem::path Root;
+    Rml::RenderInterface* Renderer = nullptr;
+    uint32_t Width = 1280;
+    uint32_t Height = 720;
+    NativeUiCanvasSurface Canvas;
     uint64_t FrameId = 0;
     uint64_t StateRevision = 0;
     std::string Semantic;
     std::deque<Frame> PinnedFrames;
     std::function<bool()> Present;
     std::function<void(UINT, WPARAM, LPARAM)> Input;
+    std::function<void(const char*, const char*)> ActionHandler;
+    GameUiShell::PointerCallback PointerDispatch;
+    GameUiShell::KeyCallback KeyDispatch;
     uint32_t Buttons = 0;
     int InjectedModifiers = -1;
+    wchar_t PendingHighSurrogate = 0;
 
-    const Frame* FindFrame(uint64_t id) const
+    const Frame* FindFrame(uint64_t Id) const
     {
-        for (const auto& frame : PinnedFrames)
+        for (const auto& Entry : PinnedFrames)
         {
-            if (frame.Id == id)
+            if (Entry.Id == Id)
             {
-                return &frame;
+                return &Entry;
             }
         }
         return nullptr;
@@ -238,24 +164,24 @@ struct GameUiShell::Impl
         {
             return true;
         }
-        auto* backend = GetActiveRenderBackend();
-        if (!backend || !Present)
+        auto* Backend = GetActiveRenderBackend();
+        if (!Backend || !Present)
         {
             return false;
         }
-        backend->RequestReadback();
+        Backend->RequestReadback();
         if (!Present())
         {
             return false;
         }
-        Frame frame;
-        frame.Id = FrameId;
-        frame.Revision = StateRevision;
-        if (!FrameId || !backend || !backend->ReadPixels(frame.Pixels, frame.Width, frame.Height))
+        Frame Entry;
+        Entry.Id = FrameId;
+        Entry.Revision = StateRevision;
+        if (!FrameId || !Backend || !Backend->ReadPixels(Entry.Pixels, Entry.Width, Entry.Height))
         {
             return false;
         }
-        PinnedFrames.push_back(std::move(frame));
+        PinnedFrames.push_back(std::move(Entry));
         while (PinnedFrames.size() > 8)
         {
             PinnedFrames.pop_front();
@@ -263,452 +189,694 @@ struct GameUiShell::Impl
         return true;
     }
 
-    std::string Failure(const char* code, const char* field, const char* expected, std::string_view actual) const
+    std::string Failure(const char* Code, const char* Field, const char* Expected, std::string_view Actual, bool Retryable = true) const
     {
         return "{\"accepted\":false,\"frameId\":" + std::to_string(FrameId) +
-               ",\"beforeStateRevision\":" + std::to_string(StateRevision) +
-               ",\"afterStateRevision\":" + std::to_string(StateRevision) +
-               ",\"diagnostics\":[{\"code\":" + UiObservation::Quote(code) +
-               ",\"severity\":\"error\",\"objectId\":\"game\",\"fieldPath\":" + UiObservation::Quote(field) +
-               ",\"expected\":" + UiObservation::Quote(expected) + ",\"actual\":" + UiObservation::Quote(actual) +
-               ",\"stateRevision\":" + std::to_string(StateRevision) + ",\"retryable\":true}]}";
+            ",\"beforeStateRevision\":" + std::to_string(StateRevision) +
+            ",\"afterStateRevision\":" + std::to_string(StateRevision) +
+            ",\"diagnostics\":[{\"code\":" + QuoteJson(Code) +
+            ",\"severity\":\"error\",\"objectId\":\"game\",\"fieldPath\":" + QuoteJson(Field) +
+            ",\"expected\":" + QuoteJson(Expected) + ",\"actual\":" + QuoteJson(Actual) +
+            ",\"stateRevision\":" + std::to_string(StateRevision) + ",\"retryable\":" +
+            (Retryable ? "true" : "false") + "}]}";
     }
 
-    std::string InputResult(uint64_t before, Rml::Element* target, std::string_view focusBefore)
+    std::string BuildDefaultSemantic() const
     {
-        const auto targetId = UiObservation::Identity(target);
-        std::ostringstream path;
-        path << '[';
-        bool first = true;
-        for (auto* element = target; element; element = element->GetParentNode())
+        return "{\"hostId\":\"game\",\"rootId\":\"game\",\"kind\":\"runtime\",\"bounds\":{\"x\":0,\"y\":0,\"width\":" +
+            std::to_string(Width) + ",\"height\":" + std::to_string(Height) +
+            "},\"contentScale\":1,\"visible\":true,\"focusedElementId\":null,\"hoveredElementId\":null,\"elements\":[]}";
+    }
+
+    bool CallPointer(
+        uint32_t EventKind,
+        int32_t X,
+        int32_t Y,
+        uint32_t Button,
+        uint32_t ButtonMask,
+        uint32_t Modifiers,
+        float WheelX,
+        float WheelY,
+        std::string_view ExpectedElementId,
+        uint8_t& OutAccepted,
+        uint8_t& OutHandled,
+        std::string& OutFragment)
+    {
+        OutAccepted = 0;
+        OutHandled = 0;
+        if (!PointerDispatch)
         {
-            if (!element->GetId().empty())
-            {
-                if (!first)
-                {
-                    path << ',';
-                }
-                first = false;
-                path << UiObservation::Quote(UiObservation::Identity(element));
-            }
+            return false;
         }
-        path << ']';
-        if (!PinFrame(true))
+        std::vector<char> Buffer(4096, '\0');
+        const std::string Expected(ExpectedElementId);
+        const uint32_t Required = PointerDispatch(
+            "game",
+            "main",
+            EventKind,
+            X,
+            Y,
+            Button,
+            ButtonMask,
+            Modifiers,
+            WheelX,
+            WheelY,
+            Expected.c_str(),
+            &OutAccepted,
+            &OutHandled,
+            Buffer.data(),
+            static_cast<uint32_t>(Buffer.size()));
+        if (Required > Buffer.size())
         {
-            return Failure("UI_RENDER_UNAVAILABLE", "frameId", "a completed presentation", "unavailable");
+            Buffer.assign(Required + 1, '\0');
+            PointerDispatch(
+                "game",
+                "main",
+                EventKind,
+                X,
+                Y,
+                Button,
+                ButtonMask,
+                Modifiers,
+                WheelX,
+                WheelY,
+                Expected.c_str(),
+                &OutAccepted,
+                &OutHandled,
+                Buffer.data(),
+                static_cast<uint32_t>(Buffer.size()));
         }
-        return "{\"accepted\":true,\"frameId\":" + std::to_string(FrameId) +
-               ",\"beforeStateRevision\":" + std::to_string(before) + ",\"afterStateRevision\":" + std::to_string(StateRevision) +
-               ",\"targetElementId\":" + UiObservation::Quote(targetId) + ",\"eventPath\":" + path.str() +
-               ",\"focusBefore\":" + UiObservation::Quote(focusBefore) +
-               ",\"focusAfter\":" + UiObservation::Quote(UiObservation::Identity(Context->GetFocusElement())) +
-               ",\"diagnostics\":[]}";
+        OutFragment = Buffer.data();
+        return true;
+    }
+
+    bool CallKey(
+        uint32_t EventKind,
+        uint32_t KeyCode,
+        uint32_t Modifiers,
+        std::string_view Text,
+        uint8_t& OutAccepted,
+        uint8_t& OutHandled,
+        std::string& OutFragment)
+    {
+        OutAccepted = 0;
+        OutHandled = 0;
+        if (!KeyDispatch)
+        {
+            return false;
+        }
+        std::vector<char> Buffer(4096, '\0');
+        const std::string TextCopy(Text);
+        const uint32_t Required = KeyDispatch(
+            "game",
+            "main",
+            EventKind,
+            KeyCode,
+            Modifiers,
+            TextCopy.c_str(),
+            &OutAccepted,
+            &OutHandled,
+            Buffer.data(),
+            static_cast<uint32_t>(Buffer.size()));
+        if (Required > Buffer.size())
+        {
+            Buffer.assign(Required + 1, '\0');
+            KeyDispatch(
+                "game",
+                "main",
+                EventKind,
+                KeyCode,
+                Modifiers,
+                TextCopy.c_str(),
+                &OutAccepted,
+                &OutHandled,
+                Buffer.data(),
+                static_cast<uint32_t>(Buffer.size()));
+        }
+        OutFragment = Buffer.data();
+        return true;
     }
 };
 
 GameUiShell::GameUiShell() = default;
-GameUiShell::~GameUiShell() { Shutdown(); }
 
-bool GameUiShell::Initialize(HWND window, const std::filesystem::path& root, Rml::RenderInterface* renderer,
-    uint32_t width, uint32_t height)
+GameUiShell::~GameUiShell()
 {
-    if (State || !renderer || !width || !height)
-    {
-        return false;
-    }
-    State = std::make_unique<Impl>(root);
-    auto& state = *State;
-    state.Window = window;
-    state.System.SetWindow(window);
-    Rml::SetSystemInterface(&state.System);
-    Rml::SetFileInterface(&state.Files);
-    Rml::SetRenderInterface(renderer);
-    Rml::SetTextInputHandler(&state.Ime);
-    if (!Rml::Initialise())
-    {
-        return false;
-    }
-    state.Ready = true;
-    Rml::LoadFontFace("C:/Windows/Fonts/segoeui.ttf");
-    Rml::LoadFontFace("C:/Windows/Fonts/segoeuib.ttf");
-    Rml::LoadFontFace("C:/Windows/Fonts/msyh.ttc", true);
-    state.Context = Rml::CreateContext("game", Rml::Vector2i(width, height), renderer, &state.Ime);
-    if (!state.Context)
-    {
-        return false;
-    }
-    // The engine sample screen is only a fallback. Game code owns which project UI
-    // asset is visible through SetDocument, so a missing sample must not be fatal.
-    const auto documentPath = root / "Content/UI/Main.rml";
-    if (std::filesystem::exists(documentPath))
-    {
-        const auto utf8Path = documentPath.u8string();
-        state.Document = state.Context->LoadDocument(
-            Rml::String(reinterpret_cast<const char*>(utf8Path.data()), utf8Path.size()));
-    }
-    if (state.Document)
-    {
-        state.Document->AddEventListener(Rml::EventId::Click, &state.Events);
-        state.Document->AddEventListener(Rml::EventId::Focus, &state.Events, true);
-        state.Document->AddEventListener(Rml::EventId::Blur, &state.Events, true);
-        state.Document->AddEventListener(Rml::EventId::Change, &state.Events);
-        state.Document->AddEventListener(Rml::EventId::Keydown, &state.Events, true);
-        state.Document->AddEventListener(Rml::EventId::Keyup, &state.Events, true);
-        state.Document->AddEventListener(Rml::EventId::Mousemove, &state.Events);
-        state.Document->AddEventListener(Rml::EventId::Mousedown, &state.Events, true);
-        state.Document->AddEventListener(Rml::EventId::Mouseup, &state.Events);
-        state.Document->Show();
-        EngineLog::Info("RmlUi", "Game UI initialized document=" + documentPath.generic_string());
-    }
-    else
-    {
-        EngineLog::Info("RmlUi",
-            "Game UI started without a document; game code selects the screen");
-    }
-    Update(width, height);
-    return true;
+    Shutdown();
 }
 
-bool GameUiShell::SetDocument(std::string_view rml, std::string_view sourcePath)
+bool GameUiShell::Initialize(
+    HWND Window,
+    const std::filesystem::path& Root,
+    Rml::RenderInterface* Renderer,
+    uint32_t Width,
+    uint32_t Height)
 {
-    if (!State || !State->Context || rml.empty())
+    if (State || !Renderer || Width == 0 || Height == 0)
     {
         return false;
     }
-    auto& state = *State;
-    state.Events.ColorPicker.Reset();
-    if (state.Document)
-    {
-        state.Context->UnloadDocument(state.Document);
-        state.Document = nullptr;
-    }
-    // The source URL keeps relative stylesheet links next to the authoritative
-    // asset, which for a .sui package is the package file itself.
-    const auto SourceUrl = RmlUiSourceUrl::FromFilePath(sourcePath);
-    const auto Rml = InjectUserAgentStyle(rml);
-    state.Document = state.Context->LoadDocumentFromMemory(
-        Rml::String(Rml.data(), Rml.size()), SourceUrl.empty() ? "[runtime screen]" : SourceUrl);
-    if (!state.Document)
-    {
-        return false;
-    }
-    state.Document->AddEventListener(Rml::EventId::Click, &state.Events);
-    state.Document->AddEventListener(Rml::EventId::Focus, &state.Events, true);
-    state.Document->AddEventListener(Rml::EventId::Blur, &state.Events, true);
-    state.Document->AddEventListener(Rml::EventId::Change, &state.Events);
-    state.Document->AddEventListener(Rml::EventId::Keydown, &state.Events, true);
-    state.Document->AddEventListener(Rml::EventId::Keyup, &state.Events, true);
-    state.Document->AddEventListener(Rml::EventId::Mousemove, &state.Events);
-    state.Document->AddEventListener(Rml::EventId::Mousedown, &state.Events, true);
-    state.Document->AddEventListener(Rml::EventId::Mouseup, &state.Events);
-    state.Document->Show();
-    state.Semantic.clear();
-    ++state.StateRevision;
-    // No Update() here: when this runs from the action flush, the caller's Update is
-    // already in progress and the new document is laid out immediately afterwards.
-    EngineLog::Info("RmlUi", "Game UI document set source=" + std::string(sourcePath));
+    State = std::make_unique<Impl>();
+    State->Window = Window;
+    State->Root = Root;
+    State->Renderer = Renderer;
+    State->Width = Width;
+    State->Height = Height;
+    UiFontAtlas::Shared().Initialize();
+    EngineLog::Info("UiCanvas", "Game UI initialized (native 2D canvas)");
     return true;
 }
-
-bool GameUiShell::ClearDocument()
-{
-    if (!State || !State->Context)
-    {
-        return false;
-    }
-    auto& state = *State;
-    state.Events.ColorPicker.Reset();
-    if (!state.Document)
-    {
-        return true;
-    }
-    state.Context->UnloadDocument(state.Document);
-    state.Document = nullptr;
-    state.Semantic.clear();
-    ++state.StateRevision;
-    EngineLog::Info("RmlUi", "Game UI document cleared");
-    return true;
-}
-
-bool GameUiShell::HasDocument() const { return State && State->Document; }
 
 void GameUiShell::Shutdown()
 {
-    if (State && State->Ready)
-    {
-        Rml::Shutdown();
-    }
-    Rml::SetTextInputHandler(nullptr);
-    State.reset();
-}
-
-void GameUiShell::Update(uint32_t width, uint32_t height)
-{
-    if (!State || !State->Context)
+    if (!State)
     {
         return;
     }
-    // Actions are flushed before the context update so a recomposed document is
-    // loaded outside RmlUi's event dispatch, never in the middle of it.
-    if (!State->PendingActions.empty())
-    {
-        auto pending = std::move(State->PendingActions);
-        State->PendingActions.clear();
-        if (State->ActionHandler)
-        {
-            for (const auto& action : pending)
-            {
-                State->ActionHandler("game", action.c_str());
-            }
-        }
-    }
-    State->Context->SetDimensions(Rml::Vector2i(static_cast<int>(width), static_cast<int>(height)));
-    if (State->Document)
-    {
-        if (auto* resolution = State->Document->GetElementById("resolution"))
-        {
-            resolution->SetInnerRML(std::to_string(width) + " x " + std::to_string(height));
-        }
-    }
-    State->Context->Update();
-    if (State->Document)
-    {
-        State->Events.ColorPicker.AfterLayout(State->Document);
-    }
-}
-void GameUiShell::Render()
-{
-    if (State && State->Context)
-    {
-        State->Context->Render();
-    }
+    State->Canvas.ReleaseResources(State->Renderer);
+    State.reset();
 }
 
-bool GameUiShell::HandleMessage(UINT message, WPARAM wParam, LPARAM lParam, bool GameplayCaptured)
+bool GameUiShell::SetCanvasBatch(const NativeUiCanvasBatch* Batch)
 {
-    if (!State || !State->Context)
+    if (!State)
     {
         return false;
     }
-    if (State->InjectedModifiers >= 0)
-    {
-        auto* context = State->Context;
-        const auto injected = State->InjectedModifiers;
-        const int modifiers = ((injected & 2) ? Rml::Input::KM_SHIFT : 0) | ((injected & 1) ? Rml::Input::KM_CTRL : 0) |
-                              ((injected & 4) ? Rml::Input::KM_ALT : 0);
-        const auto x = static_cast<int>(static_cast<short>(LOWORD(lParam)));
-        const auto y = static_cast<int>(static_cast<short>(HIWORD(lParam)));
-        if (message == WM_MOUSEMOVE)
-        {
-            return !context->ProcessMouseMove(x, y, modifiers);
-        }
-        if (message == WM_LBUTTONDOWN || message == WM_RBUTTONDOWN || message == WM_MBUTTONDOWN)
-        {
-            return !context->ProcessMouseButtonDown(message == WM_LBUTTONDOWN ? 0 : message == WM_RBUTTONDOWN ? 1 : 2, modifiers);
-        }
-        if (message == WM_LBUTTONUP || message == WM_RBUTTONUP || message == WM_MBUTTONUP)
-        {
-            return !context->ProcessMouseButtonUp(message == WM_LBUTTONUP ? 0 : message == WM_RBUTTONUP ? 1 : 2, modifiers);
-        }
-        if (message == WM_KEYDOWN || message == WM_KEYUP)
-        {
-            const auto key = RmlWin32::ConvertKey(static_cast<int>(wParam));
-            return message == WM_KEYDOWN ? !context->ProcessKeyDown(key, modifiers) : !context->ProcessKeyUp(key, modifiers);
-        }
-    }
-    if (message == WM_LBUTTONUP && GameplayCaptured)
-    {
-        return !State->Context->ProcessMouseButtonUp(0, RmlWin32::GetKeyModifierState());
-    }
-    return !RmlWin32::WindowProcedure(State->Context, State->Ime, State->Window, message, wParam, lParam);
+    State->Canvas.SetBatch(Batch);
+    return true;
 }
 
-bool GameUiShell::IsFocused() const { return State && State->Context && State->Context->GetFocusElement(); }
-
-uint32_t GameUiShell::InputModifiers(uint32_t nativeModifiers) const
+bool GameUiShell::ClearCanvas()
 {
-    return State && State->InjectedModifiers >= 0 ? static_cast<uint32_t>(State->InjectedModifiers) : nativeModifiers;
+    if (!State)
+    {
+        return false;
+    }
+    State->Canvas.Clear();
+    if (!State->Semantic.empty())
+    {
+        State->Semantic.clear();
+        ++State->StateRevision;
+    }
+    return true;
 }
 
-void GameUiShell::SetPresentHandler(std::function<bool()> handler) { State->Present = std::move(handler); }
-void GameUiShell::SetInputHandler(std::function<void(UINT, WPARAM, LPARAM)> handler) { State->Input = std::move(handler); }
+void GameUiShell::PublishSnapshot(std::string_view SemanticJson)
+{
+    if (!State)
+    {
+        return;
+    }
+    if (State->Semantic != SemanticJson)
+    {
+        State->Semantic.assign(SemanticJson.data(), SemanticJson.size());
+        ++State->StateRevision;
+    }
+}
 
-void GameUiShell::SetActionHandler(std::function<void(const char*, const char*)> handler)
+bool GameUiShell::HasDocument() const
+{
+    return State && State->Canvas.HasBatch();
+}
+
+void GameUiShell::Update(uint32_t Width, uint32_t Height)
+{
+    if (!State)
+    {
+        return;
+    }
+    State->Width = Width;
+    State->Height = Height;
+}
+
+void GameUiShell::Render()
+{
+    if (!State || !State->Renderer)
+    {
+        return;
+    }
+    State->Canvas.Render(State->Renderer, 0.0f, 0.0f);
+}
+
+bool GameUiShell::HandleMessage(UINT Message, WPARAM WParam, LPARAM LParam, bool GameplayCaptured)
+{
+    if (!State)
+    {
+        return false;
+    }
+    auto& S = *State;
+    if (S.InjectedModifiers >= 0)
+    {
+        return false;
+    }
+    const uint32_t Modifiers = ReadModifiers();
+
+    if (Message == WM_LBUTTONUP && GameplayCaptured)
+    {
+        uint8_t Accepted = 0;
+        uint8_t Handled = 0;
+        std::string Unused;
+        const int32_t X = static_cast<int32_t>(static_cast<short>(LOWORD(LParam)));
+        const int32_t Y = static_cast<int32_t>(static_cast<short>(HIWORD(LParam)));
+        S.CallPointer(2, X, Y, 1, 0, Modifiers, 0.0f, 0.0f, "", Accepted, Handled, Unused);
+        return Handled != 0;
+    }
+
+    if (Message == WM_MOUSEMOVE)
+    {
+        const int32_t X = static_cast<int32_t>(static_cast<short>(LOWORD(LParam)));
+        const int32_t Y = static_cast<int32_t>(static_cast<short>(HIWORD(LParam)));
+        const uint32_t Mask = static_cast<uint32_t>(WParam) & (MK_LBUTTON | MK_RBUTTON | MK_MBUTTON);
+        uint8_t Accepted = 0;
+        uint8_t Handled = 0;
+        std::string Unused;
+        S.CallPointer(0, X, Y, 0, Mask, Modifiers, 0.0f, 0.0f, "", Accepted, Handled, Unused);
+        return Handled != 0;
+    }
+
+    if (Message == WM_LBUTTONDOWN || Message == WM_RBUTTONDOWN || Message == WM_MBUTTONDOWN ||
+        Message == WM_LBUTTONDBLCLK || Message == WM_RBUTTONDBLCLK || Message == WM_MBUTTONDBLCLK)
+    {
+        const int32_t X = static_cast<int32_t>(static_cast<short>(LOWORD(LParam)));
+        const int32_t Y = static_cast<int32_t>(static_cast<short>(HIWORD(LParam)));
+        const uint32_t Button = (Message == WM_LBUTTONDOWN || Message == WM_LBUTTONDBLCLK) ? 1u :
+            (Message == WM_RBUTTONDOWN || Message == WM_RBUTTONDBLCLK) ? 2u : 3u;
+        const uint32_t Mask = static_cast<uint32_t>(WParam) & (MK_LBUTTON | MK_RBUTTON | MK_MBUTTON);
+        uint8_t Accepted = 0;
+        uint8_t Handled = 0;
+        std::string Unused;
+        S.CallPointer(1, X, Y, Button, Mask, Modifiers, 0.0f, 0.0f, "", Accepted, Handled, Unused);
+        return Handled != 0;
+    }
+
+    if (Message == WM_LBUTTONUP || Message == WM_RBUTTONUP || Message == WM_MBUTTONUP)
+    {
+        const int32_t X = static_cast<int32_t>(static_cast<short>(LOWORD(LParam)));
+        const int32_t Y = static_cast<int32_t>(static_cast<short>(HIWORD(LParam)));
+        const uint32_t Button = Message == WM_LBUTTONUP ? 1u : Message == WM_RBUTTONUP ? 2u : 3u;
+        const uint32_t Mask = static_cast<uint32_t>(WParam) & (MK_LBUTTON | MK_RBUTTON | MK_MBUTTON);
+        uint8_t Accepted = 0;
+        uint8_t Handled = 0;
+        std::string Unused;
+        S.CallPointer(2, X, Y, Button, Mask, Modifiers, 0.0f, 0.0f, "", Accepted, Handled, Unused);
+        return Handled != 0;
+    }
+
+    if (Message == WM_MOUSEWHEEL || Message == WM_MOUSEHWHEEL)
+    {
+        POINT Pt{GET_X_LPARAM(LParam), GET_Y_LPARAM(LParam)};
+        if (S.Window)
+        {
+            ScreenToClient(S.Window, &Pt);
+        }
+        const float Delta = static_cast<float>(GET_WHEEL_DELTA_WPARAM(WParam)) / static_cast<float>(WHEEL_DELTA);
+        const float WheelX = Message == WM_MOUSEHWHEEL ? Delta : 0.0f;
+        const float WheelY = Message == WM_MOUSEWHEEL ? -Delta : 0.0f;
+        const uint32_t Mask = static_cast<uint32_t>(LOWORD(WParam)) & (MK_LBUTTON | MK_RBUTTON | MK_MBUTTON);
+        uint8_t Accepted = 0;
+        uint8_t Handled = 0;
+        std::string Unused;
+        S.CallPointer(4, Pt.x, Pt.y, 0, Mask, Modifiers, WheelX, WheelY, "", Accepted, Handled, Unused);
+        return Handled != 0;
+    }
+
+    if (Message == WM_KEYDOWN || Message == WM_SYSKEYDOWN || Message == WM_KEYUP || Message == WM_SYSKEYUP)
+    {
+        const uint32_t EventKind = (Message == WM_KEYDOWN || Message == WM_SYSKEYDOWN) ? 0u : 1u;
+        uint8_t Accepted = 0;
+        uint8_t Handled = 0;
+        std::string Unused;
+        S.CallKey(EventKind, static_cast<uint32_t>(WParam), Modifiers, "", Accepted, Handled, Unused);
+        return Handled != 0;
+    }
+
+    if (Message == WM_CHAR)
+    {
+        const wchar_t Ch = static_cast<wchar_t>(WParam);
+        if (IS_HIGH_SURROGATE(Ch))
+        {
+            S.PendingHighSurrogate = Ch;
+            return true;
+        }
+        std::wstring Wide;
+        if (IS_LOW_SURROGATE(Ch) && S.PendingHighSurrogate != 0)
+        {
+            Wide.push_back(S.PendingHighSurrogate);
+            Wide.push_back(Ch);
+            S.PendingHighSurrogate = 0;
+        }
+        else
+        {
+            S.PendingHighSurrogate = 0;
+            if (Ch >= 0x20 && Ch != 0x7F)
+            {
+                Wide.push_back(Ch);
+            }
+        }
+        if (!Wide.empty())
+        {
+            const auto Utf8 = WideToUtf8(Wide);
+            uint8_t Accepted = 0;
+            uint8_t Handled = 0;
+            std::string Unused;
+            S.CallKey(2, 0, Modifiers, Utf8, Accepted, Handled, Unused);
+            return Handled != 0;
+        }
+        return false;
+    }
+
+    if (Message == WM_IME_COMPOSITION && (LParam & GCS_RESULTSTR) != 0 && S.Window)
+    {
+        const HIMC Imc = ImmGetContext(S.Window);
+        if (Imc)
+        {
+            const LONG ByteLen = ImmGetCompositionStringW(Imc, GCS_RESULTSTR, nullptr, 0);
+            if (ByteLen > 0)
+            {
+                std::wstring Result(static_cast<size_t>(ByteLen) / sizeof(wchar_t), L'\0');
+                ImmGetCompositionStringW(Imc, GCS_RESULTSTR, Result.data(), static_cast<DWORD>(ByteLen));
+                const auto Utf8 = WideToUtf8(Result);
+                if (!Utf8.empty())
+                {
+                    uint8_t Accepted = 0;
+                    uint8_t Handled = 0;
+                    std::string Unused;
+                    S.CallKey(2, 0, Modifiers, Utf8, Accepted, Handled, Unused);
+                }
+            }
+            ImmReleaseContext(S.Window, Imc);
+            return true;
+        }
+    }
+
+    return false;
+}
+
+bool GameUiShell::IsFocused() const
+{
+    if (!State || State->Semantic.empty())
+    {
+        return false;
+    }
+    return State->Semantic.find("\"focusedElementId\":null") == std::string::npos;
+}
+
+uint32_t GameUiShell::InputModifiers(uint32_t NativeModifiers) const
+{
+    if (State && State->InjectedModifiers >= 0)
+    {
+        return static_cast<uint32_t>(State->InjectedModifiers);
+    }
+    return NativeModifiers;
+}
+
+void GameUiShell::SetPresentHandler(std::function<bool()> Handler)
 {
     if (State)
     {
-        State->ActionHandler = std::move(handler);
+        State->Present = std::move(Handler);
+    }
+}
+
+void GameUiShell::SetInputHandler(std::function<void(UINT, WPARAM, LPARAM)> Handler)
+{
+    if (State)
+    {
+        State->Input = std::move(Handler);
+    }
+}
+
+void GameUiShell::SetActionHandler(std::function<void(const char*, const char*)> Handler)
+{
+    if (State)
+    {
+        State->ActionHandler = std::move(Handler);
+    }
+}
+
+void GameUiShell::SetPointerCallback(PointerCallback Handler)
+{
+    if (State)
+    {
+        State->PointerDispatch = std::move(Handler);
+    }
+}
+
+void GameUiShell::SetKeyCallback(KeyCallback Handler)
+{
+    if (State)
+    {
+        State->KeyDispatch = std::move(Handler);
     }
 }
 
 void GameUiShell::CommitPresentation()
 {
-    if (!State || !State->Context || !GetActiveRenderBackend()->WasPresented())
+    if (!State)
     {
         return;
     }
-    auto& state = *State;
-    const auto semantic = state.Document
-                              ? UiObservation::DescribeHost(*state.Context, state.Document)
-                              : std::string{};
-    if (semantic != state.Semantic)
+    auto* Backend = GetActiveRenderBackend();
+    if (!Backend || !Backend->WasPresented())
     {
-        state.Semantic = semantic;
-        ++state.StateRevision;
+        return;
     }
-    ++state.FrameId;
+    ++State->FrameId;
 }
 
-std::string GameUiShell::DescribeUi(uint64_t layoutRevision, uint64_t documentRevision)
+std::string GameUiShell::DescribeUi(uint64_t LayoutRevision, uint64_t DocumentRevision)
 {
-    auto& state = *State;
-    if (!state.PinFrame())
+    if (!State)
     {
-        return state.Failure("UI_SNAPSHOT_UNAVAILABLE", "frameId", "a completed presentation", "none");
+        return "{}";
     }
-    return "{\"schemaVersion\":1,\"context\":\"runtime\",\"stateRevision\":" + std::to_string(state.StateRevision) +
-           ",\"layoutRevision\":" + std::to_string(layoutRevision) + ",\"documentRevision\":" + std::to_string(documentRevision) +
-           ",\"frameId\":" + std::to_string(state.FrameId) + ",\"hosts\":[" + state.Semantic + "],\"diagnostics\":[]}";
+    auto& S = *State;
+    if (!S.PinFrame())
+    {
+        return S.Failure("UI_SNAPSHOT_UNAVAILABLE", "frameId", "a completed presentation", "none");
+    }
+    const std::string HostEntry = S.Semantic.empty() ? S.BuildDefaultSemantic() : S.Semantic;
+    return "{\"schemaVersion\":1,\"context\":\"runtime\",\"stateRevision\":" + std::to_string(S.StateRevision) +
+        ",\"layoutRevision\":" + std::to_string(LayoutRevision) +
+        ",\"documentRevision\":" + std::to_string(DocumentRevision) +
+        ",\"frameId\":" + std::to_string(S.FrameId) +
+        ",\"hosts\":[" + HostEntry + "],\"diagnostics\":[]}";
 }
 
-std::string GameUiShell::PointerInput(std::string_view hostId, uint32_t event, int32_t x, int32_t y, uint32_t button,
-                                      uint32_t buttons, uint32_t modifiers, uint32_t pointerId, uint64_t expectedFrameId,
-                                      float wheelX, float wheelY, std::string_view expectedElementId)
+std::string GameUiShell::PointerInput(
+    std::string_view HostId,
+    uint32_t Event,
+    int32_t X,
+    int32_t Y,
+    uint32_t Button,
+    uint32_t Buttons,
+    uint32_t Modifiers,
+    uint32_t PointerId,
+    uint64_t ExpectedFrameId,
+    float WheelX,
+    float WheelY,
+    std::string_view ExpectedElementId)
 {
-    auto& state = *State;
-    if (hostId != "game")
+    if (!State)
     {
-        return state.Failure("UI_HOST_NOT_FOUND", "hostId", "game", hostId);
+        return "{}";
     }
-    const auto* frame = state.FindFrame(expectedFrameId);
-    if (!frame || (frame->Revision != state.StateRevision && expectedElementId.empty()))
+    auto& S = *State;
+    if (HostId != "game")
     {
-        return state.Failure("UI_FRAME_STALE", "expectedFrameId", "a retained frame", std::to_string(expectedFrameId));
+        return S.Failure("UI_HOST_NOT_FOUND", "hostId", "game", HostId);
     }
-    const auto dimensions = state.Context->GetDimensions();
-    if (frame->Width != dimensions.x || frame->Height != dimensions.y)
+    const auto* Frame = S.FindFrame(ExpectedFrameId);
+    if (!Frame || (Frame->Revision != S.StateRevision && ExpectedElementId.empty()))
     {
-        return state.Failure("UI_FRAME_STALE", "expectedFrameId", "unchanged host dimensions", "resized");
+        return S.Failure("UI_FRAME_STALE", "expectedFrameId", "a retained frame", std::to_string(ExpectedFrameId));
     }
-    if (x < 0 || y < 0 || x >= dimensions.x || y >= dimensions.y)
+    if (Frame->Width != S.Width || Frame->Height != S.Height)
     {
-        return state.Failure("UI_COORDINATE_OUT_OF_BOUNDS", "x,y", "host-local bounds",
-                             std::to_string(x) + "," + std::to_string(y));
+        return S.Failure("UI_FRAME_STALE", "expectedFrameId", "unchanged host dimensions", "resized");
     }
-    const uint32_t bit = button == 1 ? MK_LBUTTON : button == 2 ? MK_RBUTTON : button == 3 ? MK_MBUTTON : 0;
-    if (pointerId != 0 || event > 4 || modifiers > 7 || (event == 1 && (!bit || (state.Buttons & bit))) ||
-        (event == 2 && (!bit || !(state.Buttons & bit))) || (event != 1 && event != 2 && button != 0) || !std::isfinite(wheelX) ||
-        !std::isfinite(wheelY) || (event != 4 && (wheelX != 0 || wheelY != 0)))
+    if (X < 0 || Y < 0 || X >= static_cast<int32_t>(S.Width) || Y >= static_cast<int32_t>(S.Height))
     {
-        return state.Failure("UI_POINTER_SEQUENCE_INVALID", "event", "a valid pointer sequence", std::to_string(event));
+        return S.Failure("UI_COORDINATE_OUT_OF_BOUNDS", "x,y", "host-local bounds",
+            std::to_string(X) + "," + std::to_string(Y));
     }
-    // Use the same window/input route as physical input, including the Game
-    // InputService. RmlUi performs clipping, hit testing, focus and bubbling.
-    auto* target = state.Context->GetElementAtPoint(Rml::Vector2f(float(x), float(y)));
-    const auto targetId = UiObservation::Identity(target);
-    if (!expectedElementId.empty() && targetId != expectedElementId)
+    const uint32_t Bit = Button == 1 ? MK_LBUTTON : Button == 2 ? MK_RBUTTON : Button == 3 ? MK_MBUTTON : 0;
+    if (PointerId != 0 || Event > 4 || Modifiers > 7 ||
+        (Event == 1 && (!Bit || (S.Buttons & Bit) != 0)) ||
+        (Event == 2 && (!Bit || (S.Buttons & Bit) == 0)) ||
+        (Event != 1 && Event != 2 && Button != 0) ||
+        !std::isfinite(WheelX) || !std::isfinite(WheelY) ||
+        (Event != 4 && (WheelX != 0.0f || WheelY != 0.0f)))
     {
-        return state.Failure("UI_TARGET_CHANGED", "expectedElementId", "the current hit target", targetId);
+        return S.Failure("UI_POINTER_SEQUENCE_INVALID", "event", "a valid pointer sequence", std::to_string(Event));
     }
-    const auto before = state.StateRevision;
-    const auto focusBefore = UiObservation::Identity(state.Context->GetFocusElement());
-    state.InjectedModifiers = static_cast<int>(modifiers);
-    state.Input(WM_MOUSEMOVE, state.Buttons, MAKELPARAM(x, y));
-    if (event == 1)
+
+    uint32_t NextButtons = Buttons | S.Buttons;
+    if (Event == 1)
     {
-        state.Buttons |= bit;
-        state.Input(
-                     button == 1   ? WM_LBUTTONDOWN
-                     : button == 2 ? WM_RBUTTONDOWN
-                                   : WM_MBUTTONDOWN,
-                     state.Buttons, MAKELPARAM(x, y));
+        NextButtons |= Bit;
     }
-    else if (event == 2)
+    else if (Event == 2)
     {
-        state.Buttons &= ~bit;
-        state.Input(
-                     button == 1   ? WM_LBUTTONUP
-                     : button == 2 ? WM_RBUTTONUP
-                                   : WM_MBUTTONUP,
-                     state.Buttons, MAKELPARAM(x, y));
+        NextButtons &= ~Bit;
     }
-    else if (event == 3)
+    else if (Event == 3)
     {
-        state.Context->ProcessMouseLeave();
-        for (int index = 0; index < 3; ++index)
+        NextButtons = 0;
+    }
+
+    const uint64_t Before = S.StateRevision;
+    uint8_t Accepted = 0;
+    uint8_t Handled = 0;
+    std::string Fragment;
+    if (!S.CallPointer(Event, X, Y, Button, NextButtons, Modifiers, WheelX, WheelY, ExpectedElementId, Accepted, Handled, Fragment))
+    {
+        return S.Failure("UI_INPUT_UNAVAILABLE", "pointer", "managed UI input handler", "none");
+    }
+    if (!Accepted)
+    {
+        NativeUiRejection Rejection;
+        if (TryParseNativeUiRejection(Fragment, Rejection))
         {
-            if (state.Buttons & (index == 0 ? MK_LBUTTON : index == 1 ? MK_RBUTTON : MK_MBUTTON))
-            {
-                state.Context->ProcessMouseButtonUp(index, static_cast<int>(modifiers));
-            }
+            return S.Failure(
+                Rejection.Code.c_str(),
+                Rejection.Field.c_str(),
+                Rejection.Expected.c_str(),
+                Rejection.Actual,
+                Rejection.Retryable);
         }
-        state.Buttons = 0;
-        if (state.Window)
+        return S.Failure("UI_TARGET_CHANGED", "expectedElementId", "the current hit target", Fragment);
+    }
+
+    if (Event == 1)
+    {
+        S.Buttons |= Bit;
+    }
+    else if (Event == 2)
+    {
+        S.Buttons &= ~Bit;
+    }
+    else if (Event == 3)
+    {
+        S.Buttons = 0;
+        if (S.Window)
         {
             ReleaseCapture();
         }
     }
-    else if (event == 4)
+
+    if (S.Input && !Handled)
     {
-        state.Context->ProcessMouseWheel(Rml::Vector2f(wheelX, wheelY), static_cast<int>(modifiers));
+        S.InjectedModifiers = static_cast<int>(Modifiers);
+        if (Event == 1)
+        {
+            S.Input(Button == 1 ? WM_LBUTTONDOWN : Button == 2 ? WM_RBUTTONDOWN : WM_MBUTTONDOWN, S.Buttons, MAKELPARAM(X, Y));
+        }
+        else if (Event == 2)
+        {
+            S.Input(Button == 1 ? WM_LBUTTONUP : Button == 2 ? WM_RBUTTONUP : WM_MBUTTONUP, S.Buttons, MAKELPARAM(X, Y));
+        }
+        S.InjectedModifiers = -1;
     }
-    state.InjectedModifiers = -1;
-    return state.InputResult(before, target, focusBefore);
+
+    if (!S.PinFrame(true))
+    {
+        return S.Failure("UI_RENDER_UNAVAILABLE", "frameId", "a completed presentation", "unavailable");
+    }
+    return "{\"accepted\":true,\"frameId\":" + std::to_string(S.FrameId) +
+        ",\"beforeStateRevision\":" + std::to_string(Before) +
+        ",\"afterStateRevision\":" + std::to_string(S.StateRevision) +
+        (Fragment.empty() ? std::string{} : "," + Fragment) +
+        ",\"diagnostics\":[]}";
 }
 
-std::string GameUiShell::KeyInput(std::string_view hostId, uint32_t event, uint32_t key, uint32_t modifiers,
-                                  std::string_view text, uint64_t expectedFrameId)
+std::string GameUiShell::KeyInput(
+    std::string_view HostId,
+    uint32_t Event,
+    uint32_t Key,
+    uint32_t Modifiers,
+    std::string_view Text,
+    uint64_t ExpectedFrameId)
 {
-    auto& state = *State;
-    if (hostId != "game")
+    if (!State)
     {
-        return state.Failure("UI_HOST_NOT_FOUND", "hostId", "game", hostId);
+        return "{}";
     }
-    const auto* frame = state.FindFrame(expectedFrameId);
-    if (!frame || frame->Revision != state.StateRevision)
+    auto& S = *State;
+    if (HostId != "game")
     {
-        return state.Failure("UI_FRAME_STALE", "expectedFrameId", "current stateRevision", std::to_string(expectedFrameId));
+        return S.Failure("UI_HOST_NOT_FOUND", "hostId", "game", HostId);
     }
-    if (event > 2 || modifiers > 7 || key > 255)
+    const auto* Frame = S.FindFrame(ExpectedFrameId);
+    if (!Frame || Frame->Revision != S.StateRevision)
     {
-        return state.Failure("UI_KEY_SEQUENCE_INVALID", "event,key", "a supported key event", std::to_string(event));
+        return S.Failure("UI_FRAME_STALE", "expectedFrameId", "current stateRevision", std::to_string(ExpectedFrameId));
     }
-    auto* target = state.Context->GetFocusElement();
-    if (!target)
+    if (Event > 2 || Modifiers > 7 || Key > 255)
     {
-        return state.Failure("UI_TARGET_NOT_INTERACTIVE", "focus", "a focused element", "none");
+        return S.Failure("UI_KEY_SEQUENCE_INVALID", "event,key", "a supported key event", std::to_string(Event));
     }
-    const auto before = state.StateRevision;
-    const auto focusBefore = UiObservation::Identity(target);
-    state.InjectedModifiers = static_cast<int>(modifiers);
-    if (event < 2)
+
+    const uint64_t Before = S.StateRevision;
+    uint8_t Accepted = 0;
+    uint8_t Handled = 0;
+    std::string Fragment;
+    if (!S.CallKey(Event, Key, Modifiers, Text, Accepted, Handled, Fragment))
     {
-        state.Input(event == 0 ? WM_KEYDOWN : WM_KEYUP, key, 0);
+        return S.Failure("UI_INPUT_UNAVAILABLE", "key", "managed UI input handler", "none");
     }
-    else
+    if (!Accepted)
     {
-        state.Context->ProcessTextInput(Rml::String(text));
+        NativeUiRejection Rejection;
+        if (TryParseNativeUiRejection(Fragment, Rejection))
+        {
+            return S.Failure(
+                Rejection.Code.c_str(),
+                Rejection.Field.c_str(),
+                Rejection.Expected.c_str(),
+                Rejection.Actual,
+                Rejection.Retryable);
+        }
+        return S.Failure("UI_TARGET_NOT_INTERACTIVE", "focus", "a focused element", "none", false);
     }
-    state.InjectedModifiers = -1;
-    return state.InputResult(before, target, focusBefore);
+
+    if (!S.PinFrame(true))
+    {
+        return S.Failure("UI_RENDER_UNAVAILABLE", "frameId", "a completed presentation", "unavailable");
+    }
+    return "{\"accepted\":true,\"frameId\":" + std::to_string(S.FrameId) +
+        ",\"beforeStateRevision\":" + std::to_string(Before) +
+        ",\"afterStateRevision\":" + std::to_string(S.StateRevision) +
+        (Fragment.empty() ? std::string{} : "," + Fragment) +
+        ",\"diagnostics\":[]}";
 }
 
-uint32_t GameUiShell::ReadFrame(uint64_t frameId, std::string_view hostId, unsigned char* pixels, uint32_t capacity,
-                                uint32_t& width, uint32_t& height) const
+uint32_t GameUiShell::ReadFrame(
+    uint64_t FrameId,
+    std::string_view HostId,
+    unsigned char* Pixels,
+    uint32_t Capacity,
+    uint32_t& Width,
+    uint32_t& Height) const
 {
-    width = 0;
-    height = 0;
-    const auto* frame = State->FindFrame(frameId);
-    if (!frame || hostId != "game" || frame->Pixels.size() > UINT32_MAX)
+    Width = 0;
+    Height = 0;
+    if (!State)
     {
         return 0;
     }
-    width = frame->Width;
-    height = frame->Height;
-    const auto required = static_cast<uint32_t>(frame->Pixels.size());
-    if (pixels && capacity >= required)
+    const auto* Frame = State->FindFrame(FrameId);
+    if (!Frame || HostId != "game" || Frame->Pixels.size() > UINT32_MAX)
     {
-        memcpy(pixels, frame->Pixels.data(), required);
+        return 0;
     }
-    return required;
+    Width = Frame->Width;
+    Height = Frame->Height;
+    const auto Required = static_cast<uint32_t>(Frame->Pixels.size());
+    if (Pixels && Capacity >= Required)
+    {
+        std::memcpy(Pixels, Frame->Pixels.data(), Required);
+    }
+    return Required;
 }

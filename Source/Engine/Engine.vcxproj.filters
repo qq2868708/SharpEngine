@@ -126,6 +126,12 @@
     <ClInclude Include="UI\RmlViewport3DInput.h">
       <Filter>UI</Filter>
     </ClInclude>
+    <ClInclude Include="UI\UiFontAtlas.h">
+      <Filter>UI</Filter>
+    </ClInclude>
+    <ClInclude Include="UI\NativeUiCanvas.h">
+      <Filter>UI</Filter>
+    </ClInclude>
   </ItemGroup>
   <ItemGroup>
     <ResourceCompile Include="SharpEngine.rc">
@@ -185,6 +191,12 @@
       <Filter>Logging</Filter>
     </ClCompile>
     <ClCompile Include="UI\RmlUiShell.cpp">
+      <Filter>UI</Filter>
+    </ClCompile>
+    <ClCompile Include="UI\UiFontAtlas.cpp">
+      <Filter>UI</Filter>
+    </ClCompile>
+    <ClCompile Include="UI\NativeUiCanvas.cpp">
       <Filter>UI</Filter>
     </ClCompile>
   </ItemGroup>

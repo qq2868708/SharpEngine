@@ -27,43 +27,99 @@ internal static class SettingsUiValidation
                 string.Join(", ", snapshot["hosts"]!.AsArray().Select(node => node!["hostId"])) +
                 "; status: " + snapshot["hosts"]![0]!["elements"]!.AsArray()
                     .FirstOrDefault(node => node!["semanticId"]?.GetValue<string>() == "statusText")?["text"]);
+        bool TryClick(string hostId, string id, bool action, out JsonObject? lastResult)
+        {
+            lastResult = null;
+            for (var attempt = 0; attempt < 6; attempt++)
+            {
+                var snapshot = Read();
+                var element = Host(snapshot, hostId)["elements"]!.AsArray().Select(node => node!.AsObject())
+                    .FirstOrDefault(node => action
+                        ? node["actions"]!.AsArray().Any(value => value?.GetValue<string>() == id)
+                        : node["semanticId"]?.GetValue<string>() == id ||
+                          node["elementId"]!.GetValue<string>() == id);
+                if (element is null || !element["visible"]!.GetValue<bool>() || !element["hitTarget"]!.GetValue<bool>())
+                {
+                    if (attempt < 5)
+                    {
+                        Thread.Sleep(30);
+                        continue;
+                    }
+                    lastResult = element;
+                    return false;
+                }
+                var bounds = element["bounds"]!;
+                var frame = snapshot["frameId"]!.GetValue<ulong>();
+                var shouldRetry = false;
+                foreach (var inputEvent in new[] { "down", "up" })
+                {
+                    var result = Result(tool(sequence++, "ui.pointer", new()
+                    {
+                        ["hostId"] = hostId, ["event"] = inputEvent, ["button"] = "left",
+                        ["x"] = (int)(bounds["x"]!.GetValue<double>() + bounds["width"]!.GetValue<double>() / 2),
+                        ["y"] = (int)(bounds["y"]!.GetValue<double>() + bounds["height"]!.GetValue<double>() / 2),
+                        ["buttons"] = inputEvent == "up" ? new JsonArray("left") : new JsonArray(),
+                        ["modifiers"] = new JsonArray(), ["pointerId"] = 0,
+                        ["expectedFrameId"] = frame, ["expectedElementId"] = element["elementId"]!.GetValue<string>(),
+                        ["wheelX"] = 0, ["wheelY"] = 0,
+                    }));
+                    lastResult = result;
+                    if (result["accepted"]!.GetValue<bool>())
+                    {
+                        frame = result["frameId"]!.GetValue<ulong>();
+                        continue;
+                    }
+                    var code = result["diagnostics"]?.AsArray().FirstOrDefault()?["code"]?.GetValue<string>();
+                    if (inputEvent == "down" && code is "UI_FRAME_STALE" or "UI_TARGET_CHANGED")
+                    {
+                        if (code == "UI_TARGET_CHANGED")
+                        {
+                            return false;
+                        }
+                        shouldRetry = true;
+                        break;
+                    }
+                    require(false, $"Coordinate click must reach {id}: {result}");
+                }
+                if (!shouldRetry)
+                {
+                    if (action && id == "window.close")
+                    {
+                        AwaitHost(hostId, present: false);
+                        Thread.Sleep(150);
+                    }
+                    return true;
+                }
+                Thread.Sleep(40);
+            }
+            return false;
+        }
         void Click(string hostId, string id, bool action = false)
         {
-            var snapshot = Read();
-            var element = Host(snapshot, hostId)["elements"]!.AsArray().Select(node => node!.AsObject())
-                .FirstOrDefault(node => action
-                    ? node["actions"]!.AsArray().Any(value => value?.GetValue<string>() == id)
-                    : node["semanticId"]?.GetValue<string>() == id ||
-                      node["elementId"]!.GetValue<string>() == id)
-                ?? throw new InvalidDataException($"Missing {hostId}/{id}");
-            require(element["visible"]!.GetValue<bool>() && element["hitTarget"]!.GetValue<bool>(),
-                $"Settings control {hostId}/{id} must be visible and hit-testable");
-            var bounds = element["bounds"]!;
-            var frame = snapshot["frameId"]!.GetValue<ulong>();
-            foreach (var inputEvent in new[] { "down", "up" })
+            if (!TryClick(hostId, id, action, out var lastResult))
             {
-                var result = Result(tool(sequence++, "ui.pointer", new()
-                {
-                    ["hostId"] = hostId, ["event"] = inputEvent, ["button"] = "left",
-                    ["x"] = (int)(bounds["x"]!.GetValue<double>() + bounds["width"]!.GetValue<double>() / 2),
-                    ["y"] = (int)(bounds["y"]!.GetValue<double>() + bounds["height"]!.GetValue<double>() / 2),
-                    ["buttons"] = inputEvent == "up" ? new JsonArray("left") : new JsonArray(),
-                    ["modifiers"] = new JsonArray(), ["pointerId"] = 0,
-                    ["expectedFrameId"] = frame, ["expectedElementId"] = element["elementId"]!.GetValue<string>(),
-                    ["wheelX"] = 0, ["wheelY"] = 0,
-                }));
-                require(result["accepted"]!.GetValue<bool>(), $"Coordinate click must reach {id}: {result}");
-                frame = result["frameId"]!.GetValue<ulong>();
+                require(false, $"Coordinate click must reach {id}: {lastResult}");
             }
-            if (action && id == "window.close") AwaitHost(hostId, present: false);
         }
         JsonObject Page() => Result(tool(sequence++, "editor.describe", new()))["settings"]!["pages"]!
             .AsArray().Select(node => node!.AsObject())
             .Single(page => page["id"]!.GetValue<string>() == "sharpengine.editor-navigation");
         void Open(string kind)
         {
-            Click("main", "menu-root-file");
-            Click("main", $"menu-file-category-settings-command-core.{kind}-settings");
+            var itemId = $"menu-file-category-settings-command-core.{kind}-settings";
+            JsonObject? lastResult = null;
+            var opened = false;
+            for (var attempt = 0; attempt < 4; attempt++)
+            {
+                Click("main", "menu-root-file");
+                if (TryClick("main", itemId, false, out lastResult))
+                {
+                    opened = true;
+                    break;
+                }
+                Thread.Sleep(80);
+            }
+            require(opened, $"Coordinate click must reach {itemId}: {lastResult}");
             AwaitHost("settings." + kind, present: true);
         }
         void Capture(string hostId, string fileName)
@@ -138,6 +194,8 @@ internal static class SettingsUiValidation
                 .First(node => node!["semanticId"]?.GetValue<string>() == "setting-moveSpeed")!;
             require(observed["focused"]!.GetValue<bool>() && observed["value"]!.GetValue<string>() == typedSpeed,
                 "Typing several characters must preserve input focus and the complete value");
+            Key("down", 0x0D, null);
+            Key("up", 0x0D, null);
             Click("settings.project", "settings-save");
             var projectId = projectPage["id"]!.GetValue<string>();
             var savedPage = Result(tool(sequence++, "editor.describe", new()))["settings"]!["pages"]!
@@ -179,6 +237,3 @@ internal static class SettingsUiValidation
         }
     }
 }
-
-
-

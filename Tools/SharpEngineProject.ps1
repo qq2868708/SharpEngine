@@ -199,7 +199,7 @@ function Invoke-NewProject {
         @{ Source = 'Source\Editor\EditorModule.cs'; Target = "Source\$namespace.Editor\${namespace}EditorModule.cs" },
         @{ Source = 'Source\Editor\ProjectEditorExtension.cs'; Target = "Source\$namespace.Editor\ProjectEditorExtension.cs" },
         @{ Source = 'Content\UI\Main.sui'; Target = 'Content\UI\Main.sui' },
-        @{ Source = 'Content\UI\Main.rcss'; Target = 'Content\UI\Main.rcss' },
+        @{ Source = 'Content\UI\Main.suistyle'; Target = 'Content\UI\Main.suistyle' },
         @{ Source = 'Content\Assets\assets.json'; Target = 'Content\Assets\assets.json' },
         @{ Source = 'Content\Input\Actions\Move.inputaction.json'; Target = 'Content\Input\Actions\Move.inputaction.json' },
         @{ Source = 'Content\Input\Actions\Primary.inputaction.json'; Target = 'Content\Input\Actions\Primary.inputaction.json' },

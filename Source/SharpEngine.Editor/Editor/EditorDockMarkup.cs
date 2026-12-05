@@ -9,20 +9,34 @@ internal static class EditorDockMarkup
 {
     public static string Build(DockHostState host, string viewportTitle,
         string activeContentManagerId = EditorPaneIds.Content,
-        IReadOnlyList<ContentManagerLayoutState>? contentManagers = null)
+        IReadOnlyList<ContentManagerLayoutState>? contentManagers = null,
+        IReadOnlyDictionary<string, string>? DynamicPaneTitles = null)
     {
         ArgumentNullException.ThrowIfNull(host);
         var markup = new StringBuilder("<div class=\"dock-canvas\">");
         var states = (contentManagers ?? EditorLayoutDocument.CreateDefaultContentManagers())
             .ToDictionary(state => state.PaneId, StringComparer.Ordinal);
         AppendNode(markup, host.Root, host.HostId, viewportTitle, activeContentManagerId,
-            states);
+            states, DynamicPaneTitles);
         markup.Append("</div>");
         return markup.ToString();
     }
 
-    public static string PaneLabel(string paneId, string viewportTitle) =>
-        EditorPaneIds.IsContentManager(paneId)
+    public static string PaneLabel(
+        string paneId,
+        string viewportTitle,
+        IReadOnlyDictionary<string, string>? DynamicPaneTitles = null)
+    {
+        if (DynamicPaneTitles is not null)
+        {
+            string? DynamicTitle;
+            if (DynamicPaneTitles.TryGetValue(paneId, out DynamicTitle) &&
+                !string.IsNullOrWhiteSpace(DynamicTitle))
+            {
+                return DynamicTitle;
+            }
+        }
+        return EditorPaneIds.IsContentManager(paneId)
             ? $"Content Manager {EditorPaneIds.ContentManagerNumber(paneId)}"
             : paneId switch
             {
@@ -35,6 +49,7 @@ internal static class EditorDockMarkup
                 EditorPaneIds.Logs => "Logs",
                 _ => paneId,
             };
+    }
 
     internal static string LogEntriesId(string hostId) => $"logs-{hostId}";
 
@@ -65,12 +80,13 @@ internal static class EditorDockMarkup
 
     private static void AppendNode(StringBuilder markup, DockNodeState node, string hostId,
         string viewportTitle, string activeContentManagerId,
-        IReadOnlyDictionary<string, ContentManagerLayoutState> contentManagers)
+        IReadOnlyDictionary<string, ContentManagerLayoutState> contentManagers,
+        IReadOnlyDictionary<string, string>? DynamicPaneTitles)
     {
         if (node.Kind == DockNodeKind.Tabs)
         {
             AppendTabGroup(markup, node, hostId, viewportTitle, activeContentManagerId,
-                contentManagers);
+                contentManagers, DynamicPaneTitles);
             return;
         }
 
@@ -83,11 +99,11 @@ internal static class EditorDockMarkup
             .Append("<div class=\"dock-split-first\" data-dock-split-part=\"first\" style=\"flex-grow:")
             .Append(Number(ratio)).Append(";\">");
         AppendNode(markup, node.First!, hostId, viewportTitle, activeContentManagerId,
-            contentManagers);
+            contentManagers, DynamicPaneTitles);
         markup.Append("</div><div class=\"dock-split-second\" data-dock-split-part=\"second\" style=\"flex-grow:")
             .Append(Number(1 - ratio)).Append(";\">");
         AppendNode(markup, node.Second!, hostId, viewportTitle, activeContentManagerId,
-            contentManagers);
+            contentManagers, DynamicPaneTitles);
         markup.Append("</div><div class=\"dock-splitter ")
             .Append(horizontal ? "dock-splitter-horizontal" : "dock-splitter-vertical")
             .Append("\" data-dock-splitter-host=\"").Append(Escape(hostId))
@@ -104,7 +120,8 @@ internal static class EditorDockMarkup
 
     private static void AppendTabGroup(StringBuilder markup, DockNodeState node, string hostId,
         string viewportTitle, string activeContentManagerId,
-        IReadOnlyDictionary<string, ContentManagerLayoutState> contentManagers)
+        IReadOnlyDictionary<string, ContentManagerLayoutState> contentManagers,
+        IReadOnlyDictionary<string, string>? DynamicPaneTitles)
     {
         var group = node.TabGroup!;
         markup.Append("<div class=\"dock-group")
@@ -138,7 +155,7 @@ internal static class EditorDockMarkup
                 .Append(pane.PaneId == EditorPaneIds.Viewport
                     ? " id=\"dock-tab-label-viewport\"" : string.Empty)
                 .Append(">")
-                .Append(Escape(PaneLabel(pane.PaneId, viewportTitle))).Append("</span>");
+                .Append(Escape(PaneLabel(pane.PaneId, viewportTitle, DynamicPaneTitles))).Append("</span>");
             if (pane.PaneId != EditorPaneIds.Viewport)
                 markup.Append("<span class=\"dock-tab-close\" data-action=\"editor.dock-close:")
                     .Append(Escape(pane.PaneId)).Append("\" title=\"Close\">x</span>");
@@ -196,13 +213,20 @@ internal static class EditorDockMarkup
                     .Append("</div></div>");
                 break;
             case EditorPaneIds.Viewport:
-                markup.Append("<div class=\"viewport-pane\"><viewport id=\"viewportCanvas\" tabindex=\"0\" /><div id=\"viewportOverlay\"><div id=\"viewportCustomBar\" class=\"viewport-custom-bar\" /><button id=\"viewportProjection\" class=\"viewport-projection\">Perspective</button></div><div class=\"viewport-footer\"><span id=\"viewportStats\">Scene ready</span><div class=\"grow\" /><span id=\"viewportHelp\">WASD/QE Move - RMB Orbit - MMB Pan - Wheel Zoom</span></div></div>");
+                markup.Append("<div class=\"viewport-pane\"><viewport id=\"viewportCanvas\" tabindex=\"0\" /><div id=\"viewportOverlay\"><div id=\"viewportCustomBar\" class=\"viewport-custom-bar\" /><button id=\"viewportProjection\" class=\"viewport-projection\">Perspective</button></div><div id=\"viewportExtensionOverlays\" class=\"viewport-extension-overlays\" /><div class=\"viewport-footer\"><span id=\"viewportStats\">Scene ready</span><div class=\"grow\" /><span id=\"viewportHelp\">WASD/QE Move - RMB Orbit - MMB Pan - Wheel Zoom</span></div></div>");
                 break;
             case EditorPaneIds.Timeline:
                 markup.Append("<div class=\"timeline-pane\"><div id=\"timelineTabs\" class=\"timeline-editor-tabs\" /><div id=\"timelinePreview\" class=\"timeline-preview-host\"><div class=\"timeline-empty\">Open an animation, Timeline, or AnimationStateMachine asset to preview it</div></div><div class=\"timeline-toolbar\"><div id=\"timelineCustomBar\" class=\"timeline-custom-bar\" /></div><div id=\"timelineView\" class=\"timeline-view-host\"><div class=\"timeline-empty\">Double-click an animation, Timeline, or AnimationStateMachine asset in Content Manager</div></div><div class=\"timeline-notify-inspector\"><span id=\"timelineInspectorLabel\" class=\"timeline-inspector-label\">NOTIFY</span><span id=\"timelineSelectedNotify\">Select a clip or add a notify</span></div></div>");
                 break;
             case EditorPaneIds.UiEditor:
                 markup.Append("<div class=\"ui-editor-pane\"><div id=\"uiEditorTabs\" class=\"ui-editor-tabs\"><div class=\"ui-editor-empty-tab\">Open an RML asset from Content Manager</div></div><div class=\"ui-editor-toolbar\"><button class=\"icon-label\" action=\"editor.ui-save\" title=\"Save UI document\"><img class=\"icon\" src=\"sharpengine-resource://engine/Resources/Editor/Icons/save.tga\" />Save</button><button action=\"editor.ui-undo\" title=\"Undo UI edit\">Undo</button><button action=\"editor.ui-redo\" title=\"Redo UI edit\">Redo</button><span class=\"ui-toolbar-separator\" /><button class=\"icon-label\" action=\"editor.ui-add:div\">+ Container</button><button class=\"icon-label\" action=\"editor.ui-add:span\">+ Text</button><button class=\"icon-label\" action=\"editor.ui-add:button\">+ Button</button><div class=\"grow\" /><span id=\"uiEditorResolution\" class=\"ui-resolution\">1280 x 720</span></div><div class=\"ui-editor-workspace\"><div class=\"ui-editor-hierarchy-panel\"><div class=\"ui-panel-title\">ELEMENTS</div><div id=\"uiElementHierarchy\" class=\"ui-element-hierarchy\"><div class=\"ui-editor-empty\">No UI document open</div></div></div><div class=\"ui-editor-canvas-shell\"><div class=\"ui-canvas-rulers\"><span>SCREEN PREVIEW</span><div class=\"grow\" /><span>Flex + Absolute</span></div><div class=\"ui-editor-canvas-scroll\"><div id=\"uiEditorCanvas\" class=\"ui-editor-canvas\"><div class=\"ui-editor-empty-canvas\"><div class=\"ui-empty-icon\">UI</div><div>Open a project RML asset to begin</div></div></div></div><div id=\"uiEditorDiagnostics\" class=\"ui-editor-diagnostics\">No document loaded</div></div><div class=\"ui-editor-inspector-panel\"><div class=\"ui-panel-title\">UI INSPECTOR</div><div id=\"uiElementInspector\" class=\"ui-element-inspector\"><div class=\"ui-editor-empty\">Select an element</div></div></div></div></div>");
+                break;
+            default:
+                markup.Append("<div class=\"extension-dock-pane\" style=\"width:100%;height:100%;display:flex;\"><viewport id=\"extPaneCanvas-")
+                    .Append(Escape(paneId))
+                    .Append("\" data-native-ui-canvas=\"ext.pane.")
+                    .Append(Escape(paneId))
+                    .Append("\" style=\"flex-grow:1;width:100%;height:100%;min-width:0px;min-height:0px;\" tabindex=\"0\" /></div>");
                 break;
         }
     }

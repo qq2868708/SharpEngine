@@ -12,12 +12,10 @@ namespace SharpEngine.Editor;
 
 internal sealed partial class DataAssetEditorInstance : IAssetEditorInstance
 {
+    private static long NextInstanceId;
     private readonly EditorAssetOpenContext Context;
     private readonly JsonAssetAuthoringDocument Document;
-    private string? PropertiesMarkup;
-    private ulong PropertiesRevision;
-    private WeakReference<DataAssetTypeDescriptor>? PropertiesDescriptor;
-    private WeakReference<AssetRegistry>? PropertiesAssets;
+    private readonly DataAssetPropertyTreeSource PropertySource;
 
     public DataAssetEditorInstance(EditorAssetOpenContext Context)
     {
@@ -30,6 +28,8 @@ internal sealed partial class DataAssetEditorInstance : IAssetEditorInstance
         }
         Document = new JsonAssetAuthoringDocument(Context.Asset, Context.Path,
             Validate, Root => MapEditing.CanonicalizeDataAssetMaps(Root, Descriptor.Properties));
+        var InstanceId = Interlocked.Increment(ref NextInstanceId);
+        PropertySource = new DataAssetPropertyTreeSource(this, Context.Asset.Id, InstanceId);
     }
 
     public AssetDescriptor Asset
@@ -136,6 +136,11 @@ internal sealed partial class DataAssetEditorInstance : IAssetEditorInstance
     }
 
     public bool TryHandleAction(string Action)
+    {
+        return Context.Runtime.PropertyInspector.TryHandleAction(PropertySource, Action);
+    }
+
+    private bool TryHandleBuiltInAction(string Action)
     {
         if (TryHandleStructureAction(Action))
         {
@@ -273,6 +278,7 @@ internal sealed partial class DataAssetEditorInstance : IAssetEditorInstance
 
     public void Dispose()
     {
+        InvalidatePropertiesCache();
     }
 
     private void Validate(JsonObject Root)
@@ -391,67 +397,207 @@ internal sealed partial class DataAssetEditorInstance : IAssetEditorInstance
             "A JSON value is required");
     }
 
+    internal void InvalidatePropertiesCache()
+    {
+        Context.Runtime.PropertyInspector.InvalidateSource(PropertySource.SourceId);
+    }
+
     private string BuildPropertiesMarkup()
     {
-        var CurrentDescriptor = Descriptor;
-        var CurrentAssets = Context.Runtime.Assets;
-        DataAssetTypeDescriptor? CachedDescriptor = null;
-        PropertiesDescriptor?.TryGetTarget(out CachedDescriptor);
-        AssetRegistry? CachedAssets = null;
-        PropertiesAssets?.TryGetTarget(out CachedAssets);
-        var SameAssets = CurrentAssets is null
-            ? PropertiesAssets is null
-            : PropertiesAssets is not null && ReferenceEquals(CachedAssets, CurrentAssets);
-        if (PropertiesMarkup is not null && PropertiesRevision == Document.Revision &&
-            ReferenceEquals(CachedDescriptor, CurrentDescriptor) && SameAssets)
+        return Context.Runtime.PropertyInspector.RenderProperties(PropertySource);
+    }
+
+    private sealed class DataAssetPropertyTreeSource : IPropertyTreeDataSource
+    {
+        private readonly DataAssetEditorInstance Owner;
+        private readonly string CachedSourceId;
+        private JsonObject? ActiveRoot;
+        private ulong LastRebuildRevision = ulong.MaxValue;
+        private WeakReference<DataAssetTypeDescriptor>? LastRebuildDescriptor;
+        private WeakReference<AssetRegistry>? LastRebuildAssets;
+
+        public DataAssetPropertyTreeSource(DataAssetEditorInstance Owner, string AssetId, long InstanceId)
         {
-            return PropertiesMarkup;
+            this.Owner = Owner;
+            CachedSourceId = "dataAsset:" + AssetId + ":" + InstanceId.ToString(CultureInfo.InvariantCulture);
         }
-        var Root = Document.Snapshot;
-        var Markup = new StringBuilder("<div id=\"dataAsset-properties\" class=\"asset-inspector data-asset-properties\">");
-        if (PropertiesRevision != Document.Revision || !ReferenceEquals(CachedDescriptor, CurrentDescriptor) || !SameAssets)
+
+        public string SourceId
         {
-            CollectionFingerprints.Clear();
-            StructureFingerprints.Clear();
-            StructureMarkup.Clear();
-            CollectionMarkup.Clear();
+            get
+            {
+                return CachedSourceId;
+            }
         }
-        foreach (var Property in Descriptor.Properties)
+
+        public ulong Revision
         {
+            get
+            {
+                return Owner.Document.Revision;
+            }
+        }
+
+        public bool IsReadOnly
+        {
+            get
+            {
+                return Owner.IsReadOnly;
+            }
+        }
+
+        public object? SchemaStamp
+        {
+            get
+            {
+                return Owner.Descriptor;
+            }
+        }
+
+        public object? AssetStamp
+        {
+            get
+            {
+                return Owner.Context.Runtime.Assets;
+            }
+        }
+
+        public string ViewStamp
+        {
+            get
+            {
+                return string.Empty;
+            }
+        }
+
+        public string ContainerPrefix
+        {
+            get
+            {
+                return "<div id=\"dataAsset-properties\" class=\"asset-inspector data-asset-properties\">";
+            }
+        }
+
+        public string ContainerSuffix
+        {
+            get
+            {
+                return "</div>";
+            }
+        }
+
+        public void OnRebuildStarting()
+        {
+            var CurrentDescriptor = Owner.Descriptor;
+            var CurrentAssets = Owner.Context.Runtime.Assets;
+            DataAssetTypeDescriptor? PreviousDescriptor = null;
+            if (LastRebuildDescriptor is not null)
+            {
+                LastRebuildDescriptor.TryGetTarget(out PreviousDescriptor);
+            }
+            AssetRegistry? PreviousAssets = null;
+            if (LastRebuildAssets is not null)
+            {
+                LastRebuildAssets.TryGetTarget(out PreviousAssets);
+            }
+            var SameAssets = CurrentAssets is null
+                ? LastRebuildAssets is null
+                : LastRebuildAssets is not null && ReferenceEquals(PreviousAssets, CurrentAssets);
+            if (LastRebuildRevision != Owner.Document.Revision ||
+                !ReferenceEquals(PreviousDescriptor, CurrentDescriptor) ||
+                !SameAssets)
+            {
+                Owner.CollectionFingerprints.Clear();
+                Owner.StructureFingerprints.Clear();
+                Owner.StructureMarkup.Clear();
+                Owner.CollectionMarkup.Clear();
+                LastRebuildRevision = Owner.Document.Revision;
+                LastRebuildDescriptor = new WeakReference<DataAssetTypeDescriptor>(CurrentDescriptor);
+                LastRebuildAssets = CurrentAssets is null ? null : new WeakReference<AssetRegistry>(CurrentAssets);
+            }
+            ActiveRoot = Owner.Document.Snapshot;
+        }
+
+        public IReadOnlyList<PropertyNodeDescriptor> GetRootProperties()
+        {
+            var Root = ActiveRoot ?? Owner.Document.Snapshot;
+            var Properties = Owner.Descriptor.Properties;
+            var Nodes = new List<PropertyNodeDescriptor>(Properties.Count);
+            for (var Index = 0; Index < Properties.Count; Index++)
+            {
+                var Property = Properties[Index];
+                var Value = Root[Property.JsonName];
+                var Kind = ClassifyKind(Property.PropertyType, Value);
+                var ElementId = Kind switch
+                {
+                    PropertyNodeKind.Struct => StructureId(new[] { Property.JsonName }),
+                    PropertyNodeKind.Collection => "dataAsset-collection-" + Uri.EscapeDataString(PathJson(new[] { Property.JsonName }).ToJsonString()),
+                    PropertyNodeKind.Map => "dataAsset-map-" + Uri.EscapeDataString(
+                        MapEditing.ViewKey(Owner.Asset.Id, new[] { Property.JsonName })),
+                    _ => "dataAsset-" + Property.JsonName,
+                };
+                double? Minimum = Property.Constraints is { } Constraints && !double.IsNaN(Constraints.Minimum)
+                    ? Constraints.Minimum
+                    : null;
+                double? Maximum = Property.Constraints is { } MaxConstraints && !double.IsNaN(MaxConstraints.Maximum)
+                    ? MaxConstraints.Maximum
+                    : null;
+                var Attributes = Property.Property.GetCustomAttributes(true).OfType<Attribute>().ToArray();
+                Nodes.Add(new PropertyNodeDescriptor(
+                    CachedSourceId,
+                    Property.JsonName,
+                    Property.JsonName,
+                    Property.Name,
+                    Property.PropertyType,
+                    Kind,
+                    ElementId,
+                    Value,
+                    Owner.IsReadOnly,
+                    Description: BuildHint(Property),
+                    Minimum: Minimum,
+                    Maximum: Maximum,
+                    Attributes: Attributes,
+                    Tag: Property));
+            }
+            return Nodes;
+        }
+
+        public string RenderDefaultNode(PropertyNodeDescriptor Node)
+        {
+            if (Node.Tag is not DataAssetPropertyDescriptor Property)
+            {
+                return string.Empty;
+            }
+            var Root = ActiveRoot ?? Owner.Document.Snapshot;
             var Value = Root[Property.JsonName];
-            var HasStructure = TryBuildDataStructure(Property.Name, Property.PropertyType, Value,
+            var HasStructure = Owner.TryBuildDataStructure(Property.Name, Property.PropertyType, Value,
                 new[] { Property.JsonName }, Root, out var Structure);
             if (HasStructure)
             {
-                Markup.Append(Structure);
-                continue;
+                return Structure;
             }
             if (CollectionEditing.ElementType(Property.PropertyType) is not null)
             {
-                Markup.Append(BuildCollection(Property.Name, Property.PropertyType, Value,
-                    new[] { Property.JsonName }, Root));
-                continue;
+                return Owner.BuildCollection(Property.Name, Property.PropertyType, Value,
+                    new[] { Property.JsonName }, Root);
             }
             if (MapEditing.ValueType(Property.PropertyType) is not null)
             {
-                Markup.Append(BuildMap(Property.Name, Property.PropertyType, Value,
-                    new[] { Property.JsonName }, Root));
-                continue;
+                return Owner.BuildMap(Property.Name, Property.PropertyType, Value,
+                    new[] { Property.JsonName }, Root);
             }
             if (Property.PropertyType == typeof(bool))
             {
                 var Checked = Value?.GetValue<bool>() == true;
-                Markup.Append(SharpEngine.UI.UiValueEditors.Boolean(Property.Name, "dataAsset-" + Property.JsonName, Checked,
-                    "editor.data-asset-toggle:" + Property.JsonName, IsReadOnly));
-                continue;
+                return SharpEngine.UI.UiValueEditors.Boolean(Property.Name, "dataAsset-" + Property.JsonName, Checked,
+                    "editor.data-asset-toggle:" + Property.JsonName, Owner.IsReadOnly);
             }
-
             if (Property.PropertyType.IsEnum)
             {
-                Markup.Append(SharpEngine.UI.UiValueEditors.Choice(Property.Name, "dataAsset-" + Property.JsonName,
-                    Value?.GetValue<string>() ?? string.Empty, Enum.GetNames(Property.PropertyType).Select(Name => (Name, Name)),
-                    "editor.data-asset-field:" + Property.JsonName + ":", IsReadOnly));
-                continue;
+                return SharpEngine.UI.UiValueEditors.Choice(Property.Name, "dataAsset-" + Property.JsonName,
+                    Value?.GetValue<string>() ?? string.Empty,
+                    Enum.GetNames(Property.PropertyType).Select(Name => (Name, Name)),
+                    "editor.data-asset-field:" + Property.JsonName + ":", Owner.IsReadOnly);
             }
             if (IsAssetReference(Property.PropertyType))
             {
@@ -460,13 +606,11 @@ internal sealed partial class DataAssetEditorInstance : IAssetEditorInstance
                 {
                     (string.Empty, "None"),
                 };
-                Options.AddRange(Context.Runtime.Assets!.Assets.Where(Asset => Asset.Exists && EditorAssetReferenceTypes.Matches(Asset.Type, ReferenceType))
+                Options.AddRange(Owner.Context.Runtime.Assets!.Assets.Where(Asset => Asset.Exists && EditorAssetReferenceTypes.Matches(Asset.Type, ReferenceType))
                     .Select(Asset => (Asset.Id, Asset.Name)));
-                Markup.Append(SharpEngine.UI.UiValueEditors.Reference(Property.Name, "dataAsset-" + Property.JsonName,
-                    Value?.GetValue<string>() ?? string.Empty, Options, "editor.data-asset-field:" + Property.JsonName + ":", IsReadOnly));
-                continue;
+                return SharpEngine.UI.UiValueEditors.Reference(Property.Name, "dataAsset-" + Property.JsonName,
+                    Value?.GetValue<string>() ?? string.Empty, Options, "editor.data-asset-field:" + Property.JsonName + ":", Owner.IsReadOnly);
             }
-
             var VectorCount = VectorSize(Property.PropertyType);
             var Values = ReadAxes(Property.PropertyType, Value);
             if (VectorCount > 0 && Values is not null)
@@ -476,52 +620,90 @@ internal sealed partial class DataAssetEditorInstance : IAssetEditorInstance
                         "dataAsset-" + Property.JsonName + "-" + Index.ToString(CultureInfo.InvariantCulture),
                         SharpEngine.UI.UiValueEditors.Format(Values[Index]),
                         "editor.data-asset-axis:" + Property.JsonName + ":" + Index.ToString(CultureInfo.InvariantCulture) + ":",
-                        IsReadOnly, "number")).ToArray();
-                Markup.Append(Property.PropertyType == typeof(Color)
+                        Owner.IsReadOnly, "number")).ToArray();
+                return Property.PropertyType == typeof(Color)
                     ? SharpEngine.UI.UiValueEditors.Color(Property.Name, Inputs,
                         "editor.data-asset-color:" + Property.JsonName + ":")
                     : SharpEngine.UI.UiValueEditors.Vector(Property.Name, Inputs,
-                        Property.PropertyType == typeof(Vector2) ? "XY" : "XYZW"));
-                continue;
+                        Property.PropertyType == typeof(Vector2) ? "XY" : "XYZW");
             }
-
             var Text = FormatValue(Property.PropertyType, Value);
             if (VectorCount > 0)
             {
-                Markup.Append(SharpEngine.UI.UiValueEditors.Multiline(Property.Name,
+                return SharpEngine.UI.UiValueEditors.Multiline(Property.Name,
                     new SharpEngine.UI.UiValueInput("dataAsset-" + Property.JsonName, Text,
-                        string.Empty, true), 2, "The current serialized value does not expose numeric components"));
-                continue;
+                        string.Empty, true), 2, "The current serialized value does not expose numeric components");
             }
             var ValueInput = new SharpEngine.UI.UiValueInput("dataAsset-" + Property.JsonName,
-                Text, "editor.data-asset-field:" + Property.JsonName + ":", IsReadOnly,
+                Text, "editor.data-asset-field:" + Property.JsonName + ":", Owner.IsReadOnly,
                 IsNumber(Property.PropertyType) ?
                     (IsInteger(Property.PropertyType) ? "integer" : "number") : "text");
-            if (IsNumber(Property.PropertyType) && Property.Constraints is { } Constraints &&
-                !double.IsNaN(Constraints.Minimum) && !double.IsNaN(Constraints.Maximum))
+            if (IsNumber(Property.PropertyType) && Property.Constraints is { } NumberConstraints &&
+                !double.IsNaN(NumberConstraints.Minimum) && !double.IsNaN(NumberConstraints.Maximum))
             {
-                Markup.Append(SharpEngine.UI.UiValueEditors.Range(Property.Name, ValueInput,
-                    Constraints.Minimum, Constraints.Maximum,
-                    IsInteger(Property.PropertyType) ? 1 : 0.01, BuildHint(Property), "asset-field"));
+                return SharpEngine.UI.UiValueEditors.Range(Property.Name, ValueInput,
+                    NumberConstraints.Minimum, NumberConstraints.Maximum,
+                    IsInteger(Property.PropertyType) ? 1 : 0.01, BuildHint(Property), "asset-field");
             }
-            else if (IsNumber(Property.PropertyType))
+            if (IsNumber(Property.PropertyType))
             {
-                Markup.Append(SharpEngine.UI.UiValueEditors.Number(Property.Name, ValueInput,
-                    BuildHint(Property), "asset-field"));
+                return SharpEngine.UI.UiValueEditors.Number(Property.Name, ValueInput,
+                    BuildHint(Property), "asset-field");
             }
-            else
-            {
-                Markup.Append(AssetEditorInstanceUtilities.Field(Property.Name, Text,
-                    "editor.data-asset-field:" + Property.JsonName + ":", IsReadOnly,
-                    BuildHint(Property), "dataAsset-" + Property.JsonName));
-            }
+            return AssetEditorInstanceUtilities.Field(Property.Name, Text,
+                "editor.data-asset-field:" + Property.JsonName + ":", Owner.IsReadOnly,
+                BuildHint(Property), "dataAsset-" + Property.JsonName);
         }
-        Markup.Append("</div>");
-        PropertiesMarkup = Markup.ToString();
-        PropertiesRevision = Document.Revision;
-        PropertiesDescriptor = new WeakReference<DataAssetTypeDescriptor>(CurrentDescriptor);
-        PropertiesAssets = CurrentAssets is null ? null : new WeakReference<AssetRegistry>(CurrentAssets);
-        return PropertiesMarkup;
+
+        public bool TryHandleDefaultAction(string Action)
+        {
+            return Owner.TryHandleBuiltInAction(Action);
+        }
+
+        private static PropertyNodeKind ClassifyKind(Type PropertyType, JsonNode? Value)
+        {
+            if (DataAssetStructs.Members(PropertyType).Count > 0 && Value is JsonObject)
+            {
+                return PropertyNodeKind.Struct;
+            }
+            if (CollectionEditing.ElementType(PropertyType) is not null)
+            {
+                return PropertyNodeKind.Collection;
+            }
+            if (MapEditing.ValueType(PropertyType) is not null)
+            {
+                return PropertyNodeKind.Map;
+            }
+            if (PropertyType == typeof(bool))
+            {
+                return PropertyNodeKind.Boolean;
+            }
+            if (PropertyType.IsEnum)
+            {
+                return PropertyNodeKind.Enum;
+            }
+            if (IsAssetReference(PropertyType))
+            {
+                return PropertyNodeKind.AssetReference;
+            }
+            if (PropertyType == typeof(Color))
+            {
+                return PropertyNodeKind.Color;
+            }
+            if (VectorSize(PropertyType) > 0)
+            {
+                return PropertyNodeKind.Vector;
+            }
+            if (IsNumber(PropertyType))
+            {
+                return PropertyNodeKind.Number;
+            }
+            if (PropertyType == typeof(string))
+            {
+                return PropertyNodeKind.String;
+            }
+            return PropertyNodeKind.Custom;
+        }
     }
 
     private string BuildSummaryMarkup()

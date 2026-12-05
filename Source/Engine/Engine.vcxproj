@@ -87,7 +87,7 @@
       <SDLCheck>true</SDLCheck>
       <ConformanceMode>true</ConformanceMode>
       <LanguageStandard>stdcpp20</LanguageStandard>
-      <AdditionalIncludeDirectories>$(ProjectDir);$(SharpEngineRoot)\External\RmlUi\Include;$(SharpEngineRoot)\External\RmlUi\Backends;$(SharpVulkanInclude)$(SharpRenderShaderDir);%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
+      <AdditionalIncludeDirectories>$(ProjectDir);$(SharpEngineRoot)\External\FreeType\include;$(SharpEngineRoot)\External\RmlUi\Include;$(SharpEngineRoot)\External\RmlUi\Backends;$(SharpVulkanInclude)$(SharpRenderShaderDir);%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
       <AdditionalOptions>/utf-8 %(AdditionalOptions)</AdditionalOptions>
       <PreprocessorDefinitions>SHARPENGINE_WITH_VULKAN=$(SharpEngineWithVulkan);%(PreprocessorDefinitions)</PreprocessorDefinitions>
       <PreprocessorDefinitions Condition="'$(SharpEngineTarget)' == 'Game'">SHARPENGINE_GAME;%(PreprocessorDefinitions)</PreprocessorDefinitions>
@@ -167,6 +167,8 @@
     <ClInclude Include="RenderCore\Public\RenderCore.h" />
     <ClInclude Include="RenderCore\Public\GpuScene.h" />
     <ClInclude Include="UI\RmlUiShell.h" />
+    <ClInclude Include="UI\UiFontAtlas.h" />
+    <ClInclude Include="UI\NativeUiCanvas.h" />
     <ClInclude Include="UI\RmlColorPicker.h" />
     <ClInclude Include="UI\RmlControlTooltip.h" />
     <ClInclude Include="UI\RmlViewport3DInput.h" />
@@ -195,11 +197,11 @@
     <ClCompile Include="Logging\EngineLog.cpp" />
     <ClCompile Include="Platform\Windows\WindowsPlatform.cpp" />
     <ClCompile Include="Platform\Windows\Window\Win32Window.cpp" />
-    <ClCompile Include="RenderCore\Private\RenderCore.cpp;UI\*.cpp" Condition="'$(SharpEngineTarget)' != 'Game'" />
+    <ClCompile Include="RenderCore\Private\RenderCore.cpp;UI\RmlUiShell.cpp;UI\UiFontAtlas.cpp;UI\NativeUiCanvas.cpp" Condition="'$(SharpEngineTarget)' != 'Game'" />
     <ClCompile Include="RenderCore\Private\Common\*.cpp;RenderCore\Private\Vulkan\*.cpp" Condition="'$(SharpEngineTarget)' != 'Game' and '$(SharpEngineWithVulkan)' == '1'" />
     <ClCompile Include="RenderCore\Private\RenderCore.cpp" Condition="'$(SharpEngineTarget)' == 'Game'" />
     <ClCompile Include="RenderCore\Private\Vulkan\RenderBackend_Vulkan.cpp" Condition="'$(SharpEngineTarget)' == 'Game' and '$(SharpEngineWithVulkan)' == '1'" />
-    <ClCompile Include="UI\GameUiShell.cpp" Condition="'$(SharpEngineTarget)' == 'Game'" />
+    <ClCompile Include="UI\GameUiShell.cpp;UI\UiFontAtlas.cpp;UI\NativeUiCanvas.cpp" Condition="'$(SharpEngineTarget)' == 'Game'" />
     <ClCompile Include="$(SharpEngineRoot)\External\RmlUi\Backends\RmlUi_Renderer_GL3.cpp" />
     <ClCompile Include="$(SharpEngineRoot)\External\RmlUi\Backends\RmlUi_Platform_Win32.cpp" />
     <ClCompile Include="$(SharpEngineRoot)\External\RmlUi\Backends\RmlUi_Renderer_VK.cpp" Condition="'$(SharpEngineWithVulkan)' == '1'" />

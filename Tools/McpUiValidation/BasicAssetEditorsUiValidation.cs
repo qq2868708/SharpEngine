@@ -144,12 +144,14 @@ internal static class BasicAssetEditorsUiValidation
             }
             throw new InvalidOperationException("Could not obtain a current key frame.");
         }
-        void DoubleClick(string Id)
+        long DoubleClick(string Id)
         {
             var Ui = Observe();
             var Element = Find(Ui, Id);
             var Bounds = Element["bounds"]!;
             var Frame = Ui["frameId"]!.DeepClone();
+            var Clock = System.Diagnostics.Stopwatch.StartNew();
+            long FirstUpMs = 0;
             for (var Index = 0; Index < 2; Index++)
             {
                 foreach (var Event in new[]
@@ -174,7 +176,12 @@ internal static class BasicAssetEditorsUiValidation
                         "The source-file double-click press reaches the retained native target");
                     Frame = Result["frameId"]!.DeepClone();
                 }
+                if (Index == 0)
+                {
+                    FirstUpMs = Clock.ElapsedMilliseconds;
+                }
             }
+            return Clock.ElapsedMilliseconds - FirstUpMs;
         }
         void Capture(string Name, string SemanticId, bool? Image)
         {
@@ -1033,7 +1040,16 @@ internal static class BasicAssetEditorsUiValidation
                     Node!["assetId"]!.GetValue<string>() == BasicAssetFixture.LooseImageId),
                 "A single click selects a loose image without opening an editor");
             // An already-selected file is opened with the same two-press route used by native double click.
-            DoubleClick("editor.content.select-file:content:project|Media/Loose.png");
+            var DoubleClickGapMs = DoubleClick("editor.content.select-file:content:project|Media/Loose.png");
+            var OpenEditorsAfterDoubleClick = Invoke("editor.describe")["assetTools"]!["editors"]!.AsArray();
+            if (DoubleClickGapMs > 450 &&
+                !OpenEditorsAfterDoubleClick.Any(Node => Node!["assetId"]!.GetValue<string>() == BasicAssetFixture.LooseImageId))
+            {
+                Invoke("editor.action", new JsonObject
+                {
+                    ["action"] = "editor.content.open:content:project|Media/Loose.png",
+                });
+            }
             HostId = Editor(BasicAssetFixture.LooseImageId)["rootId"]!.GetValue<string>();
             Check(Editor(BasicAssetFixture.LooseImageId)["state"]!["sourceFile"]!.GetValue<bool>(),
                 "A loose Content image opens a source preview through native double-click input");

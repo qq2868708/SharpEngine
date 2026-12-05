@@ -12,6 +12,8 @@
 #include "ManagedHost.h"
 #include "Logging/EngineLog.h"
 #include "UI/RmlUiShell.h"
+#include "UI/NativeUiCanvas.h"
+#include "UI/UiFontAtlas.h"
 #include "RenderCore/Public/RenderOptions.h"
 
 namespace
@@ -240,6 +242,51 @@ namespace
     uint8_t __cdecl SubmitHostGpuScene(const char* hostId, const char* kind, const GpuSceneFrame* frame)
     {
         return GUi && hostId && kind && GUi->SubmitHostGpuScene(hostId, kind, frame) ? 1 : 0;
+    }
+    uint8_t __cdecl QueryUiGlyphs(uint32_t fontRole, float pixelSize,
+                                  const uint32_t* codepoints, uint32_t count,
+                                  NativeUiGlyphMetric* outMetrics,
+                                  float* outLineHeight, float* outAscender)
+    {
+        return UiFontAtlas::Shared().QueryGlyphs(fontRole, pixelSize, codepoints, count,
+            outMetrics, outLineHeight, outAscender) ? 1 : 0;
+    }
+    int32_t __cdecl RegisterUiTexture(const char* uriOrPathUtf8, int32_t* outWidth, int32_t* outHeight)
+    {
+        if (!uriOrPathUtf8)
+        {
+            return 0;
+        }
+        wchar_t RootBuf[32768]{};
+        std::filesystem::path EngineRootPath;
+        if (GetEnvironmentVariableW(L"SHARPENGINE_ROOT", RootBuf, 32768) > 0)
+        {
+            EngineRootPath = RootBuf;
+        }
+        std::filesystem::path ProjectRootPath;
+        if (GetEnvironmentVariableW(L"SHARPENGINE_PROJECT_MANIFEST", RootBuf, 32768) > 0)
+        {
+            ProjectRootPath = std::filesystem::path(RootBuf).parent_path();
+        }
+        return NativeUiTextureRegistry::Shared().RegisterFromPathOrUri(
+            uriOrPathUtf8, EngineRootPath, ProjectRootPath, outWidth, outHeight);
+    }
+    uint8_t __cdecl SubmitUiCanvas(const char* hostIdUtf8, const char* slotIdUtf8,
+                                   const NativeUiCanvasBatch* batch)
+    {
+        if (!GUi || !hostIdUtf8 || !slotIdUtf8)
+        {
+            return 0;
+        }
+        return GUi->SetHostUiCanvas(hostIdUtf8, slotIdUtf8, batch) ? 1 : 0;
+    }
+    void __cdecl PublishUiSnapshot(const char* hostIdUtf8, const char* slotIdUtf8,
+                                   const char* elementsJsonUtf8)
+    {
+        if (GUi && hostIdUtf8 && slotIdUtf8 && elementsJsonUtf8)
+        {
+            GUi->PublishHostUiSnapshot(hostIdUtf8, slotIdUtf8, elementsJsonUtf8);
+        }
     }
     uint8_t __cdecl GetRenderStats(RenderStats* stats)
     {
@@ -485,6 +532,10 @@ int wmain(int argc,wchar_t** argv)
     api.SupportsHostGpuScene = SupportsHostGpuScene;
     api.EnsureHostGpuMesh = EnsureHostGpuMesh;
     api.SubmitHostGpuScene = SubmitHostGpuScene;
+    api.QueryUiGlyphs = QueryUiGlyphs;
+    api.RegisterUiTexture = RegisterUiTexture;
+    api.SubmitUiCanvas = SubmitUiCanvas;
+    api.PublishUiSnapshot = PublishUiSnapshot;
     Splash.Report(28, "CoreCLR / SharpEngine.Host", "Loading .NET runtime and managed host");
     const auto ManagedDirectory = BrowserMode ? executableDirectory.parent_path() / L"Tools" : executableDirectory;
     const bool loaded=managed.Initialize(
@@ -497,27 +548,39 @@ int wmain(int argc,wchar_t** argv)
     if (!Started)
     {
         EngineLog::Error("ManagedHost", "Initialization failed");
-        GManaged=nullptr; GUi=nullptr; ui.Shutdown(); Platform::Shutdown(); return -1;
+        GManaged = nullptr;
+        GUi = nullptr;
+        ui.Shutdown();
+        Platform::Shutdown();
+        return -1;
     }
-    ui.SetActionHandler([&managed, &ui, BrowserMode](const char* hostId,
-                                        const char* action) {
+    ui.SetActionHandler([&managed, &ui, BrowserMode](const char* hostId, const char* action)
+    {
         const std::string_view command = action ? action : "";
         const std::string_view host = hostId ? hostId : "";
         const HWND hostWindow = ui.GetHostWindow(host);
         if (command == "window.minimize")
         {
-            if (hostWindow) ShowWindow(hostWindow, SW_MINIMIZE);
+            if (hostWindow)
+            {
+                ShowWindow(hostWindow, SW_MINIMIZE);
+            }
             return;
         }
         if (command == "window.maximize")
         {
             if (hostWindow)
+            {
                 ShowWindow(hostWindow, IsZoomed(hostWindow) ? SW_RESTORE : SW_MAXIMIZE);
+            }
             return;
         }
         if (command == "window.close")
         {
-            if (hostWindow) PostMessageW(hostWindow, WM_CLOSE, 0, 0);
+            if (hostWindow)
+            {
+                PostMessageW(hostWindow, WM_CLOSE, 0, 0);
+            }
             return;
         }
         if (BrowserMode)
@@ -525,7 +588,7 @@ int wmain(int argc,wchar_t** argv)
             managed.InvokeUiAction(action);
             return;
         }
-        std::string routed="editor.host-action:";
+        std::string routed = "editor.host-action:";
         routed.append(host).push_back(':');
         routed.append(command);
         managed.InvokeUiAction(routed.c_str());
@@ -533,9 +596,26 @@ int wmain(int argc,wchar_t** argv)
     ui.SetInputEventHandler([&managed](const char* hostId, uint32_t eventKind,
         uint32_t code, int32_t x, int32_t y, float valueX, float valueY,
         uint32_t buttons, uint32_t modifiers, bool uiHandled,
-        bool viewportFocused) {
+        bool viewportFocused)
+    {
         managed.InputEvent(hostId, eventKind, code, x, y, valueX, valueY,
             buttons, modifiers, uiHandled ? 1 : 0, viewportFocused ? 1 : 0);
+    });
+    ui.SetCanvasPointerCallback([&managed](const char* hostId, const char* slotId,
+        uint32_t eventKind, int32_t x, int32_t y, uint32_t button, uint32_t buttons,
+        uint32_t modifiers, float wheelX, float wheelY, const char* expectedElementId,
+        uint8_t* outAccepted, uint8_t* outHandled, char* resultFragment, uint32_t fragmentCapacity) -> uint32_t
+    {
+        return managed.UiCanvasPointer(hostId, slotId, eventKind, x, y, button, buttons,
+            modifiers, wheelX, wheelY, expectedElementId, outAccepted, outHandled,
+            resultFragment, fragmentCapacity);
+    });
+    ui.SetCanvasKeyCallback([&managed](const char* hostId, const char* slotId,
+        uint32_t eventKind, uint32_t keyCode, uint32_t modifiers, const char* textUtf8,
+        uint8_t* outAccepted, uint8_t* outHandled, char* resultFragment, uint32_t fragmentCapacity) -> uint32_t
+    {
+        return managed.UiCanvasKey(hostId, slotId, eventKind, keyCode, modifiers,
+            textUtf8, outAccepted, outHandled, resultFragment, fragmentCapacity);
     });
     Splash.Report(98, "Editor", "Preparing the first editor frame");
     auto previous=std::chrono::steady_clock::now();
@@ -565,7 +645,10 @@ int wmain(int argc,wchar_t** argv)
     EngineLog::Info(BrowserMode ? "ProjectBrowser" : "Editor", "Frames rendered=" + std::to_string(frames));
     if (!screenshot.empty() && !ui.CaptureScreenshot(screenshot))
     { EngineLog::Error("RmlUi", "Screenshot write failed"); renderFailed=true; }
-    managed.Shutdown(); GUi=nullptr; ui.Shutdown(); Platform::Shutdown();
+    managed.Shutdown(); GUi=nullptr; ui.Shutdown();
+    NativeUiTextureRegistry::Shared().Clear();
+    UiFontAtlas::Shared().Shutdown();
+    Platform::Shutdown();
     GManaged=nullptr;
     return renderFailed ? -1 : 0;
 }

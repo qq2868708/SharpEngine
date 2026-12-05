@@ -21,30 +21,6 @@
       "tags": ["builtin", "scene", "sample"]
     },
     {
-      "id": "ui/editor",
-      "type": "RmlDocument",
-      "name": "Editor UI",
-      "path": "UI/Rml/Editor.rml",
-      "importer": "RmlUi.Document",
-      "tags": ["editor", "ui"]
-    },
-    {
-      "id": "ui/editor-style",
-      "type": "StyleSheet",
-      "name": "Editor Style",
-      "path": "UI/Rml/Editor.rcss",
-      "importer": "RmlUi.StyleSheet",
-      "tags": ["editor", "ui"]
-    },
-    {
-      "id": "ui/timeline-style",
-      "type": "StyleSheet",
-      "name": "Timeline View Style",
-      "path": "UI/Rml/Timeline.rcss",
-      "importer": "RmlUi.StyleSheet",
-      "tags": ["editor", "ui", "timeline"]
-    },
-    {
       "id": "meshes/cube",
       "type": "Mesh",
       "name": "Cube",
@@ -201,22 +177,31 @@
       "metadata": {"duration": "3.0", "frameRate": "30"}
     },
     {
-      "id": "ui/main",
-      "type": "RmlDocument",
-      "name": "Default Game UI",
-      "path": "UI/Main.rml",
+      "id": "ui/default-theme",
+      "type": "UiTheme",
+      "name": "Default Dark Theme",
+      "path": "UI/Default.suitheme",
       "readOnly": true,
-      "importer": "RmlUi.Document",
-      "tags": ["runtime", "ui"]
+      "importer": "SharpEngine.UiThemeJson",
+      "tags": ["runtime", "ui", "theme"]
     },
     {
-      "id": "ui/main-style",
-      "type": "StyleSheet",
-      "name": "Default Game UI Style",
-      "path": "UI/Main.rcss",
+      "id": "ui/default-styles",
+      "type": "UiStyle",
+      "name": "Default UI Styles",
+      "path": "UI/Default.suistyle",
       "readOnly": true,
-      "importer": "RmlUi.StyleSheet",
+      "importer": "SharpEngine.UiStyleJson",
       "tags": ["runtime", "ui", "style"]
+    },
+    {
+      "id": "ui/main",
+      "type": "UiDocument",
+      "name": "Default Game UI",
+      "path": "UI/Main.sui",
+      "readOnly": true,
+      "importer": "SharpEngine.UiDocumentJson",
+      "tags": ["runtime", "ui"]
     },
     {
       "id": "input/actions/editor.play-pause",
@@ -271,15 +256,6 @@
       "readOnly": true,
       "importer": "SharpEngine.InputMappingContextJson",
       "tags": ["editor", "input"]
-    },
-    {
-      "id": "ui/basic-controls-style",
-      "type": "GlobalStyleSheet",
-      "name": "Basic UI Controls",
-      "path": "UI/Controls/BasicControls.sglobalcss",
-      "readOnly": true,
-      "importer": "RmlUi.GlobalStyleSheet",
-      "tags": ["ui", "controls", "shared"]
     }
   ]
 }

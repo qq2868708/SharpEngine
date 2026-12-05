@@ -21,7 +21,21 @@ foreach (var folder in new[] { "Config", "Content" }) CopyTree(Path.Combine(repo
 File.Copy(Path.Combine(repository, "engine.json"), Path.Combine(engine, "engine.json"), true);
 Directory.CreateDirectory(Path.Combine(engine, "Build"));
 File.Copy(Path.Combine(repository, "Build", "SharpEngine.Components.targets"), Path.Combine(engine, "Build", "SharpEngine.Components.targets"), true);
+var IsolatedPluginsSourceDir = Path.Combine(engine, "Source", "SharpEngine.Runtime", "Plugins");
+Directory.CreateDirectory(IsolatedPluginsSourceDir);
+File.Copy(
+    Path.Combine(repository, "Source", "SharpEngine.Runtime", "Plugins", "PluginConfiguration.cs"),
+    Path.Combine(IsolatedPluginsSourceDir, "PluginConfiguration.cs"),
+    true);
 CopyTree(Path.Combine(repository, "Tools", "ProjectBuild"), Path.Combine(engine, "Tools", "ProjectBuild"));
+foreach (var BuildArtifactDir in new[] { "bin", "obj" })
+{
+    var IsolatedBuildArtifactPath = Path.Combine(engine, "Tools", "ProjectBuild", BuildArtifactDir);
+    if (Directory.Exists(IsolatedBuildArtifactPath))
+    {
+        Directory.Delete(IsolatedBuildArtifactPath, true);
+    }
+}
 Directory.CreateDirectory(Path.Combine(root, "Content", "Assets"));
 File.WriteAllText(Path.Combine(root, "Content", "Assets", "assets.json"), "{\"schemaVersion\":2,\"assets\":[]}");
 var manifest = Path.Combine(root, "Sample.sharpproject");
@@ -206,7 +220,7 @@ public class Module : ISharpEngineModule {
  public void Startup(ModuleContext c) {
    var editor = ((EditorModuleContext)c).Editor;
    editor.Commands.Register(new EditorCommand("validation.reload", "Reload Test", _ => {}));
-   {{(fail ? "editor.Runtime.InvokeUiAction(\"editor.component-create-entity\"); throw new System.Exception(\"expected Startup failure\");" : "")}}
+   {{(fail ? "editor.WorldAuthoring.CreateEntity(\"ReloadDiscard\"); throw new System.Exception(\"expected Startup failure\");" : "")}}
  }
  public void Shutdown() { }
 }

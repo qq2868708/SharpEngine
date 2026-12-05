@@ -1,0 +1,43 @@
+{
+  "$schema": "https://sharpengine.dev/schemas/ui-theme-v1.json",
+  "schemaVersion": 1,
+  "name": "SharpEngine Default Dark",
+  "colors": {
+    "bg.canvas": "#0E1117F0",
+    "bg.surface": "#161B22FF",
+    "bg.elevated": "#1F2630FF",
+    "bg.input": "#0D1117FF",
+    "text.primary": "#E6EDF3FF",
+    "text.muted": "#8B949EFF",
+    "accent.primary": "#2F81F7FF",
+    "accent.hover": "#58A6FFFF",
+    "accent.pressed": "#1F6FEBFF",
+    "border.default": "#30363DFF",
+    "border.focus": "#58A6FFFF",
+    "danger": "#F85149FF",
+    "success": "#3FB950FF",
+    "warning": "#D29922FF"
+  },
+  "fontSizes": {
+    "xs": 11.0,
+    "sm": 12.0,
+    "md": 14.0,
+    "lg": 18.0,
+    "xl": 24.0,
+    "2xl": 30.0
+  },
+  "radii": {
+    "none": 0.0,
+    "sm": 3.0,
+    "md": 6.0,
+    "lg": 10.0,
+    "pill": 999.0
+  },
+  "spacing": {
+    "xs": 4.0,
+    "sm": 8.0,
+    "md": 12.0,
+    "lg": 18.0,
+    "xl": 24.0
+  }
+}

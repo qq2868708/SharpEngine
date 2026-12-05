@@ -39,9 +39,8 @@ internal sealed class ContentAssetCreation(AssetRegistry Assets, string Manifest
             new("Prefab", "Prefab", "Basic Assets", ".sprefab", "SharpEngine.PrefabJson"),
             new("Material", "Material", "Basic Assets", ".smaterial", "SharpEngine.MaterialJson"),
             new("UiDocument", "UI Screen", "User Interface", ".sui", "SharpEngine.UiDocumentJson"),
-            new("RmlDocument", "RML Document", "User Interface", ".rml", "RmlUi.Document"),
-            new("StyleSheet", "Style Sheet", "User Interface", ".rcss", "RmlUi.StyleSheet"),
-            new("GlobalStyleSheet", "Shared UI Style", "User Interface", ".sglobalcss", "RmlUi.GlobalStyleSheet"),
+            new("UiTheme", "UI Theme", "User Interface", ".suitheme", "SharpEngine.UiThemeJson"),
+            new("UiStyle", "UI Style Sheet", "User Interface", ".suistyle", "SharpEngine.UiStyleJson"),
             new("InputAction", "Input Action", "Input", ".sinputaction", "SharpEngine.InputActionJson"),
             new("InputMappingContext", "Input Mapping Context", "Input", ".sinputmappingcontext", "SharpEngine.InputMappingContextJson"),
         };
@@ -230,22 +229,105 @@ internal sealed class ContentAssetCreation(AssetRegistry Assets, string Manifest
         }
         if (Type == "UiDocument")
         {
-            var Title = System.Net.WebUtility.HtmlEncode(Name);
-            var Rml = $"<template values=\"{{}}\"><div id=\"root\" style=\"display:block;width:100%;height:100%;background-color:#20252c;color:#e0e6ef;font-family:Segoe UI;\"><span id=\"title\">{Title}</span></div></template>";
-            return UiDocumentAsset.Create(Name, Rml).Serialize() + Environment.NewLine;
+            var RootNode = new UiWidgetNode
+            {
+                Id = "root",
+                Type = "Overlay",
+                Name = "Root",
+                Slot = new UiWidgetSlotData
+                {
+                    WidthMode = "Fill",
+                    HeightMode = "Fill",
+                },
+                Children =
+                [
+                    new UiWidgetNode
+                    {
+                        Id = "card",
+                        Type = "Panel",
+                        Name = "Card",
+                        StyleId = "surface-card",
+                        Slot = new UiWidgetSlotData
+                        {
+                            WidthMode = "Fixed",
+                            Width = 360.0f,
+                            HeightMode = "Auto",
+                            HorizontalAlignment = SharpEngine.UI.UiAlignment.Start,
+                            VerticalAlignment = SharpEngine.UI.UiAlignment.Start,
+                            Margin = SharpEngine.UI.UiThickness.All(24.0f),
+                        },
+                        Children =
+                        [
+                            new UiWidgetNode
+                            {
+                                Id = "title",
+                                Type = "Text",
+                                Name = "Title",
+                                StyleId = "title-text",
+                                Props = new UiWidgetPropsData
+                                {
+                                    Text = Name,
+                                },
+                            },
+                        ],
+                    },
+                ],
+            };
+            return UiDocumentAsset.Create(Name, RootNode).Serialize() + Environment.NewLine;
         }
-        if (Type == "RmlDocument")
+        if (Type == "UiTheme")
         {
-            var Title = System.Net.WebUtility.HtmlEncode(Name);
-            return $"<rml><head><title>{Title}</title><style>body {{ background-color: #20252c; color: #e0e6ef; font-family: Segoe UI; }}</style></head><body><div id=\"root\"></div></body></rml>\n";
+            var Default = SharpEngine.UI.UiThemeTokens.DefaultDark;
+            var ColorHexes = Default.Colors.ToDictionary(
+                Pair => Pair.Key,
+                Pair => SharpEngine.UI.UiColorUtilities.ToHex(Pair.Value),
+                StringComparer.Ordinal);
+            return UiThemeAsset.Create(Name, ColorHexes, Default.FontSizes, Default.Radii, Default.Spacing).Serialize() + Environment.NewLine;
         }
-        if (Type == "GlobalStyleSheet")
+        if (Type == "UiStyle")
         {
-            return ".shared-control\n{\n    color: #e0e6ef;\n}\n";
-        }
-        if (Type == "StyleSheet")
-        {
-            return "body\n{\n    color: #e0e6ef;\n}\n";
+            var Presets = new Dictionary<string, UiStylePresetData>(StringComparer.Ordinal)
+            {
+                ["surface"] = new UiStylePresetData
+                {
+                    TargetKind = "Panel",
+                    Normal = new UiStyleStateData
+                    {
+                        Background = "bg.surface",
+                        BorderColor = "border.default",
+                        TextColor = "text.primary",
+                    },
+                    Padding = SharpEngine.UI.UiThickness.All(12.0f),
+                    CornerRadius = "md",
+                    BorderThickness = 1.0f,
+                },
+                ["button"] = new UiStylePresetData
+                {
+                    TargetKind = "Button",
+                    Normal = new UiStyleStateData
+                    {
+                        Background = "accent.primary",
+                        BorderColor = "accent.primary",
+                        TextColor = "#FFFFFFFF",
+                    },
+                    Hovered = new UiStyleStateData
+                    {
+                        Background = "accent.hover",
+                        BorderColor = "accent.hover",
+                        TextColor = "#FFFFFFFF",
+                    },
+                    Pressed = new UiStyleStateData
+                    {
+                        Background = "accent.pressed",
+                        BorderColor = "accent.pressed",
+                        TextColor = "#FFFFFFFF",
+                    },
+                    Padding = new SharpEngine.UI.UiThickness(12.0f, 8.0f, 12.0f, 8.0f),
+                    CornerRadius = "md",
+                    BorderThickness = 1.0f,
+                },
+            };
+            return UiStyleAsset.Create(Name, "engine://ui/default-theme", Presets).Serialize() + Environment.NewLine;
         }
         JsonObject? Root = Type switch
         {

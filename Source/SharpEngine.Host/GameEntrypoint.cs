@@ -28,11 +28,20 @@ public static unsafe class HostEntrypoint
         try
         {
             Api = (NativeEngineApiTable*)NativeApi;
+            NativeUiBridge.Attach(NativeApi);
             GpuSceneBridge = new NativeGpuSceneBridge(NativeApi);
             RenderTelemetryService = new RenderTelemetry(NativeApi);
             Game = new GameSession(Environment.GetEnvironmentVariable("SHARPENGINE_ROOT")!,
                 Environment.GetEnvironmentVariable("SHARPENGINE_PROJECT_MANIFEST") ?? "",
-                new NativeUiScreenHost(NativeApi), typeof(TimelineRuntimeModule).Assembly);
+                new NativeUiScreenHost(NativeApi, Action =>
+                {
+                    if (Game is not null)
+                    {
+                        return Game.HandleScreenAction(Action);
+                    }
+                    return false;
+                }),
+                typeof(TimelineRuntimeModule).Assembly);
             ReleasePointerBinding = Game.Input.BindAction(InputRoute.Gameplay,
                 "engine://input/actions/player.release-pointer", int.MaxValue, Event =>
                 {
@@ -79,6 +88,7 @@ public static unsafe class HostEntrypoint
             {
                 return;
             }
+            Game.TickUi(Seconds, Width, Height);
             var Bounds = new UiRect(X, Y, Width, Height);
             var SceneStart = Stopwatch.GetTimestamp();
             var GpuSubmitted = false;
@@ -200,6 +210,84 @@ public static unsafe class HostEntrypoint
         {
             Console.Error.WriteLine(Error.Message);
             return 2;
+        }
+    }
+
+    [UnmanagedCallersOnly]
+    public static uint UiCanvasPointer(
+        nint HostIdUtf8,
+        nint SlotIdUtf8,
+        uint EventKind,
+        int X,
+        int Y,
+        uint Button,
+        uint Buttons,
+        uint Modifiers,
+        float WheelX,
+        float WheelY,
+        nint ExpectedElementIdUtf8,
+        byte* OutAccepted,
+        byte* OutHandled,
+        byte* ResultFragment,
+        uint FragmentCapacity)
+    {
+        try
+        {
+            return NativeUiBridge.InvokePointer(
+                HostIdUtf8,
+                SlotIdUtf8,
+                EventKind,
+                X,
+                Y,
+                Button,
+                Buttons,
+                Modifiers,
+                WheelX,
+                WheelY,
+                ExpectedElementIdUtf8,
+                OutAccepted,
+                OutHandled,
+                ResultFragment,
+                FragmentCapacity);
+        }
+        catch (Exception Error)
+        {
+            SharpLog.Error("GameUiCanvas", "UiCanvasPointer failed", Error);
+            return 0;
+        }
+    }
+
+    [UnmanagedCallersOnly]
+    public static uint UiCanvasKey(
+        nint HostIdUtf8,
+        nint SlotIdUtf8,
+        uint EventKind,
+        uint KeyCode,
+        uint Modifiers,
+        nint TextUtf8,
+        byte* OutAccepted,
+        byte* OutHandled,
+        byte* ResultFragment,
+        uint FragmentCapacity)
+    {
+        try
+        {
+            return NativeUiBridge.InvokeKey(
+                HostIdUtf8,
+                SlotIdUtf8,
+                EventKind,
+                KeyCode,
+                Modifiers,
+                TextUtf8,
+                OutAccepted,
+                OutHandled,
+                ResultFragment,
+                FragmentCapacity);
+        }
+        catch (Exception Error)
+        {
+            SharpLog.Error("GameUiCanvas", "UiCanvasKey failed", Error);
+            return 0;
         }
     }
 

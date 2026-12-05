@@ -55,6 +55,7 @@ public sealed partial class EditorRuntime
             {
                 var Expanded = !SettingsMapExpanded.GetValueOrDefault(ViewId, true);
                 SettingsMapExpanded[ViewId] = Expanded;
+                SettingsInspectorRevision++;
                 RefreshSettingsWindow(Scope);
                 MarkExtensionUiDirty();
                 return true;
@@ -62,6 +63,7 @@ public sealed partial class EditorRuntime
             if (Operation is "view-up" or "view-down")
             {
                 MoveSettingsMapEntry(Order, Key, Operation);
+                SettingsInspectorRevision++;
                 RefreshSettingsWindow(Scope);
                 MarkExtensionUiDirty();
                 return true;
@@ -116,6 +118,7 @@ public sealed partial class EditorRuntime
             {
                 throw new InvalidDataException(Error);
             }
+            SettingsInspectorRevision++;
             UpdateSettingsMapOrder(ViewId, Order, Map, Key, Operation, Text, PreviousKeys);
             if (SettingsValueEditing.Contains(Scope) || SettingsValuePointerCommit.Contains(Scope))
             {

@@ -1,0 +1,2378 @@
+using System.Globalization;
+using System.Numerics;
+using System.Runtime.InteropServices;
+
+namespace SharpEngine.UI;
+
+internal static class UiClipboard
+{
+    private const uint CfUnicodeText = 13;
+    private const uint GmemMoveable = 0x0002;
+    private static string MemoryFallback = string.Empty;
+
+    internal static string GetText()
+    {
+        if (!OperatingSystem.IsWindows())
+        {
+            return MemoryFallback;
+        }
+        try
+        {
+            if (!OpenClipboard(0))
+            {
+                return MemoryFallback;
+            }
+            try
+            {
+                var Handle = GetClipboardData(CfUnicodeText);
+                if (Handle == 0)
+                {
+                    return MemoryFallback;
+                }
+                var Ptr = GlobalLock(Handle);
+                if (Ptr == 0)
+                {
+                    return MemoryFallback;
+                }
+                try
+                {
+                    var Value = Marshal.PtrToStringUni(Ptr);
+                    if (Value is not null)
+                    {
+                        MemoryFallback = Value;
+                        return Value;
+                    }
+                }
+                finally
+                {
+                    GlobalUnlock(Handle);
+                }
+            }
+            finally
+            {
+                CloseClipboard();
+            }
+        }
+        catch
+        {
+        }
+        return MemoryFallback;
+    }
+
+    internal static void SetText(string Text)
+    {
+        MemoryFallback = Text ?? string.Empty;
+        if (!OperatingSystem.IsWindows())
+        {
+            return;
+        }
+        try
+        {
+            if (!OpenClipboard(0))
+            {
+                return;
+            }
+            try
+            {
+                EmptyClipboard();
+                var Bytes = (MemoryFallback.Length + 1) * 2;
+                var Global = GlobalAlloc(GmemMoveable, (nuint)Bytes);
+                if (Global == 0)
+                {
+                    return;
+                }
+                var Locked = GlobalLock(Global);
+                if (Locked == 0)
+                {
+                    GlobalFree(Global);
+                    return;
+                }
+                Marshal.Copy(MemoryFallback.ToCharArray(), 0, Locked, MemoryFallback.Length);
+                Marshal.WriteInt16(Locked, MemoryFallback.Length * 2, 0);
+                GlobalUnlock(Global);
+                if (SetClipboardData(CfUnicodeText, Global) == 0)
+                {
+                    GlobalFree(Global);
+                }
+            }
+            finally
+            {
+                CloseClipboard();
+            }
+        }
+        catch
+        {
+        }
+    }
+
+    [DllImport("user32.dll", SetLastError = true)]
+    private static extern bool OpenClipboard(nint WindowHandle);
+
+    [DllImport("user32.dll", SetLastError = true)]
+    private static extern bool CloseClipboard();
+
+    [DllImport("user32.dll", SetLastError = true)]
+    private static extern bool EmptyClipboard();
+
+    [DllImport("user32.dll", SetLastError = true)]
+    private static extern nint GetClipboardData(uint Format);
+
+    [DllImport("user32.dll", SetLastError = true)]
+    private static extern nint SetClipboardData(uint Format, nint DataHandle);
+
+    [DllImport("kernel32.dll", SetLastError = true)]
+    private static extern nint GlobalAlloc(uint Flags, nuint Bytes);
+
+    [DllImport("kernel32.dll", SetLastError = true)]
+    private static extern nint GlobalLock(nint Mem);
+
+    [DllImport("kernel32.dll", SetLastError = true)]
+    private static extern bool GlobalUnlock(nint Mem);
+
+    [DllImport("kernel32.dll", SetLastError = true)]
+    private static extern nint GlobalFree(nint Mem);
+}
+
+public sealed class PanelWidget : UiWidget
+{
+    public PanelWidget() : base("Panel", "panel")
+    {
+    }
+
+    protected override UiSize MeasureCore(UiSize Available)
+    {
+        var Padding = ResolveAppearance().Padding;
+        var InnerAvail = new UiSize(
+            MathF.Max(0.0f, Available.Width - Padding.Horizontal),
+            MathF.Max(0.0f, Available.Height - Padding.Vertical));
+        var Inner = base.MeasureCore(InnerAvail);
+        return new UiSize(Inner.Width + Padding.Horizontal, Inner.Height + Padding.Vertical);
+    }
+
+    protected override void ArrangeCore(UiRect Bounds, UiRect ChildClip)
+    {
+        var Padding = ResolveAppearance().Padding;
+        base.ArrangeCore(Bounds.Deflate(Padding), ChildClip);
+    }
+
+    protected override void Paint(UiCanvasDrawList DrawList)
+    {
+        var Appearance = ResolveAppearance();
+        PaintStyledBox(DrawList, ArrangedBounds, Appearance, Host?.TextureResolver);
+    }
+}
+
+public sealed class TextWidget : UiWidget
+{
+    private string TextValue = string.Empty;
+
+    public TextWidget() : base("Text", "text")
+    {
+    }
+
+    public string Text
+    {
+        get
+        {
+            return TextValue;
+        }
+        set
+        {
+            var Next = value ?? string.Empty;
+            if (!string.Equals(TextValue, Next, StringComparison.Ordinal))
+            {
+                TextValue = Next;
+                InvalidateLayout();
+            }
+        }
+    }
+
+    internal override string? DescribeText()
+    {
+        return TextValue;
+    }
+
+    protected override UiSize MeasureCore(UiSize Available)
+    {
+        var Appearance = ResolveAppearance();
+        var MaxW = Appearance.TextOverflow == UiTextOverflow.Wrap ? Available.Width : 0.0f;
+        return UiFontEngine.Shared.MeasureText(
+            TextValue,
+            Appearance.FontRole,
+            Appearance.FontSize,
+            MaxW,
+            Appearance.TextOverflow);
+    }
+
+    protected override void Paint(UiCanvasDrawList DrawList)
+    {
+        var Appearance = ResolveAppearance();
+        if (Appearance.Background.Kind != UiBrushKind.None || Appearance.BorderThickness > 0.0f)
+        {
+            PaintStyledBox(DrawList, ArrangedBounds, Appearance, Host?.TextureResolver);
+        }
+        var Inner = ArrangedBounds.Deflate(Appearance.Padding);
+        DrawList.AddText(
+            Inner,
+            TextValue,
+            Appearance.FontRole,
+            Appearance.FontSize,
+            Appearance.TextColor,
+            Appearance.TextAlignment,
+            Appearance.VerticalAlignment,
+            Appearance.TextOverflow);
+    }
+}
+
+public sealed class ImageWidget : UiWidget
+{
+    private string ImageAssetValue = string.Empty;
+    private UiColor TintValue = UiColor.White;
+    private bool PreserveAspectValue = true;
+
+    public ImageWidget() : base("Image", "image")
+    {
+    }
+
+    public string ImageAsset
+    {
+        get
+        {
+            return ImageAssetValue;
+        }
+        set
+        {
+            var Next = value ?? string.Empty;
+            if (!string.Equals(ImageAssetValue, Next, StringComparison.Ordinal))
+            {
+                ImageAssetValue = Next;
+                InvalidateLayout();
+            }
+        }
+    }
+
+    public UiColor Tint
+    {
+        get
+        {
+            return TintValue;
+        }
+        set
+        {
+            if (TintValue != value)
+            {
+                TintValue = value;
+                InvalidatePaint();
+            }
+        }
+    }
+
+    public bool PreserveAspect
+    {
+        get
+        {
+            return PreserveAspectValue;
+        }
+        set
+        {
+            if (PreserveAspectValue != value)
+            {
+                PreserveAspectValue = value;
+                InvalidatePaint();
+            }
+        }
+    }
+
+    protected override UiSize MeasureCore(UiSize Available)
+    {
+        if (Host is not null && !string.IsNullOrWhiteSpace(ImageAssetValue))
+        {
+            var Tex = Host.ResolveTexture(ImageAssetValue);
+            if (Tex.TextureId > 0 && Tex.Width > 0 && Tex.Height > 0)
+            {
+                return new UiSize(Tex.Width, Tex.Height);
+            }
+        }
+        return new UiSize(24.0f, 24.0f);
+    }
+
+    protected override void Paint(UiCanvasDrawList DrawList)
+    {
+        var Appearance = ResolveAppearance();
+        PaintStyledBox(DrawList, ArrangedBounds, Appearance, Host?.TextureResolver);
+        if (Host is null || string.IsNullOrWhiteSpace(ImageAssetValue))
+        {
+            return;
+        }
+        var Tex = Host.ResolveTexture(ImageAssetValue);
+        if (Tex.TextureId <= 0)
+        {
+            return;
+        }
+        var Target = ArrangedBounds.Deflate(Appearance.Padding);
+        if (PreserveAspectValue && Tex.Width > 0 && Tex.Height > 0 && Target.Width > 0 && Target.Height > 0)
+        {
+            var Scale = MathF.Min(Target.Width / Tex.Width, Target.Height / Tex.Height);
+            var W = Tex.Width * Scale;
+            var H = Tex.Height * Scale;
+            Target = new UiRect(
+                Target.X + (Target.Width - W) * 0.5f,
+                Target.Y + (Target.Height - H) * 0.5f,
+                W,
+                H);
+        }
+        DrawList.AddImage(Target, Tex.TextureId, TintValue.MultiplyAlpha(Appearance.Opacity));
+    }
+}
+
+public sealed class ButtonWidget : UiWidget
+{
+    private string TextValue = string.Empty;
+    private string ImageAssetValue = string.Empty;
+
+    public ButtonWidget() : base("Button", "button")
+    {
+        Interactive = true;
+        Focusable = true;
+    }
+
+    public event Action? Clicked;
+
+    public string Text
+    {
+        get
+        {
+            return TextValue;
+        }
+        set
+        {
+            var Next = value ?? string.Empty;
+            if (!string.Equals(TextValue, Next, StringComparison.Ordinal))
+            {
+                TextValue = Next;
+                InvalidateLayout();
+            }
+        }
+    }
+
+    public string ImageAsset
+    {
+        get
+        {
+            return ImageAssetValue;
+        }
+        set
+        {
+            var Next = value ?? string.Empty;
+            if (!string.Equals(ImageAssetValue, Next, StringComparison.Ordinal))
+            {
+                ImageAssetValue = Next;
+                InvalidateLayout();
+            }
+        }
+    }
+
+    internal override string? DescribeText()
+    {
+        return TextValue;
+    }
+
+    protected override UiSize MeasureCore(UiSize Available)
+    {
+        var Appearance = ResolveAppearance();
+        var TextSize = UiFontEngine.Shared.MeasureText(TextValue, Appearance.FontRole, Appearance.FontSize);
+        var IconW = string.IsNullOrWhiteSpace(ImageAssetValue) ? 0.0f : Appearance.FontSize + 6.0f;
+        var ChildSize = base.MeasureCore(Available);
+        var Width = MathF.Max(TextSize.Width + IconW + Appearance.Padding.Horizontal, ChildSize.Width + Appearance.Padding.Horizontal);
+        var Height = MathF.Max(TextSize.Height + Appearance.Padding.Vertical, ChildSize.Height + Appearance.Padding.Vertical);
+        return new UiSize(Width, MathF.Max(26.0f, Height));
+    }
+
+    protected override void ArrangeCore(UiRect Bounds, UiRect ChildClip)
+    {
+        var Appearance = ResolveAppearance();
+        base.ArrangeCore(Bounds.Deflate(Appearance.Padding), ChildClip);
+    }
+
+    protected override void Paint(UiCanvasDrawList DrawList)
+    {
+        var Appearance = ResolveAppearance();
+        PaintStyledBox(DrawList, ArrangedBounds, Appearance, Host?.TextureResolver);
+        var Content = ArrangedBounds.Deflate(Appearance.Padding);
+        if (!string.IsNullOrWhiteSpace(ImageAssetValue) && Host is not null)
+        {
+            var Tex = Host.ResolveTexture(ImageAssetValue);
+            if (Tex.TextureId > 0)
+            {
+                var IconSize = MathF.Min(Content.Height, Appearance.FontSize + 4.0f);
+                var IconRect = new UiRect(Content.X, Content.Y + (Content.Height - IconSize) * 0.5f, IconSize, IconSize);
+                DrawList.AddImage(IconRect, Tex.TextureId, Appearance.TextColor);
+                Content = new UiRect(Content.X + IconSize + 6.0f, Content.Y, MathF.Max(0.0f, Content.Width - IconSize - 6.0f), Content.Height);
+            }
+        }
+        if (!string.IsNullOrEmpty(TextValue))
+        {
+            var Align = LocalStyle.TextAlignment ?? UiTextAlignment.Center;
+            DrawList.AddText(
+                Content,
+                TextValue,
+                Appearance.FontRole,
+                Appearance.FontSize,
+                Appearance.TextColor,
+                Align,
+                Appearance.VerticalAlignment,
+                UiTextOverflow.Ellipsis);
+        }
+    }
+
+    internal protected override bool OnPointerDown(float X, float Y, uint Button, uint Modifiers)
+    {
+        if (!Enabled || Button != 1)
+        {
+            return false;
+        }
+        Host?.CapturePointer(this);
+        InvalidatePaint();
+        return true;
+    }
+
+    internal protected override bool OnPointerUp(float X, float Y, uint Button, uint Modifiers)
+    {
+        if (Button != 1)
+        {
+            return false;
+        }
+        var WasPressed = IsPressed;
+        Host?.ReleasePointerCapture(this);
+        InvalidatePaint();
+        if (Enabled && WasPressed && ClipBounds.Contains(X, Y))
+        {
+            TriggerClick();
+        }
+        return true;
+    }
+
+    internal protected override bool OnKeyDown(uint KeyCode, uint Modifiers)
+    {
+        if (!Enabled)
+        {
+            return false;
+        }
+        if (KeyCode is 0x0D or 0x20)
+        {
+            TriggerClick();
+            return true;
+        }
+        return false;
+    }
+
+    private void TriggerClick()
+    {
+        Clicked?.Invoke();
+        if (!string.IsNullOrEmpty(ActionName))
+        {
+            Host?.RaiseAction(ActionName);
+        }
+    }
+}
+
+public class TextInputWidget : UiWidget
+{
+    private string CommittedValue = string.Empty;
+    private string DraftValue = string.Empty;
+    private string OriginalOnFocus = string.Empty;
+    private string PlaceholderValue = string.Empty;
+    private int CaretIndex;
+    private int SelectionAnchor;
+    private bool PointerSelecting;
+
+    public TextInputWidget() : base("TextInput", "input")
+    {
+        Interactive = true;
+        Focusable = true;
+    }
+
+    protected TextInputWidget(string Tag) : base(Tag, "input")
+    {
+        Interactive = true;
+        Focusable = true;
+    }
+
+    public event Action<string>? TextChanged;
+    public event Action<string>? TextCommitted;
+    public event Action? EditCancelled;
+
+    public bool ReadOnly
+    {
+        get;
+        set;
+    }
+    public bool IsPassword
+    {
+        get;
+        set;
+    }
+    public int MaxLength
+    {
+        get;
+        set;
+    } = 4096;
+
+    public string Value
+    {
+        get
+        {
+            return CommittedValue;
+        }
+        set
+        {
+            var Next = value ?? string.Empty;
+            if (!string.Equals(CommittedValue, Next, StringComparison.Ordinal))
+            {
+                CommittedValue = Next;
+                if (!IsFocused)
+                {
+                    DraftValue = Next;
+                    CaretIndex = Next.Length;
+                    SelectionAnchor = CaretIndex;
+                }
+                InvalidatePaint();
+            }
+        }
+    }
+
+    public string DraftText
+    {
+        get
+        {
+            return IsFocused ? DraftValue : CommittedValue;
+        }
+        protected set
+        {
+            DraftValue = value ?? string.Empty;
+            CaretIndex = Math.Clamp(CaretIndex, 0, DraftValue.Length);
+            SelectionAnchor = Math.Clamp(SelectionAnchor, 0, DraftValue.Length);
+            InvalidatePaint();
+        }
+    }
+
+    public string Placeholder
+    {
+        get
+        {
+            return PlaceholderValue;
+        }
+        set
+        {
+            var Next = value ?? string.Empty;
+            if (!string.Equals(PlaceholderValue, Next, StringComparison.Ordinal))
+            {
+                PlaceholderValue = Next;
+                InvalidatePaint();
+            }
+        }
+    }
+
+    internal override string? DescribeValue()
+    {
+        return DraftText;
+    }
+
+    protected virtual void OnDraftChanged(string NextDraft)
+    {
+        TextChanged?.Invoke(NextDraft);
+    }
+
+    protected virtual bool CommitDraft()
+    {
+        CommittedValue = DraftValue;
+        OriginalOnFocus = CommittedValue;
+        TextCommitted?.Invoke(CommittedValue);
+        if (!string.IsNullOrEmpty(ActionName))
+        {
+            Host?.RaiseAction(ActionName + CommittedValue);
+        }
+        InvalidatePaint();
+        return true;
+    }
+
+    protected virtual void CancelDraft()
+    {
+        DraftValue = OriginalOnFocus;
+        CommittedValue = OriginalOnFocus;
+        CaretIndex = DraftValue.Length;
+        SelectionAnchor = CaretIndex;
+        EditCancelled?.Invoke();
+        InvalidatePaint();
+    }
+
+    protected override UiSize MeasureCore(UiSize Available)
+    {
+        var Appearance = ResolveAppearance();
+        var Sample = string.IsNullOrEmpty(DraftText) ? PlaceholderValue : DraftText;
+        var Measured = UiFontEngine.Shared.MeasureText(
+            string.IsNullOrEmpty(Sample) ? "W" : Sample,
+            Appearance.FontRole,
+            Appearance.FontSize);
+        return new UiSize(
+            MathF.Max(120.0f, Measured.Width + Appearance.Padding.Horizontal),
+            MathF.Max(28.0f, Measured.Height + Appearance.Padding.Vertical));
+    }
+
+    protected override void Paint(UiCanvasDrawList DrawList)
+    {
+        var Appearance = ResolveAppearance();
+        PaintStyledBox(DrawList, ArrangedBounds, Appearance, Host?.TextureResolver);
+        var Inner = ArrangedBounds.Deflate(Appearance.Padding);
+        if (Inner.Width <= 0.0f || Inner.Height <= 0.0f)
+        {
+            return;
+        }
+
+        DrawList.PushClip(Inner);
+        var Current = DraftText;
+        var Displayed = IsPassword && !string.IsNullOrEmpty(Current)
+            ? new string('*', Current.Length)
+            : Current;
+
+        if (IsFocused && SelectionAnchor != CaretIndex)
+        {
+            var SelMin = Math.Min(SelectionAnchor, CaretIndex);
+            var SelMax = Math.Max(SelectionAnchor, CaretIndex);
+            var X0 = Inner.X + UiFontEngine.Shared.MeasureCaretOffset(Displayed, Appearance.FontRole, Appearance.FontSize, SelMin);
+            var X1 = Inner.X + UiFontEngine.Shared.MeasureCaretOffset(Displayed, Appearance.FontRole, Appearance.FontSize, SelMax);
+            DrawList.AddRectFilled(
+                new UiRect(X0, Inner.Y + 1.0f, MathF.Max(2.0f, X1 - X0), Inner.Height - 2.0f),
+                new UiColor(72, 130, 198, 130));
+        }
+
+        if (string.IsNullOrEmpty(Displayed))
+        {
+            if (!string.IsNullOrEmpty(PlaceholderValue))
+            {
+                var Theme = Host?.Theme ?? UiThemeTokens.DefaultDark;
+                DrawList.AddText(
+                    Inner,
+                    PlaceholderValue,
+                    Appearance.FontRole,
+                    Appearance.FontSize,
+                    Theme.Colors["text.muted"],
+                    UiTextAlignment.Left,
+                    UiVerticalAlignment.Center,
+                    UiTextOverflow.Clip);
+            }
+        }
+        else
+        {
+            DrawList.AddText(
+                Inner,
+                Displayed,
+                Appearance.FontRole,
+                Appearance.FontSize,
+                Appearance.TextColor,
+                UiTextAlignment.Left,
+                UiVerticalAlignment.Center,
+                UiTextOverflow.Clip);
+        }
+
+        if (IsFocused && !ReadOnly)
+        {
+            var CaretX = Inner.X + UiFontEngine.Shared.MeasureCaretOffset(Displayed, Appearance.FontRole, Appearance.FontSize, CaretIndex);
+            DrawList.AddRectFilled(
+                new UiRect(CaretX, Inner.Y + 2.0f, 1.5f, MathF.Max(8.0f, Inner.Height - 4.0f)),
+                Appearance.TextColor);
+        }
+        DrawList.PopClip();
+    }
+
+    internal protected override void OnFocusGained()
+    {
+        OriginalOnFocus = CommittedValue;
+        DraftValue = CommittedValue;
+        CaretIndex = DraftValue.Length;
+        SelectionAnchor = 0;
+        InvalidatePaint();
+    }
+
+    internal protected override void OnFocusLost()
+    {
+        if (DraftValue != CommittedValue)
+        {
+            CommitDraft();
+        }
+        PointerSelecting = false;
+        InvalidatePaint();
+    }
+
+    internal protected override bool OnPointerDown(float X, float Y, uint Button, uint Modifiers)
+    {
+        if (!Enabled || Button != 1)
+        {
+            return false;
+        }
+        var Appearance = ResolveAppearance();
+        var Inner = ArrangedBounds.Deflate(Appearance.Padding);
+        var Displayed = IsPassword ? new string('*', DraftText.Length) : DraftText;
+        var LocalX = MathF.Max(0.0f, X - Inner.X);
+        CaretIndex = UiFontEngine.Shared.HitTestCaretIndex(Displayed, Appearance.FontRole, Appearance.FontSize, LocalX);
+        if ((Modifiers & 2) == 0)
+        {
+            SelectionAnchor = CaretIndex;
+        }
+        PointerSelecting = true;
+        Host?.CapturePointer(this);
+        InvalidatePaint();
+        return true;
+    }
+
+    internal protected override bool OnPointerMove(float X, float Y, uint Buttons, uint Modifiers)
+    {
+        if (!PointerSelecting)
+        {
+            return false;
+        }
+        var Appearance = ResolveAppearance();
+        var Inner = ArrangedBounds.Deflate(Appearance.Padding);
+        var Displayed = IsPassword ? new string('*', DraftText.Length) : DraftText;
+        var LocalX = MathF.Max(0.0f, X - Inner.X);
+        CaretIndex = UiFontEngine.Shared.HitTestCaretIndex(Displayed, Appearance.FontRole, Appearance.FontSize, LocalX);
+        InvalidatePaint();
+        return true;
+    }
+
+    internal protected override bool OnPointerUp(float X, float Y, uint Button, uint Modifiers)
+    {
+        if (!PointerSelecting || Button != 1)
+        {
+            return false;
+        }
+        PointerSelecting = false;
+        Host?.ReleasePointerCapture(this);
+        InvalidatePaint();
+        return true;
+    }
+
+    internal protected override bool OnPointerCancel()
+    {
+        PointerSelecting = false;
+        return true;
+    }
+
+    internal protected override bool OnTextInput(string Text)
+    {
+        if (!Enabled || ReadOnly || string.IsNullOrEmpty(Text))
+        {
+            return false;
+        }
+        var Filtered = new string(Text.Where(Ch => !char.IsControl(Ch)).ToArray());
+        if (Filtered.Length == 0)
+        {
+            return false;
+        }
+        InsertAtSelection(Filtered);
+        return true;
+    }
+
+    internal protected override bool OnKeyDown(uint KeyCode, uint Modifiers)
+    {
+        if (!Enabled)
+        {
+            return false;
+        }
+        var Ctrl = (Modifiers & 1) != 0;
+        var Shift = (Modifiers & 2) != 0;
+
+        if (Ctrl && KeyCode == 0x41)
+        {
+            SelectionAnchor = 0;
+            CaretIndex = DraftValue.Length;
+            InvalidatePaint();
+            return true;
+        }
+        if (Ctrl && KeyCode == 0x43)
+        {
+            CopySelectionToClipboard();
+            return true;
+        }
+        if (Ctrl && KeyCode == 0x58)
+        {
+            CopySelectionToClipboard();
+            if (!ReadOnly)
+            {
+                DeleteSelectionIfAny();
+            }
+            return true;
+        }
+        if (Ctrl && KeyCode == 0x56)
+        {
+            if (!ReadOnly)
+            {
+                var Paste = UiClipboard.GetText();
+                if (!string.IsNullOrEmpty(Paste))
+                {
+                    var Sanitized = Paste.Replace("\r", string.Empty).Replace("\n", " ");
+                    InsertAtSelection(Sanitized);
+                }
+            }
+            return true;
+        }
+
+        if (KeyCode == 0x25)
+        {
+            CaretIndex = Math.Max(0, CaretIndex - 1);
+            if (!Shift)
+            {
+                SelectionAnchor = CaretIndex;
+            }
+            InvalidatePaint();
+            return true;
+        }
+        if (KeyCode == 0x27)
+        {
+            CaretIndex = Math.Min(DraftValue.Length, CaretIndex + 1);
+            if (!Shift)
+            {
+                SelectionAnchor = CaretIndex;
+            }
+            InvalidatePaint();
+            return true;
+        }
+        if (KeyCode == 0x24)
+        {
+            CaretIndex = 0;
+            if (!Shift)
+            {
+                SelectionAnchor = CaretIndex;
+            }
+            InvalidatePaint();
+            return true;
+        }
+        if (KeyCode == 0x23)
+        {
+            CaretIndex = DraftValue.Length;
+            if (!Shift)
+            {
+                SelectionAnchor = CaretIndex;
+            }
+            InvalidatePaint();
+            return true;
+        }
+        if (KeyCode == 0x08)
+        {
+            if (ReadOnly)
+            {
+                return true;
+            }
+            if (!DeleteSelectionIfAny() && CaretIndex > 0)
+            {
+                DraftValue = DraftValue.Remove(CaretIndex - 1, 1);
+                CaretIndex--;
+                SelectionAnchor = CaretIndex;
+                OnDraftChanged(DraftValue);
+                InvalidatePaint();
+            }
+            return true;
+        }
+        if (KeyCode == 0x2E)
+        {
+            if (ReadOnly)
+            {
+                return true;
+            }
+            if (!DeleteSelectionIfAny() && CaretIndex < DraftValue.Length)
+            {
+                DraftValue = DraftValue.Remove(CaretIndex, 1);
+                SelectionAnchor = CaretIndex;
+                OnDraftChanged(DraftValue);
+                InvalidatePaint();
+            }
+            return true;
+        }
+        if (KeyCode == 0x0D)
+        {
+            CommitDraft();
+            return true;
+        }
+        if (KeyCode == 0x1B)
+        {
+            CancelDraft();
+            return true;
+        }
+        return false;
+    }
+
+    private void InsertAtSelection(string Text)
+    {
+        var Min = Math.Min(SelectionAnchor, CaretIndex);
+        var Max = Math.Max(SelectionAnchor, CaretIndex);
+        var Next = DraftValue.Remove(Min, Max - Min).Insert(Min, Text);
+        if (MaxLength > 0 && Next.Length > MaxLength)
+        {
+            return;
+        }
+        DraftValue = Next;
+        CaretIndex = Min + Text.Length;
+        SelectionAnchor = CaretIndex;
+        OnDraftChanged(DraftValue);
+        InvalidatePaint();
+    }
+
+    private bool DeleteSelectionIfAny()
+    {
+        if (SelectionAnchor == CaretIndex)
+        {
+            return false;
+        }
+        var Min = Math.Min(SelectionAnchor, CaretIndex);
+        var Max = Math.Max(SelectionAnchor, CaretIndex);
+        DraftValue = DraftValue.Remove(Min, Max - Min);
+        CaretIndex = Min;
+        SelectionAnchor = Min;
+        OnDraftChanged(DraftValue);
+        InvalidatePaint();
+        return true;
+    }
+
+    private void CopySelectionToClipboard()
+    {
+        if (IsPassword || SelectionAnchor == CaretIndex)
+        {
+            return;
+        }
+        var Min = Math.Min(SelectionAnchor, CaretIndex);
+        var Max = Math.Max(SelectionAnchor, CaretIndex);
+        UiClipboard.SetText(DraftValue[Min..Max]);
+    }
+}
+
+public sealed class NumberInputWidget : TextInputWidget
+{
+    private double NumericValue;
+    private double MinValue = double.NegativeInfinity;
+    private double MaxValue = double.PositiveInfinity;
+    private double StepValue = 0.1;
+
+    public NumberInputWidget() : base("NumberInput")
+    {
+        NumericValue = 0.0;
+        base.Value = "0";
+    }
+
+    public event Action<double>? NumberChanged;
+    public event Action<double>? NumberCommitted;
+
+    public double NumberValue
+    {
+        get
+        {
+            return NumericValue;
+        }
+        set
+        {
+            var Clamped = ClampNumber(value);
+            if (Math.Abs(Clamped - NumericValue) > 1e-6)
+            {
+                NumericValue = Clamped;
+                base.Value = FormatNumber(Clamped);
+            }
+        }
+    }
+
+    public double Min
+    {
+        get
+        {
+            return MinValue;
+        }
+        set
+        {
+            MinValue = value;
+            NumberValue = NumericValue;
+        }
+    }
+
+    public double Max
+    {
+        get
+        {
+            return MaxValue;
+        }
+        set
+        {
+            MaxValue = value;
+            NumberValue = NumericValue;
+        }
+    }
+
+    public double Step
+    {
+        get
+        {
+            return StepValue;
+        }
+        set
+        {
+            StepValue = value > 0.0 ? value : 0.1;
+        }
+    }
+
+    protected override bool CommitDraft()
+    {
+        double Parsed;
+        if (double.TryParse(DraftText, NumberStyles.Float, CultureInfo.InvariantCulture, out Parsed) &&
+            double.IsFinite(Parsed))
+        {
+            NumericValue = ClampNumber(Parsed);
+            DraftText = FormatNumber(NumericValue);
+            var Committed = base.CommitDraft();
+            NumberCommitted?.Invoke(NumericValue);
+            return Committed;
+        }
+        CancelDraft();
+        return false;
+    }
+
+    protected override void CancelDraft()
+    {
+        base.CancelDraft();
+        double Restored;
+        if (double.TryParse(Value, NumberStyles.Float, CultureInfo.InvariantCulture, out Restored))
+        {
+            NumericValue = Restored;
+        }
+    }
+
+    internal protected override bool OnWheel(float X, float Y, float WheelX, float WheelY, uint Modifiers)
+    {
+        if (!Enabled || ReadOnly || MathF.Abs(WheelY) < 0.001f)
+        {
+            return false;
+        }
+        var Scale = (Modifiers & 2) != 0 ? 10.0 : 1.0;
+        var Delta = -Math.Sign(WheelY) * StepValue * Scale;
+        NumericValue = ClampNumber(NumericValue + Delta);
+        var Formatted = FormatNumber(NumericValue);
+        DraftText = Formatted;
+        base.Value = Formatted;
+        NumberChanged?.Invoke(NumericValue);
+        NumberCommitted?.Invoke(NumericValue);
+        return true;
+    }
+
+    private double ClampNumber(double Candidate)
+    {
+        if (double.IsNaN(Candidate) || double.IsInfinity(Candidate))
+        {
+            return NumericValue;
+        }
+        var Lower = double.IsNaN(MinValue) ? double.NegativeInfinity : MinValue;
+        var Upper = double.IsNaN(MaxValue) ? double.PositiveInfinity : Math.Max(Lower, MaxValue);
+        return Math.Clamp(Candidate, Lower, Upper);
+    }
+
+    private static string FormatNumber(double Value)
+    {
+        return Math.Round(Value, 4).ToString("0.####", CultureInfo.InvariantCulture);
+    }
+}
+
+public sealed class CheckBoxWidget : UiWidget
+{
+    private bool CheckedValue;
+    private string LabelValue = string.Empty;
+
+    public CheckBoxWidget() : base("CheckBox", "checkbox")
+    {
+        Interactive = true;
+        Focusable = true;
+    }
+
+    public event Action<bool>? CheckedChanged;
+
+    public bool Checked
+    {
+        get
+        {
+            return CheckedValue;
+        }
+        set
+        {
+            if (CheckedValue != value)
+            {
+                CheckedValue = value;
+                InvalidatePaint();
+            }
+        }
+    }
+
+    public string Label
+    {
+        get
+        {
+            return LabelValue;
+        }
+        set
+        {
+            var Next = value ?? string.Empty;
+            if (!string.Equals(LabelValue, Next, StringComparison.Ordinal))
+            {
+                LabelValue = Next;
+                InvalidateLayout();
+            }
+        }
+    }
+
+    internal override bool DescribeChecked()
+    {
+        return CheckedValue;
+    }
+
+    internal override string? DescribeText()
+    {
+        return LabelValue;
+    }
+
+    protected override UiSize MeasureCore(UiSize Available)
+    {
+        var Appearance = ResolveAppearance();
+        var TextSize = string.IsNullOrEmpty(LabelValue)
+            ? new UiSize(0.0f, 18.0f)
+            : UiFontEngine.Shared.MeasureText(LabelValue, Appearance.FontRole, Appearance.FontSize);
+        var LabelGap = string.IsNullOrEmpty(LabelValue) ? 0.0f : 8.0f + TextSize.Width;
+        return new UiSize(18.0f + LabelGap + Appearance.Padding.Horizontal, MathF.Max(22.0f, TextSize.Height + Appearance.Padding.Vertical));
+    }
+
+    protected override void Paint(UiCanvasDrawList DrawList)
+    {
+        var Appearance = ResolveAppearance();
+        var Inner = ArrangedBounds.Deflate(Appearance.Padding);
+        var BoxSize = 16.0f;
+        var BoxRect = new UiRect(Inner.X, Inner.Y + (Inner.Height - BoxSize) * 0.5f, BoxSize, BoxSize);
+        var BoxRadius = UiCornerRadius.All(Appearance.CornerRadius > 0.0f ? Appearance.CornerRadius : 3.0f);
+
+        var FillBrush = CheckedValue
+            ? UiBrush.Solid(Appearance.AccentColor.MultiplyAlpha(Appearance.Opacity))
+            : Appearance.Background;
+        DrawList.AddBrushFilled(BoxRect, FillBrush, BoxRadius, null);
+        DrawList.AddRoundedRectBorder(
+            BoxRect,
+            new UiBorderSpec(1.5f, CheckedValue ? Appearance.AccentColor : Appearance.BorderColor),
+            BoxRadius);
+
+        if (CheckedValue)
+        {
+            Span<Vector2> CheckPts =
+            [
+                new Vector2(BoxRect.X + BoxSize * 0.22f, BoxRect.Y + BoxSize * 0.52f),
+                new Vector2(BoxRect.X + BoxSize * 0.43f, BoxRect.Y + BoxSize * 0.74f),
+                new Vector2(BoxRect.X + BoxSize * 0.80f, BoxRect.Y + BoxSize * 0.28f),
+            ];
+            DrawList.AddPolyline(CheckPts, UiColor.White.MultiplyAlpha(Appearance.Opacity), 2.0f);
+        }
+
+        if (!string.IsNullOrEmpty(LabelValue))
+        {
+            var LabelRect = new UiRect(
+                BoxRect.Right + 8.0f,
+                Inner.Y,
+                MathF.Max(0.0f, Inner.Right - (BoxRect.Right + 8.0f)),
+                Inner.Height);
+            DrawList.AddText(
+                LabelRect,
+                LabelValue,
+                Appearance.FontRole,
+                Appearance.FontSize,
+                Appearance.TextColor,
+                UiTextAlignment.Left,
+                UiVerticalAlignment.Center,
+                UiTextOverflow.Ellipsis);
+        }
+    }
+
+    internal protected override bool OnPointerDown(float X, float Y, uint Button, uint Modifiers)
+    {
+        if (!Enabled || Button != 1)
+        {
+            return false;
+        }
+        Host?.CapturePointer(this);
+        InvalidatePaint();
+        return true;
+    }
+
+    internal protected override bool OnPointerUp(float X, float Y, uint Button, uint Modifiers)
+    {
+        if (Button != 1)
+        {
+            return false;
+        }
+        var WasPressed = IsPressed;
+        Host?.ReleasePointerCapture(this);
+        InvalidatePaint();
+        if (Enabled && WasPressed && ClipBounds.Contains(X, Y))
+        {
+            Toggle();
+        }
+        return true;
+    }
+
+    internal protected override bool OnKeyDown(uint KeyCode, uint Modifiers)
+    {
+        if (!Enabled)
+        {
+            return false;
+        }
+        if (KeyCode is 0x0D or 0x20)
+        {
+            Toggle();
+            return true;
+        }
+        return false;
+    }
+
+    private void Toggle()
+    {
+        CheckedValue = !CheckedValue;
+        InvalidatePaint();
+        CheckedChanged?.Invoke(CheckedValue);
+        if (!string.IsNullOrEmpty(ActionName))
+        {
+            Host?.RaiseAction(ActionName + (CheckedValue ? "true" : "false"));
+        }
+    }
+}
+
+public sealed record UiSelectOption(string Value, string Label);
+
+public sealed class SelectWidget : UiWidget
+{
+    private readonly List<UiSelectOption> OptionList = new();
+    private string SelectedValueString = string.Empty;
+    private string PlaceholderValue = "Select...";
+    private UiWidget? OpenPopupContent;
+
+    public SelectWidget() : base("Select", "input")
+    {
+        Interactive = true;
+        Focusable = true;
+    }
+
+    public event Action<string>? SelectionChanged;
+
+    public IReadOnlyList<UiSelectOption> Options
+    {
+        get
+        {
+            return OptionList;
+        }
+    }
+
+    public string SelectedValue
+    {
+        get
+        {
+            return SelectedValueString;
+        }
+        set
+        {
+            var Next = value ?? string.Empty;
+            if (!string.Equals(SelectedValueString, Next, StringComparison.Ordinal))
+            {
+                SelectedValueString = Next;
+                InvalidatePaint();
+            }
+        }
+    }
+
+    public string Placeholder
+    {
+        get
+        {
+            return PlaceholderValue;
+        }
+        set
+        {
+            PlaceholderValue = value ?? string.Empty;
+            InvalidatePaint();
+        }
+    }
+
+    public void SetOptions(IEnumerable<UiSelectOption> Items)
+    {
+        OptionList.Clear();
+        OptionList.AddRange(Items);
+        InvalidateLayout();
+    }
+
+    internal override string? DescribeValue()
+    {
+        return SelectedValueString;
+    }
+
+    internal override bool DescribeExpanded()
+    {
+        return OpenPopupContent is not null && ReferenceEquals(Host?.ActivePopup, OpenPopupContent);
+    }
+
+    protected override UiSize MeasureCore(UiSize Available)
+    {
+        var Appearance = ResolveAppearance();
+        var Label = ResolveDisplayLabel();
+        var Measured = UiFontEngine.Shared.MeasureText(
+            string.IsNullOrEmpty(Label) ? PlaceholderValue : Label,
+            Appearance.FontRole,
+            Appearance.FontSize);
+        return new UiSize(
+            MathF.Max(140.0f, Measured.Width + 24.0f + Appearance.Padding.Horizontal),
+            MathF.Max(28.0f, Measured.Height + Appearance.Padding.Vertical));
+    }
+
+    protected override void Paint(UiCanvasDrawList DrawList)
+    {
+        var Appearance = ResolveAppearance();
+        PaintStyledBox(DrawList, ArrangedBounds, Appearance, Host?.TextureResolver);
+        var Inner = ArrangedBounds.Deflate(Appearance.Padding);
+        var LabelRect = new UiRect(Inner.X, Inner.Y, MathF.Max(0.0f, Inner.Width - 18.0f), Inner.Height);
+        var Display = ResolveDisplayLabel();
+        var Color = string.IsNullOrEmpty(Display)
+            ? (Host?.Theme ?? UiThemeTokens.DefaultDark).Colors["text.muted"]
+            : Appearance.TextColor;
+        DrawList.AddText(
+            LabelRect,
+            string.IsNullOrEmpty(Display) ? PlaceholderValue : Display,
+            Appearance.FontRole,
+            Appearance.FontSize,
+            Color,
+            UiTextAlignment.Left,
+            UiVerticalAlignment.Center,
+            UiTextOverflow.Ellipsis);
+
+        var ArrowCx = Inner.Right - 8.0f;
+        var ArrowCy = Inner.Y + Inner.Height * 0.5f;
+        Span<Vector2> Chevron =
+        [
+            new Vector2(ArrowCx - 4.0f, ArrowCy - 2.0f),
+            new Vector2(ArrowCx, ArrowCy + 2.5f),
+            new Vector2(ArrowCx + 4.0f, ArrowCy - 2.0f),
+        ];
+        DrawList.AddPolyline(Chevron, Appearance.TextColor, 1.5f);
+    }
+
+    internal protected override bool OnPointerDown(float X, float Y, uint Button, uint Modifiers)
+    {
+        if (!Enabled || Button != 1)
+        {
+            return false;
+        }
+        TogglePopup();
+        return true;
+    }
+
+    internal protected override bool OnKeyDown(uint KeyCode, uint Modifiers)
+    {
+        if (!Enabled)
+        {
+            return false;
+        }
+        if (KeyCode is 0x0D or 0x20)
+        {
+            TogglePopup();
+            return true;
+        }
+        return false;
+    }
+
+    private string ResolveDisplayLabel()
+    {
+        for (var I = 0; I < OptionList.Count; I++)
+        {
+            if (string.Equals(OptionList[I].Value, SelectedValueString, StringComparison.Ordinal))
+            {
+                return OptionList[I].Label;
+            }
+        }
+        return SelectedValueString;
+    }
+
+    private void TogglePopup()
+    {
+        if (Host is null)
+        {
+            return;
+        }
+        if (DescribeExpanded())
+        {
+            Host.ClosePopup();
+            OpenPopupContent = null;
+            return;
+        }
+
+        var Stack = new VerticalStackWidget
+        {
+            Id = (string.IsNullOrEmpty(Id) ? "select" : Id) + "-popup",
+            Gap = 2.0f,
+            Padding = UiThickness.All(4.0f),
+            LocalStyle = new UiLocalStyleOverrides
+            {
+                BackgroundColor = Host.Theme.Colors["bg.elevated"],
+                BorderColor = Host.Theme.Colors["border.focus"],
+                BorderThickness = 1.0f,
+                CornerRadius = 6.0f,
+                Shadow = new UiShadowSpec(0.0f, 4.0f, 8.0f, new UiColor(0, 0, 0, 140)),
+            },
+        };
+        for (var I = 0; I < OptionList.Count; I++)
+        {
+            var Option = OptionList[I];
+            var Selected = string.Equals(Option.Value, SelectedValueString, StringComparison.Ordinal);
+            var ItemBtn = new ButtonWidget
+            {
+                Id = (string.IsNullOrEmpty(Id) ? "select" : Id) + "-option-" + I,
+                Text = Option.Label,
+                Slot = new UiLayoutSlot
+                {
+                    Width = UiAxisSize.Fill(),
+                    Height = UiAxisSize.Fixed(26.0f),
+                },
+                LocalStyle = new UiLocalStyleOverrides
+                {
+                    BackgroundColor = Selected ? Host.Theme.Colors["accent.pressed"] : Host.Theme.Colors["bg.panel"],
+                    BorderThickness = 0.0f,
+                    CornerRadius = 4.0f,
+                    TextAlignment = UiTextAlignment.Left,
+                    Padding = UiThickness.Symmetric(8.0f, 3.0f),
+                },
+            };
+            ItemBtn.Clicked += () =>
+            {
+                SelectedValueString = Option.Value;
+                Host?.ClosePopup();
+                OpenPopupContent = null;
+                InvalidatePaint();
+                SelectionChanged?.Invoke(SelectedValueString);
+                if (!string.IsNullOrEmpty(ActionName))
+                {
+                    Host?.RaiseAction(ActionName + SelectedValueString);
+                }
+            };
+            Stack.AddChild(ItemBtn);
+        }
+
+        var PopupHeight = MathF.Min(240.0f, OptionList.Count * 28.0f + 10.0f);
+        var Scroll = new ScrollViewWidget
+        {
+            AllowVertical = true,
+            Slot = new UiLayoutSlot
+            {
+                Width = UiAxisSize.Fixed(MathF.Max(160.0f, ArrangedBounds.Width)),
+                Height = UiAxisSize.Fixed(MathF.Max(36.0f, PopupHeight)),
+            },
+        };
+        Scroll.AddChild(Stack);
+        OpenPopupContent = Scroll;
+        Host.OpenPopup(Scroll, ArrangedBounds);
+    }
+}
+
+public sealed class SliderWidget : UiWidget
+{
+    private double CurrentValue = 0.5;
+    private double MinValue = 0.0;
+    private double MaxValue = 1.0;
+    private double StepValue = 0.01;
+    private double OriginalDragValue;
+    private bool Dragging;
+
+    public SliderWidget() : base("Slider", "slider")
+    {
+        Interactive = true;
+        Focusable = true;
+    }
+
+    public event Action<double>? ValueChanged;
+    public event Action<double>? ValueCommitted;
+
+    public bool ShowValueText
+    {
+        get;
+        set;
+    } = true;
+
+    public double Value
+    {
+        get
+        {
+            return CurrentValue;
+        }
+        set
+        {
+            var Clamped = QuantizeAndClamp(value);
+            if (Math.Abs(Clamped - CurrentValue) > 1e-6)
+            {
+                CurrentValue = Clamped;
+                InvalidatePaint();
+            }
+        }
+    }
+
+    public double Min
+    {
+        get
+        {
+            return MinValue;
+        }
+        set
+        {
+            MinValue = value;
+            Value = CurrentValue;
+        }
+    }
+
+    public double Max
+    {
+        get
+        {
+            return MaxValue;
+        }
+        set
+        {
+            MaxValue = value;
+            Value = CurrentValue;
+        }
+    }
+
+    public double Step
+    {
+        get
+        {
+            return StepValue;
+        }
+        set
+        {
+            StepValue = value;
+            Value = CurrentValue;
+        }
+    }
+
+    internal override string? DescribeValue()
+    {
+        return CurrentValue.ToString("0.###", CultureInfo.InvariantCulture);
+    }
+
+    protected override UiSize MeasureCore(UiSize Available)
+    {
+        return new UiSize(160.0f, 26.0f);
+    }
+
+    protected override void Paint(UiCanvasDrawList DrawList)
+    {
+        var Appearance = ResolveAppearance();
+        var TextAreaW = ShowValueText ? 46.0f : 0.0f;
+        var TrackW = MathF.Max(24.0f, ArrangedBounds.Width - TextAreaW - (ShowValueText ? 6.0f : 0.0f));
+        var TrackH = 6.0f;
+        var TrackY = ArrangedBounds.Y + (ArrangedBounds.Height - TrackH) * 0.5f;
+        var TrackRect = new UiRect(ArrangedBounds.X + 4.0f, TrackY, MathF.Max(8.0f, TrackW - 8.0f), TrackH);
+
+        DrawList.AddRoundedRectFilled(TrackRect, Appearance.Background.Color, UiCornerRadius.All(3.0f));
+
+        var Range = Math.Max(1e-6, MaxValue - MinValue);
+        var Normalized = (float)Math.Clamp((CurrentValue - MinValue) / Range, 0.0, 1.0);
+        var FillRect = new UiRect(TrackRect.X, TrackRect.Y, TrackRect.Width * Normalized, TrackH);
+        DrawList.AddRoundedRectFilled(FillRect, Appearance.AccentColor.MultiplyAlpha(Appearance.Opacity), UiCornerRadius.All(3.0f));
+
+        var ThumbSize = Dragging || IsHovered ? 14.0f : 12.0f;
+        var ThumbX = TrackRect.X + TrackRect.Width * Normalized - ThumbSize * 0.5f;
+        var ThumbY = ArrangedBounds.Y + (ArrangedBounds.Height - ThumbSize) * 0.5f;
+        var ThumbColor = IsFocused ? Host?.Theme.Colors["border.focus"] ?? UiColor.White : UiColor.White;
+        DrawList.AddRoundedRectFilled(new UiRect(ThumbX, ThumbY, ThumbSize, ThumbSize), ThumbColor, UiCornerRadius.All(ThumbSize * 0.5f));
+
+        if (ShowValueText)
+        {
+            var TextRect = new UiRect(TrackRect.Right + 6.0f, ArrangedBounds.Y, TextAreaW, ArrangedBounds.Height);
+            DrawList.AddText(
+                TextRect,
+                CurrentValue.ToString("0.##", CultureInfo.InvariantCulture),
+                Appearance.FontRole,
+                12.0f,
+                Appearance.TextColor,
+                UiTextAlignment.Right,
+                UiVerticalAlignment.Center,
+                UiTextOverflow.Clip);
+        }
+    }
+
+    internal protected override bool OnPointerDown(float X, float Y, uint Button, uint Modifiers)
+    {
+        if (!Enabled || Button != 1)
+        {
+            return false;
+        }
+        OriginalDragValue = CurrentValue;
+        Dragging = true;
+        Host?.CapturePointer(this);
+        UpdateFromPointer(X);
+        return true;
+    }
+
+    internal protected override bool OnPointerMove(float X, float Y, uint Buttons, uint Modifiers)
+    {
+        if (!Dragging)
+        {
+            return false;
+        }
+        UpdateFromPointer(X);
+        return true;
+    }
+
+    internal protected override bool OnPointerUp(float X, float Y, uint Button, uint Modifiers)
+    {
+        if (!Dragging || Button != 1)
+        {
+            return false;
+        }
+        UpdateFromPointer(X);
+        Dragging = false;
+        Host?.ReleasePointerCapture(this);
+        ValueCommitted?.Invoke(CurrentValue);
+        if (!string.IsNullOrEmpty(ActionName))
+        {
+            Host?.RaiseAction(ActionName + DescribeValue());
+        }
+        InvalidatePaint();
+        return true;
+    }
+
+    internal protected override bool OnPointerCancel()
+    {
+        if (!Dragging)
+        {
+            return false;
+        }
+        Dragging = false;
+        CurrentValue = OriginalDragValue;
+        ValueChanged?.Invoke(CurrentValue);
+        InvalidatePaint();
+        return true;
+    }
+
+    internal protected override bool OnKeyDown(uint KeyCode, uint Modifiers)
+    {
+        if (!Enabled)
+        {
+            return false;
+        }
+        if (Dragging && KeyCode == 0x1B)
+        {
+            OnPointerCancel();
+            Host?.ReleasePointerCapture(this);
+            return true;
+        }
+        var StepDelta = StepValue > 0.0 ? StepValue : Math.Max(0.01, (MaxValue - MinValue) * 0.05);
+        if (KeyCode is 0x25 or 0x28)
+        {
+            SetAndCommit(CurrentValue - StepDelta);
+            return true;
+        }
+        if (KeyCode is 0x27 or 0x26)
+        {
+            SetAndCommit(CurrentValue + StepDelta);
+            return true;
+        }
+        return false;
+    }
+
+    private void UpdateFromPointer(float X)
+    {
+        var TextAreaW = ShowValueText ? 46.0f : 0.0f;
+        var TrackW = MathF.Max(8.0f, ArrangedBounds.Width - TextAreaW - (ShowValueText ? 14.0f : 8.0f));
+        var TrackLeft = ArrangedBounds.X + 4.0f;
+        var Fraction = Math.Clamp((X - TrackLeft) / TrackW, 0.0f, 1.0f);
+        var Raw = MinValue + (MaxValue - MinValue) * Fraction;
+        var Next = QuantizeAndClamp(Raw);
+        if (Math.Abs(Next - CurrentValue) > 1e-6)
+        {
+            CurrentValue = Next;
+            InvalidatePaint();
+            ValueChanged?.Invoke(CurrentValue);
+        }
+    }
+
+    private void SetAndCommit(double Candidate)
+    {
+        var Next = QuantizeAndClamp(Candidate);
+        if (Math.Abs(Next - CurrentValue) > 1e-6)
+        {
+            CurrentValue = Next;
+            InvalidatePaint();
+            ValueChanged?.Invoke(CurrentValue);
+            ValueCommitted?.Invoke(CurrentValue);
+            if (!string.IsNullOrEmpty(ActionName))
+            {
+                Host?.RaiseAction(ActionName + DescribeValue());
+            }
+        }
+    }
+
+    private double QuantizeAndClamp(double Candidate)
+    {
+        if (double.IsNaN(Candidate) || double.IsInfinity(Candidate))
+        {
+            return CurrentValue;
+        }
+        var Lower = Math.Min(MinValue, MaxValue);
+        var Upper = Math.Max(MinValue, MaxValue);
+        var Clamped = Math.Clamp(Candidate, Lower, Upper);
+        if (StepValue > 0.0)
+        {
+            Clamped = Lower + Math.Round((Clamped - Lower) / StepValue) * StepValue;
+            Clamped = Math.Clamp(Clamped, Lower, Upper);
+        }
+        return Clamped;
+    }
+}
+
+public sealed class ProgressBarWidget : UiWidget
+{
+    private double ValueNumber = 0.5;
+    private double MinValue = 0.0;
+    private double MaxValue = 1.0;
+
+    public ProgressBarWidget() : base("ProgressBar", "progressbar")
+    {
+    }
+
+    public bool ShowPercentage
+    {
+        get;
+        set;
+    }
+
+    public double Value
+    {
+        get
+        {
+            return ValueNumber;
+        }
+        set
+        {
+            if (Math.Abs(ValueNumber - value) > 1e-6)
+            {
+                ValueNumber = value;
+                InvalidatePaint();
+            }
+        }
+    }
+
+    public double Min
+    {
+        get
+        {
+            return MinValue;
+        }
+        set
+        {
+            MinValue = value;
+            InvalidatePaint();
+        }
+    }
+
+    public double Max
+    {
+        get
+        {
+            return MaxValue;
+        }
+        set
+        {
+            MaxValue = value;
+            InvalidatePaint();
+        }
+    }
+
+    internal override string? DescribeValue()
+    {
+        return ValueNumber.ToString("0.###", CultureInfo.InvariantCulture);
+    }
+
+    protected override UiSize MeasureCore(UiSize Available)
+    {
+        return new UiSize(160.0f, 18.0f);
+    }
+
+    protected override void Paint(UiCanvasDrawList DrawList)
+    {
+        var Appearance = ResolveAppearance();
+        PaintStyledBox(DrawList, ArrangedBounds, Appearance, Host?.TextureResolver);
+        var Range = Math.Max(1e-6, MaxValue - MinValue);
+        var Ratio = (float)Math.Clamp((ValueNumber - MinValue) / Range, 0.0, 1.0);
+        var Inner = ArrangedBounds.Deflate(UiThickness.All(Appearance.BorderThickness));
+        var FillRect = new UiRect(Inner.X, Inner.Y, Inner.Width * Ratio, Inner.Height);
+        DrawList.AddRoundedRectFilled(
+            FillRect,
+            Appearance.AccentColor.MultiplyAlpha(Appearance.Opacity),
+            UiCornerRadius.All(MathF.Max(0.0f, Appearance.CornerRadius - Appearance.BorderThickness)));
+
+        if (ShowPercentage)
+        {
+            var Label = $"{MathF.Round(Ratio * 100.0f)}%";
+            DrawList.AddText(
+                Inner,
+                Label,
+                Appearance.FontRole,
+                11.0f,
+                UiColor.White,
+                UiTextAlignment.Center,
+                UiVerticalAlignment.Center,
+                UiTextOverflow.Clip);
+        }
+    }
+}
+
+public sealed class ColorPickerWidget : UiWidget
+{
+    private UiColor SelectedColor = new(58, 167, 143, 255);
+    private UiWidget? OpenPopupContent;
+
+    public ColorPickerWidget() : base("ColorPicker", "input")
+    {
+        Interactive = true;
+        Focusable = true;
+    }
+
+    public event Action<UiColor>? ColorChanged;
+    public event Action<UiColor>? ColorCommitted;
+
+    public bool AllowAlpha
+    {
+        get;
+        set;
+    } = true;
+
+    public UiColor Color
+    {
+        get
+        {
+            return SelectedColor;
+        }
+        set
+        {
+            if (SelectedColor != value)
+            {
+                SelectedColor = value;
+                InvalidatePaint();
+            }
+        }
+    }
+
+    internal override string? DescribeValue()
+    {
+        return UiColorUtilities.ToHex(SelectedColor);
+    }
+
+    internal override bool DescribeExpanded()
+    {
+        return OpenPopupContent is not null && ReferenceEquals(Host?.ActivePopup, OpenPopupContent);
+    }
+
+    protected override UiSize MeasureCore(UiSize Available)
+    {
+        return new UiSize(140.0f, 28.0f);
+    }
+
+    protected override void Paint(UiCanvasDrawList DrawList)
+    {
+        var Appearance = ResolveAppearance();
+        PaintStyledBox(DrawList, ArrangedBounds, Appearance, Host?.TextureResolver);
+        var Inner = ArrangedBounds.Deflate(Appearance.Padding);
+        var SwatchSize = MathF.Min(18.0f, Inner.Height);
+        var SwatchRect = new UiRect(Inner.X, Inner.Y + (Inner.Height - SwatchSize) * 0.5f, SwatchSize + 8.0f, SwatchSize);
+        DrawList.AddRoundedRectFilled(SwatchRect, SelectedColor, UiCornerRadius.All(3.0f));
+        DrawList.AddRoundedRectBorder(SwatchRect, new UiBorderSpec(1.0f, Appearance.BorderColor), UiCornerRadius.All(3.0f));
+
+        var TextRect = new UiRect(SwatchRect.Right + 8.0f, Inner.Y, MathF.Max(0.0f, Inner.Right - (SwatchRect.Right + 8.0f)), Inner.Height);
+        DrawList.AddText(
+            TextRect,
+            UiColorUtilities.ToHex(SelectedColor),
+            UiFontRole.Mono,
+            12.0f,
+            Appearance.TextColor,
+            UiTextAlignment.Left,
+            UiVerticalAlignment.Center,
+            UiTextOverflow.Clip);
+    }
+
+    internal protected override bool OnPointerDown(float X, float Y, uint Button, uint Modifiers)
+    {
+        if (!Enabled || Button != 1)
+        {
+            return false;
+        }
+        TogglePopup();
+        return true;
+    }
+
+    internal protected override bool OnKeyDown(uint KeyCode, uint Modifiers)
+    {
+        if (!Enabled)
+        {
+            return false;
+        }
+        if (KeyCode is 0x0D or 0x20)
+        {
+            TogglePopup();
+            return true;
+        }
+        return false;
+    }
+
+    private void TogglePopup()
+    {
+        if (Host is null)
+        {
+            return;
+        }
+        if (DescribeExpanded())
+        {
+            Host.ClosePopup();
+            OpenPopupContent = null;
+            return;
+        }
+
+        var SnapshotOriginal = SelectedColor;
+        var DraftColor = SelectedColor;
+        UiColorUtilities.ToHsv(DraftColor, out var Hue, out var Saturation, out var Value);
+        var Alpha = DraftColor.A / 255.0f;
+
+        var Container = new VerticalStackWidget
+        {
+            Id = (string.IsNullOrEmpty(Id) ? "color-picker" : Id) + "-popup",
+            Gap = 8.0f,
+            Padding = UiThickness.All(10.0f),
+            Slot = new UiLayoutSlot
+            {
+                Width = UiAxisSize.Fixed(220.0f),
+                Height = UiAxisSize.Auto,
+            },
+            LocalStyle = new UiLocalStyleOverrides
+            {
+                BackgroundColor = Host.Theme.Colors["bg.elevated"],
+                BorderColor = Host.Theme.Colors["border.focus"],
+                BorderThickness = 1.0f,
+                CornerRadius = 6.0f,
+                Shadow = new UiShadowSpec(0.0f, 4.0f, 10.0f, new UiColor(0, 0, 0, 150)),
+            },
+        };
+
+        var SvBox = new CustomPaintWidget
+        {
+            Id = (string.IsNullOrEmpty(Id) ? "color-picker" : Id) + "-sv",
+            Slot = new UiLayoutSlot
+            {
+                Width = UiAxisSize.Fill(),
+                Height = UiAxisSize.Fixed(130.0f),
+            },
+        };
+        var DraggingSv = false;
+        void UpdateSv(float Px, float Py)
+        {
+            var B = SvBox.ArrangedBounds;
+            if (B.Width <= 0.0f || B.Height <= 0.0f)
+            {
+                return;
+            }
+            Saturation = Math.Clamp((Px - B.X) / B.Width, 0.0f, 1.0f);
+            Value = 1.0f - Math.Clamp((Py - B.Y) / B.Height, 0.0f, 1.0f);
+            DraftColor = UiColorUtilities.FromHsv(Hue, Saturation, Value, (byte)MathF.Round(Alpha * 255.0f));
+            SelectedColor = DraftColor;
+            InvalidatePaint();
+            SvBox.InvalidatePaint();
+            ColorChanged?.Invoke(DraftColor);
+        }
+        SvBox.PaintCustom += (List, Bounds) =>
+        {
+            const int Grid = 10;
+            var CellW = Bounds.Width / Grid;
+            var CellH = Bounds.Height / Grid;
+            for (var Row = 0; Row < Grid; Row++)
+            {
+                var V = 1.0f - (Row + 0.5f) / Grid;
+                for (var Col = 0; Col < Grid; Col++)
+                {
+                    var S = (Col + 0.5f) / Grid;
+                    var CellColor = UiColorUtilities.FromHsv(Hue, S, V, 255);
+                    List.AddRectFilled(new UiRect(Bounds.X + Col * CellW, Bounds.Y + Row * CellH, CellW + 0.5f, CellH + 0.5f), CellColor);
+                }
+            }
+            var CursorX = Bounds.X + Saturation * Bounds.Width;
+            var CursorY = Bounds.Y + (1.0f - Value) * Bounds.Height;
+            List.AddRoundedRectBorder(new UiRect(CursorX - 5.0f, CursorY - 5.0f, 10.0f, 10.0f), new UiBorderSpec(2.0f, UiColor.White), UiCornerRadius.All(5.0f));
+        };
+        SvBox.PointerDownCustom += (Px, Py, Button, Modifiers) =>
+        {
+            if (Button != 1)
+            {
+                return false;
+            }
+            DraggingSv = true;
+            Host?.CapturePointer(SvBox);
+            UpdateSv(Px, Py);
+            return true;
+        };
+        SvBox.PointerMoveCustom += (Px, Py, Buttons, Modifiers) =>
+        {
+            if (!DraggingSv)
+            {
+                return false;
+            }
+            UpdateSv(Px, Py);
+            return true;
+        };
+        SvBox.PointerUpCustom += (Px, Py, Button, Modifiers) =>
+        {
+            if (!DraggingSv)
+            {
+                return false;
+            }
+            DraggingSv = false;
+            Host?.ReleasePointerCapture(SvBox);
+            return true;
+        };
+        Container.AddChild(SvBox);
+
+        var HueSlider = new SliderWidget
+        {
+            Id = (string.IsNullOrEmpty(Id) ? "color-picker" : Id) + "-hue",
+            Min = 0.0,
+            Max = 360.0,
+            Step = 1.0,
+            Value = Hue,
+            ShowValueText = false,
+            Slot = new UiLayoutSlot
+            {
+                Width = UiAxisSize.Fill(),
+                Height = UiAxisSize.Fixed(22.0f),
+            },
+        };
+        HueSlider.ValueChanged += NextHue =>
+        {
+            Hue = (float)NextHue;
+            DraftColor = UiColorUtilities.FromHsv(Hue, Saturation, Value, (byte)MathF.Round(Alpha * 255.0f));
+            SelectedColor = DraftColor;
+            InvalidatePaint();
+            SvBox.InvalidatePaint();
+            ColorChanged?.Invoke(DraftColor);
+        };
+        Container.AddChild(HueSlider);
+
+        if (AllowAlpha)
+        {
+            var AlphaSlider = new SliderWidget
+            {
+                Id = (string.IsNullOrEmpty(Id) ? "color-picker" : Id) + "-alpha",
+                Min = 0.0,
+                Max = 1.0,
+                Step = 0.01,
+                Value = Alpha,
+                Slot = new UiLayoutSlot
+                {
+                    Width = UiAxisSize.Fill(),
+                    Height = UiAxisSize.Fixed(22.0f),
+                },
+            };
+            AlphaSlider.ValueChanged += NextAlpha =>
+            {
+                Alpha = (float)NextAlpha;
+                DraftColor = UiColorUtilities.FromHsv(Hue, Saturation, Value, (byte)MathF.Round(Alpha * 255.0f));
+                SelectedColor = DraftColor;
+                InvalidatePaint();
+                ColorChanged?.Invoke(DraftColor);
+            };
+            Container.AddChild(AlphaSlider);
+        }
+
+        var ActionsRow = new HorizontalStackWidget
+        {
+            Gap = 6.0f,
+            Slot = new UiLayoutSlot
+            {
+                Width = UiAxisSize.Fill(),
+                Height = UiAxisSize.Fixed(28.0f),
+            },
+        };
+        var CancelBtn = new ButtonWidget
+        {
+            Id = (string.IsNullOrEmpty(Id) ? "color-picker" : Id) + "-cancel",
+            Text = "Cancel",
+            Slot = new UiLayoutSlot
+            {
+                Width = UiAxisSize.Fill(),
+                Height = UiAxisSize.Fill(),
+            },
+        };
+        CancelBtn.Clicked += () =>
+        {
+            SelectedColor = SnapshotOriginal;
+            Host?.ClosePopup();
+            OpenPopupContent = null;
+            InvalidatePaint();
+            ColorChanged?.Invoke(SnapshotOriginal);
+        };
+        var ApplyBtn = new ButtonWidget
+        {
+            Id = (string.IsNullOrEmpty(Id) ? "color-picker" : Id) + "-apply",
+            Text = "Apply",
+            Slot = new UiLayoutSlot
+            {
+                Width = UiAxisSize.Fill(),
+                Height = UiAxisSize.Fill(),
+            },
+            LocalStyle = new UiLocalStyleOverrides
+            {
+                BackgroundColor = Host.Theme.Colors["accent.primary"],
+                TextColor = UiColor.White,
+            },
+        };
+        ApplyBtn.Clicked += () =>
+        {
+            SelectedColor = DraftColor;
+            Host?.ClosePopup();
+            OpenPopupContent = null;
+            InvalidatePaint();
+            ColorCommitted?.Invoke(DraftColor);
+            if (!string.IsNullOrEmpty(ActionName))
+            {
+                Host?.RaiseAction(ActionName + UiColorUtilities.ToHex(DraftColor));
+            }
+        };
+        ActionsRow.AddChild(CancelBtn);
+        ActionsRow.AddChild(ApplyBtn);
+        Container.AddChild(ActionsRow);
+
+        OpenPopupContent = Container;
+        Host.OpenPopup(Container, ArrangedBounds);
+    }
+}
+
+public sealed class TreeViewWidget : UiWidget
+{
+    private const float RowHeight = 24.0f;
+    private readonly List<UiTreeRow> RowList = new();
+    private float ScrollYValue;
+
+    public TreeViewWidget() : base("TreeView", "tree")
+    {
+        Interactive = true;
+        Focusable = true;
+        Slot = Slot with
+        {
+            ClipContent = true,
+        };
+    }
+
+    public event Action<UiTreeRow>? RowSelected;
+    public event Action<UiTreeRow>? RowToggled;
+
+    public IReadOnlyList<UiTreeRow> Rows
+    {
+        get
+        {
+            return RowList;
+        }
+    }
+
+    public void SetRows(IReadOnlyList<UiTreeRow> NextRows)
+    {
+        RowList.Clear();
+        RowList.AddRange(NextRows);
+        var MaxScroll = MathF.Max(0.0f, RowList.Count * RowHeight - ArrangedBounds.Height);
+        ScrollYValue = Math.Clamp(ScrollYValue, 0.0f, MaxScroll);
+        InvalidateLayout();
+    }
+
+    protected override UiSize MeasureCore(UiSize Available)
+    {
+        var MaxDepth = RowList.Count == 0 ? 0 : RowList.Max(Row => Row.Depth);
+        return new UiSize(MathF.Max(180.0f, 160.0f + MaxDepth * 16.0f), RowList.Count * RowHeight);
+    }
+
+    protected override void Paint(UiCanvasDrawList DrawList)
+    {
+        var Appearance = ResolveAppearance();
+        PaintStyledBox(DrawList, ArrangedBounds, Appearance, Host?.TextureResolver);
+        if (RowList.Count == 0 || ArrangedBounds.Height <= 0.0f)
+        {
+            return;
+        }
+        var Theme = Host?.Theme ?? UiThemeTokens.DefaultDark;
+        DrawList.PushClip(ArrangedBounds);
+        var FirstIndex = Math.Max(0, (int)MathF.Floor(ScrollYValue / RowHeight));
+        var LastIndex = Math.Min(RowList.Count - 1, (int)MathF.Ceiling((ScrollYValue + ArrangedBounds.Height) / RowHeight));
+        for (var Index = FirstIndex; Index <= LastIndex; Index++)
+        {
+            var Row = RowList[Index];
+            var Y = ArrangedBounds.Y + Index * RowHeight - ScrollYValue;
+            var RowRect = new UiRect(ArrangedBounds.X, Y, ArrangedBounds.Width, RowHeight);
+            if (Row.Selected)
+            {
+                DrawList.AddRectFilled(RowRect, Theme.Colors["accent.pressed"].MultiplyAlpha(0.75f));
+            }
+            var Indent = 6.0f + Math.Max(0, Row.Depth) * 16.0f;
+            if (Row.HasChildren)
+            {
+                var Cx = ArrangedBounds.X + Indent + 6.0f;
+                var Cy = Y + RowHeight * 0.5f;
+                if (Row.Expanded)
+                {
+                    Span<Vector2> Down =
+                    [
+                        new Vector2(Cx - 3.5f, Cy - 2.0f),
+                        new Vector2(Cx, Cy + 2.5f),
+                        new Vector2(Cx + 3.5f, Cy - 2.0f),
+                    ];
+                    DrawList.AddPolyline(Down, Theme.Colors["text.secondary"], 1.5f);
+                }
+                else
+                {
+                    Span<Vector2> Right =
+                    [
+                        new Vector2(Cx - 2.0f, Cy - 3.5f),
+                        new Vector2(Cx + 2.5f, Cy),
+                        new Vector2(Cx - 2.0f, Cy + 3.5f),
+                    ];
+                    DrawList.AddPolyline(Right, Theme.Colors["text.secondary"], 1.5f);
+                }
+            }
+
+            var NameRect = new UiRect(ArrangedBounds.X + Indent + 18.0f, Y, MathF.Max(0.0f, ArrangedBounds.Width - Indent - 24.0f), RowHeight);
+            var TextColor = Row.Enabled ? Theme.Colors["text.primary"] : Theme.Colors["text.muted"];
+            DrawList.AddText(NameRect, Row.Name, UiFontRole.Regular, 13.0f, TextColor, UiTextAlignment.Left, UiVerticalAlignment.Center, UiTextOverflow.Ellipsis);
+        }
+        DrawList.PopClip();
+    }
+
+    internal protected override bool OnPointerDown(float X, float Y, uint Button, uint Modifiers)
+    {
+        if (!Enabled || Button != 1)
+        {
+            return false;
+        }
+        var Index = (int)MathF.Floor((Y - ArrangedBounds.Y + ScrollYValue) / RowHeight);
+        if (Index < 0 || Index >= RowList.Count)
+        {
+            return false;
+        }
+        var Row = RowList[Index];
+        var ToggleLeft = ArrangedBounds.X + 4.0f + Math.Max(0, Row.Depth) * 16.0f;
+        if (Row.HasChildren && X >= ToggleLeft && X <= ToggleLeft + 16.0f)
+        {
+            RowToggled?.Invoke(Row);
+            if (!string.IsNullOrEmpty(Row.ToggleAction))
+            {
+                Host?.RaiseAction(Row.ToggleAction);
+            }
+            return true;
+        }
+        RowSelected?.Invoke(Row);
+        if (!string.IsNullOrEmpty(Row.SelectAction))
+        {
+            Host?.RaiseAction(Row.SelectAction);
+        }
+        return true;
+    }
+
+    internal protected override bool OnWheel(float X, float Y, float WheelX, float WheelY, uint Modifiers)
+    {
+        var MaxScroll = MathF.Max(0.0f, RowList.Count * RowHeight - ArrangedBounds.Height);
+        if (MaxScroll <= 0.0f)
+        {
+            return false;
+        }
+        ScrollYValue = Math.Clamp(ScrollYValue + WheelY * RowHeight * 2.0f, 0.0f, MaxScroll);
+        InvalidatePaint();
+        return true;
+    }
+}
+
+public sealed class SlotWidget : UiWidget
+{
+    public SlotWidget() : base("Slot", "group")
+    {
+    }
+
+    public string SlotName
+    {
+        get;
+        set;
+    } = string.Empty;
+    public IUiLayoutPart? MountedPart
+    {
+        get;
+        set;
+    }
+}
+
+public sealed class UiCompositeWidget : UiWidget
+{
+    public UiCompositeWidget() : base("WidgetUse", "group")
+    {
+    }
+
+    public string ComponentAsset
+    {
+        get;
+        set;
+    } = string.Empty;
+}
+
+public sealed class CustomPaintWidget : UiWidget
+{
+    public CustomPaintWidget() : base("CustomWidget", "custom")
+    {
+        Interactive = true;
+    }
+
+    public event Action<UiCanvasDrawList, UiRect>? PaintCustom;
+    public event Action<UiRect>? CustomPaintRequested;
+    public event Func<float, float, uint, uint, bool>? PointerDownCustom;
+    public event Func<float, float, uint, uint, bool>? PointerMoveCustom;
+    public event Func<float, float, uint, uint, bool>? PointerUpCustom;
+    public event Func<float, float, float, float, uint, bool>? WheelCustom;
+    public event Func<uint, uint, bool>? KeyDownCustom;
+    public event Func<string, bool>? TextInputCustom;
+
+    protected override void Paint(UiCanvasDrawList DrawList)
+    {
+        PaintCustom?.Invoke(DrawList, ArrangedBounds);
+        CustomPaintRequested?.Invoke(ArrangedBounds);
+    }
+
+    internal protected override bool OnPointerDown(float X, float Y, uint Button, uint Modifiers)
+    {
+        return PointerDownCustom?.Invoke(X, Y, Button, Modifiers) ?? false;
+    }
+
+    internal protected override bool OnPointerMove(float X, float Y, uint Buttons, uint Modifiers)
+    {
+        return PointerMoveCustom?.Invoke(X, Y, Buttons, Modifiers) ?? false;
+    }
+
+    internal protected override bool OnPointerUp(float X, float Y, uint Button, uint Modifiers)
+    {
+        return PointerUpCustom?.Invoke(X, Y, Button, Modifiers) ?? false;
+    }
+
+    internal protected override bool OnWheel(float X, float Y, float WheelX, float WheelY, uint Modifiers)
+    {
+        return WheelCustom?.Invoke(X, Y, WheelX, WheelY, Modifiers) ?? false;
+    }
+
+    internal protected override bool OnKeyDown(uint KeyCode, uint Modifiers)
+    {
+        return KeyDownCustom?.Invoke(KeyCode, Modifiers) ?? false;
+    }
+
+    internal protected override bool OnTextInput(string Text)
+    {
+        return TextInputCustom?.Invoke(Text) ?? false;
+    }
+}

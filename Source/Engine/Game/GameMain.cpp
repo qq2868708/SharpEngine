@@ -16,12 +16,16 @@
 #include "RenderCore/Public/RenderOptions.h"
 #include "RenderCore/Private/RenderBackend.h"
 #include "UI/GameUiShell.h"
+#include "UI/NativeUiCanvas.h"
+#include "UI/UiFontAtlas.h"
 #include "Platform/Windows/Window/GameplayInputCapture.h"
 
 namespace
 {
     ManagedHost* Managed{};
     GameUiShell* Ui{};
+    std::filesystem::path GEngineRoot;
+    std::filesystem::path GProjectRoot;
     HWND Window{};
     uint32_t RenderWidth = 1280;
     uint32_t RenderHeight = 720;
@@ -107,15 +111,49 @@ namespace
     }
     uint8_t __cdecl SetUiDocument(const char* rml, const char* sourcePath)
     {
-        if (!Ui || !rml)
-        {
-            return 0;
-        }
-        return Ui->SetDocument(rml, sourcePath ? sourcePath : "") ? 1 : 0;
+        (void)rml;
+        (void)sourcePath;
+        return 0;
     }
     uint8_t __cdecl ClearUiDocument()
     {
-        return Ui && Ui->ClearDocument() ? 1 : 0;
+        return Ui && Ui->ClearCanvas() ? 1 : 0;
+    }
+    uint8_t __cdecl QueryUiGlyphs(uint32_t fontRole, float pixelSize,
+                                  const uint32_t* codepoints, uint32_t count,
+                                  NativeUiGlyphMetric* outMetrics,
+                                  float* outLineHeight, float* outAscender)
+    {
+        return UiFontAtlas::Shared().QueryGlyphs(fontRole, pixelSize, codepoints, count,
+            outMetrics, outLineHeight, outAscender) ? 1 : 0;
+    }
+    int32_t __cdecl RegisterUiTexture(const char* uriOrPathUtf8, int32_t* outWidth, int32_t* outHeight)
+    {
+        if (!uriOrPathUtf8)
+        {
+            return 0;
+        }
+        return NativeUiTextureRegistry::Shared().RegisterFromPathOrUri(
+            uriOrPathUtf8, GEngineRoot, GProjectRoot, outWidth, outHeight);
+    }
+    uint8_t __cdecl SubmitUiCanvas(const char* hostIdUtf8, const char* slotIdUtf8,
+                                   const NativeUiCanvasBatch* batch)
+    {
+        (void)slotIdUtf8;
+        if (!Ui || !hostIdUtf8 || std::string_view(hostIdUtf8) != "game")
+        {
+            return 0;
+        }
+        return Ui->SetCanvasBatch(batch) ? 1 : 0;
+    }
+    void __cdecl PublishUiSnapshot(const char* hostIdUtf8, const char* slotIdUtf8,
+                                   const char* elementsJsonUtf8)
+    {
+        (void)slotIdUtf8;
+        if (Ui && hostIdUtf8 && std::string_view(hostIdUtf8) == "game" && elementsJsonUtf8)
+        {
+            Ui->PublishSnapshot(elementsJsonUtf8);
+        }
     }
     uint32_t __cdecl UiPointer(const char* hostId, uint32_t event, int32_t x, int32_t y, uint32_t button, uint32_t buttons,
                                uint32_t modifiers, uint32_t pointerId, uint64_t expectedFrameId, float wheelX, float wheelY,
@@ -451,6 +489,8 @@ int wmain(int argc, wchar_t** argv)
     }
     SetEnvironmentVariableW(L"SHARPENGINE_PROJECT_MANIFEST", selection.ProjectManifest.c_str());
     SetEnvironmentVariableW(L"SHARPENGINE_ROOT", selection.EngineRoot.c_str());
+    GEngineRoot = selection.EngineRoot;
+    GProjectRoot = selection.ProjectRoot;
     EngineLog::Configure(selection.ProjectRoot, "Game");
     const bool headless = renderOffscreen || nullRhi;
     if (headless && limit == 0)
@@ -534,6 +574,10 @@ int wmain(int argc, wchar_t** argv)
     api.ReadUiFrame = Ui ? ReadUiFrame : nullptr;
     api.SetUiDocument = Ui ? SetUiDocument : nullptr;
     api.ClearUiDocument = Ui ? ClearUiDocument : nullptr;
+    api.QueryUiGlyphs = Ui ? QueryUiGlyphs : nullptr;
+    api.RegisterUiTexture = Ui ? RegisterUiTexture : nullptr;
+    api.SubmitUiCanvas = Ui ? SubmitUiCanvas : nullptr;
+    api.PublishUiSnapshot = Ui ? PublishUiSnapshot : nullptr;
     if (Ui)
     {
         Ui->SetPresentHandler(RenderGameFrame);
@@ -541,9 +585,6 @@ int wmain(int argc, wchar_t** argv)
         {
             Procedure(Window, Message, WParam, LParam);
         });
-        // Managed UI actions reuse the existing managed action entry point. The shell
-        // defers them out of event dispatch, so a recomposed document is never loaded
-        // while RmlUi is dispatching the click that requested it.
         Ui->SetActionHandler([](const char* hostId, const char* action)
         {
             (void)hostId;
@@ -551,6 +592,36 @@ int wmain(int argc, wchar_t** argv)
             {
                 Managed->InvokeUiAction(action);
             }
+        });
+        Ui->SetPointerCallback([](
+            const char* hostId, const char* slotId, uint32_t eventKind,
+            int32_t x, int32_t y, uint32_t button, uint32_t buttons, uint32_t modifiers,
+            float wheelX, float wheelY, const char* expectedElementId,
+            uint8_t* outAccepted, uint8_t* outHandled,
+            char* resultFragment, uint32_t fragmentCapacity) -> uint32_t
+        {
+            if (!Managed)
+            {
+                return 0;
+            }
+            return Managed->UiCanvasPointer(
+                hostId, slotId, eventKind, x, y, button, buttons, modifiers,
+                wheelX, wheelY, expectedElementId, outAccepted, outHandled,
+                resultFragment, fragmentCapacity);
+        });
+        Ui->SetKeyCallback([](
+            const char* hostId, const char* slotId, uint32_t eventKind,
+            uint32_t keyCode, uint32_t modifiers, const char* textUtf8,
+            uint8_t* outAccepted, uint8_t* outHandled,
+            char* resultFragment, uint32_t fragmentCapacity) -> uint32_t
+        {
+            if (!Managed)
+            {
+                return 0;
+            }
+            return Managed->UiCanvasKey(
+                hostId, slotId, eventKind, keyCode, modifiers, textUtf8,
+                outAccepted, outHandled, resultFragment, fragmentCapacity);
         });
     }
     if (!managed.Initialize((directory / L"SharpEngine.Host.runtimeconfig.json").wstring(),
@@ -634,6 +705,8 @@ int wmain(int argc, wchar_t** argv)
     managed.Shutdown();
     Ui = nullptr;
     ui.Shutdown();
+    NativeUiTextureRegistry::Shared().Clear();
+    UiFontAtlas::Shared().Shutdown();
     RC_Shutdown();
     if (Window)
     {

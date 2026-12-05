@@ -8,12 +8,41 @@
 #include "RenderCore/Public/PreviewRenderer.h"
 
 struct UiViewportRect { float X, Y, Width, Height; };
+struct NativeUiCanvasBatch;
 
 // RmlUi owns layout, fonts, controls, clipping, focus, and input. Engine/game
 // state is passed through small semantic text/action calls.
 class RmlUiShell
 {
 public:
+    using CanvasPointerCallback = std::function<uint32_t(
+        const char* HostId,
+        const char* SlotId,
+        uint32_t EventKind,
+        int32_t X,
+        int32_t Y,
+        uint32_t Button,
+        uint32_t Buttons,
+        uint32_t Modifiers,
+        float WheelX,
+        float WheelY,
+        const char* ExpectedElementId,
+        uint8_t* OutAccepted,
+        uint8_t* OutHandled,
+        char* ResultFragment,
+        uint32_t FragmentCapacity)>;
+
+    using CanvasKeyCallback = std::function<uint32_t(
+        const char* HostId,
+        const char* SlotId,
+        uint32_t EventKind,
+        uint32_t KeyCode,
+        uint32_t Modifiers,
+        const char* TextUtf8,
+        uint8_t* OutAccepted,
+        uint8_t* OutHandled,
+        char* ResultFragment,
+        uint32_t FragmentCapacity)>;
     RmlUiShell();
     ~RmlUiShell();
     bool Initialize(HWND window, const std::filesystem::path& engineRoot,
@@ -56,6 +85,9 @@ public:
                        uint32_t& width, uint32_t& height) const;
     void RenderViewport(const UiViewportRect& rect,
                         std::string_view kind = "scene");
+    void RenderNativeCanvas(std::string_view slotId, const UiViewportRect& viewport);
+    bool SetHostUiCanvas(std::string_view hostId, std::string_view slotId, const NativeUiCanvasBatch* batch);
+    void PublishHostUiSnapshot(std::string_view hostId, std::string_view slotId, const char* elementsJsonUtf8);
     void SetText(const char* id, const char* utf8);
     void SetMarkup(const char* id, const char* markup);
     void SetProperty(const char* id, const char* name, const char* value);
@@ -90,6 +122,8 @@ public:
     void SetViewportKeyHandler(std::function<void(uint32_t, bool, bool)> handler);
     void SetInputEventHandler(std::function<void(const char*, uint32_t, uint32_t,
         int32_t, int32_t, float, float, uint32_t, uint32_t, bool, bool)> handler);
+    void SetCanvasPointerCallback(CanvasPointerCallback handler);
+    void SetCanvasKeyCallback(CanvasKeyCallback handler);
     bool IsInitialized() const;
 private:
     HWND CreateEditorHostWindow(std::string_view rootId, std::string_view hostId,

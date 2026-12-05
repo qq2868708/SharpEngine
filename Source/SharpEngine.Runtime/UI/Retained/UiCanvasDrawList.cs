@@ -1,0 +1,704 @@
+using System.Numerics;
+using System.Runtime.InteropServices;
+using System.Text;
+using SharpEngine.Interop;
+
+namespace SharpEngine.UI;
+
+public sealed unsafe class UiCanvasDrawList
+{
+    private readonly List<NativeUiVertex> Vertices = new(1024);
+    private readonly List<int> Indices = new(2048);
+    private readonly List<NativeUiDrawCommand> Commands = new(64);
+    private readonly List<string> ViewportSlots = new();
+    private readonly Stack<UiRect> ClipStack = new();
+
+    private bool HasActiveCommand;
+    private NativeUiDrawCommand ActiveCommand;
+
+    internal void Clear()
+    {
+        Vertices.Clear();
+        Indices.Clear();
+        Commands.Clear();
+        ViewportSlots.Clear();
+        ClipStack.Clear();
+        HasActiveCommand = false;
+        ActiveCommand = default;
+    }
+
+    internal int CommandCount
+    {
+        get
+        {
+            return Commands.Count + (HasActiveCommand ? 1 : 0);
+        }
+    }
+
+    public void PushClip(UiRect ClipRect)
+    {
+        var Effective = ClipStack.Count > 0 ? ClipStack.Peek().Intersect(ClipRect) : ClipRect;
+        ClipStack.Push(Effective);
+    }
+
+    public void PopClip()
+    {
+        if (ClipStack.Count > 0)
+        {
+            ClipStack.Pop();
+        }
+    }
+
+    public void AddViewportSlot(UiRect Bounds, string SlotKind)
+    {
+        FlushActiveCommand();
+        var SlotIndex = ViewportSlots.Count;
+        ViewportSlots.Add(SlotKind ?? "scene");
+        Commands.Add(new NativeUiDrawCommand
+        {
+            IndexOffset = 0,
+            IndexCount = 0,
+            TextureId = 0,
+            ScissorEnabled = 0,
+            ScissorX = (int)MathF.Floor(Bounds.X),
+            ScissorY = (int)MathF.Floor(Bounds.Y),
+            ScissorWidth = Math.Max(0, (int)MathF.Ceiling(Bounds.Width)),
+            ScissorHeight = Math.Max(0, (int)MathF.Ceiling(Bounds.Height)),
+            ViewportSlotIndex = SlotIndex,
+        });
+    }
+
+    public void AddRectFilled(UiRect Rect, UiColor Color)
+    {
+        if (Rect.Width <= 0.0f || Rect.Height <= 0.0f || Color.A == 0)
+        {
+            return;
+        }
+        EnsureDrawCommand(0);
+        var BaseVertex = Vertices.Count;
+        EmitVertex(Rect.X, Rect.Y, 0.0f, 0.0f, Color);
+        EmitVertex(Rect.Right, Rect.Y, 1.0f, 0.0f, Color);
+        EmitVertex(Rect.Right, Rect.Bottom, 1.0f, 1.0f, Color);
+        EmitVertex(Rect.X, Rect.Bottom, 0.0f, 1.0f, Color);
+        AddQuadIndices(BaseVertex);
+    }
+
+    public void AddBrushFilled(
+        UiRect Rect,
+        UiBrush Brush,
+        UiCornerRadius Radius,
+        Func<string, (int TextureId, int Width, int Height)>? ResolveTexture = null)
+    {
+        if (Rect.Width <= 0.0f || Rect.Height <= 0.0f || Brush.Kind == UiBrushKind.None)
+        {
+            return;
+        }
+        if (Brush.Kind == UiBrushKind.Solid)
+        {
+            AddRoundedRectFilled(Rect, Brush.Color, Radius);
+            return;
+        }
+        if (Brush.Kind == UiBrushKind.LinearGradient)
+        {
+            AddLinearGradientFilled(Rect, Brush.Color, Brush.EndColor, Brush.GradientAngleDegrees, Radius);
+            return;
+        }
+        if ((Brush.Kind == UiBrushKind.Image || Brush.Kind == UiBrushKind.NineSlice) && ResolveTexture is not null)
+        {
+            var Info = ResolveTexture(Brush.ImageAsset);
+            if (Info.TextureId > 0)
+            {
+                if (Brush.Kind == UiBrushKind.NineSlice)
+                {
+                    AddNineSlice(Rect, Info.TextureId, Info.Width, Info.Height, Brush.NineSliceMargins, Brush.Color);
+                }
+                else
+                {
+                    AddImage(Rect, Info.TextureId, Brush.Color);
+                }
+                return;
+            }
+        }
+        if (Brush.Color.A > 0)
+        {
+            AddRoundedRectFilled(Rect, Brush.Color, Radius);
+        }
+    }
+
+    public void AddRoundedRectFilled(UiRect Rect, UiColor Color, UiCornerRadius Radius)
+    {
+        if (Rect.Width <= 0.0f || Rect.Height <= 0.0f || Color.A == 0)
+        {
+            return;
+        }
+        if (Radius.IsZero)
+        {
+            AddRectFilled(Rect, Color);
+            return;
+        }
+        var HalfMin = MathF.Min(Rect.Width, Rect.Height) * 0.5f;
+        var Rtl = Math.Clamp(Radius.TopLeft, 0.0f, HalfMin);
+        var Rtr = Math.Clamp(Radius.TopRight, 0.0f, HalfMin);
+        var Rbr = Math.Clamp(Radius.BottomRight, 0.0f, HalfMin);
+        var Rbl = Math.Clamp(Radius.BottomLeft, 0.0f, HalfMin);
+
+        EnsureDrawCommand(0);
+        const int CornerSegments = 6;
+        var Perimeter = new List<Vector2>(CornerSegments * 4 + 4);
+        AppendCornerArc(Perimeter, Rect.X + Rtl, Rect.Y + Rtl, Rtl, MathF.PI, MathF.PI * 1.5f, CornerSegments);
+        AppendCornerArc(Perimeter, Rect.Right - Rtr, Rect.Y + Rtr, Rtr, MathF.PI * 1.5f, MathF.PI * 2.0f, CornerSegments);
+        AppendCornerArc(Perimeter, Rect.Right - Rbr, Rect.Bottom - Rbr, Rbr, 0.0f, MathF.PI * 0.5f, CornerSegments);
+        AppendCornerArc(Perimeter, Rect.X + Rbl, Rect.Bottom - Rbl, Rbl, MathF.PI * 0.5f, MathF.PI, CornerSegments);
+
+        if (Perimeter.Count < 3)
+        {
+            return;
+        }
+
+        var CenterX = Rect.X + Rect.Width * 0.5f;
+        var CenterY = Rect.Y + Rect.Height * 0.5f;
+        var CenterIndex = Vertices.Count;
+        EmitVertex(CenterX, CenterY, 0.5f, 0.5f, Color);
+
+        var FirstPerimeter = Vertices.Count;
+        for (var I = 0; I < Perimeter.Count; I++)
+        {
+            var Pt = Perimeter[I];
+            var U = (Pt.X - Rect.X) / Rect.Width;
+            var V = (Pt.Y - Rect.Y) / Rect.Height;
+            EmitVertex(Pt.X, Pt.Y, U, V, Color);
+        }
+
+        for (var I = 0; I < Perimeter.Count; I++)
+        {
+            var Next = (I + 1) % Perimeter.Count;
+            Indices.Add(CenterIndex);
+            Indices.Add(FirstPerimeter + I);
+            Indices.Add(FirstPerimeter + Next);
+            ActiveCommand.IndexCount += 3;
+        }
+    }
+
+    public void AddLinearGradientFilled(
+        UiRect Rect,
+        UiColor StartColor,
+        UiColor EndColor,
+        float AngleDegrees,
+        UiCornerRadius Radius)
+    {
+        if (Rect.Width <= 0.0f || Rect.Height <= 0.0f || (StartColor.A == 0 && EndColor.A == 0))
+        {
+            return;
+        }
+        var Radians = AngleDegrees * MathF.PI / 180.0f;
+        var Dir = new Vector2(MathF.Cos(Radians), MathF.Sin(Radians));
+        UiColor ColorAt(float Nx, float Ny)
+        {
+            var CenteredX = Nx - 0.5f;
+            var CenteredY = Ny - 0.5f;
+            var T = CenteredX * Dir.X + CenteredY * Dir.Y + 0.5f;
+            return UiColorUtilities.Lerp(StartColor, EndColor, T);
+        }
+
+        EnsureDrawCommand(0);
+        if (Radius.IsZero)
+        {
+            var Base = Vertices.Count;
+            EmitVertex(Rect.X, Rect.Y, 0.0f, 0.0f, ColorAt(0.0f, 0.0f));
+            EmitVertex(Rect.Right, Rect.Y, 1.0f, 0.0f, ColorAt(1.0f, 0.0f));
+            EmitVertex(Rect.Right, Rect.Bottom, 1.0f, 1.0f, ColorAt(1.0f, 1.0f));
+            EmitVertex(Rect.X, Rect.Bottom, 0.0f, 1.0f, ColorAt(0.0f, 1.0f));
+            AddQuadIndices(Base);
+            return;
+        }
+
+        var HalfMin = MathF.Min(Rect.Width, Rect.Height) * 0.5f;
+        var Rtl = Math.Clamp(Radius.TopLeft, 0.0f, HalfMin);
+        var Rtr = Math.Clamp(Radius.TopRight, 0.0f, HalfMin);
+        var Rbr = Math.Clamp(Radius.BottomRight, 0.0f, HalfMin);
+        var Rbl = Math.Clamp(Radius.BottomLeft, 0.0f, HalfMin);
+
+        const int CornerSegments = 6;
+        var Perimeter = new List<Vector2>(CornerSegments * 4 + 4);
+        AppendCornerArc(Perimeter, Rect.X + Rtl, Rect.Y + Rtl, Rtl, MathF.PI, MathF.PI * 1.5f, CornerSegments);
+        AppendCornerArc(Perimeter, Rect.Right - Rtr, Rect.Y + Rtr, Rtr, MathF.PI * 1.5f, MathF.PI * 2.0f, CornerSegments);
+        AppendCornerArc(Perimeter, Rect.Right - Rbr, Rect.Bottom - Rbr, Rbr, 0.0f, MathF.PI * 0.5f, CornerSegments);
+        AppendCornerArc(Perimeter, Rect.X + Rbl, Rect.Bottom - Rbl, Rbl, MathF.PI * 0.5f, MathF.PI, CornerSegments);
+
+        var CenterIndex = Vertices.Count;
+        EmitVertex(Rect.X + Rect.Width * 0.5f, Rect.Y + Rect.Height * 0.5f, 0.5f, 0.5f, ColorAt(0.5f, 0.5f));
+        var FirstPerimeter = Vertices.Count;
+        for (var I = 0; I < Perimeter.Count; I++)
+        {
+            var Pt = Perimeter[I];
+            var U = (Pt.X - Rect.X) / Rect.Width;
+            var V = (Pt.Y - Rect.Y) / Rect.Height;
+            EmitVertex(Pt.X, Pt.Y, U, V, ColorAt(U, V));
+        }
+        for (var I = 0; I < Perimeter.Count; I++)
+        {
+            var Next = (I + 1) % Perimeter.Count;
+            Indices.Add(CenterIndex);
+            Indices.Add(FirstPerimeter + I);
+            Indices.Add(FirstPerimeter + Next);
+            ActiveCommand.IndexCount += 3;
+        }
+    }
+
+    public void AddRoundedRectBorder(UiRect Rect, UiBorderSpec Border, UiCornerRadius Radius)
+    {
+        if (Rect.Width <= 0.0f || Rect.Height <= 0.0f || Border.Thickness <= 0.0f || Border.Color.A == 0)
+        {
+            return;
+        }
+        var T = MathF.Min(Border.Thickness, MathF.Min(Rect.Width, Rect.Height) * 0.5f);
+        if (T <= 0.0f)
+        {
+            return;
+        }
+
+        if (Border.Dashed)
+        {
+            AddDashedBorder(Rect, T, Border.Color, Border.DashLength, Border.GapLength);
+            return;
+        }
+
+        if (Radius.IsZero)
+        {
+            AddRectFilled(new UiRect(Rect.X, Rect.Y, Rect.Width, T), Border.Color);
+            AddRectFilled(new UiRect(Rect.X, Rect.Bottom - T, Rect.Width, T), Border.Color);
+            AddRectFilled(new UiRect(Rect.X, Rect.Y + T, T, MathF.Max(0.0f, Rect.Height - T * 2.0f)), Border.Color);
+            AddRectFilled(new UiRect(Rect.Right - T, Rect.Y + T, T, MathF.Max(0.0f, Rect.Height - T * 2.0f)), Border.Color);
+            return;
+        }
+
+        var HalfMin = MathF.Min(Rect.Width, Rect.Height) * 0.5f;
+        var Rtl = Math.Clamp(Radius.TopLeft, 0.0f, HalfMin);
+        var Rtr = Math.Clamp(Radius.TopRight, 0.0f, HalfMin);
+        var Rbr = Math.Clamp(Radius.BottomRight, 0.0f, HalfMin);
+        var Rbl = Math.Clamp(Radius.BottomLeft, 0.0f, HalfMin);
+
+        const int Segments = 6;
+        var Outer = new List<Vector2>(Segments * 4 + 4);
+        AppendCornerArc(Outer, Rect.X + Rtl, Rect.Y + Rtl, Rtl, MathF.PI, MathF.PI * 1.5f, Segments);
+        AppendCornerArc(Outer, Rect.Right - Rtr, Rect.Y + Rtr, Rtr, MathF.PI * 1.5f, MathF.PI * 2.0f, Segments);
+        AppendCornerArc(Outer, Rect.Right - Rbr, Rect.Bottom - Rbr, Rbr, 0.0f, MathF.PI * 0.5f, Segments);
+        AppendCornerArc(Outer, Rect.X + Rbl, Rect.Bottom - Rbl, Rbl, MathF.PI * 0.5f, MathF.PI, Segments);
+
+        var Inner = new List<Vector2>(Segments * 4 + 4);
+        var InnerRect = new UiRect(Rect.X + T, Rect.Y + T, MathF.Max(0.0f, Rect.Width - T * 2.0f), MathF.Max(0.0f, Rect.Height - T * 2.0f));
+        var IHalfMin = MathF.Min(InnerRect.Width, InnerRect.Height) * 0.5f;
+        var Irtl = Math.Clamp(MathF.Max(0.0f, Rtl - T), 0.0f, IHalfMin);
+        var Irtr = Math.Clamp(MathF.Max(0.0f, Rtr - T), 0.0f, IHalfMin);
+        var Irbr = Math.Clamp(MathF.Max(0.0f, Rbr - T), 0.0f, IHalfMin);
+        var Irbl = Math.Clamp(MathF.Max(0.0f, Rbl - T), 0.0f, IHalfMin);
+        AppendCornerArc(Inner, InnerRect.X + Irtl, InnerRect.Y + Irtl, Irtl, MathF.PI, MathF.PI * 1.5f, Segments);
+        AppendCornerArc(Inner, InnerRect.Right - Irtr, InnerRect.Y + Irtr, Irtr, MathF.PI * 1.5f, MathF.PI * 2.0f, Segments);
+        AppendCornerArc(Inner, InnerRect.Right - Irbr, InnerRect.Bottom - Irbr, Irbr, 0.0f, MathF.PI * 0.5f, Segments);
+        AppendCornerArc(Inner, InnerRect.X + Irbl, InnerRect.Bottom - Irbl, Irbl, MathF.PI * 0.5f, MathF.PI, Segments);
+
+        var Count = Math.Min(Outer.Count, Inner.Count);
+        if (Count < 3)
+        {
+            return;
+        }
+        EnsureDrawCommand(0);
+        var Base = Vertices.Count;
+        for (var I = 0; I < Count; I++)
+        {
+            EmitVertex(Outer[I].X, Outer[I].Y, 0.0f, 0.0f, Border.Color);
+            EmitVertex(Inner[I].X, Inner[I].Y, 0.0f, 0.0f, Border.Color);
+        }
+        for (var I = 0; I < Count; I++)
+        {
+            var Next = (I + 1) % Count;
+            var O0 = Base + I * 2;
+            var I0 = O0 + 1;
+            var O1 = Base + Next * 2;
+            var I1 = O1 + 1;
+            Indices.Add(O0);
+            Indices.Add(O1);
+            Indices.Add(I1);
+            Indices.Add(O0);
+            Indices.Add(I1);
+            Indices.Add(I0);
+            ActiveCommand.IndexCount += 6;
+        }
+    }
+
+    public void AddShadow(UiRect Rect, UiCornerRadius Radius, UiShadowSpec Shadow)
+    {
+        if (Rect.Width <= 0.0f || Rect.Height <= 0.0f || Shadow.Color.A == 0)
+        {
+            return;
+        }
+        if (Shadow.BlurRadius <= 0.0f && Shadow.OffsetX == 0.0f && Shadow.OffsetY == 0.0f)
+        {
+            return;
+        }
+
+        const int Steps = 3;
+        var MaxSpread = MathF.Max(1.0f, Shadow.BlurRadius);
+        for (var Step = Steps; Step >= 1; Step--)
+        {
+            var Ratio = Step / (float)Steps;
+            var Expand = MaxSpread * Ratio;
+            var Weight = (1.0f - Ratio * 0.72f) / Steps;
+            var RingColor = Shadow.Color.MultiplyAlpha(Weight * 1.4f);
+            var ShadowRect = new UiRect(
+                Rect.X + Shadow.OffsetX - Expand,
+                Rect.Y + Shadow.OffsetY - Expand,
+                Rect.Width + Expand * 2.0f,
+                Rect.Height + Expand * 2.0f);
+            var RingRadius = Radius.IsZero
+                ? UiCornerRadius.Zero
+                : new UiCornerRadius(
+                    Radius.TopLeft + Expand,
+                    Radius.TopRight + Expand,
+                    Radius.BottomRight + Expand,
+                    Radius.BottomLeft + Expand);
+            AddRoundedRectFilled(ShadowRect, RingColor, RingRadius);
+        }
+    }
+
+    public void AddImage(UiRect Rect, int TextureId, UiColor Tint, UiRect? UvRect = null)
+    {
+        if (Rect.Width <= 0.0f || Rect.Height <= 0.0f || TextureId <= 0 || Tint.A == 0)
+        {
+            return;
+        }
+        var Uv = UvRect ?? new UiRect(0.0f, 0.0f, 1.0f, 1.0f);
+        EnsureDrawCommand(TextureId);
+        var Base = Vertices.Count;
+        EmitVertex(Rect.X, Rect.Y, Uv.X, Uv.Y, Tint);
+        EmitVertex(Rect.Right, Rect.Y, Uv.Right, Uv.Y, Tint);
+        EmitVertex(Rect.Right, Rect.Bottom, Uv.Right, Uv.Bottom, Tint);
+        EmitVertex(Rect.X, Rect.Bottom, Uv.X, Uv.Bottom, Tint);
+        AddQuadIndices(Base);
+    }
+
+    public void AddNineSlice(
+        UiRect Rect,
+        int TextureId,
+        int TexWidth,
+        int TexHeight,
+        UiThickness Margins,
+        UiColor Tint)
+    {
+        if (Rect.Width <= 0.0f || Rect.Height <= 0.0f || TextureId <= 0 || TexWidth <= 0 || TexHeight <= 0 || Tint.A == 0)
+        {
+            return;
+        }
+        var LeftPx = Math.Clamp(Margins.Left, 0.0f, MathF.Min(Rect.Width * 0.5f, TexWidth * 0.49f));
+        var RightPx = Math.Clamp(Margins.Right, 0.0f, MathF.Min(Rect.Width * 0.5f, TexWidth * 0.49f));
+        var TopPx = Math.Clamp(Margins.Top, 0.0f, MathF.Min(Rect.Height * 0.5f, TexHeight * 0.49f));
+        var BottomPx = Math.Clamp(Margins.Bottom, 0.0f, MathF.Min(Rect.Height * 0.5f, TexHeight * 0.49f));
+
+        Span<float> Xs = [Rect.X, Rect.X + LeftPx, Rect.Right - RightPx, Rect.Right];
+        Span<float> Ys = [Rect.Y, Rect.Y + TopPx, Rect.Bottom - BottomPx, Rect.Bottom];
+        Span<float> Us = [0.0f, LeftPx / TexWidth, 1.0f - RightPx / TexWidth, 1.0f];
+        Span<float> Vs = [0.0f, TopPx / TexHeight, 1.0f - BottomPx / TexHeight, 1.0f];
+
+        EnsureDrawCommand(TextureId);
+        for (var Row = 0; Row < 3; Row++)
+        {
+            for (var Col = 0; Col < 3; Col++)
+            {
+                var W = Xs[Col + 1] - Xs[Col];
+                var H = Ys[Row + 1] - Ys[Row];
+                if (W <= 0.0f || H <= 0.0f)
+                {
+                    continue;
+                }
+                var Base = Vertices.Count;
+                EmitVertex(Xs[Col], Ys[Row], Us[Col], Vs[Row], Tint);
+                EmitVertex(Xs[Col + 1], Ys[Row], Us[Col + 1], Vs[Row], Tint);
+                EmitVertex(Xs[Col + 1], Ys[Row + 1], Us[Col + 1], Vs[Row + 1], Tint);
+                EmitVertex(Xs[Col], Ys[Row + 1], Us[Col], Vs[Row + 1], Tint);
+                AddQuadIndices(Base);
+            }
+        }
+    }
+
+    public void AddLine(Vector2 Start, Vector2 End, UiColor Color, float Thickness = 1.0f)
+    {
+        if (Color.A == 0 || Thickness <= 0.0f)
+        {
+            return;
+        }
+        var Delta = End - Start;
+        var Length = Delta.Length();
+        if (Length <= 0.0001f)
+        {
+            return;
+        }
+        var Normal = new Vector2(-Delta.Y, Delta.X) * (Thickness * 0.5f / Length);
+        EnsureDrawCommand(0);
+        var Base = Vertices.Count;
+        EmitVertex(Start.X + Normal.X, Start.Y + Normal.Y, 0.0f, 0.0f, Color);
+        EmitVertex(End.X + Normal.X, End.Y + Normal.Y, 1.0f, 0.0f, Color);
+        EmitVertex(End.X - Normal.X, End.Y - Normal.Y, 1.0f, 1.0f, Color);
+        EmitVertex(Start.X - Normal.X, Start.Y - Normal.Y, 0.0f, 1.0f, Color);
+        AddQuadIndices(Base);
+    }
+
+    public void AddPolyline(ReadOnlySpan<Vector2> Points, UiColor Color, float Thickness = 1.0f, bool Closed = false)
+    {
+        if (Points.Length < 2 || Color.A == 0)
+        {
+            return;
+        }
+        for (var I = 0; I < Points.Length - 1; I++)
+        {
+            AddLine(Points[I], Points[I + 1], Color, Thickness);
+        }
+        if (Closed && Points.Length >= 3)
+        {
+            AddLine(Points[Points.Length - 1], Points[0], Color, Thickness);
+        }
+    }
+
+    public void AddBezierCubic(
+        Vector2 P0,
+        Vector2 P1,
+        Vector2 P2,
+        Vector2 P3,
+        UiColor Color,
+        float Thickness = 1.5f,
+        int Segments = 16)
+    {
+        var Count = Math.Clamp(Segments, 2, 64);
+        var Previous = P0;
+        for (var I = 1; I <= Count; I++)
+        {
+            var T = I / (float)Count;
+            var U = 1.0f - T;
+            var Point =
+                (U * U * U) * P0 +
+                (3.0f * U * U * T) * P1 +
+                (3.0f * U * T * T) * P2 +
+                (T * T * T) * P3;
+            AddLine(Previous, Point, Color, Thickness);
+            Previous = Point;
+        }
+    }
+
+    public void AddText(
+        UiRect Bounds,
+        string Text,
+        UiFontRole FontRole,
+        float FontSize,
+        UiColor Color,
+        UiTextAlignment AlignH = UiTextAlignment.Left,
+        UiVerticalAlignment AlignV = UiVerticalAlignment.Center,
+        UiTextOverflow Overflow = UiTextOverflow.Ellipsis)
+    {
+        if (string.IsNullOrEmpty(Text) || Bounds.Width <= 0.0f || Bounds.Height <= 0.0f || Color.A == 0)
+        {
+            return;
+        }
+        var Font = UiFontEngine.Shared;
+        var Layout = Font.LayoutText(Text, FontRole, FontSize, Bounds.Width, Overflow);
+        if (Layout.Lines.Count == 0)
+        {
+            return;
+        }
+
+        var TotalHeight = Layout.Height;
+        var StartY = AlignV switch
+        {
+            UiVerticalAlignment.Top => Bounds.Y,
+            UiVerticalAlignment.Bottom => Bounds.Bottom - TotalHeight,
+            _ => Bounds.Y + (Bounds.Height - TotalHeight) * 0.5f,
+        };
+
+        EnsureDrawCommand(-1);
+        for (var LineIndex = 0; LineIndex < Layout.Lines.Count; LineIndex++)
+        {
+            var Line = Layout.Lines[LineIndex];
+            var CursorX = AlignH switch
+            {
+                UiTextAlignment.Center => Bounds.X + (Bounds.Width - Line.Width) * 0.5f,
+                UiTextAlignment.Right => Bounds.Right - Line.Width,
+                _ => Bounds.X,
+            };
+            var BaselineY = StartY + LineIndex * Layout.LineHeight + Layout.Ascender;
+
+            var Index = Line.StartIndex;
+            var LineEnd = Line.StartIndex + Line.Length;
+            while (Index < LineEnd)
+            {
+                var Status = Rune.DecodeFromUtf16(Layout.DisplayText.AsSpan(Index, LineEnd - Index), out var Codepoint, out var Consumed);
+                var Step = Math.Max(1, Consumed);
+                var Code = Status == System.Buffers.OperationStatus.Done ? (uint)Codepoint.Value : (uint)'?';
+                var Metric = Font.GetGlyph(FontRole, FontSize, Code);
+                if (Metric.Width > 0.0f && Metric.Height > 0.0f)
+                {
+                    var Gx = MathF.Round(CursorX + Metric.BearingX);
+                    var Gy = MathF.Round(BaselineY - Metric.BearingY);
+                    var Base = Vertices.Count;
+                    EmitVertex(Gx, Gy, Metric.U0, Metric.V0, Color);
+                    EmitVertex(Gx + Metric.Width, Gy, Metric.U1, Metric.V0, Color);
+                    EmitVertex(Gx + Metric.Width, Gy + Metric.Height, Metric.U1, Metric.V1, Color);
+                    EmitVertex(Gx, Gy + Metric.Height, Metric.U0, Metric.V1, Color);
+                    AddQuadIndices(Base);
+                }
+                CursorX += Metric.AdvanceX;
+                Index += Step;
+            }
+        }
+    }
+
+    internal bool PinAndSubmit(string HostId, string SlotId, float Width, float Height)
+    {
+        FlushActiveCommand();
+        if (!NativeUiBridge.HasCanvasApi)
+        {
+            return false;
+        }
+        var VertexSpan = CollectionsMarshal.AsSpan(Vertices);
+        var IndexSpan = CollectionsMarshal.AsSpan(Indices);
+        var CommandSpan = CollectionsMarshal.AsSpan(Commands);
+        fixed (NativeUiVertex* VertexPtr = VertexSpan)
+        fixed (int* IndexPtr = IndexSpan)
+        fixed (NativeUiDrawCommand* CommandPtr = CommandSpan)
+        {
+            var Batch = new NativeUiCanvasBatch
+            {
+                Vertices = VertexPtr,
+                Indices = IndexPtr,
+                Commands = CommandPtr,
+                VertexCount = Vertices.Count,
+                IndexCount = Indices.Count,
+                CommandCount = Commands.Count,
+                Reserved = 0,
+                Width = Width,
+                Height = Height,
+            };
+            return NativeUiBridge.SubmitCanvas(HostId, SlotId, &Batch);
+        }
+    }
+
+    private void AddDashedBorder(UiRect Rect, float Thickness, UiColor Color, float DashLength, float GapLength)
+    {
+        var Dash = MathF.Max(2.0f, DashLength);
+        var Gap = MathF.Max(1.0f, GapLength);
+        var Step = Dash + Gap;
+
+        for (var X = Rect.X; X < Rect.Right; X += Step)
+        {
+            var W = MathF.Min(Dash, Rect.Right - X);
+            AddRectFilled(new UiRect(X, Rect.Y, W, Thickness), Color);
+            AddRectFilled(new UiRect(X, Rect.Bottom - Thickness, W, Thickness), Color);
+        }
+        for (var Y = Rect.Y + Thickness; Y < Rect.Bottom - Thickness; Y += Step)
+        {
+            var H = MathF.Min(Dash, Rect.Bottom - Thickness - Y);
+            if (H > 0.0f)
+            {
+                AddRectFilled(new UiRect(Rect.X, Y, Thickness, H), Color);
+                AddRectFilled(new UiRect(Rect.Right - Thickness, Y, Thickness, H), Color);
+            }
+        }
+    }
+
+    private static void AppendCornerArc(
+        List<Vector2> Output,
+        float Cx,
+        float Cy,
+        float Radius,
+        float StartAngle,
+        float EndAngle,
+        int Segments)
+    {
+        if (Radius <= 0.01f)
+        {
+            Output.Add(new Vector2(Cx, Cy));
+            return;
+        }
+        for (var I = 0; I <= Segments; I++)
+        {
+            var Angle = StartAngle + (EndAngle - StartAngle) * (I / (float)Segments);
+            Output.Add(new Vector2(Cx + MathF.Cos(Angle) * Radius, Cy + MathF.Sin(Angle) * Radius));
+        }
+    }
+
+    private void EnsureDrawCommand(int TextureId)
+    {
+        var HasClip = ClipStack.Count > 0;
+        var Clip = HasClip ? ClipStack.Peek() : default;
+        var ScissorEnabled = HasClip ? 1 : 0;
+        var ScissorX = HasClip ? (int)MathF.Floor(Clip.X) : 0;
+        var ScissorY = HasClip ? (int)MathF.Floor(Clip.Y) : 0;
+        var ScissorW = HasClip ? Math.Max(0, (int)MathF.Ceiling(Clip.Width)) : 0;
+        var ScissorH = HasClip ? Math.Max(0, (int)MathF.Ceiling(Clip.Height)) : 0;
+
+        if (HasActiveCommand &&
+            ActiveCommand.ViewportSlotIndex < 0 &&
+            ActiveCommand.TextureId == TextureId &&
+            ActiveCommand.ScissorEnabled == ScissorEnabled &&
+            (ScissorEnabled == 0 ||
+                (ActiveCommand.ScissorX == ScissorX &&
+                 ActiveCommand.ScissorY == ScissorY &&
+                 ActiveCommand.ScissorWidth == ScissorW &&
+                 ActiveCommand.ScissorHeight == ScissorH)))
+        {
+            return;
+        }
+
+        FlushActiveCommand();
+        HasActiveCommand = true;
+        ActiveCommand = new NativeUiDrawCommand
+        {
+            IndexOffset = Indices.Count,
+            IndexCount = 0,
+            TextureId = TextureId,
+            ScissorEnabled = ScissorEnabled,
+            ScissorX = ScissorX,
+            ScissorY = ScissorY,
+            ScissorWidth = ScissorW,
+            ScissorHeight = ScissorH,
+            ViewportSlotIndex = -1,
+        };
+    }
+
+    private void FlushActiveCommand()
+    {
+        if (!HasActiveCommand)
+        {
+            return;
+        }
+        if (ActiveCommand.IndexCount > 0)
+        {
+            Commands.Add(ActiveCommand);
+        }
+        HasActiveCommand = false;
+    }
+
+    private void EmitVertex(float X, float Y, float U, float V, UiColor Color)
+    {
+        UiColorUtilities.ToPremultipliedBytes(Color, out var R, out var G, out var B, out var A);
+        Vertices.Add(new NativeUiVertex
+        {
+            X = X,
+            Y = Y,
+            U = U,
+            V = V,
+            R = R,
+            G = G,
+            B = B,
+            A = A,
+        });
+    }
+
+    private void AddQuadIndices(int BaseVertex)
+    {
+        Indices.Add(BaseVertex + 0);
+        Indices.Add(BaseVertex + 1);
+        Indices.Add(BaseVertex + 2);
+        Indices.Add(BaseVertex + 0);
+        Indices.Add(BaseVertex + 2);
+        Indices.Add(BaseVertex + 3);
+        ActiveCommand.IndexCount += 6;
+    }
+}

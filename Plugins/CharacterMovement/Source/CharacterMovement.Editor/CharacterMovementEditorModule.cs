@@ -65,7 +65,7 @@ public sealed class CharacterMovementEditorModule : ISharpEngineModule
         {
             return null;
         }
-        var Registry = Context.Runtime.Components;
+        var Registry = Context.Components;
         var GroundModeId = Character.State["GroundModeId"]?.GetValue<string>() ?? "";
         var AirModeId = Character.State["AirModeId"]?.GetValue<string>() ?? "";
         var Modes = Entity.Components

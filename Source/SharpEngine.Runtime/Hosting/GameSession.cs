@@ -64,6 +64,11 @@ internal sealed class GameSession : IComponentRuntime, ISubsystemRuntime, IDispo
             Instance = new RuntimeInstance(Assets, SubsystemLifetime, Input, "game");
             _settings = new DevelopmentSettingsRegistry(projectRoot, engineRoot);
             var registry = ComponentRegistry.CreateBuiltin();
+            foreach (var EngineAsm in engineModuleAssemblies)
+            {
+                System.Runtime.CompilerServices.RuntimeHelpers.RunModuleConstructor(EngineAsm.ManifestModule.ModuleHandle);
+                UiCustomWidgetRegistry.RegisterAssembly(EngineAsm);
+            }
             _engineModules = EngineModuleHost.Prepare("Game", engineModuleAssemblies);
             _engineModules.Start((id, type) =>
                 new ModuleContext(projectRoot, id, type, Ui, Input, this));
@@ -71,6 +76,8 @@ internal sealed class GameSession : IComponentRuntime, ISubsystemRuntime, IDispo
             foreach (var (assembly, id, type, hash) in _modules.Assemblies)
             {
                 if (type != "Runtime") throw new InvalidDataException("Game may only start Runtime Modules");
+                System.Runtime.CompilerServices.RuntimeHelpers.RunModuleConstructor(assembly.ManifestModule.ModuleHandle);
+                UiCustomWidgetRegistry.RegisterAssembly(assembly);
                 registry.RegisterAssembly(assembly, id, hash);
                 _settings.RegisterAssembly(assembly, SettingsScope.Project);
             }
@@ -118,8 +125,14 @@ internal sealed class GameSession : IComponentRuntime, ISubsystemRuntime, IDispo
         }
     }
 
+    public void TickUi(float Seconds, float Width, float Height)
+    {
+        Ui.Tick(Seconds, Width, Height);
+    }
+
     public void Dispose()
     {
+        Ui.ClearScreen();
         Instance?.Dispose();
         Instance = null;
         RuntimeWorld = null;

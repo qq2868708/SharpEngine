@@ -628,9 +628,8 @@ public sealed class ContentManager
         return Path.GetExtension(path).ToLowerInvariant() switch
         {
             ".sui" => "UiDocument",
-            ".rml" => "RmlDocument",
-            ".rcss" => "StyleSheet",
-            ".sglobalcss" => "GlobalStyleSheet",
+            ".suitheme" => "UiTheme",
+            ".suistyle" => "UiStyle",
             ".xml" => "Xml",
             ".json" => "Json",
             ".png" or ".jpg" or ".jpeg" or ".tga" or ".bmp" => "Texture",

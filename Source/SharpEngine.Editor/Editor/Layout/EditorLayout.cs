@@ -879,6 +879,7 @@ public sealed class EditorLayoutSession
     private EditorLayoutDocument _document;
     private List<FloatingDockHostState> _floatingHosts = [];
     private readonly HashSet<string> PaneIds;
+    private readonly HashSet<string> DynamicPaneIds = new(StringComparer.Ordinal);
     private readonly string? FixedMainPaneId;
     private readonly bool UsesBuiltInLayout;
 
@@ -921,7 +922,7 @@ public sealed class EditorLayoutSession
         candidate.ActiveContentManagerId = activePaneId;
         candidate.ContentManagers = states.Select(CloneContentManager).ToList();
         var diagnostics = EditorLayoutValidator.ValidateSession(candidate, _floatingHosts,
-            PaneIds, FixedMainPaneId, UsesBuiltInLayout);
+            SessionPaneIds(), FixedMainPaneId, UsesBuiltInLayout);
         if (diagnostics.Count != 0)
             throw new EditorLayoutException("Cannot update content manager layout state.", diagnostics);
         if (candidate.ActiveContentManagerId == _document.ActiveContentManagerId &&
@@ -932,18 +933,73 @@ public sealed class EditorLayoutSession
         IsDirty = true;
     }
 
+    public bool IsDynamicPane(string PaneId)
+    {
+        return DynamicPaneIds.Contains(PaneId);
+    }
+
+    public void RegisterDynamicPane(string PaneId, bool DefaultVisible)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(PaneId);
+        if (PaneIds.Contains(PaneId) || DynamicPaneIds.Contains(PaneId))
+        {
+            throw new ArgumentException($"Pane '{PaneId}' is already registered.", nameof(PaneId));
+        }
+
+        DynamicPaneIds.Add(PaneId);
+        if (!DefaultVisible)
+        {
+            if (!_document.HiddenPaneIds.Contains(PaneId, StringComparer.Ordinal))
+            {
+                _document.HiddenPaneIds.Add(PaneId);
+                _document.HiddenPaneIds.Sort(StringComparer.Ordinal);
+            }
+            return;
+        }
+
+        _document.HiddenPaneIds.RemoveAll(Id => string.Equals(Id, PaneId, StringComparison.Ordinal));
+        var TargetGroup = FindPreferredDynamicPaneGroup(_document.MainHost.Root);
+        if (TargetGroup is not null)
+        {
+            TargetGroup.Panes.Add(new DockPaneState
+            {
+                PaneId = PaneId,
+            });
+            TargetGroup.ActivePaneId = PaneId;
+            return;
+        }
+
+        var Candidate = Capture();
+        AddFloatingHost(Candidate, PaneId);
+        Restore(Candidate);
+    }
+
+    public bool UnregisterDynamicPane(string PaneId)
+    {
+        if (!DynamicPaneIds.Remove(PaneId))
+        {
+            return false;
+        }
+
+        var Candidate = Capture();
+        RemovePane(Candidate, PaneId);
+        Restore(Candidate);
+        return true;
+    }
+
     public EditorLayoutMutationResult Apply(EditorLayoutCommand command)
     {
         var beforeRevision = Revision;
+        var ActivePaneIds = SessionPaneIds();
         if (command.Kind is not (EditorLayoutCommandKind.CloseFloatingHost or
                 EditorLayoutCommandKind.ResizeSplit) &&
-            !PaneIds.Contains(command.PaneId))
+            !ActivePaneIds.Contains(command.PaneId))
             return Failure("layout.command.unknown-pane", $"Unknown pane '{command.PaneId}'.", beforeRevision);
         var candidate = Capture();
         var error = ApplyCore(candidate, command);
         if (error is not null) return Failure(error.Value.Code, error.Value.Message, beforeRevision);
         var diagnostics = EditorLayoutValidator.ValidateSession(candidate.Document,
-            candidate.FloatingHosts, PaneIds, FixedMainPaneId, UsesBuiltInLayout);
+            candidate.FloatingHosts, ActivePaneIds, FixedMainPaneId, UsesBuiltInLayout);
         if (diagnostics.Count != 0)
             return new(false, "layout.command.invalid-result", "The layout command produced an invalid state.",
                 null, beforeRevision, beforeRevision, diagnostics);
@@ -962,23 +1018,102 @@ public sealed class EditorLayoutSession
             throw new EditorLayoutException("Cannot reset to an invalid engine default layout.", diagnostics);
         _document = EditorLayoutJson.Clone(engineDefault);
         _floatingHosts.Clear();
+        if (DynamicPaneIds.Count > 0)
+        {
+            foreach (var PaneId in DynamicPaneIds)
+            {
+                if (!_document.HiddenPaneIds.Contains(PaneId, StringComparer.Ordinal))
+                {
+                    _document.HiddenPaneIds.Add(PaneId);
+                }
+            }
+            _document.HiddenPaneIds.Sort(StringComparer.Ordinal);
+        }
         Revision++;
         IsDirty = true;
     }
 
     public EditorLayoutDocument CreatePersistentSnapshot()
     {
-        var snapshot = EditorLayoutJson.Clone(_document);
-        snapshot.HiddenPaneIds.AddRange(_floatingHosts.SelectMany(host =>
+        var PersistentSnapshot = Capture();
+        PersistentSnapshot.Document.HiddenPaneIds.AddRange(PersistentSnapshot.FloatingHosts.SelectMany(host =>
             EditorLayoutValidator.EnumeratePanes(host.Root)));
-        snapshot.HiddenPaneIds = snapshot.HiddenPaneIds.Distinct(StringComparer.Ordinal)
-            .OrderBy(id => id, StringComparer.Ordinal).ToList();
-        var diagnostics = EditorLayoutValidator.Validate(snapshot,
+        foreach (var DynamicPaneId in DynamicPaneIds)
+        {
+            RemovePane(PersistentSnapshot, DynamicPaneId);
+            PersistentSnapshot.Document.HiddenPaneIds.RemoveAll(Id =>
+                string.Equals(Id, DynamicPaneId, StringComparison.Ordinal));
+        }
+        PersistentSnapshot.Document.HiddenPaneIds = PersistentSnapshot.Document.HiddenPaneIds
+            .Distinct(StringComparer.Ordinal)
+            .OrderBy(id => id, StringComparer.Ordinal)
+            .ToList();
+        var diagnostics = EditorLayoutValidator.Validate(PersistentSnapshot.Document,
             AllowedPaneIds: PaneIds, FixedMainPaneId: FixedMainPaneId,
             ValidateContentManagerState: UsesBuiltInLayout);
         if (diagnostics.Count != 0)
             throw new EditorLayoutException("Cannot persist the current editor layout.", diagnostics);
-        return snapshot;
+        return PersistentSnapshot.Document;
+    }
+
+    private HashSet<string> SessionPaneIds()
+    {
+        if (DynamicPaneIds.Count == 0)
+        {
+            return PaneIds;
+        }
+        var Combined = new HashSet<string>(PaneIds, StringComparer.Ordinal);
+        Combined.UnionWith(DynamicPaneIds);
+        return Combined;
+    }
+
+    private DockTabGroupState? FindPreferredDynamicPaneGroup(DockNodeState Node)
+    {
+        var Groups = new List<DockTabGroupState>();
+        CollectGroups(Node, Groups);
+        for (var Index = 0; Index < Groups.Count; Index++)
+        {
+            var Group = Groups[Index];
+            if (Group.Panes.Any(Item => string.Equals(Item.PaneId, EditorPaneIds.Logs, StringComparison.Ordinal) ||
+                    string.Equals(Item.PaneId, EditorPaneIds.Console, StringComparison.Ordinal)))
+            {
+                return Group;
+            }
+        }
+        for (var Index = 0; Index < Groups.Count; Index++)
+        {
+            var Group = Groups[Index];
+            var IsPrimaryGroup = Group.Panes.Any(Item =>
+                string.Equals(Item.PaneId, FixedMainPaneId, StringComparison.Ordinal) ||
+                string.Equals(Item.PaneId, EditorPaneIds.Inspector, StringComparison.Ordinal) ||
+                string.Equals(Item.PaneId, EditorPaneIds.Hierarchy, StringComparison.Ordinal) ||
+                string.Equals(Item.PaneId, EditorPaneIds.Content, StringComparison.Ordinal));
+            if (!IsPrimaryGroup)
+            {
+                return Group;
+            }
+        }
+        return null;
+    }
+
+    private static void CollectGroups(DockNodeState Node, List<DockTabGroupState> Groups)
+    {
+        if (Node.Kind == DockNodeKind.Tabs)
+        {
+            if (Node.TabGroup is not null)
+            {
+                Groups.Add(Node.TabGroup);
+            }
+            return;
+        }
+        if (Node.First is not null)
+        {
+            CollectGroups(Node.First, Groups);
+        }
+        if (Node.Second is not null)
+        {
+            CollectGroups(Node.Second, Groups);
+        }
     }
 
     public void Save(EditorLayoutStore store, string engineRoot, string? projectRoot)

@@ -6,6 +6,9 @@
 #include "RenderCore/Public/GpuScene.h"
 #include "RenderCore/Public/RenderCore.h"
 
+struct NativeUiGlyphMetric;
+struct NativeUiCanvasBatch;
+
 using ManagedSetWindowTitleFn = void(__cdecl*)(void* windowHandle,
                                                const char* titleUtf8);
 using ManagedBeginUiFn = void(__cdecl*)(void* windowHandle,
@@ -123,10 +126,19 @@ using ManagedGetGameplayInputCaptureFn = uint8_t(__cdecl*)();
 using ManagedSupportsHostGpuSceneFn = uint8_t(__cdecl*)(const char* hostIdUtf8);
 using ManagedEnsureHostGpuMeshFn = uint8_t(__cdecl*)(const char* hostIdUtf8, const GpuMeshUpload* upload);
 using ManagedSubmitHostGpuSceneFn = uint8_t(__cdecl*)(const char* hostIdUtf8, const char* kindUtf8, const GpuSceneFrame* frame);
+using ManagedQueryUiGlyphsFn = uint8_t(__cdecl*)(uint32_t fontRole, float pixelSize,
+    const uint32_t* codepoints, uint32_t count, NativeUiGlyphMetric* outMetrics,
+    float* outLineHeight, float* outAscender);
+using ManagedRegisterUiTextureFn = int32_t(__cdecl*)(const char* uriOrPathUtf8,
+    int32_t* outWidth, int32_t* outHeight);
+using ManagedSubmitUiCanvasFn = uint8_t(__cdecl*)(const char* hostIdUtf8,
+    const char* slotIdUtf8, const NativeUiCanvasBatch* batch);
+using ManagedPublishUiSnapshotFn = void(__cdecl*)(const char* hostIdUtf8,
+    const char* slotIdUtf8, const char* elementsJsonUtf8);
 
 struct ManagedHostApi
 {
-    uint32_t Version = 22;
+    uint32_t Version = 23;
     ManagedSetWindowTitleFn SetWindowTitle = nullptr;
     ManagedBeginUiFn BeginUi = nullptr;
     ManagedUiPanelFn UiPanel = nullptr;
@@ -189,6 +201,11 @@ struct ManagedHostApi
     ManagedSupportsHostGpuSceneFn SupportsHostGpuScene = nullptr;
     ManagedEnsureHostGpuMeshFn EnsureHostGpuMesh = nullptr;
     ManagedSubmitHostGpuSceneFn SubmitHostGpuScene = nullptr;
+    // Version 23 appends FreeType glyph atlas queries, texture registration, retained UI canvas batches, and host snapshots.
+    ManagedQueryUiGlyphsFn QueryUiGlyphs = nullptr;
+    ManagedRegisterUiTextureFn RegisterUiTexture = nullptr;
+    ManagedSubmitUiCanvasFn SubmitUiCanvas = nullptr;
+    ManagedPublishUiSnapshotFn PublishUiSnapshot = nullptr;
 };
 
 // Resolved from a root .sharpproject manifest. User Module loading remains in
@@ -232,6 +249,16 @@ public:
                     int32_t x, int32_t y, float valueX, float valueY,
                     uint32_t buttons, uint32_t modifiers,
                     uint8_t uiHandled, uint8_t viewportFocused);
+    uint32_t UiCanvasPointer(const char* hostIdUtf8, const char* slotIdUtf8,
+                             uint32_t eventKind, int32_t x, int32_t y,
+                             uint32_t button, uint32_t buttons, uint32_t modifiers,
+                             float wheelX, float wheelY, const char* expectedElementIdUtf8,
+                             uint8_t* outAccepted, uint8_t* outHandled,
+                             char* resultUtf8, uint32_t resultCapacity);
+    uint32_t UiCanvasKey(const char* hostIdUtf8, const char* slotIdUtf8,
+                         uint32_t eventKind, uint32_t keyCode, uint32_t modifiers,
+                         const char* textUtf8, uint8_t* outAccepted, uint8_t* outHandled,
+                         char* resultUtf8, uint32_t resultCapacity);
     // Runs the embedded MCP stdio transport. The managed entry point owns
     // JSON-RPC dispatch so the same serialized scene/asset model is exposed
     // to AI clients without desktop automation.
@@ -256,5 +283,7 @@ private:
     void* ManagedViewportKeyFunction = nullptr;
     void* ManagedInputEventFunction = nullptr;
     void* ManagedRunMcpFunction = nullptr;
+    void* ManagedUiCanvasPointerFunction = nullptr;
+    void* ManagedUiCanvasKeyFunction = nullptr;
 };
 

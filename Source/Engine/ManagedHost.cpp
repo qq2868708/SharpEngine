@@ -66,6 +66,29 @@ namespace
                                               uint8_t uiHandled,
                                               uint8_t viewportFocused);
     using ManagedRunMcp = int(__cdecl*)();
+    using ManagedUiCanvasPointer = uint32_t(__cdecl*)(const char* hostIdUtf8,
+                                                      const char* slotIdUtf8,
+                                                      uint32_t eventKind,
+                                                      int32_t x, int32_t y,
+                                                      uint32_t button,
+                                                      uint32_t buttons,
+                                                      uint32_t modifiers,
+                                                      float wheelX, float wheelY,
+                                                      const char* expectedElementIdUtf8,
+                                                      uint8_t* outAccepted,
+                                                      uint8_t* outHandled,
+                                                      char* resultUtf8,
+                                                      uint32_t resultCapacity);
+    using ManagedUiCanvasKey = uint32_t(__cdecl*)(const char* hostIdUtf8,
+                                                  const char* slotIdUtf8,
+                                                  uint32_t eventKind,
+                                                  uint32_t keyCode,
+                                                  uint32_t modifiers,
+                                                  const char* textUtf8,
+                                                  uint8_t* outAccepted,
+                                                  uint8_t* outHandled,
+                                                  char* resultUtf8,
+                                                  uint32_t resultCapacity);
 
     const wchar_t* const UnmanagedCallersOnlyMethod =
         reinterpret_cast<const wchar_t*>(static_cast<uintptr_t>(-1));
@@ -455,15 +478,21 @@ bool ManagedHost::Initialize(const std::wstring& runtimeConfigPath,
 
     // ViewportInput is optional so older public managed assemblies remain loadable.
     if (!loadManagedFunction(L"ViewportInput", &ManagedViewportInputFunction))
+    {
         ManagedViewportInputFunction = nullptr;
+    }
     if (!loadManagedFunction(L"ViewportKey", &ManagedViewportKeyFunction))
+    {
         ManagedViewportKeyFunction = nullptr;
+    }
 #endif
 #if !defined(SHARPENGINE_SERVER)
     // Runtime UI screens route their semantic actions through this same entry point,
     // so the Game target must load it too. It stays optional for older assemblies.
     if (!loadManagedFunction(L"InvokeUiAction", &ManagedInvokeUiActionFunction))
+    {
         ManagedInvokeUiActionFunction = nullptr;
+    }
     if (!loadManagedFunction(L"InputEvent", &ManagedInputEventFunction))
     {
         ResetRuntime();
@@ -472,6 +501,14 @@ bool ManagedHost::Initialize(const std::wstring& runtimeConfigPath,
     if (!loadManagedFunction(L"RunMcp", &ManagedRunMcpFunction))
     {
         ManagedRunMcpFunction = nullptr;
+    }
+    if (!loadManagedFunction(L"UiCanvasPointer", &ManagedUiCanvasPointerFunction))
+    {
+        ManagedUiCanvasPointerFunction = nullptr;
+    }
+    if (!loadManagedFunction(L"UiCanvasKey", &ManagedUiCanvasKeyFunction))
+    {
+        ManagedUiCanvasKeyFunction = nullptr;
     }
 #endif
     return true;
@@ -542,6 +579,53 @@ void ManagedHost::InputEvent(const char* hostIdUtf8, uint32_t eventKind,
             modifiers, uiHandled, viewportFocused);
 }
 
+uint32_t ManagedHost::UiCanvasPointer(const char* hostIdUtf8, const char* slotIdUtf8,
+                                      uint32_t eventKind, int32_t x, int32_t y,
+                                      uint32_t button, uint32_t buttons, uint32_t modifiers,
+                                      float wheelX, float wheelY, const char* expectedElementIdUtf8,
+                                      uint8_t* outAccepted, uint8_t* outHandled,
+                                      char* resultUtf8, uint32_t resultCapacity)
+{
+    if (!ManagedUiCanvasPointerFunction)
+    {
+        if (outAccepted)
+        {
+            *outAccepted = 0;
+        }
+        if (outHandled)
+        {
+            *outHandled = 0;
+        }
+        return 0;
+    }
+    return reinterpret_cast<ManagedUiCanvasPointer>(ManagedUiCanvasPointerFunction)(
+        hostIdUtf8, slotIdUtf8, eventKind, x, y, button, buttons, modifiers,
+        wheelX, wheelY, expectedElementIdUtf8, outAccepted, outHandled,
+        resultUtf8, resultCapacity);
+}
+
+uint32_t ManagedHost::UiCanvasKey(const char* hostIdUtf8, const char* slotIdUtf8,
+                                  uint32_t eventKind, uint32_t keyCode, uint32_t modifiers,
+                                  const char* textUtf8, uint8_t* outAccepted, uint8_t* outHandled,
+                                  char* resultUtf8, uint32_t resultCapacity)
+{
+    if (!ManagedUiCanvasKeyFunction)
+    {
+        if (outAccepted)
+        {
+            *outAccepted = 0;
+        }
+        if (outHandled)
+        {
+            *outHandled = 0;
+        }
+        return 0;
+    }
+    return reinterpret_cast<ManagedUiCanvasKey>(ManagedUiCanvasKeyFunction)(
+        hostIdUtf8, slotIdUtf8, eventKind, keyCode, modifiers, textUtf8,
+        outAccepted, outHandled, resultUtf8, resultCapacity);
+}
+
 int ManagedHost::RunMcp()
 {
     if (!ManagedRunMcpFunction) return -1;
@@ -570,6 +654,8 @@ void ManagedHost::ResetRuntime()
     ManagedViewportKeyFunction = nullptr;
     ManagedInputEventFunction = nullptr;
     ManagedRunMcpFunction = nullptr;
+    ManagedUiCanvasPointerFunction = nullptr;
+    ManagedUiCanvasKeyFunction = nullptr;
     LoadAssemblyAndGetFunctionPointerFunction = nullptr;
 
     if (RuntimeContext && HostFxrModule)

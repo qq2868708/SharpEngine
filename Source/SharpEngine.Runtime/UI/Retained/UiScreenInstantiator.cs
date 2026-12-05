@@ -1,0 +1,1029 @@
+using System.Collections;
+using System.Globalization;
+using System.Text.Json.Nodes;
+using SharpEngine.Assets;
+
+namespace SharpEngine.UI;
+
+public sealed record UiInstantiationDiagnostic(
+    string Code,
+    string Severity,
+    string NodeId,
+    string Message);
+
+public sealed class UiScreenInstance : IDisposable
+{
+    internal UiScreenInstance(
+        UiWidget Root,
+        UiThemeTokens Theme,
+        UiBindingSession Session,
+        IReadOnlyList<UiInstantiationDiagnostic> Diagnostics)
+    {
+        this.Root = Root;
+        this.Theme = Theme;
+        this.Session = Session;
+        this.Diagnostics = Diagnostics;
+    }
+
+    public UiWidget Root
+    {
+        get;
+    }
+    public UiThemeTokens Theme
+    {
+        get;
+    }
+    public UiBindingSession Session
+    {
+        get;
+    }
+    public IReadOnlyList<UiInstantiationDiagnostic> Diagnostics
+    {
+        get;
+    }
+
+    public void Dispose()
+    {
+        Session.Dispose();
+    }
+}
+
+public sealed class UiScreenInstantiator
+{
+    private readonly AssetRegistry Assets;
+    private readonly Func<string, UiThemeAsset?>? ThemeOverride;
+    private readonly Func<string, UiStyleAsset?>? StyleOverride;
+    private readonly Func<string, UiDocumentAsset?>? DocumentOverride;
+
+    public UiScreenInstantiator(
+        AssetRegistry Assets,
+        Func<string, UiThemeAsset?>? ThemeOverride = null,
+        Func<string, UiStyleAsset?>? StyleOverride = null,
+        Func<string, UiDocumentAsset?>? DocumentOverride = null)
+    {
+        this.Assets = Assets;
+        this.ThemeOverride = ThemeOverride;
+        this.StyleOverride = StyleOverride;
+        this.DocumentOverride = DocumentOverride;
+    }
+
+    public UiScreenInstance Instantiate(
+        UiDocumentAsset Document,
+        object? ViewModel = null,
+        JsonObject? SampleValues = null,
+        IReadOnlyDictionary<string, IUiLayoutPart>? LegacyParts = null,
+        IReadOnlyDictionary<string, UiWidget>? WidgetSlots = null,
+        string? DocumentAssetId = null)
+    {
+        ArgumentNullException.ThrowIfNull(Document);
+        var Diagnostics = new List<UiInstantiationDiagnostic>();
+        var Theme = LoadTheme(Document.Theme, Diagnostics);
+        var StyleMap = LoadStyles(Document.Styles, Theme, Diagnostics);
+
+        var RootTarget = ViewModel ?? (object?)SampleValues ?? new JsonObject();
+        var ParameterDefaults = BuildParameterDefaults(Document);
+        var DataSource = new UiBindingDataSource(RootTarget, ParameterDefaults);
+        var Session = new UiBindingSession(ViewModel, DataSource);
+
+        var ActiveAssetIds = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        if (!string.IsNullOrWhiteSpace(DocumentAssetId))
+        {
+            ActiveAssetIds.Add(DocumentAssetId);
+        }
+
+        var RootWidget = BuildNode(
+            Document.Root,
+            Theme,
+            StyleMap,
+            DataSource,
+            Session,
+            WidgetSlots,
+            LegacyParts,
+            ActiveAssetIds,
+            Diagnostics);
+
+        Session.RefreshAll();
+        return new UiScreenInstance(RootWidget, Theme, Session, Diagnostics);
+    }
+
+    private UiWidget BuildNode(
+        UiWidgetNode Node,
+        UiThemeTokens Theme,
+        Dictionary<string, UiInteractiveStyle> Styles,
+        IUiBindingDataSource DataSource,
+        UiBindingSession Session,
+        IReadOnlyDictionary<string, UiWidget>? WidgetSlots,
+        IReadOnlyDictionary<string, IUiLayoutPart>? LegacyParts,
+        HashSet<string> CycleGuard,
+        List<UiInstantiationDiagnostic> Diagnostics)
+    {
+        if (Node.Type == "WidgetUse")
+        {
+            return InstantiateWidgetUse(
+                Node,
+                Theme,
+                Styles,
+                DataSource,
+                Session,
+                WidgetSlots,
+                LegacyParts,
+                CycleGuard,
+                Diagnostics);
+        }
+
+        if (Node.Type == "If")
+        {
+            return InstantiateIf(
+                Node,
+                Theme,
+                Styles,
+                DataSource,
+                Session,
+                WidgetSlots,
+                LegacyParts,
+                CycleGuard,
+                Diagnostics);
+        }
+
+        if (Node.Type == "Repeat")
+        {
+            return InstantiateRepeat(
+                Node,
+                Theme,
+                Styles,
+                DataSource,
+                Session,
+                WidgetSlots,
+                LegacyParts,
+                CycleGuard,
+                Diagnostics);
+        }
+
+        var Widget = CreateConcreteWidget(Node, Diagnostics);
+        ConfigureBaseProperties(Widget, Node, Theme, Styles, Diagnostics);
+        BindWidgetProperties(Widget, Node, DataSource, Session);
+
+        var SlotTarget = Widget as SlotWidget;
+        if (SlotTarget is not null)
+        {
+            var Key = !string.IsNullOrWhiteSpace(Node.Props.SlotName) ? Node.Props.SlotName : Node.Id;
+            if (!string.IsNullOrEmpty(Key) && WidgetSlots is not null)
+            {
+                UiWidget? Provided;
+                if (WidgetSlots.TryGetValue(Key, out Provided))
+                {
+                    SlotTarget.AddChild(Provided);
+                    return Widget;
+                }
+            }
+            if (!string.IsNullOrEmpty(Key) && LegacyParts is not null)
+            {
+                IUiLayoutPart? Part;
+                if (LegacyParts.TryGetValue(Key, out Part))
+                {
+                    SlotTarget.MountedPart = Part;
+                }
+            }
+        }
+
+        for (var I = 0; I < Node.Children.Count; I++)
+        {
+            var Child = BuildNode(
+                Node.Children[I],
+                Theme,
+                Styles,
+                DataSource,
+                Session,
+                WidgetSlots,
+                LegacyParts,
+                CycleGuard,
+                Diagnostics);
+            Widget.AddChild(Child);
+        }
+        return Widget;
+    }
+
+    private UiWidget InstantiateWidgetUse(
+        UiWidgetNode Node,
+        UiThemeTokens ParentTheme,
+        Dictionary<string, UiInteractiveStyle> ParentStyles,
+        IUiBindingDataSource ParentSource,
+        UiBindingSession Session,
+        IReadOnlyDictionary<string, UiWidget>? WidgetSlots,
+        IReadOnlyDictionary<string, IUiLayoutPart>? LegacyParts,
+        HashSet<string> CycleGuard,
+        List<UiInstantiationDiagnostic> Diagnostics)
+    {
+        var ComponentUri = Node.Props.ComponentAsset ?? string.Empty;
+        var Container = new UiCompositeWidget
+        {
+            ComponentAsset = ComponentUri,
+            Id = Node.Id,
+            SemanticId = !string.IsNullOrEmpty(Node.Name) ? Node.Name : Node.Id,
+            Slot = Node.Slot.ToRuntimeSlot(),
+            Visible = Node.Visible,
+            Enabled = Node.Enabled,
+        };
+        if (string.IsNullOrWhiteSpace(ComponentUri))
+        {
+            Diagnostics.Add(new UiInstantiationDiagnostic(
+                "SEUI_WIDGET_USE_EMPTY", "error", Node.Id, "WidgetUse requires props.componentAsset"));
+            return Container;
+        }
+        if (!CycleGuard.Add(ComponentUri))
+        {
+            Diagnostics.Add(new UiInstantiationDiagnostic(
+                "SEUI_WIDGET_CYCLE", "error", Node.Id, $"Circular WidgetUse reference '{ComponentUri}'"));
+            return Container;
+        }
+
+        try
+        {
+            var ChildDoc = LoadDocument(ComponentUri);
+            if (ChildDoc is null)
+            {
+                Diagnostics.Add(new UiInstantiationDiagnostic(
+                    "SEUI_COMPONENT_MISSING", "error", Node.Id, $"Component asset '{ComponentUri}' could not be loaded"));
+                return Container;
+            }
+
+            var Theme = string.IsNullOrWhiteSpace(ChildDoc.Theme)
+                ? ParentTheme
+                : LoadTheme(ChildDoc.Theme, Diagnostics);
+            var MergedStyles = new Dictionary<string, UiInteractiveStyle>(ParentStyles, StringComparer.Ordinal);
+            foreach (var Pair in LoadStyles(ChildDoc.Styles, Theme, Diagnostics))
+            {
+                MergedStyles[Pair.Key] = Pair.Value;
+            }
+
+            var MergedParams = BuildParameterDefaults(ChildDoc);
+            if (Node.Props.ParameterOverrides is not null)
+            {
+                foreach (var Pair in Node.Props.ParameterOverrides)
+                {
+                    MergedParams[Pair.Key] = Pair.Value;
+                }
+            }
+
+            var NestedSlots = new Dictionary<string, UiWidget>(StringComparer.Ordinal);
+            if (WidgetSlots is not null)
+            {
+                foreach (var Pair in WidgetSlots)
+                {
+                    NestedSlots[Pair.Key] = Pair.Value;
+                }
+            }
+            for (var I = 0; I < Node.Children.Count; I++)
+            {
+                var ExplicitChild = Node.Children[I];
+                var TargetSlot = !string.IsNullOrWhiteSpace(ExplicitChild.Props.SlotName)
+                    ? ExplicitChild.Props.SlotName
+                    : ExplicitChild.Id;
+                if (!string.IsNullOrEmpty(TargetSlot))
+                {
+                    NestedSlots[TargetSlot] = BuildNode(
+                        ExplicitChild,
+                        Theme,
+                        MergedStyles,
+                        ParentSource,
+                        Session,
+                        WidgetSlots,
+                        LegacyParts,
+                        CycleGuard,
+                        Diagnostics);
+                }
+            }
+
+            var WrappedSource = new UiBindingDataSource(Session.RootSource, MergedParams);
+            var InnerRoot = BuildNode(
+                ChildDoc.Root,
+                Theme,
+                MergedStyles,
+                WrappedSource,
+                Session,
+                NestedSlots,
+                LegacyParts,
+                CycleGuard,
+                Diagnostics);
+            Container.AddChild(InnerRoot);
+            return Container;
+        }
+        finally
+        {
+            CycleGuard.Remove(ComponentUri);
+        }
+    }
+
+    private UiWidget InstantiateIf(
+        UiWidgetNode Node,
+        UiThemeTokens Theme,
+        Dictionary<string, UiInteractiveStyle> Styles,
+        IUiBindingDataSource DataSource,
+        UiBindingSession Session,
+        IReadOnlyDictionary<string, UiWidget>? WidgetSlots,
+        IReadOnlyDictionary<string, IUiLayoutPart>? LegacyParts,
+        HashSet<string> CycleGuard,
+        List<UiInstantiationDiagnostic> Diagnostics)
+    {
+        var Wrapper = new OverlayWidget
+        {
+            Id = Node.Id,
+            Slot = Node.Slot.ToRuntimeSlot(),
+            Visible = Node.Visible,
+            Enabled = Node.Enabled,
+        };
+        for (var I = 0; I < Node.Children.Count; I++)
+        {
+            Wrapper.AddChild(BuildNode(
+                Node.Children[I],
+                Theme,
+                Styles,
+                DataSource,
+                Session,
+                WidgetSlots,
+                LegacyParts,
+                CycleGuard,
+                Diagnostics));
+        }
+
+        var CondPath = Node.Props.ConditionPath;
+        if (!string.IsNullOrWhiteSpace(CondPath))
+        {
+            void UpdateVisibility()
+            {
+                var Found = DataSource.TryGetValue(CondPath, out var Raw);
+                Wrapper.Visible = Found && EvaluateTruthy(Raw);
+            }
+            Session.RegisterBinding(CondPath, UpdateVisibility);
+            UpdateVisibility();
+        }
+        return Wrapper;
+    }
+
+    private UiWidget InstantiateRepeat(
+        UiWidgetNode Node,
+        UiThemeTokens Theme,
+        Dictionary<string, UiInteractiveStyle> Styles,
+        IUiBindingDataSource DataSource,
+        UiBindingSession Session,
+        IReadOnlyDictionary<string, UiWidget>? WidgetSlots,
+        IReadOnlyDictionary<string, IUiLayoutPart>? LegacyParts,
+        HashSet<string> CycleGuard,
+        List<UiInstantiationDiagnostic> Diagnostics)
+    {
+        var HostStack = new VerticalStackWidget
+        {
+            Id = Node.Id,
+            Slot = Node.Slot.ToRuntimeSlot(),
+            Gap = Node.Props.Gap ?? 4.0f,
+            Padding = Node.Props.Padding ?? UiThickness.Zero,
+            Visible = Node.Visible,
+            Enabled = Node.Enabled,
+        };
+
+        var ItemsPath = Node.Props.ItemsPath;
+        if (string.IsNullOrWhiteSpace(ItemsPath) || Node.Children.Count == 0)
+        {
+            return HostStack;
+        }
+
+        void RebuildItems()
+        {
+            HostStack.ClearChildren();
+            object? RawItems;
+            if (!DataSource.TryGetValue(ItemsPath, out RawItems) || RawItems is null)
+            {
+                return;
+            }
+            IEnumerable? Sequence = RawItems as JsonArray;
+            if (Sequence is null && RawItems is IEnumerable && RawItems is not string)
+            {
+                Sequence = (IEnumerable)RawItems;
+            }
+            if (Sequence is null)
+            {
+                return;
+            }
+            var Index = 0;
+            foreach (var Item in Sequence)
+            {
+                var ItemSource = new UiItemDataSource(DataSource, Item, Index);
+                for (var C = 0; C < Node.Children.Count; C++)
+                {
+                    var Child = BuildNode(
+                        Node.Children[C],
+                        Theme,
+                        Styles,
+                        ItemSource,
+                        Session,
+                        WidgetSlots,
+                        LegacyParts,
+                        CycleGuard,
+                        Diagnostics);
+                    if (!string.IsNullOrEmpty(Child.Id))
+                    {
+                        Child.Id = Child.Id + "-" + Index;
+                    }
+                    HostStack.AddChild(Child);
+                }
+                Index++;
+            }
+        }
+
+        Session.RegisterBinding(ItemsPath, RebuildItems);
+        RebuildItems();
+        return HostStack;
+    }
+
+    private static UiWidget CreateConcreteWidget(UiWidgetNode Node, List<UiInstantiationDiagnostic> Diagnostics)
+    {
+        switch (Node.Type)
+        {
+            case "Canvas":
+            {
+                var Widget = new CanvasWidget();
+                if (Node.Props.Padding.HasValue)
+                {
+                    Widget.Padding = Node.Props.Padding.Value;
+                }
+                return Widget;
+            }
+            case "HorizontalStack":
+            {
+                return new HorizontalStackWidget
+                {
+                    Gap = Node.Props.Gap ?? 0.0f,
+                    Padding = Node.Props.Padding ?? UiThickness.Zero,
+                };
+            }
+            case "VerticalStack":
+            {
+                return new VerticalStackWidget
+                {
+                    Gap = Node.Props.Gap ?? 0.0f,
+                    Padding = Node.Props.Padding ?? UiThickness.Zero,
+                };
+            }
+            case "Overlay":
+            {
+                return new OverlayWidget
+                {
+                    Padding = Node.Props.Padding ?? UiThickness.Zero,
+                };
+            }
+            case "ScrollView":
+            {
+                return new ScrollViewWidget
+                {
+                    AllowVertical = Node.Props.AllowVertical ?? true,
+                    AllowHorizontal = Node.Props.AllowHorizontal ?? false,
+                };
+            }
+            case "Panel":
+            {
+                return new PanelWidget();
+            }
+            case "Text":
+            {
+                return new TextWidget
+                {
+                    Text = Node.Props.Text ?? string.Empty,
+                };
+            }
+            case "Image":
+            {
+                return new ImageWidget
+                {
+                    ImageAsset = Node.Props.ImageAsset ?? string.Empty,
+                    PreserveAspect = Node.Props.PreserveAspect ?? true,
+                };
+            }
+            case "Button":
+            {
+                return new ButtonWidget
+                {
+                    Text = Node.Props.Text ?? string.Empty,
+                    ImageAsset = Node.Props.ImageAsset ?? string.Empty,
+                };
+            }
+            case "TextInput":
+            {
+                return new TextInputWidget
+                {
+                    Value = Node.Props.Text ?? string.Empty,
+                    Placeholder = Node.Props.Placeholder ?? string.Empty,
+                };
+            }
+            case "NumberInput":
+            {
+                var Widget = new NumberInputWidget();
+                if (Node.Props.Min.HasValue)
+                {
+                    Widget.Min = Node.Props.Min.Value;
+                }
+                if (Node.Props.Max.HasValue)
+                {
+                    Widget.Max = Node.Props.Max.Value;
+                }
+                if (Node.Props.Step.HasValue)
+                {
+                    Widget.Step = Node.Props.Step.Value;
+                }
+                if (Node.Props.Value.HasValue)
+                {
+                    Widget.NumberValue = Node.Props.Value.Value;
+                }
+                return Widget;
+            }
+            case "CheckBox":
+            {
+                return new CheckBoxWidget
+                {
+                    Label = Node.Props.Text ?? string.Empty,
+                    Checked = Node.Props.Checked ?? false,
+                };
+            }
+            case "Select":
+            {
+                var Widget = new SelectWidget
+                {
+                    Placeholder = Node.Props.Placeholder ?? "Select...",
+                    SelectedValue = Node.Props.Text ?? string.Empty,
+                };
+                if (Node.Props.Options is not null)
+                {
+                    Widget.SetOptions(Node.Props.Options);
+                }
+                return Widget;
+            }
+            case "Slider":
+            {
+                var Widget = new SliderWidget
+                {
+                    Min = Node.Props.Min ?? 0.0,
+                    Max = Node.Props.Max ?? 1.0,
+                    Step = Node.Props.Step ?? 0.01,
+                    ShowValueText = Node.Props.ShowValueText ?? true,
+                };
+                if (Node.Props.Value.HasValue)
+                {
+                    Widget.Value = Node.Props.Value.Value;
+                }
+                return Widget;
+            }
+            case "ProgressBar":
+            {
+                return new ProgressBarWidget
+                {
+                    Min = Node.Props.Min ?? 0.0,
+                    Max = Node.Props.Max ?? 1.0,
+                    Value = Node.Props.Value ?? 0.0,
+                    ShowPercentage = Node.Props.ShowPercentage ?? false,
+                };
+            }
+            case "ColorPicker":
+            {
+                var Widget = new ColorPickerWidget
+                {
+                    AllowAlpha = Node.Props.AllowAlpha ?? true,
+                };
+                if (!string.IsNullOrWhiteSpace(Node.Props.Text))
+                {
+                    Widget.Color = UiColor.Parse(Node.Props.Text, Widget.Color);
+                }
+                return Widget;
+            }
+            case "TreeView":
+            {
+                return new TreeViewWidget();
+            }
+            case "Slot":
+            {
+                return new SlotWidget
+                {
+                    SlotName = Node.Props.SlotName ?? Node.Id,
+                };
+            }
+            case "CustomWidget":
+            {
+                var TypeId = Node.Props.CustomWidgetType ?? string.Empty;
+                var Created = UiCustomWidgetRegistry.TryCreate(TypeId, out var Custom);
+                if (Created && Custom is not null)
+                {
+                    return Custom;
+                }
+                Diagnostics.Add(new UiInstantiationDiagnostic(
+                    "SEUI_CUSTOM_WIDGET_MISSING",
+                    "warning",
+                    Node.Id,
+                    $"CustomWidget type '{TypeId}' is not registered"));
+                return new PanelWidget();
+            }
+            default:
+            {
+                return new PanelWidget();
+            }
+        }
+    }
+
+    private static void ConfigureBaseProperties(
+        UiWidget Widget,
+        UiWidgetNode Node,
+        UiThemeTokens Theme,
+        Dictionary<string, UiInteractiveStyle> Styles,
+        List<UiInstantiationDiagnostic> Diagnostics)
+    {
+        Widget.Id = Node.Id;
+        Widget.SemanticId = !string.IsNullOrWhiteSpace(Node.Name) ? Node.Name : Node.Id;
+        Widget.Visible = Node.Visible;
+        Widget.Enabled = Node.Enabled;
+        Widget.Tooltip = Node.Tooltip ?? string.Empty;
+        Widget.Slot = Node.Slot.ToRuntimeSlot();
+
+        if (!string.IsNullOrWhiteSpace(Node.StyleId))
+        {
+            UiInteractiveStyle? ResolvedStyle;
+            if (Styles.TryGetValue(Node.StyleId, out ResolvedStyle))
+            {
+                Widget.Style = ResolvedStyle;
+            }
+            else
+            {
+                Diagnostics.Add(new UiInstantiationDiagnostic(
+                    "SEUI_STYLE_MISSING",
+                    "warning",
+                    Node.Id,
+                    $"StyleId '{Node.StyleId}' was not found in referenced .suistyle assets"));
+            }
+        }
+        if (Node.LocalStyle is not null)
+        {
+            Widget.LocalStyle = Node.LocalStyle.ToOverrides(Theme);
+        }
+    }
+
+    private static void BindWidgetProperties(
+        UiWidget Widget,
+        UiWidgetNode Node,
+        IUiBindingDataSource DataSource,
+        UiBindingSession Session)
+    {
+        if (Node.Bindings is not null && Node.Bindings.Count > 0)
+        {
+            foreach (var Pair in Node.Bindings)
+            {
+                var PropName = Pair.Key;
+                var Binding = Pair.Value;
+
+                if (string.Equals(PropName, "text", StringComparison.OrdinalIgnoreCase))
+                {
+                    Session.RegisterBinding(Binding.Path, () =>
+                    {
+                        object? Raw;
+                        if (!DataSource.TryGetValue(Binding.Path, out Raw))
+                        {
+                            return;
+                        }
+                        var Str = Convert.ToString(Raw, CultureInfo.InvariantCulture) ?? string.Empty;
+                        var TextW = Widget as TextWidget;
+                        if (TextW is not null)
+                        {
+                            TextW.Text = Str;
+                            return;
+                        }
+                        var BtnW = Widget as ButtonWidget;
+                        if (BtnW is not null)
+                        {
+                            BtnW.Text = Str;
+                            return;
+                        }
+                        var CheckW = Widget as CheckBoxWidget;
+                        if (CheckW is not null)
+                        {
+                            CheckW.Label = Str;
+                            return;
+                        }
+                        var InputW = Widget as TextInputWidget;
+                        if (InputW is not null)
+                        {
+                            InputW.Value = Str;
+                        }
+                    });
+                    var TwoWayInput = Widget as TextInputWidget;
+                    if (Binding.Mode == UiBindingMode.TwoWay && TwoWayInput is not null)
+                    {
+                        TwoWayInput.TextCommitted += NextText => DataSource.TrySetValue(Binding.Path, NextText);
+                    }
+                }
+                else if (string.Equals(PropName, "value", StringComparison.OrdinalIgnoreCase))
+                {
+                    Session.RegisterBinding(Binding.Path, () =>
+                    {
+                        object? Raw;
+                        if (!DataSource.TryGetValue(Binding.Path, out Raw))
+                        {
+                            return;
+                        }
+                        var NumW = Widget as NumberInputWidget;
+                        if (NumW is not null)
+                        {
+                            double NumVal;
+                            if (UiValueConverter.TryConvert<double>(Raw, out NumVal))
+                            {
+                                NumW.NumberValue = NumVal;
+                            }
+                            return;
+                        }
+                        var SliderW = Widget as SliderWidget;
+                        if (SliderW is not null)
+                        {
+                            double SliderVal;
+                            if (UiValueConverter.TryConvert<double>(Raw, out SliderVal))
+                            {
+                                SliderW.Value = SliderVal;
+                            }
+                            return;
+                        }
+                        var ProgW = Widget as ProgressBarWidget;
+                        if (ProgW is not null)
+                        {
+                            double ProgVal;
+                            if (UiValueConverter.TryConvert<double>(Raw, out ProgVal))
+                            {
+                                ProgW.Value = ProgVal;
+                            }
+                            return;
+                        }
+                        var InputW = Widget as TextInputWidget;
+                        if (InputW is not null)
+                        {
+                            InputW.Value = Convert.ToString(Raw, CultureInfo.InvariantCulture) ?? string.Empty;
+                            return;
+                        }
+                        var TextW = Widget as TextWidget;
+                        if (TextW is not null)
+                        {
+                            TextW.Text = Convert.ToString(Raw, CultureInfo.InvariantCulture) ?? string.Empty;
+                            return;
+                        }
+                        var SelectW = Widget as SelectWidget;
+                        if (SelectW is not null)
+                        {
+                            SelectW.SelectedValue = Convert.ToString(Raw, CultureInfo.InvariantCulture) ?? string.Empty;
+                            return;
+                        }
+                        var ColorW = Widget as ColorPickerWidget;
+                        if (ColorW is not null)
+                        {
+                            UiColor ColorVal;
+                            if (UiValueConverter.TryConvert<UiColor>(Raw, out ColorVal))
+                            {
+                                ColorW.Color = ColorVal;
+                            }
+                        }
+                    });
+
+                    if (Binding.Mode == UiBindingMode.TwoWay)
+                    {
+                        var TwoWayNum = Widget as NumberInputWidget;
+                        var TwoWayInput = Widget as TextInputWidget;
+                        var TwoWaySlider = Widget as SliderWidget;
+                        var TwoWaySelect = Widget as SelectWidget;
+                        var TwoWayColor = Widget as ColorPickerWidget;
+                        if (TwoWayNum is not null)
+                        {
+                            TwoWayNum.NumberCommitted += Val => DataSource.TrySetValue(Binding.Path, Val);
+                        }
+                        else if (TwoWayInput is not null)
+                        {
+                            TwoWayInput.TextCommitted += Val => DataSource.TrySetValue(Binding.Path, Val);
+                        }
+                        else if (TwoWaySlider is not null)
+                        {
+                            TwoWaySlider.ValueChanged += Val => DataSource.TrySetValue(Binding.Path, Val);
+                        }
+                        else if (TwoWaySelect is not null)
+                        {
+                            TwoWaySelect.SelectionChanged += Val => DataSource.TrySetValue(Binding.Path, Val);
+                        }
+                        else if (TwoWayColor is not null)
+                        {
+                            TwoWayColor.ColorCommitted += Val => DataSource.TrySetValue(Binding.Path, Val);
+                        }
+                    }
+                }
+                else if (string.Equals(PropName, "checked", StringComparison.OrdinalIgnoreCase) &&
+                    Widget is CheckBoxWidget)
+                {
+                    var CheckW = (CheckBoxWidget)Widget;
+                    Session.RegisterBinding(Binding.Path, () =>
+                    {
+                        object? Raw;
+                        bool CheckedVal = false;
+                        if (DataSource.TryGetValue(Binding.Path, out Raw) &&
+                            UiValueConverter.TryConvert<bool>(Raw, out CheckedVal))
+                        {
+                            CheckW.Checked = CheckedVal;
+                        }
+                    });
+                    if (Binding.Mode == UiBindingMode.TwoWay)
+                    {
+                        CheckW.CheckedChanged += Val => DataSource.TrySetValue(Binding.Path, Val);
+                    }
+                }
+                else if (string.Equals(PropName, "visible", StringComparison.OrdinalIgnoreCase))
+                {
+                    Session.RegisterBinding(Binding.Path, () =>
+                    {
+                        object? Raw;
+                        if (DataSource.TryGetValue(Binding.Path, out Raw))
+                        {
+                            Widget.Visible = EvaluateTruthy(Raw);
+                        }
+                    });
+                }
+                else if (string.Equals(PropName, "enabled", StringComparison.OrdinalIgnoreCase))
+                {
+                    Session.RegisterBinding(Binding.Path, () =>
+                    {
+                        object? Raw;
+                        if (DataSource.TryGetValue(Binding.Path, out Raw))
+                        {
+                            Widget.Enabled = EvaluateTruthy(Raw);
+                        }
+                    });
+                }
+            }
+        }
+
+        if (Node.Command is not null && !string.IsNullOrWhiteSpace(Node.Command.Name))
+        {
+            var Cmd = Node.Command;
+            Widget.ActionName = Cmd.Name;
+            Session.RegisterUpdater(() =>
+            {
+                if (Node.Enabled && !Widget.BindingsHave("enabled", Node))
+                {
+                    var RootDs = Session.RootSource as UiBindingDataSource;
+                    if (RootDs is not null)
+                    {
+                        var HasTarget = RootDs.CanInvokeCommand(Cmd.Name);
+                        if (HasTarget)
+                        {
+                            Widget.Enabled = true;
+                        }
+                    }
+                }
+            });
+
+            var Btn = Widget as ButtonWidget;
+            var Cb = Widget as CheckBoxWidget;
+            if (Btn is not null)
+            {
+                Btn.Clicked += () => Session.RaiseCommand(Cmd.Name, Cmd.Parameter);
+            }
+            else if (Cb is not null)
+            {
+                Cb.CheckedChanged += _ => Session.RaiseCommand(Cmd.Name, Cmd.Parameter);
+            }
+        }
+    }
+
+    private UiThemeTokens LoadTheme(string? ThemeId, List<UiInstantiationDiagnostic> Diagnostics)
+    {
+        if (string.IsNullOrWhiteSpace(ThemeId))
+        {
+            return UiThemeTokens.DefaultDark;
+        }
+        var Overridden = ThemeOverride?.Invoke(ThemeId);
+        if (Overridden is not null)
+        {
+            return Overridden.ToThemeTokens();
+        }
+        var Descriptor = Assets.Find(ThemeId);
+        var PathValue = Descriptor is null ? null : Assets.ResolvePath(Descriptor);
+        if (Descriptor is null || PathValue is null || !File.Exists(PathValue))
+        {
+            Diagnostics.Add(new UiInstantiationDiagnostic(
+                "SEUI_THEME_MISSING", "warning", "root", $"Theme asset '{ThemeId}' was not found; using DefaultDark"));
+            return UiThemeTokens.DefaultDark;
+        }
+        try
+        {
+            return UiThemeAsset.Load(PathValue).ToThemeTokens();
+        }
+        catch (Exception Error)
+        {
+            Diagnostics.Add(new UiInstantiationDiagnostic(
+                "SEUI_THEME_INVALID", "error", "root", Error.Message));
+            return UiThemeTokens.DefaultDark;
+        }
+    }
+
+    private Dictionary<string, UiInteractiveStyle> LoadStyles(
+        IReadOnlyList<string> StyleIds,
+        UiThemeTokens Theme,
+        List<UiInstantiationDiagnostic> Diagnostics)
+    {
+        var Merged = new Dictionary<string, UiInteractiveStyle>(StringComparer.Ordinal);
+        for (var I = 0; I < StyleIds.Count; I++)
+        {
+            var StyleUri = StyleIds[I];
+            UiStyleAsset? Asset = StyleOverride?.Invoke(StyleUri);
+            if (Asset is null)
+            {
+                var Descriptor = Assets.Find(StyleUri);
+                var PathValue = Descriptor is null ? null : Assets.ResolvePath(Descriptor);
+                if (Descriptor is null || PathValue is null || !File.Exists(PathValue))
+                {
+                    Diagnostics.Add(new UiInstantiationDiagnostic(
+                        "SEUI_STYLE_ASSET_MISSING", "warning", "root", $"Style asset '{StyleUri}' was not found"));
+                    continue;
+                }
+                try
+                {
+                    Asset = UiStyleAsset.Load(PathValue);
+                }
+                catch (Exception Error)
+                {
+                    Diagnostics.Add(new UiInstantiationDiagnostic(
+                        "SEUI_STYLE_ASSET_INVALID", "error", "root", Error.Message));
+                    continue;
+                }
+            }
+            foreach (var Pair in Asset.Styles)
+            {
+                Merged[Pair.Key] = UiStyleAsset.ToInteractiveStyle(Pair.Key, Pair.Value, Theme);
+            }
+        }
+        return Merged;
+    }
+
+    private UiDocumentAsset? LoadDocument(string AssetId)
+    {
+        var Overridden = DocumentOverride?.Invoke(AssetId);
+        if (Overridden is not null)
+        {
+            return Overridden;
+        }
+        var Descriptor = Assets.Find(AssetId);
+        var PathValue = Descriptor is null ? null : Assets.ResolvePath(Descriptor);
+        if (Descriptor is null || PathValue is null || !File.Exists(PathValue))
+        {
+            return null;
+        }
+        return UiDocumentAsset.Load(PathValue);
+    }
+
+    private static Dictionary<string, string> BuildParameterDefaults(UiDocumentAsset Doc)
+    {
+        var Map = new Dictionary<string, string>(StringComparer.Ordinal);
+        for (var I = 0; I < Doc.Parameters.Count; I++)
+        {
+            var P = Doc.Parameters[I];
+            if (P.DefaultValue is not null)
+            {
+                Map[P.Name] = P.DefaultValue.ToJsonString().Trim('"');
+            }
+        }
+        return Map;
+    }
+
+    private static bool EvaluateTruthy(object? Value)
+    {
+        if (Value is null)
+        {
+            return false;
+        }
+        if (Value is bool)
+        {
+            return (bool)Value;
+        }
+        if (Value is int)
+        {
+            return (int)Value != 0;
+        }
+        if (Value is long)
+        {
+            return (long)Value != 0;
+        }
+        if (Value is double)
+        {
+            return Math.Abs((double)Value) > 1e-6;
+        }
+        var Str = Value as string;
+        if (Str is not null)
+        {
+            return !string.IsNullOrEmpty(Str) && !string.Equals(Str, "false", StringComparison.OrdinalIgnoreCase);
+        }
+        return true;
+    }
+}
+
+internal static class UiBindingNodeExtensions
+{
+    internal static bool BindingsHave(this UiWidget _, string Key, UiWidgetNode Node)
+    {
+        return Node.Bindings is not null && Node.Bindings.ContainsKey(Key);
+    }
+}

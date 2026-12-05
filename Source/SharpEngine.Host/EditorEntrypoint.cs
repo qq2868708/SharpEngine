@@ -45,6 +45,12 @@ public static class HostEntrypoint
             RegisterEditorInput(s_runtime, s_input);
             var ModuleRoot = Path.GetDirectoryName(s_runtime.ProjectManifest ??
                 Path.Combine(s_runtime.EngineRoot, "engine.json"))!;
+            System.Runtime.CompilerServices.RuntimeHelpers.RunModuleConstructor(typeof(TimelineRuntimeModule).Assembly.ManifestModule.ModuleHandle);
+            SharpEngine.UI.UiCustomWidgetRegistry.RegisterAssembly(typeof(TimelineRuntimeModule).Assembly);
+            System.Runtime.CompilerServices.RuntimeHelpers.RunModuleConstructor(typeof(TimelineEditorModule).Assembly.ManifestModule.ModuleHandle);
+            SharpEngine.UI.UiCustomWidgetRegistry.RegisterAssembly(typeof(TimelineEditorModule).Assembly);
+            System.Runtime.CompilerServices.RuntimeHelpers.RunModuleConstructor(typeof(AnimationEditorModule).Assembly.ManifestModule.ModuleHandle);
+            SharpEngine.UI.UiCustomWidgetRegistry.RegisterAssembly(typeof(AnimationEditorModule).Assembly);
             s_engineModules = EngineModuleHost.Prepare("Editor",
                 typeof(TimelineRuntimeModule).Assembly,
                 typeof(TimelineEditorModule).Assembly,
@@ -275,6 +281,84 @@ public static class HostEntrypoint
         {
             SharpLog.Error("MCP", "MCP failed", exception);
             return -1;
+        }
+    }
+
+    [UnmanagedCallersOnly]
+    public static unsafe uint UiCanvasPointer(
+        nint HostIdUtf8,
+        nint SlotIdUtf8,
+        uint EventKind,
+        int X,
+        int Y,
+        uint Button,
+        uint Buttons,
+        uint Modifiers,
+        float WheelX,
+        float WheelY,
+        nint ExpectedElementIdUtf8,
+        byte* OutAccepted,
+        byte* OutHandled,
+        byte* ResultFragment,
+        uint FragmentCapacity)
+    {
+        try
+        {
+            return NativeUiBridge.InvokePointer(
+                HostIdUtf8,
+                SlotIdUtf8,
+                EventKind,
+                X,
+                Y,
+                Button,
+                Buttons,
+                Modifiers,
+                WheelX,
+                WheelY,
+                ExpectedElementIdUtf8,
+                OutAccepted,
+                OutHandled,
+                ResultFragment,
+                FragmentCapacity);
+        }
+        catch (Exception Exception)
+        {
+            SharpLog.Error("EditorUiCanvas", "UiCanvasPointer failed", Exception);
+            return 0;
+        }
+    }
+
+    [UnmanagedCallersOnly]
+    public static unsafe uint UiCanvasKey(
+        nint HostIdUtf8,
+        nint SlotIdUtf8,
+        uint EventKind,
+        uint KeyCode,
+        uint Modifiers,
+        nint TextUtf8,
+        byte* OutAccepted,
+        byte* OutHandled,
+        byte* ResultFragment,
+        uint FragmentCapacity)
+    {
+        try
+        {
+            return NativeUiBridge.InvokeKey(
+                HostIdUtf8,
+                SlotIdUtf8,
+                EventKind,
+                KeyCode,
+                Modifiers,
+                TextUtf8,
+                OutAccepted,
+                OutHandled,
+                ResultFragment,
+                FragmentCapacity);
+        }
+        catch (Exception Exception)
+        {
+            SharpLog.Error("EditorUiCanvas", "UiCanvasKey failed", Exception);
+            return 0;
         }
     }
 

@@ -14,7 +14,7 @@ public sealed class EditorModuleContext : ModuleContext
         _runtime = runtime;
     }
 
-    public EditorRuntime EditorRuntime => _runtime;
+    internal EditorRuntime EditorRuntime => _runtime;
     public EditorContext Editor => _runtime.Context;
 
     public IDisposable RegisterEditorExtension(IEditorExtension extension) =>

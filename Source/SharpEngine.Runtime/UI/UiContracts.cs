@@ -22,18 +22,23 @@ public sealed record UiScreenResult(bool Success, string Code, string? AssetId,
 /// <summary>One request to present a screen. <paramref name="Values"/> and
 /// <paramref name="Parts"/> are per-use data: a <c>&lt;template&gt;</c> screen renders
 /// them each time, while a complete document ignores them.</summary>
-public sealed record UiScreenRequest(string AssetId, JsonObject? Values = null,
+public sealed record UiScreenRequest(
+    string AssetId,
+    JsonObject? Values = null,
     IReadOnlyDictionary<string, IUiLayoutPart>? Parts = null,
-    float Width = 1280, float Height = 720);
+    float Width = 1280,
+    float Height = 720,
+    object? ViewModel = null,
+    IReadOnlyDictionary<string, UiWidget>? WidgetSlots = null);
 
-/// <summary>Native presentation of one runtime screen. Implemented by the host that
-/// owns the UI shell; the runtime resolves project assets and hands over RML text
-/// plus the authoritative source path so relative stylesheets keep resolving.</summary>
+/// <summary>Native presentation of one retained runtime screen.</summary>
 public interface IUiScreenHost
 {
-    bool SetDocument(string Rml, string SourcePath, out string Message);
+    bool PresentScreen(Assets.UiDocumentAsset Document, Assets.AssetRegistry Assets, UiScreenRequest Request, out string Message);
 
     bool ClearDocument();
+
+    void Tick(float DeltaSeconds, float Width, float Height);
 }
 
 public interface IUiRuntime
@@ -52,19 +57,18 @@ public interface IUiRuntime
         get;
     }
 
-    /// <summary>Presents a project UI asset. Accepts <c>UiDocument</c> (<c>.sui</c>) and
-    /// <c>RmlDocument</c> (<c>.rml</c>) assets and replaces any visible screen.</summary>
+    /// <summary>Presents a project <c>UiDocument</c> (<c>.sui</c>) asset and replaces any visible screen.</summary>
     UiScreenResult ShowScreen(string AssetId);
 
-    /// <summary>Presents a screen with per-use values and UI parts. A
-    /// <c>&lt;template&gt;</c> definition is rendered with these values every time, so
-    /// the same definition can back several independent instances.</summary>
+    /// <summary>Presents a project <c>UiDocument</c> (<c>.sui</c>) asset bound to a live ViewModel.</summary>
+    UiScreenResult ShowScreen(string AssetId, object? ViewModel);
+
+    /// <summary>Presents a screen with explicit request parameters and widget slots.</summary>
     UiScreenResult ShowScreen(UiScreenRequest Request);
 
-    /// <summary>Routes one native UI action to the parts of the active screen. When a
-    /// part handles it, the screen is recomposed so the new state is presented.</summary>
+    /// <summary>Routes one native UI action to the parts of the active screen.</summary>
     bool HandleScreenAction(string Action);
 
-    /// <summary>Removes the visible screen without unloading the UI context.</summary>
+    /// <summary>Removes the visible screen without unloading the UI host.</summary>
     void ClearScreen();
 }

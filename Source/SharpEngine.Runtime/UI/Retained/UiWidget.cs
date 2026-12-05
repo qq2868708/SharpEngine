@@ -1,0 +1,846 @@
+namespace SharpEngine.UI;
+
+internal readonly record struct UiResolvedAppearance(
+    UiBrush Background,
+    UiColor BorderColor,
+    float BorderThickness,
+    UiColor TextColor,
+    float CornerRadius,
+    UiThickness Padding,
+    UiFontRole FontRole,
+    float FontSize,
+    float Opacity,
+    UiShadowSpec Shadow,
+    UiTextAlignment TextAlignment,
+    UiVerticalAlignment VerticalAlignment,
+    UiTextOverflow TextOverflow,
+    UiColor AccentColor);
+
+public abstract class UiWidget
+{
+    private readonly List<UiWidget> ChildList = new();
+    private readonly List<string> ClassList = new();
+    private bool VisibleValue = true;
+    private bool EnabledValue = true;
+    private UiLayoutSlot SlotValue = UiLayoutSlot.Default;
+    private UiInteractiveStyle? StyleValue;
+    private UiLocalStyleOverrides LocalStyleValue = UiLocalStyleOverrides.Empty;
+
+    protected UiWidget(string Tag, string Role)
+    {
+        this.Tag = Tag;
+        this.Role = Role;
+    }
+
+    public string Id
+    {
+        get;
+        set;
+    } = string.Empty;
+    public string? SemanticId
+    {
+        get;
+        set;
+    }
+    public string Tag
+    {
+        get;
+        protected set;
+    }
+    public string Role
+    {
+        get;
+        protected set;
+    }
+    public string Tooltip
+    {
+        get;
+        set;
+    } = string.Empty;
+    public string? ActionName
+    {
+        get;
+        set;
+    }
+    public bool Focusable
+    {
+        get;
+        set;
+    }
+    public bool Interactive
+    {
+        get;
+        set;
+    }
+
+    public bool Visible
+    {
+        get
+        {
+            return VisibleValue;
+        }
+        set
+        {
+            if (VisibleValue != value)
+            {
+                VisibleValue = value;
+                InvalidateLayout();
+            }
+        }
+    }
+
+    public bool Enabled
+    {
+        get
+        {
+            return EnabledValue;
+        }
+        set
+        {
+            if (EnabledValue != value)
+            {
+                EnabledValue = value;
+                InvalidatePaint();
+            }
+        }
+    }
+
+    public UiLayoutSlot Slot
+    {
+        get
+        {
+            return SlotValue;
+        }
+        set
+        {
+            var Next = value ?? UiLayoutSlot.Default;
+            if (!Equals(SlotValue, Next))
+            {
+                SlotValue = Next;
+                InvalidateLayout();
+            }
+        }
+    }
+
+    public UiInteractiveStyle? Style
+    {
+        get
+        {
+            return StyleValue;
+        }
+        set
+        {
+            if (!Equals(StyleValue, value))
+            {
+                StyleValue = value;
+                InvalidateLayout();
+            }
+        }
+    }
+
+    public UiLocalStyleOverrides LocalStyle
+    {
+        get
+        {
+            return LocalStyleValue;
+        }
+        set
+        {
+            var Next = value ?? UiLocalStyleOverrides.Empty;
+            if (!Equals(LocalStyleValue, Next))
+            {
+                LocalStyleValue = Next;
+                InvalidateLayout();
+            }
+        }
+    }
+
+    public IReadOnlyList<string> Classes
+    {
+        get
+        {
+            return ClassList;
+        }
+    }
+
+    public IReadOnlyList<UiWidget> Children
+    {
+        get
+        {
+            return ChildList;
+        }
+    }
+
+    public UiWidget? Parent
+    {
+        get;
+        internal set;
+    }
+    public UiHost? Host
+    {
+        get;
+        internal set;
+    }
+    public UiSize DesiredSize
+    {
+        get;
+        private set;
+    }
+    public UiRect ArrangedBounds
+    {
+        get;
+        internal set;
+    }
+    public UiRect ClipBounds
+    {
+        get;
+        internal set;
+    }
+    public bool IsHovered
+    {
+        get;
+        internal set;
+    }
+    public bool IsPressed
+    {
+        get;
+        internal set;
+    }
+    public bool IsFocused
+    {
+        get;
+        internal set;
+    }
+    internal float HoverBlend
+    {
+        get;
+        set;
+    }
+    internal float PressBlend
+    {
+        get;
+        set;
+    }
+    internal string AssignedSnapshotId
+    {
+        get;
+        set;
+    } = string.Empty;
+
+    public void AddClass(string ClassName)
+    {
+        if (!string.IsNullOrWhiteSpace(ClassName) && !ClassList.Contains(ClassName, StringComparer.Ordinal))
+        {
+            ClassList.Add(ClassName);
+            InvalidatePaint();
+        }
+    }
+
+    public void ClearClasses()
+    {
+        if (ClassList.Count > 0)
+        {
+            ClassList.Clear();
+            InvalidatePaint();
+        }
+    }
+
+    public void AddChild(UiWidget Child)
+    {
+        ArgumentNullException.ThrowIfNull(Child);
+        Child.DetachFromParent();
+        Child.Parent = this;
+        ChildList.Add(Child);
+        Child.AttachHostRecursive(Host);
+        InvalidateLayout();
+    }
+
+    public void InsertChild(int Index, UiWidget Child)
+    {
+        ArgumentNullException.ThrowIfNull(Child);
+        Child.DetachFromParent();
+        Child.Parent = this;
+        var Clamped = Math.Clamp(Index, 0, ChildList.Count);
+        ChildList.Insert(Clamped, Child);
+        Child.AttachHostRecursive(Host);
+        InvalidateLayout();
+    }
+
+    public bool RemoveChild(UiWidget Child)
+    {
+        if (!ChildList.Remove(Child))
+        {
+            return false;
+        }
+        Child.Parent = null;
+        Child.AttachHostRecursive(null);
+        InvalidateLayout();
+        return true;
+    }
+
+    public void ClearChildren()
+    {
+        if (ChildList.Count == 0)
+        {
+            return;
+        }
+        foreach (var Child in ChildList)
+        {
+            Child.Parent = null;
+            Child.AttachHostRecursive(null);
+        }
+        ChildList.Clear();
+        InvalidateLayout();
+    }
+
+    public void InvalidateLayout()
+    {
+        Host?.MarkLayoutDirty();
+    }
+
+    public void InvalidatePaint()
+    {
+        Host?.MarkPaintDirty();
+    }
+
+    public UiSize Measure(UiSize Available)
+    {
+        if (!VisibleValue)
+        {
+            DesiredSize = new UiSize(0.0f, 0.0f);
+            return DesiredSize;
+        }
+
+        var InnerAvailW = MathF.Max(0.0f, Available.Width - SlotValue.Margin.Horizontal);
+        var InnerAvailH = MathF.Max(0.0f, Available.Height - SlotValue.Margin.Vertical);
+
+        var ForcedW = ResolveAxisForMeasure(SlotValue.Width, InnerAvailW);
+        var ForcedH = ResolveAxisForMeasure(SlotValue.Height, InnerAvailH);
+
+        var MeasureBudget = new UiSize(
+            ForcedW ?? InnerAvailW,
+            ForcedH ?? InnerAvailH);
+        var ContentSize = MeasureCore(MeasureBudget);
+
+        var BoxW = ForcedW ?? SlotValue.Width.ClampResult(ContentSize.Width);
+        var BoxH = ForcedH ?? SlotValue.Height.ClampResult(ContentSize.Height);
+
+        DesiredSize = new UiSize(BoxW + SlotValue.Margin.Horizontal, BoxH + SlotValue.Margin.Vertical);
+        return DesiredSize;
+    }
+
+    public void Arrange(UiRect FinalRect, UiRect ParentClip)
+    {
+        ArrangeSlot(FinalRect, ParentClip, false, false);
+    }
+
+    internal void ArrangeSlot(
+        UiRect FinalRect,
+        UiRect ParentClip,
+        bool WidthPreResolved,
+        bool HeightPreResolved)
+    {
+        if (!VisibleValue)
+        {
+            ArrangedBounds = new UiRect(FinalRect.X, FinalRect.Y, 0.0f, 0.0f);
+            ClipBounds = new UiRect(FinalRect.X, FinalRect.Y, 0.0f, 0.0f);
+            return;
+        }
+
+        var Inner = FinalRect.Deflate(SlotValue.Margin);
+        var BorderBox = ApplyAlignment(Inner, SlotValue, DesiredSize, WidthPreResolved, HeightPreResolved);
+        ArrangedBounds = BorderBox;
+        ClipBounds = BorderBox.Intersect(ParentClip);
+
+        var ChildClip = SlotValue.ClipContent ? ClipBounds : ParentClip;
+        ArrangeCore(BorderBox, ChildClip);
+    }
+
+    internal void PaintTree(UiCanvasDrawList DrawList, UiRect CurrentClip)
+    {
+        if (!VisibleValue || ArrangedBounds.Width <= 0.0f || ArrangedBounds.Height <= 0.0f)
+        {
+            return;
+        }
+        var PushedClip = SlotValue.ClipContent;
+        var NextClip = CurrentClip;
+        if (PushedClip)
+        {
+            NextClip = ArrangedBounds.Intersect(CurrentClip);
+            if (NextClip.Width <= 0.0f || NextClip.Height <= 0.0f)
+            {
+                return;
+            }
+            DrawList.PushClip(NextClip);
+        }
+
+        Paint(DrawList);
+        PaintChildren(DrawList, NextClip);
+
+        if (PushedClip)
+        {
+            DrawList.PopClip();
+        }
+    }
+
+    protected virtual void PaintChildren(UiCanvasDrawList DrawList, UiRect CurrentClip)
+    {
+        if (ChildList.Count == 0)
+        {
+            return;
+        }
+        var NeedsSort = false;
+        var PrevZ = int.MinValue;
+        for (var I = 0; I < ChildList.Count; I++)
+        {
+            var ChildZ = ChildList[I].Slot.ZOrder;
+            if (ChildZ < PrevZ)
+            {
+                NeedsSort = true;
+                break;
+            }
+            PrevZ = ChildZ;
+        }
+
+        if (!NeedsSort)
+        {
+            for (var I = 0; I < ChildList.Count; I++)
+            {
+                ChildList[I].PaintTree(DrawList, CurrentClip);
+            }
+            return;
+        }
+
+        var Ordered = ChildList.OrderBy(Child => Child.Slot.ZOrder).ToArray();
+        for (var I = 0; I < Ordered.Length; I++)
+        {
+            Ordered[I].PaintTree(DrawList, CurrentClip);
+        }
+    }
+
+    public virtual UiWidget? HitTest(float X, float Y)
+    {
+        if (!VisibleValue || !ClipBounds.Contains(X, Y))
+        {
+            return null;
+        }
+        for (var I = ChildList.Count - 1; I >= 0; I--)
+        {
+            var Hit = ChildList[I].HitTest(X, Y);
+            if (Hit is not null)
+            {
+                return Hit;
+            }
+        }
+        return this;
+    }
+
+    protected virtual UiSize MeasureCore(UiSize Available)
+    {
+        var MaxW = 0.0f;
+        var MaxH = 0.0f;
+        for (var I = 0; I < ChildList.Count; I++)
+        {
+            var Size = ChildList[I].Measure(Available);
+            if (Size.Width > MaxW)
+            {
+                MaxW = Size.Width;
+            }
+            if (Size.Height > MaxH)
+            {
+                MaxH = Size.Height;
+            }
+        }
+        return new UiSize(MaxW, MaxH);
+    }
+
+    protected virtual void ArrangeCore(UiRect Bounds, UiRect ChildClip)
+    {
+        for (var I = 0; I < ChildList.Count; I++)
+        {
+            ChildList[I].Arrange(Bounds, ChildClip);
+        }
+    }
+
+    protected virtual void Paint(UiCanvasDrawList DrawList)
+    {
+    }
+
+    internal protected virtual bool OnPointerDown(float X, float Y, uint Button, uint Modifiers)
+    {
+        return false;
+    }
+
+    internal protected virtual bool OnPointerMove(float X, float Y, uint Buttons, uint Modifiers)
+    {
+        return false;
+    }
+
+    internal protected virtual bool OnPointerUp(float X, float Y, uint Button, uint Modifiers)
+    {
+        return false;
+    }
+
+    internal protected virtual bool OnPointerCancel()
+    {
+        return false;
+    }
+
+    internal protected virtual bool OnWheel(float X, float Y, float WheelX, float WheelY, uint Modifiers)
+    {
+        return false;
+    }
+
+    internal protected virtual bool OnKeyDown(uint KeyCode, uint Modifiers)
+    {
+        return false;
+    }
+
+    internal protected virtual bool OnKeyUp(uint KeyCode, uint Modifiers)
+    {
+        return false;
+    }
+
+    internal protected virtual bool OnTextInput(string Text)
+    {
+        return false;
+    }
+
+    internal protected virtual void OnFocusGained()
+    {
+    }
+
+    internal protected virtual void OnFocusLost()
+    {
+    }
+
+    internal virtual string? DescribeText()
+    {
+        return null;
+    }
+
+    internal virtual string? DescribeValue()
+    {
+        return null;
+    }
+
+    internal virtual bool DescribeChecked()
+    {
+        return false;
+    }
+
+    internal virtual bool DescribeExpanded()
+    {
+        return false;
+    }
+
+    internal virtual bool DescribeSelected()
+    {
+        return IsFocused;
+    }
+
+    internal virtual string? DescribeAction()
+    {
+        return ActionName;
+    }
+
+    internal virtual void AdvanceAnimation(float DeltaSeconds, ref bool KeepAnimating)
+    {
+        var StyleRef = ResolveInteractiveStyle();
+        var Duration = MathF.Max(0.01f, StyleRef.TransitionSeconds);
+        var Step = DeltaSeconds / Duration;
+
+        var TargetHover = IsHovered && EnabledValue ? 1.0f : 0.0f;
+        var TargetPress = IsPressed && EnabledValue ? 1.0f : 0.0f;
+
+        if (MathF.Abs(HoverBlend - TargetHover) > 0.001f)
+        {
+            HoverBlend = MoveToward(HoverBlend, TargetHover, Step);
+            KeepAnimating = true;
+            InvalidatePaint();
+        }
+        if (MathF.Abs(PressBlend - TargetPress) > 0.001f)
+        {
+            PressBlend = MoveToward(PressBlend, TargetPress, Step);
+            KeepAnimating = true;
+            InvalidatePaint();
+        }
+        for (var I = 0; I < ChildList.Count; I++)
+        {
+            ChildList[I].AdvanceAnimation(DeltaSeconds, ref KeepAnimating);
+        }
+    }
+
+    internal UiInteractiveStyle ResolveInteractiveStyle()
+    {
+        return StyleValue ?? UiBuiltInStyles.ResolveForKind(Tag);
+    }
+
+    internal UiResolvedAppearance ResolveAppearance()
+    {
+        var BaseStyle = ResolveInteractiveStyle();
+        var Theme = Host?.Theme ?? UiThemeTokens.DefaultDark;
+
+        var NormalBg = BaseStyle.Normal.Background ?? UiBrush.None;
+        var NormalBorder = BaseStyle.Normal.BorderColor ?? UiColor.Transparent;
+        var NormalText = BaseStyle.Normal.TextColor ?? Theme.Colors["text.primary"];
+        var Opacity = BaseStyle.Normal.Opacity ?? 1.0f;
+
+        if (HoverBlend > 0.0f && BaseStyle.Hovered is not null)
+        {
+            NormalBg = BlendBrush(NormalBg, BaseStyle.Hovered.Background, HoverBlend);
+            if (BaseStyle.Hovered.BorderColor.HasValue)
+            {
+                NormalBorder = UiColorUtilities.Lerp(NormalBorder, BaseStyle.Hovered.BorderColor.Value, HoverBlend);
+            }
+            if (BaseStyle.Hovered.TextColor.HasValue)
+            {
+                NormalText = UiColorUtilities.Lerp(NormalText, BaseStyle.Hovered.TextColor.Value, HoverBlend);
+            }
+        }
+
+        if (PressBlend > 0.0f && BaseStyle.Pressed is not null)
+        {
+            NormalBg = BlendBrush(NormalBg, BaseStyle.Pressed.Background, PressBlend);
+            if (BaseStyle.Pressed.BorderColor.HasValue)
+            {
+                NormalBorder = UiColorUtilities.Lerp(NormalBorder, BaseStyle.Pressed.BorderColor.Value, PressBlend);
+            }
+            if (BaseStyle.Pressed.TextColor.HasValue)
+            {
+                NormalText = UiColorUtilities.Lerp(NormalText, BaseStyle.Pressed.TextColor.Value, PressBlend);
+            }
+        }
+
+        if (IsFocused && BaseStyle.Focused is not null)
+        {
+            if (BaseStyle.Focused.Background.HasValue)
+            {
+                NormalBg = BaseStyle.Focused.Background.Value;
+            }
+            if (BaseStyle.Focused.BorderColor.HasValue)
+            {
+                NormalBorder = BaseStyle.Focused.BorderColor.Value;
+            }
+            if (BaseStyle.Focused.TextColor.HasValue)
+            {
+                NormalText = BaseStyle.Focused.TextColor.Value;
+            }
+        }
+
+        if (!EnabledValue && BaseStyle.Disabled is not null)
+        {
+            if (BaseStyle.Disabled.Background.HasValue)
+            {
+                NormalBg = BaseStyle.Disabled.Background.Value;
+            }
+            if (BaseStyle.Disabled.BorderColor.HasValue)
+            {
+                NormalBorder = BaseStyle.Disabled.BorderColor.Value;
+            }
+            if (BaseStyle.Disabled.TextColor.HasValue)
+            {
+                NormalText = BaseStyle.Disabled.TextColor.Value;
+            }
+            if (BaseStyle.Disabled.Opacity.HasValue)
+            {
+                Opacity *= BaseStyle.Disabled.Opacity.Value;
+            }
+        }
+
+        if (LocalStyleValue.BackgroundColor.HasValue)
+        {
+            NormalBg = UiBrush.Solid(LocalStyleValue.BackgroundColor.Value);
+        }
+        if (LocalStyleValue.BorderColor.HasValue)
+        {
+            NormalBorder = LocalStyleValue.BorderColor.Value;
+        }
+        if (LocalStyleValue.TextColor.HasValue)
+        {
+            NormalText = LocalStyleValue.TextColor.Value;
+        }
+        if (LocalStyleValue.Opacity.HasValue)
+        {
+            Opacity *= Math.Clamp(LocalStyleValue.Opacity.Value, 0.0f, 1.0f);
+        }
+
+        if (Opacity < 0.999f)
+        {
+            NormalBg = NormalBg with
+            {
+                Color = NormalBg.Color.MultiplyAlpha(Opacity),
+                EndColor = NormalBg.EndColor.MultiplyAlpha(Opacity),
+            };
+            NormalBorder = NormalBorder.MultiplyAlpha(Opacity);
+            NormalText = NormalText.MultiplyAlpha(Opacity);
+        }
+
+        return new UiResolvedAppearance(
+            Background: NormalBg,
+            BorderColor: NormalBorder,
+            BorderThickness: LocalStyleValue.BorderThickness ?? BaseStyle.BorderThickness ?? 0.0f,
+            TextColor: NormalText,
+            CornerRadius: LocalStyleValue.CornerRadius ?? BaseStyle.CornerRadius ?? 0.0f,
+            Padding: LocalStyleValue.Padding ?? BaseStyle.Padding ?? UiThickness.Zero,
+            FontRole: LocalStyleValue.FontRole ?? BaseStyle.FontRole ?? UiFontRole.Regular,
+            FontSize: LocalStyleValue.FontSize ?? BaseStyle.FontSize ?? 14.0f,
+            Opacity: Opacity,
+            Shadow: LocalStyleValue.Shadow ?? BaseStyle.Shadow ?? UiShadowSpec.None,
+            TextAlignment: LocalStyleValue.TextAlignment ?? UiTextAlignment.Left,
+            VerticalAlignment: LocalStyleValue.VerticalAlignment ?? UiVerticalAlignment.Center,
+            TextOverflow: LocalStyleValue.TextOverflow ?? UiTextOverflow.Ellipsis,
+            AccentColor: LocalStyleValue.AccentColor ?? Theme.Colors["accent.primary"]);
+    }
+
+    internal static void PaintStyledBox(
+        UiCanvasDrawList DrawList,
+        UiRect Bounds,
+        UiResolvedAppearance Appearance,
+        Func<string, (int TextureId, int Width, int Height)>? ResolveTexture = null)
+    {
+        var Radius = UiCornerRadius.All(Appearance.CornerRadius);
+        if (Appearance.Shadow.Color.A > 0)
+        {
+            DrawList.AddShadow(Bounds, Radius, Appearance.Shadow);
+        }
+        DrawList.AddBrushFilled(Bounds, Appearance.Background, Radius, ResolveTexture);
+        if (Appearance.BorderThickness > 0.0f && Appearance.BorderColor.A > 0)
+        {
+            DrawList.AddRoundedRectBorder(
+                Bounds,
+                new UiBorderSpec(Appearance.BorderThickness, Appearance.BorderColor),
+                Radius);
+        }
+    }
+
+    private void DetachFromParent()
+    {
+        if (Parent is not null)
+        {
+            Parent.ChildList.Remove(this);
+            Parent.InvalidateLayout();
+            Parent = null;
+        }
+    }
+
+    internal void AttachHostRecursive(UiHost? NewHost)
+    {
+        Host = NewHost;
+        for (var I = 0; I < ChildList.Count; I++)
+        {
+            ChildList[I].AttachHostRecursive(NewHost);
+        }
+    }
+
+    private static float? ResolveAxisForMeasure(UiAxisSize Axis, float Available)
+    {
+        if (Axis.Mode == UiSizeMode.Fixed)
+        {
+            return Axis.ClampResult(Axis.Value);
+        }
+        if (Axis.Mode == UiSizeMode.Percent)
+        {
+            return Axis.ClampResult(Available * MathF.Max(0.0f, Axis.Value));
+        }
+        return null;
+    }
+
+    private static UiRect ApplyAlignment(
+        UiRect SlotRect,
+        UiLayoutSlot Slot,
+        UiSize DesiredWithMargin,
+        bool WidthPreResolved,
+        bool HeightPreResolved)
+    {
+        var DesiredW = MathF.Max(0.0f, DesiredWithMargin.Width - Slot.Margin.Horizontal);
+        var DesiredH = MathF.Max(0.0f, DesiredWithMargin.Height - Slot.Margin.Vertical);
+
+        float FinalW;
+        if (Slot.Width.Mode == UiSizeMode.Fixed)
+        {
+            FinalW = Slot.Width.ClampResult(Slot.Width.Value);
+        }
+        else if (Slot.Width.Mode == UiSizeMode.Percent)
+        {
+            var TargetW = WidthPreResolved
+                ? SlotRect.Width
+                : SlotRect.Width * MathF.Max(0.0f, Slot.Width.Value);
+            FinalW = Slot.Width.ClampResult(TargetW);
+        }
+        else if (Slot.Width.Mode == UiSizeMode.Fill || Slot.HorizontalAlignment == UiAlignment.Stretch)
+        {
+            FinalW = Slot.Width.ClampResult(SlotRect.Width);
+        }
+        else
+        {
+            FinalW = Slot.Width.ClampResult(MathF.Min(SlotRect.Width, DesiredW));
+        }
+
+        float FinalH;
+        if (Slot.Height.Mode == UiSizeMode.Fixed)
+        {
+            FinalH = Slot.Height.ClampResult(Slot.Height.Value);
+        }
+        else if (Slot.Height.Mode == UiSizeMode.Percent)
+        {
+            var TargetH = HeightPreResolved
+                ? SlotRect.Height
+                : SlotRect.Height * MathF.Max(0.0f, Slot.Height.Value);
+            FinalH = Slot.Height.ClampResult(TargetH);
+        }
+        else if (Slot.Height.Mode == UiSizeMode.Fill || Slot.VerticalAlignment == UiAlignment.Stretch)
+        {
+            FinalH = Slot.Height.ClampResult(SlotRect.Height);
+        }
+        else
+        {
+            FinalH = Slot.Height.ClampResult(MathF.Min(SlotRect.Height, DesiredH));
+        }
+
+        var X = Slot.HorizontalAlignment switch
+        {
+            UiAlignment.Center => SlotRect.X + (SlotRect.Width - FinalW) * 0.5f,
+            UiAlignment.End => SlotRect.Right - FinalW,
+            _ => SlotRect.X,
+        };
+        var Y = Slot.VerticalAlignment switch
+        {
+            UiAlignment.Center => SlotRect.Y + (SlotRect.Height - FinalH) * 0.5f,
+            UiAlignment.End => SlotRect.Bottom - FinalH,
+            _ => SlotRect.Y,
+        };
+        return new UiRect(X, Y, FinalW, FinalH);
+    }
+
+    private static UiBrush BlendBrush(UiBrush BaseBrush, UiBrush? TargetBrush, float T)
+    {
+        if (!TargetBrush.HasValue || TargetBrush.Value.Kind == UiBrushKind.None)
+        {
+            return BaseBrush;
+        }
+        var Target = TargetBrush.Value;
+        if (BaseBrush.Kind == UiBrushKind.None)
+        {
+            return Target with
+            {
+                Color = Target.Color.MultiplyAlpha(T),
+                EndColor = Target.EndColor.MultiplyAlpha(T),
+            };
+        }
+        return BaseBrush with
+        {
+            Color = UiColorUtilities.Lerp(BaseBrush.Color, Target.Color, T),
+            EndColor = UiColorUtilities.Lerp(BaseBrush.EndColor, Target.EndColor, T),
+        };
+    }
+
+    private static float MoveToward(float Current, float Target, float MaxDelta)
+    {
+        if (MathF.Abs(Target - Current) <= MaxDelta)
+        {
+            return Target;
+        }
+        return Current + MathF.Sign(Target - Current) * MaxDelta;
+    }
+}

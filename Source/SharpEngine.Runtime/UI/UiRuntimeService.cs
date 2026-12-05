@@ -22,9 +22,19 @@ internal sealed class UiRuntimeService : IUiRuntime
     {
         get
         {
+            var Merged = new Dictionary<string, UiViewModelContract>(StringComparer.Ordinal);
+            foreach (var Item in UiViewModelRegistry.AllContracts())
+            {
+                Merged[Item.Key] = Item;
+            }
             lock (_contracts)
-                return _contracts.Values.OrderBy(value => value.Key,
-                    StringComparer.Ordinal).ToArray();
+            {
+                foreach (var Pair in _contracts)
+                {
+                    Merged[Pair.Key] = Pair.Value;
+                }
+            }
+            return Merged.Values.OrderBy(Value => Value.Key, StringComparer.Ordinal).ToArray();
         }
     }
 
@@ -46,8 +56,15 @@ internal sealed class UiRuntimeService : IUiRuntime
         _assets = Assets;
     }
 
-    public UiScreenResult ShowScreen(string AssetId) =>
-        ShowScreen(new UiScreenRequest(AssetId ?? string.Empty));
+    public UiScreenResult ShowScreen(string AssetId)
+    {
+        return ShowScreen(new UiScreenRequest(AssetId ?? string.Empty));
+    }
+
+    public UiScreenResult ShowScreen(string AssetId, object? ViewModel)
+    {
+        return ShowScreen(new UiScreenRequest(AssetId ?? string.Empty, ViewModel: ViewModel));
+    }
 
     public UiScreenResult ShowScreen(UiScreenRequest Request)
     {
@@ -79,56 +96,25 @@ internal sealed class UiRuntimeService : IUiRuntime
                 $"UI screen source for '{Asset.Id}' is missing");
         }
 
-        UiDocumentAsset? Package = null;
-        string Rml;
+        if (!Asset.Type.Equals("UiDocument", StringComparison.OrdinalIgnoreCase))
+        {
+            return new(false, "UI_ASSET_TYPE_UNSUPPORTED", Asset.Id,
+                $"Asset type '{Asset.Type}' is not a supported retained UiDocument screen");
+        }
+
+        UiDocumentAsset Package;
         try
         {
-            if (Asset.Type.Equals("UiDocument", StringComparison.OrdinalIgnoreCase))
-            {
-                Package = UiDocumentAsset.Load(PathValue);
-                Rml = Package.Rml;
-            }
-            else if (Asset.Type.Equals("RmlDocument", StringComparison.OrdinalIgnoreCase))
-            {
-                Rml = File.ReadAllText(PathValue);
-            }
-            else
-            {
-                Rml = string.Empty;
-            }
+            Package = UiDocumentAsset.Load(PathValue);
         }
         catch (Exception Error) when (Error is InvalidDataException or IOException or
             UnauthorizedAccessException or JsonException)
         {
             return new(false, "UI_SCREEN_INVALID", Asset.Id, Error.Message);
         }
-        if (Rml.Length == 0)
-        {
-            return new(false, "UI_SCREEN_TYPE_UNSUPPORTED", Asset.Id,
-                $"Asset type '{Asset.Type}' is not a UI screen");
-        }
 
-        string Document;
-        if (Package is not null)
-        {
-            try
-            {
-                Document = UiScreenComposer.Compose(Package, Request, UiLayoutAssets.CreateResolver(_assets),
-                    GlobalStyleSheetAsset.CreateResolver(_assets), PathValue);
-            }
-            catch (Exception Error) when (Error is InvalidDataException or
-                InvalidOperationException or FormatException)
-            {
-                return new(false, "UI_SCREEN_COMPOSE_FAILED", Asset.Id, Error.Message);
-            }
-        }
-        else
-        {
-            Document = Rml;
-        }
-
-        var FullPath = Path.GetFullPath(PathValue);
-        if (!_screenHost.SetDocument(Document, FullPath, out var Message))
+        string Message;
+        if (!_screenHost.PresentScreen(Package, _assets, Request, out Message))
         {
             return new(false, "UI_SCREEN_PRESENT_FAILED", Asset.Id,
                 Message.Length == 0 ? "The UI document could not be presented" : Message);
@@ -140,6 +126,12 @@ internal sealed class UiRuntimeService : IUiRuntime
             AssetId = Asset.Id,
         };
         return new(true, "UI_SCREEN_SHOWN", Asset.Id, $"Presenting {Asset.Name}");
+    }
+
+    internal void Tick(float DeltaSeconds, float Width, float Height)
+    {
+        CheckThread();
+        _screenHost?.Tick(DeltaSeconds, Width, Height);
     }
 
     public bool HandleScreenAction(string Action)
@@ -191,30 +183,45 @@ internal sealed class UiRuntimeService : IUiRuntime
         }
     }
 
-    public IDisposable RegisterViewModel<T>(string id, int version) where T : class
+    public IDisposable RegisterViewModel<T>(string Id, int Version) where T : class
     {
-        var normalized = (id ?? string.Empty).Trim();
-        if (!Regex.IsMatch(normalized, "^[a-z][a-z0-9]*(?:[.-][a-z0-9]+)*$",
+        var Normalized = (Id ?? string.Empty).Trim();
+        if (!Regex.IsMatch(Normalized, "^[a-z][a-z0-9]*(?:[.-][a-z0-9]+)*$",
                 RegexOptions.CultureInvariant))
+        {
             throw new ArgumentException(
-                "UI ViewModel IDs use lower-case dot or dash separated tokens", nameof(id));
-        if (version <= 0) throw new ArgumentOutOfRangeException(nameof(version),
-            "UI ViewModel versions are positive integers");
-        var contract = new UiViewModelContract(normalized, version,
-            typeof(T).FullName ?? typeof(T).Name, BuildSchema(typeof(T)));
+                "UI ViewModel IDs use lower-case dot or dash separated tokens", nameof(Id));
+        }
+        if (Version <= 0)
+        {
+            throw new ArgumentOutOfRangeException(nameof(Version),
+                "UI ViewModel versions are positive integers");
+        }
+        var Key = $"{Normalized}@{Version}";
+        UiViewModelContract? Existing;
+        var HasGenerated = UiViewModelRegistry.TryGetContract(Key, out Existing);
+        var Schema = HasGenerated && Existing is not null ? Existing.JsonSchema : BuildSchema(typeof(T));
+        var Contract = new UiViewModelContract(Normalized, Version,
+            typeof(T).FullName ?? typeof(T).Name, Schema);
         lock (_contracts)
         {
-            if (!_contracts.TryAdd(contract.Key, contract))
+            if (!_contracts.TryAdd(Contract.Key, Contract))
+            {
                 throw new InvalidOperationException(
-                    $"UI ViewModel contract '{contract.Key}' is already registered");
+                    $"UI ViewModel contract '{Contract.Key}' is already registered");
+            }
         }
+        UiViewModelRegistry.RegisterContract(Contract);
         return ModuleRegistrationScope.Track(new Registration(() =>
         {
             lock (_contracts)
             {
-                if (_contracts.TryGetValue(contract.Key, out var current) &&
-                    ReferenceEquals(current, contract))
-                    _contracts.Remove(contract.Key);
+                UiViewModelContract? Current;
+                if (_contracts.TryGetValue(Contract.Key, out Current) &&
+                    ReferenceEquals(Current, Contract))
+                {
+                    _contracts.Remove(Contract.Key);
+                }
             }
         }));
     }

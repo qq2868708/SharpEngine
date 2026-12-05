@@ -1,50 +1,116 @@
 #pragma once
+
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
 #include <windows.h>
 #include <filesystem>
-#include <memory>
 #include <functional>
+#include <memory>
 #include <string>
 #include <string_view>
+
 namespace Rml
 {
     class RenderInterface;
 }
 
-// Runtime UI semantics are independent of the selected graphics API.
+struct NativeUiCanvasBatch;
+
+// Pure-C# retained UI renders into this ultra-thin native canvas + FreeType backend.
+// Runtime UI contains zero RmlUi documents, contexts, or stylesheets.
 class GameUiShell
 {
 public:
+    using PointerCallback = std::function<uint32_t(
+        const char* HostId,
+        const char* SlotId,
+        uint32_t EventKind,
+        int32_t X,
+        int32_t Y,
+        uint32_t Button,
+        uint32_t Buttons,
+        uint32_t Modifiers,
+        float WheelX,
+        float WheelY,
+        const char* ExpectedElementId,
+        uint8_t* OutAccepted,
+        uint8_t* OutHandled,
+        char* ResultFragment,
+        uint32_t FragmentCapacity)>;
+
+    using KeyCallback = std::function<uint32_t(
+        const char* HostId,
+        const char* SlotId,
+        uint32_t EventKind,
+        uint32_t KeyCode,
+        uint32_t Modifiers,
+        const char* TextUtf8,
+        uint8_t* OutAccepted,
+        uint8_t* OutHandled,
+        char* ResultFragment,
+        uint32_t FragmentCapacity)>;
+
     GameUiShell();
     ~GameUiShell();
-    bool Initialize(HWND window, const std::filesystem::path& root, Rml::RenderInterface* renderer,
-        uint32_t width, uint32_t height);
+
+    bool Initialize(
+        HWND Window,
+        const std::filesystem::path& Root,
+        Rml::RenderInterface* Renderer,
+        uint32_t Width,
+        uint32_t Height);
     void Shutdown();
-    // Replaces the visible runtime screen with RML text. sourcePath is the
-    // authoritative asset file, so relative stylesheet links resolve next to it.
-    bool SetDocument(std::string_view rml, std::string_view sourcePath);
-    // Removes the visible screen. The context stays alive for input/observation.
-    bool ClearDocument();
+
+    bool SetCanvasBatch(const NativeUiCanvasBatch* Batch);
+    bool ClearCanvas();
+    void PublishSnapshot(std::string_view SemanticJson);
     bool HasDocument() const;
-    void Update(uint32_t width, uint32_t height);
+
+    void Update(uint32_t Width, uint32_t Height);
     void Render();
-    bool HandleMessage(UINT message, WPARAM wParam, LPARAM lParam, bool GameplayCaptured = false);
+    bool HandleMessage(UINT Message, WPARAM WParam, LPARAM LParam, bool GameplayCaptured = false);
     bool IsFocused() const;
-    uint32_t InputModifiers(uint32_t nativeModifiers) const;
-    void SetPresentHandler(std::function<bool()> handler);
-    void SetInputHandler(std::function<void(UINT, WPARAM, LPARAM)> handler);
-    // Receives semantic actions (the nearest ancestor `action`/`data-action` of a
-    // click). Actions are queued and flushed before the next context update, so the
-    // managed side may replace the document without unloading it mid-dispatch.
-    void SetActionHandler(std::function<void(const char*, const char*)> handler);
+    uint32_t InputModifiers(uint32_t NativeModifiers) const;
+
+    void SetPresentHandler(std::function<bool()> Handler);
+    void SetInputHandler(std::function<void(UINT, WPARAM, LPARAM)> Handler);
+    void SetActionHandler(std::function<void(const char*, const char*)> Handler);
+    void SetPointerCallback(PointerCallback Handler);
+    void SetKeyCallback(KeyCallback Handler);
+
     void CommitPresentation();
-    std::string DescribeUi(uint64_t layoutRevision, uint64_t documentRevision);
-    std::string PointerInput(std::string_view hostId, uint32_t event, int32_t x, int32_t y, uint32_t button, uint32_t buttons,
-                             uint32_t modifiers, uint32_t pointerId, uint64_t expectedFrameId, float wheelX, float wheelY,
-                             std::string_view expectedElementId);
-    std::string KeyInput(std::string_view hostId, uint32_t event, uint32_t key, uint32_t modifiers, std::string_view text,
-                         uint64_t expectedFrameId);
-    uint32_t ReadFrame(uint64_t frameId, std::string_view hostId, unsigned char* pixels, uint32_t capacity, uint32_t& width,
-                       uint32_t& height) const;
+    std::string DescribeUi(uint64_t LayoutRevision, uint64_t DocumentRevision);
+    std::string PointerInput(
+        std::string_view HostId,
+        uint32_t Event,
+        int32_t X,
+        int32_t Y,
+        uint32_t Button,
+        uint32_t Buttons,
+        uint32_t Modifiers,
+        uint32_t PointerId,
+        uint64_t ExpectedFrameId,
+        float WheelX,
+        float WheelY,
+        std::string_view ExpectedElementId);
+    std::string KeyInput(
+        std::string_view HostId,
+        uint32_t Event,
+        uint32_t Key,
+        uint32_t Modifiers,
+        std::string_view Text,
+        uint64_t ExpectedFrameId);
+    uint32_t ReadFrame(
+        uint64_t FrameId,
+        std::string_view HostId,
+        unsigned char* Pixels,
+        uint32_t Capacity,
+        uint32_t& Width,
+        uint32_t& Height) const;
 
 private:
     struct Impl;

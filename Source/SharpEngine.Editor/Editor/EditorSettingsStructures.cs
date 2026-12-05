@@ -54,6 +54,7 @@ public sealed partial class EditorRuntime
         {
             CollapsedSettingsStructures.Remove(Key);
         }
+        SettingsInspectorRevision++;
         RefreshSettingsWindow(Scope);
         MarkExtensionUiDirty();
         return true;
@@ -116,6 +117,7 @@ public sealed partial class EditorRuntime
             {
                 throw new InvalidDataException(Error);
             }
+            SettingsInspectorRevision++;
             SettingsCollectionRefreshPending.Add(Scope);
             MarkExtensionUiDirty();
         }

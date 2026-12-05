@@ -13,13 +13,92 @@ internal static class DynamicUiValidation
         Directory.CreateDirectory(Path.Combine(Folder, "Content/Worlds"));
         File.Copy(Path.Combine(Root, "Templates/BasicProject/Directory.Build.props"), Path.Combine(Folder, "Directory.Build.props"));
         File.Copy(Path.Combine(Root, "Content/Worlds/Main.sworld"), Path.Combine(Folder, "Content/Worlds/Main.sworld"));
-        File.WriteAllText(Path.Combine(Folder, "Content/Assets/assets.json"), """{"schemaVersion":2,"assets":[]}""");
-        File.WriteAllText(Path.Combine(Folder, "Content/UI/Dynamic.rml"), """
-            <template><div id="panel" style="padding:20px;"><span>${Caption}</span><div style="margin-top:12px;">
-            <button id="fixture-add" data-action="fixture.add">Add runtime UI</button>
-            <button id="fixture-refresh" data-action="fixture.refresh">Refresh layout</button>
-            <button id="fixture-remove" data-action="fixture.remove">Remove runtime UI</button>
-            </div></div></template>
+        File.WriteAllText(Path.Combine(Folder, "Content/Assets/assets.json"), """
+            {
+              "schemaVersion": 2,
+              "assets": [
+                {
+                  "id": "ui/dynamic",
+                  "type": "UiDocument",
+                  "name": "Dynamic",
+                  "path": "UI/Dynamic.sui",
+                  "importer": "SharpEngine.UiDocumentJson"
+                }
+              ]
+            }
+            """);
+        File.WriteAllText(Path.Combine(Folder, "Content/UI/Dynamic.sui"), """
+            {
+              "$schema": "https://sharpengine.dev/schemas/ui-document-v2.json",
+              "schemaVersion": 2,
+              "name": "Dynamic Validation Screen",
+              "referenceSize": {
+                "width": 800,
+                "height": 600
+              },
+              "theme": "engine://ui/default-theme",
+              "styles": [
+                "engine://ui/default-styles"
+              ],
+              "root": {
+                "id": "panel",
+                "type": "VerticalStack",
+                "name": "panel",
+                "props": {
+                  "gap": 8,
+                  "padding": [20, 20, 20, 20]
+                },
+                "slot": {
+                  "widthMode": "Fill",
+                  "heightMode": "Fill"
+                },
+                "children": [
+                  {
+                    "id": "caption",
+                    "type": "Text",
+                    "name": "caption",
+                    "styleId": "title-text",
+                    "props": {
+                      "text": "Original layout · refresh 0"
+                    }
+                  },
+                  {
+                    "id": "fixture-actions",
+                    "type": "HorizontalStack",
+                    "name": "fixture-actions",
+                    "props": {
+                      "gap": 8
+                    },
+                    "children": [
+                      {
+                        "id": "fixture-add",
+                        "type": "Button",
+                        "name": "fixture-add",
+                        "props": {
+                          "text": "Add runtime UI"
+                        }
+                      },
+                      {
+                        "id": "fixture-refresh",
+                        "type": "Button",
+                        "name": "fixture-refresh",
+                        "props": {
+                          "text": "Refresh layout"
+                        }
+                      },
+                      {
+                        "id": "fixture-remove",
+                        "type": "Button",
+                        "name": "fixture-remove",
+                        "props": {
+                          "text": "Remove runtime UI"
+                        }
+                      }
+                    ]
+                  }
+                ]
+              }
+            }
             """);
         foreach (var Kind in new[] { "Runtime", "Editor" })
         {
@@ -119,15 +198,27 @@ internal static class DynamicUiValidation
         {
             return Ui["hosts"]!.AsArray().Single(Item => Item!["hostId"]!.GetValue<string>() == HostId)!.AsObject();
         }
-        JsonObject Observe(string HostId)
+        JsonObject Observe(string HostId, string? RequiredSemanticId = null)
         {
             var Timer = Stopwatch.StartNew();
             while (Timer.Elapsed < TimeSpan.FromSeconds(10))
             {
                 var Snapshot = Invoke("ui.describe");
-                if (Snapshot["hosts"]!.AsArray().Any(Item => Item!["hostId"]!.GetValue<string>() == HostId))
+                var MatchedHost = Snapshot["hosts"]!.AsArray()
+                    .FirstOrDefault(Item => Item!["hostId"]!.GetValue<string>() == HostId)?.AsObject();
+                if (MatchedHost is not null)
                 {
-                    return Snapshot;
+                    if (string.IsNullOrEmpty(RequiredSemanticId))
+                    {
+                        return Snapshot;
+                    }
+                    var HasTarget = MatchedHost["elements"]!.AsArray().Any(Item =>
+                        Item!["semanticId"]?.GetValue<string>() == RequiredSemanticId &&
+                        Item["visible"]?.GetValue<bool>() == true);
+                    if (HasTarget)
+                    {
+                        return Snapshot;
+                    }
                 }
                 Thread.Sleep(10);
             }
@@ -141,7 +232,7 @@ internal static class DynamicUiValidation
         {
             for (var Attempt = 0; Attempt < 8; Attempt++)
             {
-                var Ui = Observe(HostId);
+                var Ui = Observe(HostId, Id);
                 var Target = Element(Ui, HostId, Id);
                 var Bounds = Target["bounds"]!;
                 var Result = Invoke("ui.pointer", new JsonObject
@@ -213,6 +304,15 @@ internal static class DynamicUiValidation
             }
             Thread.Sleep(100);
         }
+        var MainPaneUi = Observe("main", "ext-pane-spawn-entity");
+        var PaneButton = Element(MainPaneUi, "main", "ext-pane-spawn-entity");
+        Check(PaneButton["visible"]!.GetValue<bool>() && PaneButton["text"]!.GetValue<string>() == "Spawn Via Service",
+            "Extension-contributed retained dock pane renders inside main workspace");
+        Click("main", "ext-pane-spawn-entity");
+        var SceneAfterPaneClick = Invoke("scene.describe");
+        Check(SceneAfterPaneClick["entities"]!.AsArray().Any(Entity =>
+                Entity!["name"]!.GetValue<string>() == "FromExtensionPane"),
+            "Extension dock pane interacts with decoupled IWorldAuthoringService");
         var First = Open("engine://animations/uefn-mannequin-walk");
         Check(State(First)["buttonId"] is null, "The original layout contains no code-created controls");
         var SourcePath = State(First)["sourcePath"]!.GetValue<string>();

@@ -4,7 +4,7 @@
 
 Editor assets are readable text and are the authoritative source. A special suffix, container, or encryption layer may make a file appear binary, but the editor contract remains a structured, readable text representation before Cook.
 
-AI-facing contracts use versioned JSON. Current World/Prefab source documents use strict v3 JSON. Other domain storage, including RML/RCSS, may remain in its deterministic text format when its adapters are lossless for authoritative semantics. Do not infer support for legacy World XML from this storage flexibility.
+AI-facing contracts use versioned JSON. Current World/Prefab source documents use strict v3 JSON, and retained Game/Editor UI documents use `.sui` v2, `.suitheme` v1, and `.suistyle` v1 (selector-free styling). Editor-internal desktop shell files (`.rml`/`.rcss`) may remain in deterministic text formats; do not infer support for legacy World XML or RmlUi Game runtime screens from this.
 
 Do not serialize native handles, GPU objects, threads, delegates, open streams, or caches. Serialize stable descriptors, IDs, URIs, settings, and provenance needed to rebuild them.
 

@@ -12,10 +12,10 @@
     },
     {
       "id": "ui/main-style",
-      "type": "StyleSheet",
+      "type": "UiStyle",
       "name": "Main UI Style",
-      "path": "UI/Main.rcss",
-      "importer": "RmlUi.StyleSheet",
+      "path": "UI/Main.suistyle",
+      "importer": "SharpEngine.UiStyleJson",
       "tags": ["ui", "style"]
     },
     {

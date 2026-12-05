@@ -198,6 +198,15 @@ internal static class ProjectCookPipeline
         {
             throw new CookException("SECOOK_ASSET_REGISTRY_ERROR", FirstRegistryError.Message);
         }
+        var LegacyUiAsset = Assets.Assets.FirstOrDefault(Descriptor =>
+            string.Equals(Descriptor.Type, "RmlDocument", StringComparison.OrdinalIgnoreCase) ||
+            string.Equals(Descriptor.Type, "StyleSheet", StringComparison.OrdinalIgnoreCase) ||
+            string.Equals(Descriptor.Type, "GlobalStyleSheet", StringComparison.OrdinalIgnoreCase));
+        if (LegacyUiAsset is not null)
+        {
+            throw new CookException("SECOOK_LEGACY_UI_UNSUPPORTED",
+                $"Legacy UI asset '{LegacyUiAsset.Id}' ({LegacyUiAsset.Type}) is unsupported; migrate to UiDocument (.sui v2), UiTheme (.suitheme), or UiStyle (.suistyle).");
+        }
 
         var StartupRelativePath = ValidateStartupWorldPath(ProjectJson, ProjectRoot);
         var StartupFullPath = Path.GetFullPath(Path.Combine(ProjectRoot, StartupRelativePath));
@@ -233,6 +242,7 @@ internal static class ProjectCookPipeline
             BuiltinComponents.ValidateRegistrations();
 
             var DataAssetTypes = DataAssetTypeRegistry.Discover(LoadedRuntimeAssemblies.ToArray());
+            var UiContracts = CookUiContractCatalog.Discover(LoadedRuntimeAssemblies);
 
             var StartupScene = ParseAndValidateScene(
                 File.ReadAllText(StartupFullPath),
@@ -381,9 +391,9 @@ internal static class ProjectCookPipeline
                         Assets,
                         BuiltinComponents,
                         DataAssetTypes,
+                        UiContracts,
                         ActionIds,
-                        StrippedFields,
-                        SidecarFiles);
+                        StrippedFields);
                 }
 
                 if (Descriptor.Importer is not null)
@@ -499,9 +509,9 @@ internal static class ProjectCookPipeline
         AssetRegistry Assets,
         ComponentRegistry ComponentRegistry,
         DataAssetTypeRegistry DataAssetTypes,
+        CookUiContractCatalog UiContracts,
         HashSet<string> ActionIds,
-        List<CookStrippedFieldEntry> StrippedFields,
-        Dictionary<string, CookedSidecarFile> SidecarFiles)
+        List<CookStrippedFieldEntry> StrippedFields)
     {
         var SourcePath = Assets.ResolvePath(Descriptor);
         if (SourcePath is null || !File.Exists(SourcePath))
@@ -695,53 +705,76 @@ internal static class ProjectCookPipeline
                 return (NormalizeUtf8Lf(Timeline.Serialize()), Descriptor.Type, RelativePath, Dependencies);
             }
 
-            if (string.Equals(Descriptor.Type, "UiDocument", StringComparison.OrdinalIgnoreCase))
-            {
-                var Package = UiDocumentAsset.Parse(File.ReadAllText(SourcePath), SourcePath);
-                foreach (var GlobalSheet in Package.GlobalStyleSheets)
-                {
-                    Dependencies.Add(GlobalSheet);
-                }
-                CollectUiDocumentDependencies(
-                    Descriptor,
-                    SourcePath,
-                    Package.Rml,
-                    Package.StyleSheets,
-                    Assets,
-                    Dependencies,
-                    SidecarFiles);
-                return (NormalizeUtf8Lf(Package.Serialize()), Descriptor.Type, RelativePath, Dependencies);
-            }
-
-            if (string.Equals(Descriptor.Type, "RmlDocument", StringComparison.OrdinalIgnoreCase))
-            {
-                var Text = File.ReadAllText(SourcePath);
-                if (string.IsNullOrWhiteSpace(Text))
-                {
-                    throw new CookException("SECOOK_ASSET_INVALID",
-                        $"RmlDocument '{Descriptor.Id}' cannot be empty.");
-                }
-                CollectUiDocumentDependencies(
-                    Descriptor,
-                    SourcePath,
-                    Text,
-                    Array.Empty<string>(),
-                    Assets,
-                    Dependencies,
-                    SidecarFiles);
-                return (NormalizeUtf8Lf(Text), Descriptor.Type, RelativePath, Dependencies);
-            }
-
-            if (string.Equals(Descriptor.Type, "StyleSheet", StringComparison.OrdinalIgnoreCase) ||
+            if (string.Equals(Descriptor.Type, "RmlDocument", StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(Descriptor.Type, "StyleSheet", StringComparison.OrdinalIgnoreCase) ||
                 string.Equals(Descriptor.Type, "GlobalStyleSheet", StringComparison.OrdinalIgnoreCase))
             {
-                var Text = File.ReadAllText(SourcePath);
-                if (string.IsNullOrWhiteSpace(Text))
+                throw new CookException("SECOOK_LEGACY_UI_UNSUPPORTED",
+                    $"Legacy UI asset '{Descriptor.Id}' ({Descriptor.Type}) is unsupported; migrate to UiDocument (.sui v2), UiTheme (.suitheme), or UiStyle (.suistyle).");
+            }
+
+            if (string.Equals(Descriptor.Type, "UiTheme", StringComparison.OrdinalIgnoreCase))
+            {
+                var Theme = UiThemeAsset.Parse(File.ReadAllText(SourcePath), SourcePath);
+                return (NormalizeUtf8Lf(Theme.Serialize()), Descriptor.Type, RelativePath, Dependencies);
+            }
+
+            if (string.Equals(Descriptor.Type, "UiStyle", StringComparison.OrdinalIgnoreCase))
+            {
+                var Style = UiStyleAsset.Parse(File.ReadAllText(SourcePath), SourcePath);
+                if (!string.IsNullOrWhiteSpace(Style.Theme))
                 {
-                    throw new CookException("SECOOK_ASSET_INVALID",
-                        $"Style sheet '{Descriptor.Id}' cannot be empty.");
+                    Dependencies.Add(Style.Theme);
                 }
-                return (NormalizeUtf8Lf(Text), Descriptor.Type, RelativePath, Dependencies);
+                foreach (var Preset in Style.Styles.Values)
+                {
+                    AddStyleStateDependencies(Preset.Normal, Dependencies);
+                    if (Preset.Hovered is not null)
+                    {
+                        AddStyleStateDependencies(Preset.Hovered, Dependencies);
+                    }
+                    if (Preset.Pressed is not null)
+                    {
+                        AddStyleStateDependencies(Preset.Pressed, Dependencies);
+                    }
+                    if (Preset.Disabled is not null)
+                    {
+                        AddStyleStateDependencies(Preset.Disabled, Dependencies);
+                    }
+                    if (Preset.Focused is not null)
+                    {
+                        AddStyleStateDependencies(Preset.Focused, Dependencies);
+                    }
+                }
+                return (NormalizeUtf8Lf(Style.Serialize()), Descriptor.Type, RelativePath, Dependencies);
+            }
+
+            if (string.Equals(Descriptor.Type, "UiDocument", StringComparison.OrdinalIgnoreCase))
+            {
+                var Document = UiDocumentAsset.Parse(File.ReadAllText(SourcePath), SourcePath);
+                if (!string.IsNullOrWhiteSpace(Document.Theme))
+                {
+                    Dependencies.Add(Document.Theme);
+                }
+                foreach (var StyleUri in Document.Styles)
+                {
+                    Dependencies.Add(StyleUri);
+                }
+
+                CollectRetainedUiDependencies(Descriptor, Document, Assets, Dependencies);
+                ValidateRetainedUiContract(Descriptor, Document, UiContracts);
+
+                var CookedDocument = Document;
+                if (Document.DesignSamples.Count > 0)
+                {
+                    StrippedFields.Add(new CookStrippedFieldEntry(
+                        Descriptor.Id,
+                        "designSamples",
+                        "Editor UI design samples stripped from cooked UiDocument"));
+                    CookedDocument = Document.WithoutDesignSamples();
+                }
+
+                return (NormalizeUtf8Lf(CookedDocument.Serialize()), Descriptor.Type, RelativePath, Dependencies);
             }
 
             if (string.Equals(Descriptor.Type, "InputAction", StringComparison.OrdinalIgnoreCase))
@@ -848,85 +881,241 @@ internal static class ProjectCookPipeline
         return new CookException("SECOOK_ASSET_INVALID", Exception.Message, Exception);
     }
 
-    private static void CollectUiDocumentDependencies(
-        AssetDescriptor Descriptor,
-        string SourcePath,
-        string Rml,
-        IReadOnlyList<string> ExplicitStyleSheets,
-        AssetRegistry Assets,
-        List<string> Dependencies,
-        Dictionary<string, CookedSidecarFile> SidecarFiles)
+    private static void AddStyleStateDependencies(UiStyleStateData State, List<string> Dependencies)
     {
-        var XDoc = XDocument.Parse(Rml, LoadOptions.PreserveWhitespace);
-        var RootElement = XDoc.Root;
-        if (RootElement is null)
+        if (!string.IsNullOrWhiteSpace(State.ImageAsset) &&
+            (State.ImageAsset.StartsWith("engine://", StringComparison.OrdinalIgnoreCase) ||
+             State.ImageAsset.StartsWith("project://", StringComparison.OrdinalIgnoreCase)))
         {
-            throw new CookException("SECOOK_ASSET_INVALID", $"UI document '{Descriptor.Id}' has no XML root.");
+            Dependencies.Add(State.ImageAsset.Trim());
+        }
+    }
+
+    private static void CollectRetainedUiDependencies(
+        AssetDescriptor Descriptor,
+        UiDocumentAsset Document,
+        AssetRegistry Assets,
+        List<string> Dependencies)
+    {
+        foreach (var Node in Document.DescendantsAndSelf())
+        {
+            if (string.Equals(Node.Type, "WidgetUse", StringComparison.Ordinal))
+            {
+                var ComponentUri = Node.Props.ComponentAsset;
+                if (string.IsNullOrWhiteSpace(ComponentUri))
+                {
+                    throw new CookException("SECOOK_ASSET_INVALID",
+                        $"UI document '{Descriptor.Id}' node '{Node.Id}' is WidgetUse without props.componentAsset.");
+                }
+                var TargetAsset = Assets.Find(ComponentUri);
+                if (TargetAsset is null || !TargetAsset.Exists)
+                {
+                    throw new CookException("SECOOK_MISSING_DEPENDENCY",
+                        $"UI document '{Descriptor.Id}' references missing component asset '{ComponentUri}'.");
+                }
+                if (!string.Equals(TargetAsset.Type, "UiDocument", StringComparison.OrdinalIgnoreCase))
+                {
+                    throw new CookException("SECOOK_ASSET_INVALID",
+                        $"WidgetUse '{Node.Id}' in '{Descriptor.Id}' must target a UiDocument asset, got '{TargetAsset.Type}'.");
+                }
+                Dependencies.Add(TargetAsset.Id);
+            }
+
+            if (!string.IsNullOrWhiteSpace(Node.Props.ImageAsset) &&
+                (Node.Props.ImageAsset.StartsWith("engine://", StringComparison.OrdinalIgnoreCase) ||
+                 Node.Props.ImageAsset.StartsWith("project://", StringComparison.OrdinalIgnoreCase)))
+            {
+                Dependencies.Add(Node.Props.ImageAsset.Trim());
+            }
+        }
+    }
+
+    private static void ValidateRetainedUiContract(
+        AssetDescriptor Descriptor,
+        UiDocumentAsset Document,
+        CookUiContractCatalog Catalog)
+    {
+        if (string.IsNullOrWhiteSpace(Document.ViewModelContract))
+        {
+            return;
         }
 
-        foreach (var UseElement in RootElement.Descendants("ui-use"))
+        CookUiViewModelEntry? CompiledEntry;
+        UiViewModelContract? RuntimeEntry;
+        if (!Catalog.TryFindContract(Document.ViewModelContract, out CompiledEntry, out RuntimeEntry) ||
+            CompiledEntry is null)
         {
-            var Use = UiLayoutUse.Read(UseElement);
-            Dependencies.Add(Use.AssetId);
+            if (RuntimeEntry is null)
+            {
+                throw new CookException("SECOOK_UI_CONTRACT_NOT_FOUND",
+                    $"UI document '{Descriptor.Id}' references unregistered ViewModel contract '{Document.ViewModelContract}'.");
+            }
+            return;
         }
 
-        var StyleHrefs = new List<string>(ExplicitStyleSheets);
-        foreach (var LinkElement in RootElement.Descendants("link"))
+        var ParameterNames = Document.Parameters
+            .Select(P => P.Name)
+            .ToHashSet(StringComparer.OrdinalIgnoreCase);
+
+        var Scopes = new Stack<Type>();
+        Scopes.Push(CompiledEntry.ClrType);
+        ValidateNodeRecursive(Descriptor, Document.Root, CompiledEntry, ParameterNames, Scopes);
+    }
+
+    private static void ValidateNodeRecursive(
+        AssetDescriptor Descriptor,
+        UiWidgetNode Node,
+        CookUiViewModelEntry Contract,
+        HashSet<string> ParameterNames,
+        Stack<Type> Scopes)
+    {
+        if (string.Equals(Node.Type, "If", StringComparison.Ordinal))
         {
-            var TypeAttr = (string?)LinkElement.Attribute("type");
-            var Href = (string?)LinkElement.Attribute("href");
-            if (!string.IsNullOrWhiteSpace(Href) &&
-                (string.Equals(TypeAttr, "text/rcss", StringComparison.OrdinalIgnoreCase) ||
-                 string.Equals(TypeAttr, "text/css", StringComparison.OrdinalIgnoreCase)))
+            var ConditionPath = Node.Props.ConditionPath;
+            if (string.IsNullOrWhiteSpace(ConditionPath))
             {
-                StyleHrefs.Add(Href.Trim());
+                throw new CookException("SECOOK_UI_BINDING_INVALID",
+                    $"UI document '{Descriptor.Id}' If node '{Node.Id}' requires props.conditionPath.");
+            }
+            ValidateBindingPathInScopes(Descriptor, Node.Id, ConditionPath, UiBindingMode.OneWay, ParameterNames, Scopes);
+        }
+
+        Type? PushedRepeatItem = null;
+        if (string.Equals(Node.Type, "Repeat", StringComparison.Ordinal))
+        {
+            var ItemsPath = Node.Props.ItemsPath;
+            if (string.IsNullOrWhiteSpace(ItemsPath))
+            {
+                throw new CookException("SECOOK_UI_BINDING_INVALID",
+                    $"UI document '{Descriptor.Id}' Repeat node '{Node.Id}' requires props.itemsPath.");
+            }
+            if (!TryResolveEnumerableInScopes(Scopes, ItemsPath, out PushedRepeatItem) || PushedRepeatItem is null)
+            {
+                throw new CookException("SECOOK_UI_BINDING_INVALID",
+                    $"UI document '{Descriptor.Id}' Repeat node '{Node.Id}' itemsPath '{ItemsPath}' does not resolve to a readable collection on ViewModel '{Contract.Key}'.");
             }
         }
 
-        var DocumentDir = Path.GetDirectoryName(Path.GetFullPath(SourcePath))!;
-        var MountContentRoot = ResolveMountContentRoot(Assets, Descriptor);
-        foreach (var Href in StyleHrefs)
+        if (Node.Bindings is not null)
         {
-            if (Href.StartsWith("sharpengine-resource://", StringComparison.OrdinalIgnoreCase))
+            foreach (var Pair in Node.Bindings)
             {
-                continue;
-            }
-            if (Href.StartsWith("engine://", StringComparison.OrdinalIgnoreCase) ||
-                Href.StartsWith("project://", StringComparison.OrdinalIgnoreCase))
-            {
-                Dependencies.Add(Href);
-                continue;
-            }
-            var Candidate = Path.GetFullPath(Path.Combine(DocumentDir, Href.Replace('/', Path.DirectorySeparatorChar)));
-            if (!Candidate.StartsWith(MountContentRoot, StringComparison.OrdinalIgnoreCase))
-            {
-                throw new CookException("SECOOK_MISSING_DEPENDENCY",
-                    $"UI document '{Descriptor.Id}' style href '{Href}' escapes its owning Content root.");
-            }
-            if (!File.Exists(Candidate))
-            {
-                throw new CookException("SECOOK_MISSING_DEPENDENCY",
-                    $"UI document '{Descriptor.Id}' references missing style file '{Href}'.");
-            }
-            var MatchedAsset = Assets.Assets.FirstOrDefault(CandidateDescriptor =>
-                CandidateDescriptor.Source == Descriptor.Source &&
-                string.Equals(CandidateDescriptor.OwnerId, Descriptor.OwnerId, StringComparison.OrdinalIgnoreCase) &&
-                string.Equals(Assets.ResolvePath(CandidateDescriptor), Candidate, StringComparison.OrdinalIgnoreCase));
-            if (MatchedAsset is not null)
-            {
-                Dependencies.Add(MatchedAsset.Id);
-            }
-            else
-            {
-                var RelativeToContent = Path.GetRelativePath(MountContentRoot, Candidate).Replace('\\', '/');
-                var Key = $"{Descriptor.Source}|{Descriptor.OwnerId ?? string.Empty}|{RelativeToContent}";
-                SidecarFiles[Key] = new CookedSidecarFile(
-                    Descriptor.Source,
-                    Descriptor.OwnerId,
-                    RelativeToContent,
-                    NormalizeUtf8Lf(File.ReadAllText(Candidate)));
+                ValidateBindingPathInScopes(Descriptor, Node.Id, Pair.Value.Path, Pair.Value.Mode, ParameterNames, Scopes);
             }
         }
+
+        if (Node.Command is not null && !string.IsNullOrWhiteSpace(Node.Command.Name))
+        {
+            if (!Contract.Commands.Contains(Node.Command.Name))
+            {
+                throw new CookException("SECOOK_UI_COMMAND_INVALID",
+                    $"UI document '{Descriptor.Id}' node '{Node.Id}' invokes unknown [UiCommand] '{Node.Command.Name}' on ViewModel '{Contract.Key}'.");
+            }
+        }
+
+        if (PushedRepeatItem is not null)
+        {
+            Scopes.Push(PushedRepeatItem);
+        }
+        try
+        {
+            for (var Index = 0; Index < Node.Children.Count; Index++)
+            {
+                ValidateNodeRecursive(Descriptor, Node.Children[Index], Contract, ParameterNames, Scopes);
+            }
+        }
+        finally
+        {
+            if (PushedRepeatItem is not null)
+            {
+                Scopes.Pop();
+            }
+        }
+    }
+
+    private static void ValidateBindingPathInScopes(
+        AssetDescriptor Descriptor,
+        string NodeId,
+        string Path,
+        UiBindingMode Mode,
+        HashSet<string> ParameterNames,
+        Stack<Type> Scopes)
+    {
+        if (Scopes.Count > 1)
+        {
+            if (string.Equals(Path, "$index", StringComparison.Ordinal) ||
+                string.Equals(Path, "$item", StringComparison.Ordinal) ||
+                string.Equals(Path, ".", StringComparison.Ordinal))
+            {
+                if (Mode == UiBindingMode.TwoWay)
+                {
+                    throw new CookException("SECOOK_UI_BINDING_INVALID",
+                        $"UI document '{Descriptor.Id}' node '{NodeId}' binding '{Path}' cannot be TwoWay.");
+                }
+                return;
+            }
+            if (Path.StartsWith("$item.", StringComparison.Ordinal))
+            {
+                var SubPath = Path.Substring(6);
+                CookUiPropertyResolution? ItemRes;
+                if (CookUiContractCatalog.TryResolvePropertyPath(Scopes.Peek(), SubPath, out ItemRes) &&
+                    ItemRes is not null && ItemRes.CanRead)
+                {
+                    if (Mode == UiBindingMode.TwoWay && !ItemRes.CanWrite)
+                    {
+                        throw new CookException("SECOOK_UI_BINDING_INVALID",
+                            $"UI document '{Descriptor.Id}' node '{NodeId}' TwoWay binding '{Path}' target property is not writable.");
+                    }
+                    return;
+                }
+                throw new CookException("SECOOK_UI_BINDING_INVALID",
+                    $"UI document '{Descriptor.Id}' node '{NodeId}' binding '{Path}' failed to resolve on repeat item type '{Scopes.Peek().Name}'.");
+            }
+        }
+
+        foreach (var ScopeType in Scopes)
+        {
+            CookUiPropertyResolution? Resolution;
+            if (CookUiContractCatalog.TryResolvePropertyPath(ScopeType, Path, out Resolution) &&
+                Resolution is not null && Resolution.CanRead)
+            {
+                if (Mode == UiBindingMode.TwoWay && !Resolution.CanWrite)
+                {
+                    throw new CookException("SECOOK_UI_BINDING_INVALID",
+                        $"UI document '{Descriptor.Id}' node '{NodeId}' TwoWay binding '{Path}' target property is not writable.");
+                }
+                return;
+            }
+        }
+
+        if (ParameterNames.Contains(Path))
+        {
+            if (Mode == UiBindingMode.TwoWay)
+            {
+                throw new CookException("SECOOK_UI_BINDING_INVALID",
+                    $"UI document '{Descriptor.Id}' node '{NodeId}' parameter binding '{Path}' cannot be TwoWay.");
+            }
+            return;
+        }
+
+        throw new CookException("SECOOK_UI_BINDING_INVALID",
+            $"UI document '{Descriptor.Id}' node '{NodeId}' binding path '{Path}' does not exist on ViewModel contract '{Descriptor.Id}'.");
+    }
+
+    private static bool TryResolveEnumerableInScopes(
+        Stack<Type> Scopes,
+        string ItemsPath,
+        out Type? ElementType)
+    {
+        foreach (var ScopeType in Scopes)
+        {
+            if (CookUiContractCatalog.TryResolveEnumerableElementType(ScopeType, ItemsPath, out ElementType))
+            {
+                return true;
+            }
+        }
+        ElementType = null;
+        return false;
     }
 
     private static SceneData ParseAndValidateScene(
@@ -1151,9 +1340,7 @@ internal static class ProjectCookPipeline
             return true;
         }
         if (Descriptor.Source == AssetSource.Engine &&
-            (Descriptor.Id.StartsWith("engine://ui/editor", StringComparison.OrdinalIgnoreCase) ||
-             string.Equals(Descriptor.Id, "engine://ui/timeline-style", StringComparison.OrdinalIgnoreCase) ||
-             Descriptor.Id.StartsWith("engine://input/actions/editor.", StringComparison.OrdinalIgnoreCase) ||
+            (Descriptor.Id.StartsWith("engine://input/actions/editor.", StringComparison.OrdinalIgnoreCase) ||
              string.Equals(Descriptor.Id, "engine://input/contexts/editor", StringComparison.OrdinalIgnoreCase)))
         {
             return true;

@@ -182,7 +182,7 @@ internal sealed partial class DataAssetEditorInstance
                 View.Order = MapEditing.ReconcileOrder(NewMap, View.Order);
                 View.Fingerprint = MapEditing.Fingerprint(NewMap);
             }
-            PropertiesMarkup = null;
+            InvalidatePropertiesCache();
         }
         catch (Exception Error) when (Error is ArgumentException or InvalidOperationException or
             InvalidDataException or JsonException or FormatException or OverflowException)

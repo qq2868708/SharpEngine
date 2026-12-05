@@ -27,12 +27,15 @@ public sealed partial class EditorRuntime
 
     private void RegisterBuiltInEditorUi()
     {
-        AssetOpeners.Register(new EditorAssetOpener("engine.ui-document-editor", "UiDocument",
+        AssetOpeners.Register(new EditorAssetOpener("engine.ui-editor", "UiDocument",
             Context => new UiAssetEditorInstance(Context), Priority: -100,
             EditorId: "ui-editor"));
-        AssetOpeners.Register(new EditorAssetOpener("engine.ui-editor", "RmlDocument",
-            Context => new UiAssetEditorInstance(Context), Priority: -100,
-            EditorId: "ui-editor"));
+        AssetOpeners.Register(new EditorAssetOpener("engine.ui-theme-editor", "UiTheme",
+            Context => new UiThemeAssetEditorInstance(Context), Priority: -100,
+            EditorId: "ui-theme-editor"));
+        AssetOpeners.Register(new EditorAssetOpener("engine.ui-style-editor", "UiStyle",
+            Context => new UiStyleAssetEditorInstance(Context), Priority: -100,
+            EditorId: "ui-style-editor"));
         AssetOpeners.Register(new EditorAssetOpener("engine.prefab-editor", "Prefab",
             Context => new PrefabAssetEditorInstance(Context), Priority: -100,
             EditorId: "prefab-editor"));
@@ -59,12 +62,6 @@ public sealed partial class EditorRuntime
         AssetOpeners.Register(new EditorAssetOpener("engine.audio-editor", "Audio",
             Context => new MediaAssetEditorInstance(Context), Priority: -100,
             EditorId: "audio-editor"));
-        AssetOpeners.Register(new EditorAssetOpener("engine.stylesheet-editor", "StyleSheet",
-            Context => new StyleSheetAssetEditorInstance(Context), Priority: -100,
-            EditorId: "stylesheet-editor"));
-        AssetOpeners.Register(new EditorAssetOpener("engine.global-stylesheet-editor", "GlobalStyleSheet",
-            Context => new StyleSheetAssetEditorInstance(Context), Priority: -100,
-            EditorId: "stylesheet-editor"));
         AssetOpeners.Register(new EditorAssetOpener("engine.input-action-editor", "InputAction",
             Context => new InputAssetEditorInstance(Context), Priority: -100,
             EditorId: "input-action-editor"));
@@ -201,6 +198,7 @@ public sealed partial class EditorRuntime
         _menus.RegisterItem(new EditorMenuItem("view", "panes", "view.inspector", 400));
         _menus.RegisterItem(new EditorMenuItem("view", "panes", "view.console", 500));
         _menus.RegisterItem(new EditorMenuItem("view", "panes", "view.logs", 510));
+        EnsureDynamicPaneMenuItems();
         _menus.RegisterItem(new EditorMenuItem("view", "layout", "view.save-layout", 100));
         _menus.RegisterItem(new EditorMenuItem("view", "layout", "view.reset-layout", 200));
 
@@ -289,6 +287,7 @@ public sealed partial class EditorRuntime
             EditorCustomBarRegistry.ViewportSurfaceId);
         var timelineCustomBar = CustomBarRegistry.BuildMarkup(
             EditorCustomBarRegistry.TimelineSurfaceId);
+        var viewportExtensionOverlays = BuildViewportExtensionOverlaysMarkup();
 
         PublishMarkup("topMenus", menus, ref _menuMarkup);
         PublishMarkup("toolbarLeft", left, ref _toolbarLeftMarkup);
@@ -296,6 +295,8 @@ public sealed partial class EditorRuntime
         PublishMarkup("toolbarRight", right, ref _toolbarRightMarkup);
         PublishMarkup("viewportCustomBar", viewportCustomBar, ref ViewportCustomBarMarkup);
         PublishMarkup("timelineCustomBar", timelineCustomBar, ref TimelineCustomBarMarkup);
+        PublishMarkup("viewportExtensionOverlays", viewportExtensionOverlays,
+            ref ViewportExtensionOverlaysMarkup);
         _extensionUiDirty = false;
     }
 

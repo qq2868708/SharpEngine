@@ -118,7 +118,7 @@ public static unsafe class BrowserEntrypoint
     public static void InvokeUiAction(byte* Action)
     {
         var Value = Marshal.PtrToStringUTF8((nint)Action);
-        if (Value is not null)
+        if (Value is not null && !Value.StartsWith("ui.value-", StringComparison.Ordinal))
         {
             Actions.Enqueue(Value);
         }

@@ -25,7 +25,7 @@ internal sealed partial class DataAssetEditorInstance
         {
             StructureMarkup.Remove(StructureId(Path.Take(Length)));
         }
-        PropertiesMarkup = null;
+        InvalidatePropertiesCache();
     }
 
     private bool TryBuildDataStructure(string Label, Type Type, JsonNode? Value,

@@ -14,6 +14,8 @@ public sealed partial class EditorRuntime
     private readonly HashSet<string> _openSettingsHosts = new(StringComparer.Ordinal);
     private readonly Dictionary<SettingsScope, string> _activeSettingsPages = new();
     private long _nextSettingsDiskCheck;
+    private ulong SettingsInspectorRevision = 1;
+    private SettingsPropertyTreeSource? SettingsTreeSource;
 
     public string DescribeSettingsJson() => _developmentSettings?.Describe()
         .ToJsonString(new JsonSerializerOptions(JsonSerializerOptions.Default) { WriteIndented = true }) ??
@@ -52,6 +54,7 @@ public sealed partial class EditorRuntime
         if (now < _nextSettingsDiskCheck) return;
         _nextSettingsDiskCheck = now + 1000;
         if (_developmentSettings?.ReloadChangedFiles() != true) return;
+        SettingsInspectorRevision++;
         RefreshSettingsUi();
     }
 
@@ -167,6 +170,10 @@ public sealed partial class EditorRuntime
                 ApplySettingsOperation(scope, parts[1], operation);
             return true;
         }
+        if (TryHandleSettingsExtensionAction(hostId, action))
+        {
+            return true;
+        }
         return false;
     }
 
@@ -243,8 +250,7 @@ public sealed partial class EditorRuntime
         markup.Append("<div id=\"settings-header\" class=\"settings-header\">")
             .Append(BuildSettingsHeader(descriptor))
             .Append("</div><div class=\"settings-fields\">");
-        AppendSettingsFields(markup, descriptor, descriptor.Current,
-            descriptor.Fields, string.Empty, 0);
+        markup.Append(PropertyInspector.RenderProperties(PrepareSettingsPropertySource(descriptor)));
         markup.Append("</div><div id=\"settings-feedback\" class=\"settings-footer\"><span>")
             .Append(EscapeSettings(descriptor.Diagnostic ??
                 (descriptor.IsDirty ? "Unsaved changes" : "Saved"))).Append("</span></div>");
@@ -275,71 +281,314 @@ public sealed partial class EditorRuntime
     {
         foreach (var Field in Fields)
         {
-            var Path = ParentPath.Length == 0 ? Field.Attribute.Id :
-                ParentPath + "/" + Field.Attribute.Id;
-            var Value = Field.Property.GetValue(Owner);
-            var Type = Nullable.GetUnderlyingType(Field.Property.PropertyType) ??
-                Field.Property.PropertyType;
-            var Label = string.IsNullOrWhiteSpace(Field.Attribute.DisplayName)
-                ? Field.Property.Name : Field.Attribute.DisplayName!;
-            var NumericValue = IsSettingsNumericType(Type)
-                ? System.Text.Json.Nodes.JsonNode.Parse(_developmentSettings!.EditorValue(Type, Value))
-                : null;
-            if (NumericValue is not null)
-            {
-                Markup.Append(BuildSettingsNumericValue(Descriptor, Path, Array.Empty<string>(),
-                    Label, Type, NumericValue, NumericValue, "setting-" + Path));
-                continue;
-            }
-            if (MapEditing.ValueType(Type) is not null)
-            {
-                var SerializedValue = System.Text.Json.Nodes.JsonNode.Parse(
-                    _developmentSettings!.EditorValue(Type, Value));
-                Markup.Append(BuildSettingsMap(Descriptor, Path, Label, Type,
-                    SerializedValue, SerializedValue, Array.Empty<string>()));
-                continue;
-            }
-            if (CollectionEditing.ElementType(Type) is not null)
-            {
-                var SerializedValue = System.Text.Json.Nodes.JsonNode.Parse(_developmentSettings!.EditorValue(Type, Value));
-                Markup.Append(BuildSettingsCollection(Descriptor, Path, Label, Type, SerializedValue,
-                    SerializedValue, Array.Empty<string>()));
-                continue;
-            }
-            if (IsSettingsObject(Type) && Value is not null)
-            {
-                Markup.Append(BuildSettingsStructure(Descriptor, Path,
-                    Array.Empty<string>(), Label, () =>
-                    {
-                        var Members = new StringBuilder();
-                        AppendSettingsFields(Members, Descriptor, Value,
-                            GetSettingFields(Type), Path, Depth + 1);
-                        return Members.ToString();
-                    }));
-                continue;
-            }
-            var Control = string.Empty;
-            var Action = $"editor.settings-change:{ScopeToken(Descriptor.Attribute.Scope)}:" +
-                $"{Descriptor.Attribute.Id}:{Path}:";
-            if (Type == typeof(bool) && Nullable.GetUnderlyingType(Field.Property.PropertyType) is null)
-            {
-                var Enabled = Value is true;
-                Control = SharpEngine.UI.UiValueEditors.BooleanInput("setting-" + Path, Enabled, Action + (Enabled ? "false" : "true"));
-            }
-            else if (Type.IsEnum && Nullable.GetUnderlyingType(Field.Property.PropertyType) is null)
-            {
-                var Names = Enum.GetNames(Type);
-                var Current = Value?.ToString() ?? Names[0];
-                Control = SharpEngine.UI.UiValueEditors.ChoiceInput("setting-" + Path, Current,
-                    Names.Select(Name => (Name, Name)), Action);
-            }
-            else
-            {
-                Control = SharpEngine.UI.UiValueEditors.Input(new SharpEngine.UI.UiValueInput("setting-" + Path,
-                    _developmentSettings!.EditorValue(Field.Property.PropertyType, Value), Action));
-            }
-            Markup.Append(SharpEngine.UI.UiValueEditors.Field(Label, Control, Field.Attribute.Description));
+            AppendSingleSettingField(Markup, Descriptor, Owner, Field, ParentPath, Depth);
         }
+    }
+
+    private void AppendSingleSettingField(
+        StringBuilder Markup,
+        DevelopmentSettingsDescriptor Descriptor,
+        object Owner,
+        DevelopmentSettingField Field,
+        string ParentPath,
+        int Depth)
+    {
+        var Path = ParentPath.Length == 0 ? Field.Attribute.Id :
+            ParentPath + "/" + Field.Attribute.Id;
+        var Value = Field.Property.GetValue(Owner);
+        var Type = Nullable.GetUnderlyingType(Field.Property.PropertyType) ??
+            Field.Property.PropertyType;
+        var Label = string.IsNullOrWhiteSpace(Field.Attribute.DisplayName)
+            ? Field.Property.Name : Field.Attribute.DisplayName!;
+        var NumericValue = IsSettingsNumericType(Type)
+            ? System.Text.Json.Nodes.JsonNode.Parse(_developmentSettings!.EditorValue(Type, Value))
+            : null;
+        if (NumericValue is not null)
+        {
+            Markup.Append(BuildSettingsNumericValue(Descriptor, Path, Array.Empty<string>(),
+                Label, Type, NumericValue, NumericValue, "setting-" + Path));
+            return;
+        }
+        if (MapEditing.ValueType(Type) is not null)
+        {
+            var SerializedValue = System.Text.Json.Nodes.JsonNode.Parse(
+                _developmentSettings!.EditorValue(Type, Value));
+            Markup.Append(BuildSettingsMap(Descriptor, Path, Label, Type,
+                SerializedValue, SerializedValue, Array.Empty<string>()));
+            return;
+        }
+        if (CollectionEditing.ElementType(Type) is not null)
+        {
+            var SerializedValue = System.Text.Json.Nodes.JsonNode.Parse(_developmentSettings!.EditorValue(Type, Value));
+            Markup.Append(BuildSettingsCollection(Descriptor, Path, Label, Type, SerializedValue,
+                SerializedValue, Array.Empty<string>()));
+            return;
+        }
+        if (IsSettingsObject(Type) && Value is not null)
+        {
+            Markup.Append(BuildSettingsStructure(Descriptor, Path,
+                Array.Empty<string>(), Label, () =>
+                {
+                    var Members = new StringBuilder();
+                    AppendSettingsFields(Members, Descriptor, Value,
+                        GetSettingFields(Type), Path, Depth + 1);
+                    return Members.ToString();
+                }));
+            return;
+        }
+        var Control = string.Empty;
+        var Action = $"editor.settings-change:{ScopeToken(Descriptor.Attribute.Scope)}:" +
+            $"{Descriptor.Attribute.Id}:{Path}:";
+        if (Type == typeof(bool) && Nullable.GetUnderlyingType(Field.Property.PropertyType) is null)
+        {
+            var Enabled = Value is true;
+            Control = SharpEngine.UI.UiValueEditors.BooleanInput("setting-" + Path, Enabled, Action + (Enabled ? "false" : "true"));
+        }
+        else if (Type.IsEnum && Nullable.GetUnderlyingType(Field.Property.PropertyType) is null)
+        {
+            var Names = Enum.GetNames(Type);
+            var Current = Value?.ToString() ?? Names[0];
+            Control = SharpEngine.UI.UiValueEditors.ChoiceInput("setting-" + Path, Current,
+                Names.Select(Name => (Name, Name)), Action);
+        }
+        else
+        {
+            Control = SharpEngine.UI.UiValueEditors.Input(new SharpEngine.UI.UiValueInput("setting-" + Path,
+                _developmentSettings!.EditorValue(Field.Property.PropertyType, Value), Action));
+        }
+        Markup.Append(SharpEngine.UI.UiValueEditors.Field(Label, Control, Field.Attribute.Description));
+    }
+
+    private sealed class SettingsPropertyTreeSource : IPropertyTreeDataSource
+    {
+        private readonly EditorRuntime Runtime;
+        private DevelopmentSettingsDescriptor? CurrentDescriptor;
+        private string CachedSourceId = string.Empty;
+
+        public SettingsPropertyTreeSource(EditorRuntime Runtime)
+        {
+            this.Runtime = Runtime;
+        }
+
+        public void Bind(DevelopmentSettingsDescriptor Descriptor)
+        {
+            CurrentDescriptor = Descriptor;
+            CachedSourceId = "settings:" + ScopeToken(Descriptor.Attribute.Scope) + ":" + Descriptor.Attribute.Id;
+        }
+
+        public string SourceId
+        {
+            get
+            {
+                return CachedSourceId;
+            }
+        }
+
+        public ulong Revision
+        {
+            get
+            {
+                return Runtime.SettingsInspectorRevision;
+            }
+        }
+
+        public bool IsReadOnly
+        {
+            get
+            {
+                return false;
+            }
+        }
+
+        public object? SchemaStamp
+        {
+            get
+            {
+                return CurrentDescriptor;
+            }
+        }
+
+        public object? AssetStamp
+        {
+            get
+            {
+                return null;
+            }
+        }
+
+        public string ViewStamp
+        {
+            get
+            {
+                return string.Empty;
+            }
+        }
+
+        public string ContainerPrefix
+        {
+            get
+            {
+                return string.Empty;
+            }
+        }
+
+        public string ContainerSuffix
+        {
+            get
+            {
+                return string.Empty;
+            }
+        }
+
+        public void OnRebuildStarting()
+        {
+        }
+
+        public IReadOnlyList<PropertyNodeDescriptor> GetRootProperties()
+        {
+            if (CurrentDescriptor is null || Runtime._developmentSettings is null)
+            {
+                return Array.Empty<PropertyNodeDescriptor>();
+            }
+            var Nodes = new List<PropertyNodeDescriptor>(CurrentDescriptor.Fields.Count);
+            for (var Index = 0; Index < CurrentDescriptor.Fields.Count; Index++)
+            {
+                var Field = CurrentDescriptor.Fields[Index];
+                var FieldPath = Field.Attribute.Id;
+                var Label = string.IsNullOrWhiteSpace(Field.Attribute.DisplayName)
+                    ? Field.Property.Name
+                    : Field.Attribute.DisplayName!;
+                var PropertyType = Nullable.GetUnderlyingType(Field.Property.PropertyType) ?? Field.Property.PropertyType;
+                var Value = Field.Property.GetValue(CurrentDescriptor.Current);
+                var Kind = ClassifyKind(PropertyType, Value);
+                var ElementId = "setting-" + FieldPath;
+                if (Kind == PropertyNodeKind.Collection)
+                {
+                    ElementId = "setting-collection-" + Uri.EscapeDataString(
+                        CurrentDescriptor.Attribute.Scope + ":" + CurrentDescriptor.Attribute.Id + ":" + FieldPath + ":");
+                }
+                else if (Kind == PropertyNodeKind.Struct)
+                {
+                    ElementId = "setting-struct-" + Uri.EscapeDataString(
+                        CurrentDescriptor.Attribute.Scope + ":" + CurrentDescriptor.Attribute.Id + ":" + FieldPath + ":[]");
+                }
+                else if (Kind == PropertyNodeKind.Map)
+                {
+                    ElementId = "setting-map-" + Uri.EscapeDataString(
+                        SettingsMapViewId(CurrentDescriptor.Attribute.Scope, CurrentDescriptor.Attribute.Id, FieldPath, Array.Empty<string>()));
+                }
+                var JsonText = Runtime._developmentSettings.EditorValue(Field.Property.PropertyType, Value);
+                System.Text.Json.Nodes.JsonNode? JsonValueNode = PropertyType == typeof(string) || PropertyType.IsEnum
+                    ? System.Text.Json.Nodes.JsonValue.Create(JsonText)
+                    : System.Text.Json.Nodes.JsonNode.Parse(JsonText);
+                var Attributes = Field.Property.GetCustomAttributes(true).OfType<Attribute>().ToArray();
+                Nodes.Add(new PropertyNodeDescriptor(
+                    CachedSourceId,
+                    FieldPath,
+                    FieldPath,
+                    Label,
+                    PropertyType,
+                    Kind,
+                    ElementId,
+                    JsonValueNode,
+                    false,
+                    Description: Field.Attribute.Description,
+                    Attributes: Attributes,
+                    Tag: Field));
+            }
+            return Nodes;
+        }
+
+        public string RenderDefaultNode(PropertyNodeDescriptor Node)
+        {
+            if (CurrentDescriptor is null || Node.Tag is not DevelopmentSettingField Field)
+            {
+                return string.Empty;
+            }
+            var Markup = new StringBuilder();
+            Runtime.AppendSingleSettingField(Markup, CurrentDescriptor, CurrentDescriptor.Current, Field, string.Empty, 0);
+            return Markup.ToString();
+        }
+
+        public bool TryHandleDefaultAction(string Action)
+        {
+            return false;
+        }
+
+        private static PropertyNodeKind ClassifyKind(Type PropertyType, object? Value)
+        {
+            if (PropertyType == typeof(SharpEngine.Components.Color))
+            {
+                return PropertyNodeKind.Color;
+            }
+            if (IsSettingsNumericType(PropertyType))
+            {
+                return PropertyNodeKind.Vector;
+            }
+            if (MapEditing.ValueType(PropertyType) is not null)
+            {
+                return PropertyNodeKind.Map;
+            }
+            if (CollectionEditing.ElementType(PropertyType) is not null)
+            {
+                return PropertyNodeKind.Collection;
+            }
+            if (IsSettingsObject(PropertyType) && Value is not null)
+            {
+                return PropertyNodeKind.Struct;
+            }
+            if (PropertyType == typeof(bool))
+            {
+                return PropertyNodeKind.Boolean;
+            }
+            if (PropertyType.IsEnum)
+            {
+                return PropertyNodeKind.Enum;
+            }
+            if (PropertyType == typeof(string))
+            {
+                return PropertyNodeKind.String;
+            }
+            if (PropertyType.IsPrimitive && PropertyType != typeof(char) || PropertyType == typeof(decimal))
+            {
+                return PropertyNodeKind.Number;
+            }
+            return PropertyNodeKind.Custom;
+        }
+    }
+
+    private SettingsPropertyTreeSource PrepareSettingsPropertySource(DevelopmentSettingsDescriptor Descriptor)
+    {
+        SettingsTreeSource ??= new SettingsPropertyTreeSource(this);
+        SettingsTreeSource.Bind(Descriptor);
+        return SettingsTreeSource;
+    }
+
+    private bool TryHandleSettingsExtensionAction(string HostId, string Action)
+    {
+        var HasScope = TryScopeFromHost(HostId, out var Scope);
+        if (!HasScope || _developmentSettings is null)
+        {
+            return false;
+        }
+        var HasPage = _activeSettingsPages.TryGetValue(Scope, out var PageId);
+        if (!HasPage || PageId is null)
+        {
+            return false;
+        }
+        var Descriptor = _developmentSettings.Find(Scope, PageId);
+        if (Descriptor is null)
+        {
+            return false;
+        }
+        var Source = PrepareSettingsPropertySource(Descriptor);
+        if (!PropertyInspector.TryHandleAction(Source, Action))
+        {
+            return false;
+        }
+        SettingsInspectorRevision++;
+        RefreshSettingsWindow(Scope);
+        return true;
     }
 
     private void ApplySettingsEdit(SettingsScope scope, string id,
@@ -356,6 +605,7 @@ public sealed partial class EditorRuntime
         // Keep the input element alive while RmlUi is processing its Change event.
         // Replacing the whole document here loses focus and the remaining typed text.
         var descriptor = _developmentSettings.Find(scope, id)!;
+        SettingsInspectorRevision++;
         _nativeApi.SetHostMarkup(ScopeHost(scope), "settings-header", BuildSettingsHeader(descriptor));
         _nativeApi.SetHostMarkup(ScopeHost(scope), "settings-feedback",
             descriptor.IsDirty ? "<span>Unsaved changes</span>" : "<span>Saved</span>");
@@ -408,6 +658,7 @@ public sealed partial class EditorRuntime
             _nativeApi.SetHostMarkup(ScopeHost(scope), "settings-feedback", $"<span>{EscapeSettings(saveError)}</span>");
             return;
         }
+        SettingsInspectorRevision++;
         RefreshSettingsWindow(scope);
         MarkExtensionUiDirty();
         SetStatus(success ? $"{ScopeTitle(scope)} {operation} complete" :

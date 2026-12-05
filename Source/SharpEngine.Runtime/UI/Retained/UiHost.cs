@@ -1,0 +1,810 @@
+using System.Text;
+using System.Text.Json;
+using SharpEngine.Interop;
+
+namespace SharpEngine.UI;
+
+public sealed class UiHost
+{
+    private readonly Dictionary<string, (int TextureId, int Width, int Height)> TextureCache = new(StringComparer.Ordinal);
+    private readonly UiCanvasDrawList DrawList = new();
+    private readonly List<UiWidget> FlatElements = new();
+
+    private UiWidget? RootValue;
+    private UiWidget? ActivePopupValue;
+    private UiRect ActivePopupAnchor;
+    private UiWidget? HoveredWidget;
+    private UiWidget? PressedWidget;
+    private UiWidget? CapturedWidget;
+    private UiWidget? FocusedWidget;
+    private UiThemeTokens ThemeValue = UiThemeTokens.DefaultDark;
+    private bool LayoutDirty = true;
+    private bool PaintDirty = true;
+    private bool SubmittedOnce;
+    private float LastWidth = -1.0f;
+    private float LastHeight = -1.0f;
+    private string LastPublishedSnapshot = string.Empty;
+
+    internal Func<string, (int TextureId, int Width, int Height)> TextureResolver
+    {
+        get;
+    }
+
+    private string HostIdValue;
+
+    public UiHost(string HostId, string SlotId)
+    {
+        HostIdValue = HostId;
+        this.SlotId = SlotId;
+        TextureResolver = ResolveTexture;
+    }
+
+    public string HostId
+    {
+        get
+        {
+            return HostIdValue;
+        }
+        internal set
+        {
+            if (string.Equals(HostIdValue, value, StringComparison.Ordinal))
+            {
+                return;
+            }
+            HostIdValue = value;
+            SubmittedOnce = false;
+            LastPublishedSnapshot = string.Empty;
+            PaintDirty = true;
+        }
+    }
+    public string SlotId
+    {
+        get;
+    }
+    public Func<string, string?>? TexturePathResolver
+    {
+        get;
+        set;
+    }
+    public event Action<string>? ActionTriggered;
+
+    public UiThemeTokens Theme
+    {
+        get
+        {
+            return ThemeValue;
+        }
+        set
+        {
+            ThemeValue = value ?? UiThemeTokens.DefaultDark;
+            MarkLayoutDirty();
+        }
+    }
+
+    public UiWidget? Root
+    {
+        get
+        {
+            return RootValue;
+        }
+        set
+        {
+            if (ReferenceEquals(RootValue, value))
+            {
+                return;
+            }
+            if (RootValue is not null)
+            {
+                RootValue.AttachHostRecursive(null);
+            }
+            RootValue = value;
+            HoveredWidget = null;
+            PressedWidget = null;
+            CapturedWidget = null;
+            FocusedWidget = null;
+            ClosePopup();
+            if (RootValue is not null)
+            {
+                RootValue.AttachHostRecursive(this);
+            }
+            MarkLayoutDirty();
+        }
+    }
+
+    internal UiWidget? ActivePopup
+    {
+        get
+        {
+            return ActivePopupValue;
+        }
+    }
+
+    public UiWidget? Focused
+    {
+        get
+        {
+            return FocusedWidget;
+        }
+    }
+
+    internal void MarkLayoutDirty()
+    {
+        LayoutDirty = true;
+        PaintDirty = true;
+    }
+
+    internal void MarkPaintDirty()
+    {
+        PaintDirty = true;
+    }
+
+    internal (int TextureId, int Width, int Height) ResolveTexture(string AssetUriOrPath)
+    {
+        if (string.IsNullOrWhiteSpace(AssetUriOrPath))
+        {
+            return default;
+        }
+        (int TextureId, int Width, int Height) Cached;
+        if (TextureCache.TryGetValue(AssetUriOrPath, out Cached))
+        {
+            return Cached;
+        }
+        var Resolved = TexturePathResolver?.Invoke(AssetUriOrPath) ?? AssetUriOrPath;
+        var Id = NativeUiBridge.RegisterTexture(Resolved, out var W, out var H);
+        if (Id > 0)
+        {
+            var Info = (Id, W, H);
+            TextureCache[AssetUriOrPath] = Info;
+            return Info;
+        }
+        return default;
+    }
+
+    internal void CapturePointer(UiWidget Widget)
+    {
+        CapturedWidget = Widget;
+        PressedWidget = Widget;
+        Widget.IsPressed = true;
+        MarkPaintDirty();
+    }
+
+    internal void ReleasePointerCapture(UiWidget Widget)
+    {
+        if (ReferenceEquals(CapturedWidget, Widget))
+        {
+            CapturedWidget = null;
+        }
+        if (ReferenceEquals(PressedWidget, Widget))
+        {
+            PressedWidget.IsPressed = false;
+            PressedWidget = null;
+        }
+        MarkPaintDirty();
+    }
+
+    public void Focus(UiWidget? Widget)
+    {
+        if (ReferenceEquals(FocusedWidget, Widget))
+        {
+            return;
+        }
+        if (FocusedWidget is not null)
+        {
+            var Previous = FocusedWidget;
+            Previous.IsFocused = false;
+            FocusedWidget = null;
+            Previous.OnFocusLost();
+        }
+        if (Widget is not null && Widget.Focusable && Widget.Enabled && Widget.Visible)
+        {
+            FocusedWidget = Widget;
+            Widget.IsFocused = true;
+            Widget.OnFocusGained();
+        }
+        MarkPaintDirty();
+    }
+
+    internal void OpenPopup(UiWidget Popup, UiRect AnchorBounds)
+    {
+        if (ActivePopupValue is not null)
+        {
+            ActivePopupValue.AttachHostRecursive(null);
+        }
+        ActivePopupValue = Popup;
+        ActivePopupAnchor = AnchorBounds;
+        Popup.AttachHostRecursive(this);
+        MarkLayoutDirty();
+    }
+
+    internal void ClosePopup()
+    {
+        if (ActivePopupValue is null)
+        {
+            return;
+        }
+        if (CapturedWidget is not null && IsDescendantOrSelf(CapturedWidget, ActivePopupValue))
+        {
+            CapturedWidget.OnPointerCancel();
+            CapturedWidget = null;
+        }
+        if (FocusedWidget is not null && IsDescendantOrSelf(FocusedWidget, ActivePopupValue))
+        {
+            Focus(null);
+        }
+        ActivePopupValue.AttachHostRecursive(null);
+        ActivePopupValue = null;
+        MarkLayoutDirty();
+    }
+
+    internal void RaiseAction(string Action)
+    {
+        if (!string.IsNullOrEmpty(Action))
+        {
+            ActionTriggered?.Invoke(Action);
+        }
+    }
+
+    public void Update(float DeltaSeconds, float Width, float Height)
+    {
+        if (Width <= 0.0f || Height <= 0.0f)
+        {
+            return;
+        }
+
+        var KeepAnimating = false;
+        RootValue?.AdvanceAnimation(MathF.Max(0.001f, DeltaSeconds), ref KeepAnimating);
+        ActivePopupValue?.AdvanceAnimation(MathF.Max(0.001f, DeltaSeconds), ref KeepAnimating);
+
+        if (!SubmittedOnce || LayoutDirty ||
+            MathF.Abs(LastWidth - Width) > 0.25f || MathF.Abs(LastHeight - Height) > 0.25f)
+        {
+            LastWidth = Width;
+            LastHeight = Height;
+            PerformLayout(Width, Height);
+            LayoutDirty = false;
+            PaintDirty = true;
+        }
+
+        if (!SubmittedOnce || PaintDirty || KeepAnimating)
+        {
+            RenderAndSubmit(Width, Height);
+            PaintDirty = false;
+            SubmittedOnce = true;
+        }
+    }
+
+    public UiWidget? FindById(string Id)
+    {
+        if (string.IsNullOrEmpty(Id))
+        {
+            return null;
+        }
+        return FindRecursive(RootValue, Id) ?? FindRecursive(ActivePopupValue, Id);
+    }
+
+    internal bool DispatchPointer(
+        uint EventKind,
+        int X,
+        int Y,
+        uint Button,
+        uint Buttons,
+        uint Modifiers,
+        float WheelX,
+        float WheelY,
+        string ExpectedElementId,
+        out bool Handled,
+        out string ResultFragment)
+    {
+        Handled = false;
+        if (LastWidth > 0.0f && LastHeight > 0.0f && LayoutDirty)
+        {
+            PerformLayout(LastWidth, LastHeight);
+            LayoutDirty = false;
+            PaintDirty = true;
+        }
+
+        var Fx = (float)X;
+        var Fy = (float)Y;
+
+        if (EventKind == 3)
+        {
+            if (CapturedWidget is not null)
+            {
+                var Cancelled = CapturedWidget;
+                Cancelled.OnPointerCancel();
+                ReleasePointerCapture(Cancelled);
+                Handled = true;
+            }
+            ResultFragment = BuildPointerFragment(CapturedWidget, []);
+            return true;
+        }
+
+        if (EventKind == 1 && ActivePopupValue is not null && !ActivePopupValue.ClipBounds.Contains(Fx, Fy))
+        {
+            ClosePopup();
+            PerformLayout(MathF.Max(1.0f, LastWidth), MathF.Max(1.0f, LastHeight));
+        }
+
+        UiWidget? RawTarget = null;
+        if (CapturedWidget is not null)
+        {
+            RawTarget = CapturedWidget;
+        }
+        else if (ActivePopupValue is not null)
+        {
+            RawTarget = ActivePopupValue.HitTest(Fx, Fy);
+        }
+        if (RawTarget is null && RootValue is not null)
+        {
+            RawTarget = RootValue.HitTest(Fx, Fy);
+        }
+
+        var TargetId = RawTarget is null ? string.Empty : ResolveElementId(RawTarget);
+        if (!string.IsNullOrEmpty(ExpectedElementId) &&
+            !string.Equals(TargetId, ExpectedElementId, StringComparison.Ordinal))
+        {
+            ResultFragment = $"UI_TARGET_CHANGED|expectedElementId|{ExpectedElementId}|{TargetId}|1";
+            return false;
+        }
+
+        var InteractiveTarget = FindInteractiveAncestor(RawTarget);
+        if (EventKind == 1 && InteractiveTarget is null)
+        {
+            ResultFragment = $"UI_TARGET_NOT_INTERACTIVE|x,y|an interactive hit target|{TargetId}|0";
+            return false;
+        }
+
+        UpdateHover(InteractiveTarget);
+
+        if (EventKind == 0)
+        {
+            if (CapturedWidget is not null)
+            {
+                Handled = CapturedWidget.OnPointerMove(Fx, Fy, Buttons, Modifiers);
+            }
+            else if (InteractiveTarget is not null)
+            {
+                Handled = InteractiveTarget.OnPointerMove(Fx, Fy, Buttons, Modifiers);
+            }
+        }
+        else if (EventKind == 1)
+        {
+            if (InteractiveTarget is not null && InteractiveTarget.Enabled)
+            {
+                Focus(InteractiveTarget.Focusable ? InteractiveTarget : null);
+                Handled = InteractiveTarget.OnPointerDown(Fx, Fy, Button, Modifiers);
+                if (Handled)
+                {
+                    MarkPaintDirty();
+                }
+            }
+        }
+        else if (EventKind == 2)
+        {
+            var UpTarget = CapturedWidget ?? InteractiveTarget;
+            if (UpTarget is not null)
+            {
+                Handled = UpTarget.OnPointerUp(Fx, Fy, Button, Modifiers);
+                MarkPaintDirty();
+            }
+        }
+        else if (EventKind == 4)
+        {
+            for (var Cursor = RawTarget; Cursor is not null; Cursor = Cursor.Parent)
+            {
+                if (Cursor.Enabled && Cursor.Visible && Cursor.OnWheel(Fx, Fy, WheelX, WheelY, Modifiers))
+                {
+                    Handled = true;
+                    break;
+                }
+            }
+        }
+
+        if (LastWidth > 0.0f && LastHeight > 0.0f && LayoutDirty)
+        {
+            PerformLayout(LastWidth, LastHeight);
+            LayoutDirty = false;
+            PaintDirty = true;
+        }
+        if (PaintDirty && LastWidth > 0.0f && LastHeight > 0.0f)
+        {
+            RenderAndSubmit(LastWidth, LastHeight);
+            PaintDirty = false;
+            SubmittedOnce = true;
+        }
+
+        var Path = BuildEventPath(RawTarget);
+        ResultFragment = BuildPointerFragment(RawTarget, Path);
+        return true;
+    }
+
+    internal bool DispatchKey(
+        uint EventKind,
+        uint KeyCode,
+        uint Modifiers,
+        string TextUtf8,
+        out bool Handled,
+        out string ResultFragment)
+    {
+        Handled = false;
+        if (FocusedWidget is null || !FocusedWidget.Enabled || !FocusedWidget.Visible)
+        {
+            ResultFragment = "UI_TARGET_NOT_INTERACTIVE|focus|a focused element|none|0";
+            return false;
+        }
+
+        var FocusBeforeId = ResolveElementId(FocusedWidget);
+        if (EventKind == 0)
+        {
+            Handled = FocusedWidget.OnKeyDown(KeyCode, Modifiers);
+            if (!Handled && KeyCode == 0x1B && ActivePopupValue is not null)
+            {
+                ClosePopup();
+                Handled = true;
+            }
+            if (!Handled && KeyCode == 0x09)
+            {
+                Handled = AdvanceFocusTab((Modifiers & 2) != 0);
+            }
+        }
+        else if (EventKind == 1)
+        {
+            Handled = FocusedWidget.OnKeyUp(KeyCode, Modifiers);
+        }
+        else if (EventKind == 2)
+        {
+            Handled = FocusedWidget.OnTextInput(TextUtf8);
+        }
+
+        if (LastWidth > 0.0f && LastHeight > 0.0f && LayoutDirty)
+        {
+            PerformLayout(LastWidth, LastHeight);
+            LayoutDirty = false;
+            PaintDirty = true;
+        }
+        if (PaintDirty && LastWidth > 0.0f && LastHeight > 0.0f)
+        {
+            RenderAndSubmit(LastWidth, LastHeight);
+            PaintDirty = false;
+            SubmittedOnce = true;
+        }
+
+        var FocusAfter = FocusedWidget;
+        var FocusAfterId = FocusAfter is null ? string.Empty : ResolveElementId(FocusAfter);
+        var Path = BuildEventPath(FocusAfter);
+        ResultFragment = BuildKeyFragment(FocusBeforeId, FocusAfterId, Path);
+        return true;
+    }
+
+    public string DescribeHostJson(string HostKind = "runtime")
+    {
+        var FocusId = FocusedWidget is null ? null : ResolveElementId(FocusedWidget);
+        var HoverId = HoveredWidget is null ? null : ResolveElementId(HoveredWidget);
+        var CaptureId = CapturedWidget is null ? null : ResolveElementId(CapturedWidget);
+
+        var Builder = new StringBuilder(2048);
+        Builder.Append("{\"hostId\":").Append(JsonQuote(HostId));
+        Builder.Append(",\"rootId\":").Append(JsonQuote(HostId));
+        Builder.Append(",\"kind\":").Append(JsonQuote(HostKind));
+        Builder.Append(",\"bounds\":{\"x\":0,\"y\":0,\"width\":").Append(UiColorUtilities.FormatFloat(MathF.Max(0.0f, LastWidth)));
+        Builder.Append(",\"height\":").Append(UiColorUtilities.FormatFloat(MathF.Max(0.0f, LastHeight))).Append('}');
+        Builder.Append(",\"contentScale\":1,\"visible\":true");
+        Builder.Append(",\"focusedElementId\":").Append(FocusId is null ? "null" : JsonQuote(FocusId));
+        Builder.Append(",\"hoveredElementId\":").Append(HoverId is null ? "null" : JsonQuote(HoverId));
+        Builder.Append(",\"pointerCapture\":");
+        if (CaptureId is null)
+        {
+            Builder.Append("null");
+        }
+        else
+        {
+            Builder.Append("{\"pointerId\":0,\"elementId\":").Append(JsonQuote(CaptureId)).Append('}');
+        }
+        Builder.Append(",\"elements\":[");
+        AppendElementsJson(Builder);
+        Builder.Append("],\"interaction\":null}");
+        return Builder.ToString();
+    }
+
+    public string DescribeCanvasSnapshotJson()
+    {
+        var FocusId = FocusedWidget is null ? null : ResolveElementId(FocusedWidget);
+        var HoverId = HoveredWidget is null ? null : ResolveElementId(HoveredWidget);
+        var CaptureId = CapturedWidget is null ? null : ResolveElementId(CapturedWidget);
+
+        var Builder = new StringBuilder(2048);
+        Builder.Append("{\"focusedElementId\":").Append(FocusId is null ? "null" : JsonQuote(FocusId));
+        Builder.Append(",\"hoveredElementId\":").Append(HoverId is null ? "null" : JsonQuote(HoverId));
+        Builder.Append(",\"captureElementId\":").Append(CaptureId is null ? "null" : JsonQuote(CaptureId));
+        Builder.Append(",\"elements\":[");
+        AppendElementsJson(Builder);
+        Builder.Append("]}");
+        return Builder.ToString();
+    }
+
+    private void PerformLayout(float Width, float Height)
+    {
+        var FullRect = new UiRect(0.0f, 0.0f, Width, Height);
+        if (RootValue is not null)
+        {
+            RootValue.Measure(new UiSize(Width, Height));
+            RootValue.Arrange(FullRect, FullRect);
+        }
+        if (ActivePopupValue is not null)
+        {
+            var Desired = ActivePopupValue.Measure(new UiSize(Width, Height));
+            var PopupW = MathF.Min(Width, Desired.Width);
+            var PopupH = MathF.Min(Height, Desired.Height);
+            var Px = Math.Clamp(ActivePopupAnchor.X, 0.0f, MathF.Max(0.0f, Width - PopupW));
+            var Py = ActivePopupAnchor.Bottom + 2.0f;
+            if (Py + PopupH > Height && ActivePopupAnchor.Y - PopupH - 2.0f >= 0.0f)
+            {
+                Py = ActivePopupAnchor.Y - PopupH - 2.0f;
+            }
+            Py = Math.Clamp(Py, 0.0f, MathF.Max(0.0f, Height - PopupH));
+            var PopupRect = new UiRect(Px, Py, PopupW, PopupH);
+            ActivePopupValue.Arrange(PopupRect, FullRect);
+        }
+        AssignSnapshotIds();
+    }
+
+    private void RenderAndSubmit(float Width, float Height)
+    {
+        DrawList.Clear();
+        var FullRect = new UiRect(0.0f, 0.0f, Width, Height);
+        RootValue?.PaintTree(DrawList, FullRect);
+        ActivePopupValue?.PaintTree(DrawList, FullRect);
+        DrawList.PinAndSubmit(HostId, SlotId, Width, Height);
+
+        var Snapshot = string.Equals(HostId, "game", StringComparison.Ordinal)
+            ? DescribeHostJson("runtime")
+            : DescribeCanvasSnapshotJson();
+        if (!string.Equals(Snapshot, LastPublishedSnapshot, StringComparison.Ordinal))
+        {
+            LastPublishedSnapshot = Snapshot;
+            NativeUiBridge.PublishSnapshot(HostId, SlotId, Snapshot);
+        }
+    }
+
+    private void AssignSnapshotIds()
+    {
+        FlatElements.Clear();
+        var Counter = 0;
+        var Prefix = string.Equals(HostId, "game", StringComparison.Ordinal)
+            ? "host/game/id/"
+            : $"host/{HostId}/canvas/{SlotId}/";
+
+        void Visit(UiWidget Widget)
+        {
+            Counter++;
+            var LocalId = !string.IsNullOrEmpty(Widget.Id) ? Widget.Id : "widget-" + Counter;
+            Widget.AssignedSnapshotId = string.Equals(HostId, "game", StringComparison.Ordinal)
+                ? "host/game/id/" + LocalId
+                : !string.IsNullOrEmpty(Widget.Id)
+                    ? $"host/{HostId}/id/{Widget.Id}"
+                    : Prefix + LocalId;
+            FlatElements.Add(Widget);
+            for (var I = 0; I < Widget.Children.Count; I++)
+            {
+                Visit(Widget.Children[I]);
+            }
+        }
+
+        if (RootValue is not null)
+        {
+            Visit(RootValue);
+        }
+        if (ActivePopupValue is not null)
+        {
+            Visit(ActivePopupValue);
+        }
+    }
+
+    private void AppendElementsJson(StringBuilder Builder)
+    {
+        for (var I = 0; I < FlatElements.Count; I++)
+        {
+            if (I > 0)
+            {
+                Builder.Append(',');
+            }
+            var W = FlatElements[I];
+            var ParentId = W.Parent?.AssignedSnapshotId;
+            var Semantic = !string.IsNullOrEmpty(W.SemanticId) ? W.SemanticId : W.Id;
+            var VisibleNow = W.Visible && W.ArrangedBounds.Width > 0.0f && W.ArrangedBounds.Height > 0.0f &&
+                W.ClipBounds.Width > 0.0f && W.ClipBounds.Height > 0.0f;
+            var HitOk = VisibleNow && W.Enabled && W.Interactive;
+            var Text = W.DescribeText();
+            var Value = W.DescribeValue();
+            var Action = W.DescribeAction();
+
+            Builder.Append("{\"elementId\":").Append(JsonQuote(W.AssignedSnapshotId));
+            Builder.Append(",\"parentId\":").Append(string.IsNullOrEmpty(ParentId) ? "null" : JsonQuote(ParentId));
+            Builder.Append(",\"role\":").Append(JsonQuote(W.Role));
+            Builder.Append(",\"semanticId\":").Append(JsonQuote(Semantic));
+            Builder.Append(",\"bounds\":{\"x\":").Append(UiColorUtilities.FormatFloat(W.ArrangedBounds.X))
+                   .Append(",\"y\":").Append(UiColorUtilities.FormatFloat(W.ArrangedBounds.Y))
+                   .Append(",\"width\":").Append(UiColorUtilities.FormatFloat(W.ArrangedBounds.Width))
+                   .Append(",\"height\":").Append(UiColorUtilities.FormatFloat(W.ArrangedBounds.Height)).Append('}');
+            Builder.Append(",\"clip\":{\"x\":").Append(UiColorUtilities.FormatFloat(W.ClipBounds.X))
+                   .Append(",\"y\":").Append(UiColorUtilities.FormatFloat(W.ClipBounds.Y))
+                   .Append(",\"width\":").Append(UiColorUtilities.FormatFloat(W.ClipBounds.Width))
+                   .Append(",\"height\":").Append(UiColorUtilities.FormatFloat(W.ClipBounds.Height)).Append('}');
+            Builder.Append(",\"visible\":").Append(VisibleNow ? "true" : "false");
+            Builder.Append(",\"enabled\":").Append(W.Enabled ? "true" : "false");
+            Builder.Append(",\"focusable\":").Append(W.Focusable ? "true" : "false");
+            Builder.Append(",\"focused\":").Append(W.IsFocused ? "true" : "false");
+            Builder.Append(",\"hovered\":").Append(W.IsHovered ? "true" : "false");
+            Builder.Append(",\"selected\":").Append(W.DescribeSelected() ? "true" : "false");
+            Builder.Append(",\"checked\":").Append(W.DescribeChecked() ? "true" : "false");
+            Builder.Append(",\"expanded\":").Append(W.DescribeExpanded() ? "true" : "false");
+            Builder.Append(",\"zOrder\":").Append(W.Slot.ZOrder);
+            Builder.Append(",\"hitTarget\":").Append(HitOk ? "true" : "false");
+            Builder.Append(",\"text\":").Append(string.IsNullOrEmpty(Text) ? "null" : JsonQuote(Text));
+            Builder.Append(",\"value\":").Append(Value is null ? "null" : JsonQuote(Value));
+            Builder.Append(",\"actions\":[");
+            if (!string.IsNullOrEmpty(Action))
+            {
+                Builder.Append(JsonQuote(Action));
+            }
+            Builder.Append("],\"children\":[");
+            for (var C = 0; C < W.Children.Count; C++)
+            {
+                if (C > 0)
+                {
+                    Builder.Append(',');
+                }
+                Builder.Append(JsonQuote(W.Children[C].AssignedSnapshotId));
+            }
+            Builder.Append("]}");
+        }
+    }
+
+    private void UpdateHover(UiWidget? NextHover)
+    {
+        if (ReferenceEquals(HoveredWidget, NextHover))
+        {
+            return;
+        }
+        if (HoveredWidget is not null)
+        {
+            HoveredWidget.IsHovered = false;
+        }
+        HoveredWidget = NextHover;
+        if (HoveredWidget is not null)
+        {
+            HoveredWidget.IsHovered = true;
+        }
+        MarkPaintDirty();
+    }
+
+    private string ResolveElementId(UiWidget Widget)
+    {
+        if (string.IsNullOrEmpty(Widget.AssignedSnapshotId))
+        {
+            AssignSnapshotIds();
+        }
+        return Widget.AssignedSnapshotId;
+    }
+
+    private string[] BuildEventPath(UiWidget? Leaf)
+    {
+        var Items = new List<string>();
+        for (var Cursor = Leaf; Cursor is not null; Cursor = Cursor.Parent)
+        {
+            Items.Add(ResolveElementId(Cursor));
+        }
+        return Items.ToArray();
+    }
+
+    private string BuildPointerFragment(UiWidget? Target, string[] EventPath)
+    {
+        var TargetId = Target is null ? null : ResolveElementId(Target);
+        var CaptureId = CapturedWidget is null ? null : ResolveElementId(CapturedWidget);
+
+        var Builder = new StringBuilder(256);
+        Builder.Append("\"targetElementId\":").Append(TargetId is null ? "null" : JsonQuote(TargetId));
+        Builder.Append(",\"eventPath\":[");
+        for (var I = 0; I < EventPath.Length; I++)
+        {
+            if (I > 0)
+            {
+                Builder.Append(',');
+            }
+            Builder.Append(JsonQuote(EventPath[I]));
+        }
+        Builder.Append("],\"capture\":");
+        if (CaptureId is null)
+        {
+            Builder.Append("null");
+        }
+        else
+        {
+            Builder.Append("{\"pointerId\":0,\"elementId\":").Append(JsonQuote(CaptureId)).Append('}');
+        }
+        return Builder.ToString();
+    }
+
+    private string BuildKeyFragment(string FocusBeforeId, string FocusAfterId, string[] EventPath)
+    {
+        var Builder = new StringBuilder(256);
+        Builder.Append("\"targetElementId\":").Append(string.IsNullOrEmpty(FocusAfterId) ? "null" : JsonQuote(FocusAfterId));
+        Builder.Append(",\"eventPath\":[");
+        for (var I = 0; I < EventPath.Length; I++)
+        {
+            if (I > 0)
+            {
+                Builder.Append(',');
+            }
+            Builder.Append(JsonQuote(EventPath[I]));
+        }
+        Builder.Append("],\"focusBefore\":").Append(string.IsNullOrEmpty(FocusBeforeId) ? "null" : JsonQuote(FocusBeforeId));
+        Builder.Append(",\"focusAfter\":").Append(string.IsNullOrEmpty(FocusAfterId) ? "null" : JsonQuote(FocusAfterId));
+        return Builder.ToString();
+    }
+
+    private bool AdvanceFocusTab(bool Backwards)
+    {
+        var Candidates = FlatElements.Where(W => W.Focusable && W.Enabled && W.Visible).ToList();
+        if (Candidates.Count == 0)
+        {
+            return false;
+        }
+        var Index = FocusedWidget is null ? -1 : Candidates.IndexOf(FocusedWidget);
+        var NextIndex = Backwards
+            ? (Index <= 0 ? Candidates.Count - 1 : Index - 1)
+            : (Index + 1) % Candidates.Count;
+        Focus(Candidates[NextIndex]);
+        return true;
+    }
+
+    private static UiWidget? FindInteractiveAncestor(UiWidget? Leaf)
+    {
+        for (var Cursor = Leaf; Cursor is not null; Cursor = Cursor.Parent)
+        {
+            if (Cursor.Interactive && Cursor.Enabled && Cursor.Visible)
+            {
+                return Cursor;
+            }
+        }
+        return null;
+    }
+
+    private static bool IsDescendantOrSelf(UiWidget Candidate, UiWidget Root)
+    {
+        for (var Cursor = (UiWidget?)Candidate; Cursor is not null; Cursor = Cursor.Parent)
+        {
+            if (ReferenceEquals(Cursor, Root))
+            {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static UiWidget? FindRecursive(UiWidget? Current, string Id)
+    {
+        if (Current is null)
+        {
+            return null;
+        }
+        if (string.Equals(Current.Id, Id, StringComparison.Ordinal))
+        {
+            return Current;
+        }
+        for (var I = 0; I < Current.Children.Count; I++)
+        {
+            var Found = FindRecursive(Current.Children[I], Id);
+            if (Found is not null)
+            {
+                return Found;
+            }
+        }
+        return null;
+    }
+
+    private static string JsonQuote(string Text)
+    {
+        return JsonSerializer.Serialize(Text);
+    }
+}

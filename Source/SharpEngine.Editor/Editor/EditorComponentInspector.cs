@@ -231,6 +231,7 @@ public sealed partial class EditorRuntime : IComponentRuntime
                 case "gesture-end": _inspectorGesture = null; _inspectorEditing = false; RefreshComponentInspector(force: true); return true;
                 case "fold":
                     if (!_collapsedFields.Add(parts[1])) _collapsedFields.Remove(parts[1]);
+                    PropertyInspector.InvalidateAll();
                     RefreshComponentInspector(force: true); return true;
                 case "drop":
                 {
@@ -326,6 +327,10 @@ public sealed partial class EditorRuntime : IComponentRuntime
                     return HandleComponentAction(parts[3]);
                 }
             }
+            if (TryHandleInspectorExtensionAction(action))
+            {
+                return true;
+            }
             var command = ComponentRequest(parts[0]);
             if (parts[0] == "add") command["typeId"] = Uri.UnescapeDataString(parts[1]);
             else if (parts.Length > 1) command["componentId"] = parts[1];
@@ -385,13 +390,16 @@ public sealed partial class EditorRuntime : IComponentRuntime
                         Markup.Append(SharpEngine.UI.UiValueEditors.Transform(string.Empty,
                             ComponentVectorInputs(Component, "Position"), ComponentVectorInputs(Component, "Rotation"), ComponentVectorInputs(Component, "Scale")));
                     }
-                    foreach (var Field in Type.Fields.Where(Field => !Field.Hidden && Component.TypeId != "engine.transform"))
+                    else
                     {
-                        if (Field.Header is not null)
-                        {
-                            Markup.Append("<div class=\"component-title\">").Append(Escape(Field.Header)).Append("</div>");
-                        }
-                        AppendComponentField(Markup, Component, Field, Field.Name, Component.State[Field.Name], Field.ValueType);
+                        var Source = PrepareComponentPropertySource(Component, Type);
+                        Markup.Append(PropertyInspector.RenderProperties(Source));
+                    }
+                    var ExtensionMarkup = PropertyInspector.BuildComponentExtensionsMarkup(
+                        CreateComponentInspectorContext(Entity, Component));
+                    if (ExtensionMarkup.Length > 0)
+                    {
+                        Markup.Append(ExtensionMarkup);
                     }
                     Markup.Append("<div class=\"component-actions\"><button data-action=\"editor.component-reset:").Append(Id).Append("\">")
                         .Append(InspectorIcon("reset")).Append("<span>Reset</span></button><div class=\"grow\" />");
@@ -473,7 +481,25 @@ public sealed partial class EditorRuntime : IComponentRuntime
         }
         return html.ToString();
     }
-    private void AppendComponentField(StringBuilder Markup, ComponentRecord Component, ComponentField Field, string Path, JsonNode? Value, Type ValueType)
+    private void AppendComponentField(
+        StringBuilder Markup,
+        ComponentRecord Component,
+        ComponentField Field,
+        string Path,
+        JsonNode? Value,
+        Type ValueType)
+    {
+        AppendComponentFieldGuarded(Markup, Component, Field, Path, Value, ValueType, string.Empty);
+    }
+
+    private void AppendComponentFieldGuarded(
+        StringBuilder Markup,
+        ComponentRecord Component,
+        ComponentField Field,
+        string Path,
+        JsonNode? Value,
+        Type ValueType,
+        string ActionGuardPrefix)
     {
         var Name = Path.Contains('/') ? Path.Split('/').Last() : Field.DisplayName ?? Field.Name;
         var Schema = ComponentValue.Schema(ValueType, Components!);
@@ -483,7 +509,7 @@ public sealed partial class EditorRuntime : IComponentRuntime
             !ValueType.IsArray && !(ValueType.IsGenericType && ValueType.GetGenericTypeDefinition() == typeof(List<>)))
         {
             var Initial = Components!.Data(ValueType).Defaults(Components);
-            var Action = "editor.component-field:" + Component.ComponentId + ":" + Uri.EscapeDataString(ComponentRevision + "|json|" + Path + "|null") + ":" + Initial.ToJsonString();
+            var Action = ActionGuardPrefix + "editor.component-field:" + Component.ComponentId + ":" + Uri.EscapeDataString(ComponentRevision + "|json|" + Path + "|null") + ":" + Initial.ToJsonString();
             Markup.Append(SharpEngine.UI.UiValueEditors.Field(Name + " (null)",
                 "<button data-action=\"" + Escape(Action) + "\">Create</button>"));
             return;
@@ -497,7 +523,7 @@ public sealed partial class EditorRuntime : IComponentRuntime
             {
                 foreach (var Child in Components!.Data(ValueType).Fields.Where(CandidateField => !CandidateField.Hidden))
                 {
-                    AppendComponentField(Members, Component, Child, Path + "/" + Child.Name, Nested[Child.Name], Child.ValueType);
+                    AppendComponentFieldGuarded(Members, Component, Child, Path + "/" + Child.Name, Nested[Child.Name], Child.ValueType, ActionGuardPrefix);
                 }
             }
             Markup.Append(SharpEngine.UI.UiStructEditor.Render("component-struct-" + FoldId,
@@ -510,7 +536,7 @@ public sealed partial class EditorRuntime : IComponentRuntime
             {
                 var CollectionType = CollectionEditing.ElementType(ValueType) ??
                     throw new InvalidOperationException("Unsupported collection type");
-                AppendComponentCollection(Markup, Component, Field, Path, Value, CollectionType, Name);
+                AppendComponentCollection(Markup, Component, Field, Path, Value, CollectionType, Name, ActionGuardPrefix);
                 return;
             }
             var Values = Value as JsonArray ?? new JsonArray();
@@ -518,8 +544,8 @@ public sealed partial class EditorRuntime : IComponentRuntime
             if (IsVector)
             {
                 var Inputs = Enumerable.Range(0, Values.Count).Select(Index => ComponentInput(Component, Path + "/" + Index,
-                    Values[Index], typeof(float))).ToArray();
-                var PickerAction = "editor.component-field:" + Component.ComponentId + ":" + Uri.EscapeDataString(
+                    Values[Index], typeof(float), ActionGuardPrefix)).ToArray();
+                var PickerAction = ActionGuardPrefix + "editor.component-field:" + Component.ComponentId + ":" + Uri.EscapeDataString(
                     ComponentRevision + "|json|" + Path + "|" + Value!.ToJsonString()) + ":";
                 Markup.Append(ValueType == typeof(Color)
                     ? SharpEngine.UI.UiValueEditors.Color(Name, Inputs, PickerAction,
@@ -537,7 +563,7 @@ public sealed partial class EditorRuntime : IComponentRuntime
                 })
                 {
                     var ColorJson = ComponentValue.Encode(ColorValue, typeof(Color), Components!)!.ToJsonString();
-                    var ColorAction = "editor.component-field:" + Component.ComponentId + ":" + Uri.EscapeDataString(ComponentRevision + "|json|" + Path + "|" + Value!.ToJsonString()) + ":" + ColorJson;
+                    var ColorAction = ActionGuardPrefix + "editor.component-field:" + Component.ComponentId + ":" + Uri.EscapeDataString(ComponentRevision + "|json|" + Path + "|" + Value!.ToJsonString()) + ":" + ColorJson;
                     Markup.Append("<button title=\"Choose color\" style=\"background-color:rgb(").Append((int)(ColorValue.R*255)).Append(',').Append((int)(ColorValue.G*255)).Append(',').Append((int)(ColorValue.B*255)).Append(");\" data-action=\"").Append(Escape(ColorAction)).Append("\"> </button>");
                 }
                 Markup.Append("</div>");
@@ -547,7 +573,7 @@ public sealed partial class EditorRuntime : IComponentRuntime
         }
         var IsReference = Schema["x-sharpengine-reference"] is not null;
         var Kind = IsReference ? "reference" : ValueType.IsEnum ? "enum" : ValueType == typeof(string) ? "string" : "json";
-        var ActionPrefix = "editor.component-field:" + Component.ComponentId + ":" + Uri.EscapeDataString(ComponentRevision + "|" + Kind + "|" + Path + "|" + (Value?.ToJsonString() ?? "null")) + ":";
+        var ActionPrefix = ActionGuardPrefix + "editor.component-field:" + Component.ComponentId + ":" + Uri.EscapeDataString(ComponentRevision + "|" + Kind + "|" + Path + "|" + (Value?.ToJsonString() ?? "null")) + ":";
         var ControlId = "component-field-" + Component.ComponentId + "-" + Uri.EscapeDataString(Path);
         if (ValueType.IsEnum || IsReference)
         {
@@ -590,7 +616,7 @@ public sealed partial class EditorRuntime : IComponentRuntime
         }
         else
         {
-            var Input = ComponentInput(Component, Path, Value, ValueType);
+            var Input = ComponentInput(Component, Path, Value, ValueType, ActionGuardPrefix);
             if (Field.Minimum is not null && Field.Maximum is not null)
             {
                 var RangeInput = new SharpEngine.UI.UiValueInput(ControlId,
@@ -615,12 +641,286 @@ public sealed partial class EditorRuntime : IComponentRuntime
         return Enumerable.Range(0, Values.Count).Select(Index => ComponentInput(Component, Path + "/" + Index, Values[Index], typeof(float))).ToArray();
     }
 
-    private SharpEngine.UI.UiValueInput ComponentInput(ComponentRecord Component, string Path, JsonNode? Value, Type Type)
+    private SharpEngine.UI.UiValueInput ComponentInput(ComponentRecord Component, string Path, JsonNode? Value, Type Type, string ActionGuardPrefix = "")
     {
         var Kind = Type == typeof(string) ? "string" : "json";
-        var Prefix = "editor.component-field:" + Component.ComponentId + ":" + Uri.EscapeDataString(ComponentRevision + "|" + Kind + "|" + Path + "|" + (Value?.ToJsonString() ?? "null")) + ":";
+        var Prefix = ActionGuardPrefix + "editor.component-field:" + Component.ComponentId + ":" + Uri.EscapeDataString(ComponentRevision + "|" + Kind + "|" + Path + "|" + (Value?.ToJsonString() ?? "null")) + ":";
         return new SharpEngine.UI.UiValueInput("component-field-" + Component.ComponentId + "-" + Uri.EscapeDataString(Path),
             InspectorFieldText(Value, Type), Prefix, Kind: Type == typeof(string) ? "text" : "number");
+    }
+
+    private sealed class ComponentPropertyTreeSource : IPropertyTreeDataSource
+    {
+        private readonly EditorRuntime Runtime;
+        private ComponentRecord? CurrentComponent;
+        private ComponentDescriptor? CurrentType;
+        private string CachedSourceId = string.Empty;
+
+        public ComponentPropertyTreeSource(EditorRuntime Runtime)
+        {
+            this.Runtime = Runtime;
+        }
+
+        public void Bind(ComponentRecord Component, ComponentDescriptor Descriptor)
+        {
+            CurrentComponent = Component;
+            CurrentType = Descriptor;
+            CachedSourceId = "component:" + Component.ComponentId;
+        }
+
+        public string SourceId
+        {
+            get
+            {
+                return CachedSourceId;
+            }
+        }
+
+        public ulong Revision
+        {
+            get
+            {
+                return Runtime.ComponentRevision;
+            }
+        }
+
+        public bool IsReadOnly
+        {
+            get
+            {
+                return false;
+            }
+        }
+
+        public object? SchemaStamp
+        {
+            get
+            {
+                return CurrentType;
+            }
+        }
+
+        public object? AssetStamp
+        {
+            get
+            {
+                return Runtime._assets;
+            }
+        }
+
+        public string ViewStamp
+        {
+            get
+            {
+                return Runtime._runtimeWorld is null ? "a" : "r";
+            }
+        }
+
+        public string ContainerPrefix
+        {
+            get
+            {
+                return string.Empty;
+            }
+        }
+
+        public string ContainerSuffix
+        {
+            get
+            {
+                return string.Empty;
+            }
+        }
+
+        public void OnRebuildStarting()
+        {
+        }
+
+        public IReadOnlyList<PropertyNodeDescriptor> GetRootProperties()
+        {
+            if (CurrentComponent is null || CurrentType is null || Runtime.Components is null)
+            {
+                return Array.Empty<PropertyNodeDescriptor>();
+            }
+            var Nodes = new List<PropertyNodeDescriptor>();
+            for (var Index = 0; Index < CurrentType.Fields.Count; Index++)
+            {
+                var Field = CurrentType.Fields[Index];
+                if (Field.Hidden)
+                {
+                    continue;
+                }
+                var Property = CurrentType.RuntimeType.GetProperty(Field.Name,
+                    BindingFlags.Instance | BindingFlags.Public);
+                var Attributes = Property is null
+                    ? Array.Empty<Attribute>()
+                    : Property.GetCustomAttributes(true).OfType<Attribute>().ToArray();
+                var Schema = ComponentValue.Schema(Field.ValueType, Runtime.Components);
+                var Kind = ClassifyComponentFieldKind(Field.ValueType, Schema);
+                var ElementId = Kind == PropertyNodeKind.Collection
+                    ? "component-collection-" + CurrentComponent.ComponentId + "-" + Uri.EscapeDataString(Field.Name)
+                    : Kind == PropertyNodeKind.Struct
+                        ? "component-struct-" + CurrentComponent.ComponentId + "-" + Uri.EscapeDataString(Field.Name)
+                        : "component-field-" + CurrentComponent.ComponentId + "-" + Uri.EscapeDataString(Field.Name);
+                Nodes.Add(new PropertyNodeDescriptor(
+                    CachedSourceId,
+                    Field.Name,
+                    Field.Name,
+                    Field.DisplayName ?? Field.Name,
+                    Field.ValueType,
+                    Kind,
+                    ElementId,
+                    CurrentComponent.State[Field.Name],
+                    false,
+                    Field.Header,
+                    Field.Tooltip,
+                    Field.Minimum,
+                    Field.Maximum,
+                    Field.Lines,
+                    Attributes,
+                    Field));
+            }
+            return Nodes;
+        }
+
+        public string RenderDefaultNode(PropertyNodeDescriptor Node)
+        {
+            if (CurrentComponent is null || Node.Tag is not ComponentField Field)
+            {
+                return string.Empty;
+            }
+            var Builder = new StringBuilder();
+            if (Node.SectionHeader is not null)
+            {
+                Builder.Append("<div class=\"component-title\">")
+                    .Append(Escape(Node.SectionHeader))
+                    .Append("</div>");
+            }
+            Runtime.AppendComponentField(
+                Builder,
+                CurrentComponent,
+                Field,
+                Field.Name,
+                CurrentComponent.State[Field.Name],
+                Field.ValueType);
+            return Builder.ToString();
+        }
+
+        public bool TryHandleDefaultAction(string Action)
+        {
+            return false;
+        }
+
+        private static PropertyNodeKind ClassifyComponentFieldKind(Type ValueType, JsonObject Schema)
+        {
+            if (ValueType == typeof(bool))
+            {
+                return PropertyNodeKind.Boolean;
+            }
+            if (ValueType.IsEnum)
+            {
+                return PropertyNodeKind.Enum;
+            }
+            if (ValueType == typeof(Color))
+            {
+                return PropertyNodeKind.Color;
+            }
+            if (Schema["x-sharpengine-control"] is not null)
+            {
+                return PropertyNodeKind.Vector;
+            }
+            var Reference = Schema["x-sharpengine-reference"];
+            if (Reference is not null)
+            {
+                if (ValueType == typeof(SharpEntity))
+                {
+                    return PropertyNodeKind.EntityReference;
+                }
+                if (typeof(SharpComponent).IsAssignableFrom(ValueType))
+                {
+                    return PropertyNodeKind.ComponentReference;
+                }
+                return PropertyNodeKind.AssetReference;
+            }
+            if (ValueType == typeof(string))
+            {
+                return PropertyNodeKind.String;
+            }
+            if (ValueType == typeof(byte) || ValueType == typeof(short) || ValueType == typeof(int) ||
+                ValueType == typeof(long) || ValueType == typeof(ushort) || ValueType == typeof(uint) ||
+                ValueType == typeof(ulong) || ValueType == typeof(float) || ValueType == typeof(double) ||
+                ValueType == typeof(decimal))
+            {
+                return PropertyNodeKind.Number;
+            }
+            if (CollectionEditing.ElementType(ValueType) is not null)
+            {
+                return PropertyNodeKind.Collection;
+            }
+            if (ValueType != typeof(string) && !ValueType.IsPrimitive)
+            {
+                return PropertyNodeKind.Struct;
+            }
+            return PropertyNodeKind.Custom;
+        }
+    }
+
+    private ComponentPropertyTreeSource? ComponentTreeSource;
+
+    private ComponentPropertyTreeSource PrepareComponentPropertySource(
+        ComponentRecord Component,
+        ComponentDescriptor Descriptor)
+    {
+        ComponentTreeSource ??= new ComponentPropertyTreeSource(this);
+        ComponentTreeSource.Bind(Component, Descriptor);
+        return ComponentTreeSource;
+    }
+
+    private ComponentInspectorContext CreateComponentInspectorContext(WorldEntity Entity, ComponentRecord Component)
+    {
+        return new ComponentInspectorContext(
+            Entity.Id,
+            Component.ComponentId,
+            Component.TypeId,
+            (JsonObject)Component.State.DeepClone(),
+            false,
+            ComponentRevision,
+            Patch =>
+            {
+                var Request = ComponentRequest("patch");
+                Request["entityId"] = Entity.Id;
+                Request["componentId"] = Component.ComponentId;
+                Request["state"] = Patch;
+                _ = EditComponent(Request);
+            });
+    }
+
+    private bool TryHandleInspectorExtensionAction(string Action)
+    {
+        if (SelectedEntity is not { } Entity || Components is null)
+        {
+            return false;
+        }
+        for (var Index = 0; Index < Entity.Components.Count; Index++)
+        {
+            var Component = Entity.Components[Index];
+            var Descriptor = Components.Find(Component.TypeId);
+            if (Descriptor is null)
+            {
+                continue;
+            }
+            if (PropertyInspector.TryHandleComponentExtensionAction(
+                    CreateComponentInspectorContext(Entity, Component), Action))
+            {
+                return true;
+            }
+            var Source = PrepareComponentPropertySource(Component, Descriptor);
+            if (PropertyInspector.TryHandleAction(Source, Action))
+            {
+                return true;
+            }
+        }
+        return false;
     }
 
     private string DefaultElement(Type type) => ComponentValue.Encode(type.IsValueType ? Activator.CreateInstance(type) : type == typeof(string) ? "" : null, type, Components!)?.ToJsonString() ?? "null";

@@ -164,6 +164,7 @@ internal unsafe readonly struct NativeEngineApi
         {
             SetHostUiDocumentFunction = api->SetHostUiDocument;
         }
+        NativeUiBridge.Attach(table);
     }
 
     internal bool SetGameplayInputCapture(bool Enabled)

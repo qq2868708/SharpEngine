@@ -219,6 +219,12 @@ internal sealed class ProjectModuleHost : IDisposable
         }
         _modules.Clear();
         _registrations.Dispose();
+        for (var Index = Assemblies.Count - 1; Index >= 0; Index--)
+        {
+            var UnloadingAssembly = Assemblies[Index].Assembly;
+            SharpEngine.UI.UiCustomWidgetRegistry.UnregisterAssembly(UnloadingAssembly);
+            SharpEngine.UI.UiViewModelRegistry.UnregisterAssembly(UnloadingAssembly);
+        }
         Assemblies.Clear();
         _entryTypes.Clear();
         if (_resolver is not null)

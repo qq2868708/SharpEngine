@@ -27,7 +27,7 @@ Reserve engine namespaces such as `engine.*`, `editor.*`, and `scene.*`. Project
 
 ## Commands And Transactions
 
-UI and AI authoring operations converge on a shared semantic command layer. MCP calls the command directly; it does not fabricate clicks or require a visible control.
+UI and AI authoring operations converge on a shared semantic command layer. MCP calls the command directly; it does not fabricate clicks or require a visible control. Editor modules and project plugins consume decoupled domain service interfaces (`IEditorSelectionService`, `IWorldAuthoringService`, `IEditorPlayService`, `IEditorDockService`, `IEditorInspectorService`, `IViewportOverlayService`, plus `IEditorPaneExtension`, `IViewportOverlayExtension`, and `EditorAssetOpenContext.CreateCanvasHost`) rather than concrete `EditorRuntime`.
 
 The engine provides generic schema-driven component read and atomic patch operations. Use these for direct authoritative field changes. A patch is an AI-decided engine operation, not AI reasoning and not a direct file edit. It identifies the target object and context, includes `expectedRevision`, and carries only allowed changes. The engine validates type, constraints, references, permissions, and current revision before an all-or-nothing commit.
 

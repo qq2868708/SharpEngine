@@ -48,32 +48,6 @@ public sealed record UiLayoutUse(string Id, string AssetId, JsonObject Values)
     }
 }
 
-public static class UiLayoutAssets
-{
-    public static Func<string, UiLayoutTemplate> CreateResolver(AssetRegistry Assets,
-        IReadOnlyDictionary<string, string>? SourceOverrides = null)
-    {
-        return AssetId =>
-        {
-            var Asset = Assets.Find(AssetId);
-            var PathValue = Asset is null ? null : Assets.ResolvePath(Asset);
-            if (Asset is null || !Asset.Type.Equals("UiDocument", StringComparison.OrdinalIgnoreCase) || PathValue is null)
-            {
-                throw new InvalidDataException("UILAYOUT_ASSET_INVALID: " + AssetId);
-            }
-            var FullPath = Path.GetFullPath(PathValue);
-            var Source = SourceOverrides?.GetValueOrDefault(FullPath);
-            var Package = Source is null ? UiDocumentAsset.Load(FullPath) :
-                UiDocumentAsset.Parse(Source, FullPath);
-            if (!Package.IsTemplate)
-            {
-                throw new InvalidDataException("UILAYOUT_ASSET_TEMPLATE_REQUIRED: " + AssetId);
-            }
-            return UiLayoutTemplate.FromAsset(Package, FullPath);
-        };
-    }
-}
-
 internal static class UiLayoutComposition
 {
     internal sealed class ComposedNode

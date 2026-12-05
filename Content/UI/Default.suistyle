@@ -1,0 +1,154 @@
+{
+  "$schema": "https://sharpengine.dev/schemas/ui-style-v1.json",
+  "schemaVersion": 1,
+  "name": "SharpEngine Default Styles",
+  "theme": "engine://ui/default-theme",
+  "styles": {
+    "surface-card": {
+      "targetKind": "Panel",
+      "normal": {
+        "background": "bg.surface",
+        "borderColor": "border.default",
+        "textColor": "text.primary"
+      },
+      "padding": 16,
+      "cornerRadius": "lg",
+      "borderThickness": 1,
+      "shadow": {
+        "offsetX": 0,
+        "offsetY": 4,
+        "blurRadius": 12,
+        "color": "#00000080"
+      }
+    },
+    "hud-badge": {
+      "targetKind": "Panel",
+      "normal": {
+        "background": "bg.elevated",
+        "borderColor": "border.default",
+        "textColor": "text.primary"
+      },
+      "padding": [6, 10, 6, 10],
+      "cornerRadius": "pill",
+      "borderThickness": 1
+    },
+    "button-primary": {
+      "targetKind": "Button",
+      "normal": {
+        "background": "accent.primary",
+        "borderColor": "accent.primary",
+        "textColor": "#FFFFFFFF"
+      },
+      "hovered": {
+        "background": "accent.hover",
+        "borderColor": "accent.hover",
+        "textColor": "#FFFFFFFF"
+      },
+      "pressed": {
+        "background": "accent.pressed",
+        "borderColor": "accent.pressed",
+        "textColor": "#FFFFFFFF"
+      },
+      "disabled": {
+        "background": "bg.elevated",
+        "borderColor": "border.default",
+        "textColor": "text.muted",
+        "opacity": 0.65
+      },
+      "focused": {
+        "background": "accent.primary",
+        "borderColor": "border.focus",
+        "textColor": "#FFFFFFFF"
+      },
+      "transitionSeconds": 0.08,
+      "padding": [8, 14, 8, 14],
+      "cornerRadius": "md",
+      "borderThickness": 1,
+      "fontRole": "Regular",
+      "fontSize": "md"
+    },
+    "button-secondary": {
+      "targetKind": "Button",
+      "normal": {
+        "background": "bg.elevated",
+        "borderColor": "border.default",
+        "textColor": "text.primary"
+      },
+      "hovered": {
+        "background": "#28313DFF",
+        "borderColor": "border.focus",
+        "textColor": "text.primary"
+      },
+      "pressed": {
+        "background": "bg.surface",
+        "borderColor": "accent.primary",
+        "textColor": "text.primary"
+      },
+      "disabled": {
+        "background": "bg.surface",
+        "borderColor": "border.default",
+        "textColor": "text.muted",
+        "opacity": 0.6
+      },
+      "transitionSeconds": 0.08,
+      "padding": [8, 14, 8, 14],
+      "cornerRadius": "md",
+      "borderThickness": 1,
+      "fontRole": "Regular",
+      "fontSize": "md"
+    },
+    "title-text": {
+      "targetKind": "Text",
+      "normal": {
+        "textColor": "text.primary"
+      },
+      "fontRole": "Bold",
+      "fontSize": "xl"
+    },
+    "body-text": {
+      "targetKind": "Text",
+      "normal": {
+        "textColor": "text.primary"
+      },
+      "fontRole": "Regular",
+      "fontSize": "md"
+    },
+    "muted-text": {
+      "targetKind": "Text",
+      "normal": {
+        "textColor": "text.muted"
+      },
+      "fontRole": "Regular",
+      "fontSize": "sm"
+    },
+    "input-default": {
+      "targetKind": "TextInput",
+      "normal": {
+        "background": "bg.input",
+        "borderColor": "border.default",
+        "textColor": "text.primary"
+      },
+      "hovered": {
+        "background": "bg.input",
+        "borderColor": "text.muted",
+        "textColor": "text.primary"
+      },
+      "focused": {
+        "background": "bg.input",
+        "borderColor": "border.focus",
+        "textColor": "text.primary"
+      },
+      "disabled": {
+        "background": "bg.surface",
+        "borderColor": "border.default",
+        "textColor": "text.muted"
+      },
+      "transitionSeconds": 0.08,
+      "padding": [6, 10, 6, 10],
+      "cornerRadius": "sm",
+      "borderThickness": 1,
+      "fontRole": "Regular",
+      "fontSize": "md"
+    }
+  }
+}

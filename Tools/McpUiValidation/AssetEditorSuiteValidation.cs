@@ -24,8 +24,10 @@ internal static class AssetEditorSuiteValidation
         ValidateEditor("engine://materials/default", "source", false,
             "material-source", ref RequestId, DetailedPaneId: "source",
             ActivatePaneId: "source", MinimumDetailedRows: 20);
-        ValidateEditor("engine://ui/editor-style", "assetEditorToolbar", false,
-            "stylesheet", ref RequestId, DetailedPaneId: "source");
+        ValidateEditor("engine://ui/default-styles", "assetEditorToolbar", false,
+            "ui-style", ref RequestId, DetailedPaneId: "source", ActivatePaneId: "source", MinimumDetailedRows: 20);
+        ValidateEditor("engine://ui/default-theme", "assetEditorToolbar", false,
+            "ui-theme", ref RequestId, DetailedPaneId: "source", ActivatePaneId: "source", MinimumDetailedRows: 10);
         ValidateEditor("engine://input/contexts/demo-gameplay", "assetEditorToolbar", false,
             "input-context", ref RequestId);
         ValidateEditor("engine://animation-state-machines/uefn-mannequin-locomotion", "animationStateMachineGraph", false,

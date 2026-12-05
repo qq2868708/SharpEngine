@@ -1,0 +1,68 @@
+{
+  "$schema": "https://sharpengine.dev/schemas/ui-document-v2.json",
+  "schemaVersion": 2,
+  "name": "SharpEngine Default Main Screen",
+  "referenceSize": {
+    "width": 1280,
+    "height": 720
+  },
+  "theme": "engine://ui/default-theme",
+  "styles": [
+    "engine://ui/default-styles"
+  ],
+  "root": {
+    "id": "main-root",
+    "type": "Overlay",
+    "name": "MainOverlay",
+    "slot": {
+      "widthMode": "Fill",
+      "heightMode": "Fill"
+    },
+    "children": [
+      {
+        "id": "welcome-card",
+        "type": "Panel",
+        "name": "WelcomeCard",
+        "styleId": "surface-card",
+        "slot": {
+          "widthMode": "Fixed",
+          "width": 360,
+          "heightMode": "Auto",
+          "horizontalAlignment": "Start",
+          "verticalAlignment": "Start",
+          "margin": [24, 24, 24, 24]
+        },
+        "children": [
+          {
+            "id": "welcome-stack",
+            "type": "VerticalStack",
+            "name": "WelcomeStack",
+            "props": {
+              "gap": 6
+            },
+            "children": [
+              {
+                "id": "welcome-title",
+                "type": "Text",
+                "name": "Title",
+                "styleId": "title-text",
+                "props": {
+                  "text": "SharpEngine"
+                }
+              },
+              {
+                "id": "welcome-subtitle",
+                "type": "Text",
+                "name": "Subtitle",
+                "styleId": "muted-text",
+                "props": {
+                  "text": "Native Retained UI Active"
+                }
+              }
+            ]
+          }
+        ]
+      }
+    ]
+  }
+}

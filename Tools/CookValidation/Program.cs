@@ -136,6 +136,80 @@ try
         EngineRoot,
         Check);
 
+    VerifyCookBlocker(
+        ValidationRoot,
+        ProjectRoot,
+        "LegacyUiAsset",
+        ManifestPath,
+        "SECOOK_LEGACY_UI_UNSUPPORTED",
+        CopyRoot =>
+        {
+            var AssetsPath = Path.Combine(CopyRoot, "Content", "Assets", "assets.json");
+            var Doc = JsonNode.Parse(File.ReadAllText(AssetsPath))!.AsObject();
+            File.WriteAllText(Path.Combine(CopyRoot, "Content", "UI", "Legacy.rml"), "<rml><body/></rml>");
+            Doc["assets"]!.AsArray().Add(new JsonObject
+            {
+                ["id"] = "ui/legacy",
+                ["type"] = "RmlDocument",
+                ["name"] = "Legacy",
+                ["path"] = "UI/Legacy.rml",
+                ["importer"] = "RmlUi.Document",
+            });
+            File.WriteAllText(AssetsPath, Doc.ToJsonString(new JsonSerializerOptions { WriteIndented = true }));
+        },
+        RunCookCli,
+        EngineRoot,
+        Check);
+
+    VerifyCookBlocker(
+        ValidationRoot,
+        ProjectRoot,
+        "MissingUiContract",
+        ManifestPath,
+        "SECOOK_UI_CONTRACT_NOT_FOUND",
+        CopyRoot =>
+        {
+            var HudPath = Path.Combine(CopyRoot, "Content", "UI", "Hud.sui");
+            var Doc = JsonNode.Parse(File.ReadAllText(HudPath))!.AsObject();
+            Doc["viewModelContract"] = "cook.missing@1";
+            File.WriteAllText(HudPath, Doc.ToJsonString(new JsonSerializerOptions { WriteIndented = true }));
+        },
+        RunCookCli,
+        EngineRoot,
+        Check);
+
+    VerifyCookBlocker(
+        ValidationRoot,
+        ProjectRoot,
+        "InvalidUiBinding",
+        ManifestPath,
+        "SECOOK_UI_BINDING_INVALID",
+        CopyRoot =>
+        {
+            var HudPath = Path.Combine(CopyRoot, "Content", "UI", "Hud.sui");
+            var Updated = File.ReadAllText(HudPath).Replace("\"title\"", "\"nonExistentProp\"", StringComparison.Ordinal);
+            File.WriteAllText(HudPath, Updated);
+        },
+        RunCookCli,
+        EngineRoot,
+        Check);
+
+    VerifyCookBlocker(
+        ValidationRoot,
+        ProjectRoot,
+        "InvalidUiCommand",
+        ManifestPath,
+        "SECOOK_UI_COMMAND_INVALID",
+        CopyRoot =>
+        {
+            var HudPath = Path.Combine(CopyRoot, "Content", "UI", "Hud.sui");
+            var Updated = File.ReadAllText(HudPath).Replace("\"reset\"", "\"missingCommand\"", StringComparison.Ordinal);
+            File.WriteAllText(HudPath, Updated);
+        },
+        RunCookCli,
+        EngineRoot,
+        Check);
+
     // 2. Deterministic output & contentHash vs cookInputFingerprint separation.
     var CookDirA = Path.Combine(ValidationRoot, "CookA");
     var CookDirB = Path.Combine(ValidationRoot, "CookB");
@@ -372,6 +446,22 @@ static string CreateFixtureProject(string EngineRoot, string ProjectRoot)
                 FireBinding = null;
             }
         }
+
+        [SharpEngine.UI.UiViewModel("cook.hud", 1)]
+        public sealed partial class CookHudViewModel : SharpEngine.UI.UiViewModelBase
+        {
+            public string Title
+            {
+                get;
+                set;
+            } = "Standalone HUD";
+
+            [SharpEngine.UI.UiCommand("reset")]
+            public void Reset()
+            {
+                Title = "Reset HUD";
+            }
+        }
         """);
 
     File.WriteAllText(Path.Combine(ProjectRoot, "Source", "CookSample.Editor", "CookSample.Editor.csproj"),
@@ -520,22 +610,82 @@ static string CreateFixtureProject(string EngineRoot, string ProjectRoot)
         ["transitions"] = new JsonArray(),
     }.ToJsonString(new JsonSerializerOptions { WriteIndented = true }));
 
-    // UI
-    File.WriteAllText(Path.Combine(ProjectRoot, "Content", "UI", "Hud.rcss"),
-        ".hud { display: flex; padding: 12px; color: #f4f7fb; }\n");
+    // UI (.suitheme + .suistyle + .sui v2)
+    var HudTheme = UiThemeAsset.Create(
+        "Hud Theme",
+        new Dictionary<string, string>(StringComparer.Ordinal)
+        {
+            ["bg.surface"] = "#161B22FF",
+            ["text.primary"] = "#F4F7FBFF",
+            ["accent.primary"] = "#2F81F7FF",
+        },
+        new Dictionary<string, float>(StringComparer.Ordinal) { ["md"] = 14.0f },
+        new Dictionary<string, float>(StringComparer.Ordinal) { ["md"] = 6.0f },
+        new Dictionary<string, float>(StringComparer.Ordinal) { ["sm"] = 8.0f });
+    File.WriteAllText(Path.Combine(ProjectRoot, "Content", "UI", "Hud.suitheme"), HudTheme.Serialize());
+
+    var HudStyle = UiStyleAsset.Create(
+        "Hud Style",
+        "project://ui/hud-theme",
+        new Dictionary<string, UiStylePresetData>(StringComparer.Ordinal)
+        {
+            ["hud-title"] = new()
+            {
+                TargetKind = "Text",
+                Normal = new UiStyleStateData
+                {
+                    TextColor = "text.primary",
+                },
+                FontSize = "md",
+            },
+        });
+    File.WriteAllText(Path.Combine(ProjectRoot, "Content", "UI", "Hud.suistyle"), HudStyle.Serialize());
+
+    var HudRoot = new UiWidgetNode
+    {
+        Id = "hud-root",
+        Type = "VerticalStack",
+        Children =
+        [
+            new UiWidgetNode
+            {
+                Id = "hud-label",
+                Type = "Text",
+                StyleId = "hud-title",
+                Props = new UiWidgetPropsData
+                {
+                    Text = "Standalone HUD",
+                },
+                Bindings = new Dictionary<string, UiPropertyBindingData>(StringComparer.Ordinal)
+                {
+                    ["text"] = new UiPropertyBindingData("title", UiBindingMode.OneWay),
+                },
+            },
+            new UiWidgetNode
+            {
+                Id = "hud-reset-btn",
+                Type = "Button",
+                Props = new UiWidgetPropsData
+                {
+                    Text = "Reset",
+                },
+                Command = new UiCommandBindingData("reset"),
+            },
+        ],
+    };
     var HudUi = UiDocumentAsset.Create(
         "HUD",
-        """
-        <rml>
-        <head>
-        <link type="text/rcss" href="Hud.rcss" />
-        </head>
-        <body><div id="hud" class="hud">Standalone HUD</div></body>
-        </rml>
-        """,
-        ["Hud.rcss"],
-        string.Empty,
-        ["engine://ui/basic-controls-style"]);
+        HudRoot,
+        Theme: "project://ui/hud-theme",
+        Styles: ["project://ui/hud-style"],
+        ViewModelContract: "cook.hud@1",
+        DesignSamples: new Dictionary<string, JsonObject>(StringComparer.Ordinal)
+        {
+            ["Default"] = new JsonObject
+            {
+                ["title"] = "Sample HUD",
+            },
+        });
     File.WriteAllText(Path.Combine(ProjectRoot, "Content", "UI", "Hud.sui"), HudUi.Serialize());
 
     // DataAsset
@@ -666,7 +816,8 @@ static string CreateFixtureProject(string EngineRoot, string ProjectRoot)
             AssetEntry("materials/skin-mat", "Material", "Skin Mat", "Materials/SkinMat.smaterial"),
             AssetEntry("materials/unused", "Material", "Unused Mat", "Materials/Unused.smaterial"),
             AssetEntry("ui/hud", "UiDocument", "Hud", "UI/Hud.sui"),
-            AssetEntry("ui/hud-style", "StyleSheet", "Hud Style", "UI/Hud.rcss"),
+            AssetEntry("ui/hud-style", "UiStyle", "Hud Style", "UI/Hud.suistyle"),
+            AssetEntry("ui/hud-theme", "UiTheme", "Hud Theme", "UI/Hud.suitheme"),
             AssetEntry("data/starter-loadout", "cook.loadout", "Starter Loadout", "Data/StarterLoadout.sdataasset"),
             AssetEntry("input/actions/gameplay.fire", "InputAction", "Fire", "Input/Actions/Fire.sinputaction"),
             AssetEntry("input/contexts/combat", "InputMappingContext", "Combat", "Input/Contexts/Combat.sinputmappingcontext"),
@@ -833,10 +984,13 @@ static void VerifyPackagedLayoutAndStripping(string PackageRoot, string Target, 
     {
         Check(IdSet.Contains("project://ui/hud") &&
             IdSet.Contains("project://ui/hud-style") &&
-            IdSet.Contains("engine://ui/basic-controls-style") &&
+            IdSet.Contains("project://ui/hud-theme") &&
             IdSet.Contains("project://input/contexts/combat") &&
             IdSet.Contains("project://input/actions/gameplay.fire"),
-            "Packaged Game closure must include UI, styles, and non-Editor input dependencies");
+            "Packaged Game closure must include UI, styles, themes, and non-Editor input dependencies");
+        Check(Manifest.StrippingReport.StrippedAssetFields.Any(Item =>
+            Item.AssetId == "project://ui/hud" && Item.Field == "designSamples"),
+            "Game cook must strip designSamples from cooked UiDocument and record it in CookStrippingReport");
     }
 
     Check(!IdSet.Contains("project://worlds/unused") &&

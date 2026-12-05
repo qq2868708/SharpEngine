@@ -42,6 +42,8 @@ public sealed partial class EditorRuntime
             settings.RegisterAssembly(typeof(EditorRuntime).Assembly, SettingsScope.Engine);
             foreach (var Module in Candidates)
             {
+                System.Runtime.CompilerServices.RuntimeHelpers.RunModuleConstructor(Module.Assembly.ManifestModule.ModuleHandle);
+                SharpEngine.UI.UiCustomWidgetRegistry.RegisterAssembly(Module.Assembly);
                 if (Module.Type == "Runtime") registry.RegisterAssembly(Module.Assembly, Module.Id, Module.Hash);
                 settings.RegisterAssembly(Module.Assembly, SettingsScope.Project);
             }
@@ -96,6 +98,7 @@ public sealed partial class EditorRuntime
             foreach (var session in sessions) session.Document.Registry = registry;
             editor.DataAssetTypes = DataAssetTypes;
             editor._developmentSettings = settings;
+            editor.PropertyInspector.InvalidateAll();
             settings.Activate();
         }
         public void Accept()

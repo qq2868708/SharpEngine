@@ -62,4 +62,68 @@ namespace SharpEngine.Interop;
             EnsureHostGpuMesh;
         public delegate* unmanaged[Cdecl]<byte*, byte*, NativeGpuSceneFrame*, byte>
             SubmitHostGpuScene;
+        public delegate* unmanaged[Cdecl]<uint, float, uint*, uint, nint, float*, float*, byte>
+            QueryUiGlyphs;
+        public delegate* unmanaged[Cdecl]<byte*, int*, int*, int>
+            RegisterUiTexture;
+        public delegate* unmanaged[Cdecl]<byte*, byte*, nint, byte>
+            SubmitUiCanvas;
+        public delegate* unmanaged[Cdecl]<byte*, byte*, byte*, void>
+            PublishUiSnapshot;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    internal struct NativeUiGlyphMetric
+    {
+        public uint Codepoint;
+        public float AdvanceX;
+        public float BearingX;
+        public float BearingY;
+        public float Width;
+        public float Height;
+        public float U0;
+        public float V0;
+        public float U1;
+        public float V1;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    internal struct NativeUiVertex
+    {
+        public float X;
+        public float Y;
+        public float U;
+        public float V;
+        public byte R;
+        public byte G;
+        public byte B;
+        public byte A;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    internal struct NativeUiDrawCommand
+    {
+        public int IndexOffset;
+        public int IndexCount;
+        public int TextureId;
+        public int ScissorEnabled;
+        public int ScissorX;
+        public int ScissorY;
+        public int ScissorWidth;
+        public int ScissorHeight;
+        public int ViewportSlotIndex;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    internal unsafe struct NativeUiCanvasBatch
+    {
+        public NativeUiVertex* Vertices;
+        public int* Indices;
+        public NativeUiDrawCommand* Commands;
+        public int VertexCount;
+        public int IndexCount;
+        public int CommandCount;
+        public int Reserved;
+        public float Width;
+        public float Height;
     }

@@ -34,21 +34,6 @@ public sealed class UiLayoutTemplate
 {
     private static readonly Regex Binding = new(@"\$\{([A-Za-z][A-Za-z0-9_.]*)\}", RegexOptions.CultureInvariant);
     private readonly XElement Definition;
-    public UiDocumentAsset? Package
-    {
-        get;
-        private set;
-    }
-    public IReadOnlyList<string> StyleSheets
-    {
-        get;
-        private set;
-    } = [];
-    public string? SourcePath
-    {
-        get;
-        private set;
-    }
 
     public JsonObject DefaultValues
     {
@@ -64,16 +49,6 @@ public sealed class UiLayoutTemplate
         {
             return Definition.Descendants("ui-use").Select(UiLayoutUse.Read).ToArray();
         }
-    }
-
-    public static UiLayoutTemplate FromAsset(UiDocumentAsset Package, string SourcePath)
-    {
-        var Template = Parse(Package.Rml);
-        Template.Package = Package;
-        Template.SourcePath = Path.GetFullPath(SourcePath);
-        var Folder = Path.GetDirectoryName(SourcePath)!;
-        Template.StyleSheets = Package.StyleSheets.Select(Href => Path.GetFullPath(Path.Combine(Folder, Href))).ToArray();
-        return Template;
     }
 
     private UiLayoutTemplate(XElement Definition)

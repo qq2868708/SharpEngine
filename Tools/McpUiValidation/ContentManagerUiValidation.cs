@@ -296,40 +296,69 @@ internal static class ContentManagerUiValidation
         void CheckDisabledMenuItem(string HostId, string Id)
         {
             var Session = Content()["contextMenus"]!["sessions"]!.ToJsonString();
-            var Ui = Snapshot();
-            var Item = Elements(Ui).Single(Pair => Pair.Host["hostId"]!.GetValue<string>() == HostId &&
-                Match(Pair.Element, Id)).Element;
-            Require(Item["visible"]!.GetValue<bool>() && !Item["enabled"]!.GetValue<bool>() &&
-                !Item["hitTarget"]!.GetValue<bool>(), "Disabled entries remain visible without an interactive hit target");
-            var Bounds = Item["bounds"]!;
-            var Pointer = new JsonObject
+            (JsonObject Result, JsonObject Ui) SendMenuPointer(string EventName, string ButtonName,
+                string? ExpectedElementId)
             {
-                ["hostId"] = HostId,
-                ["event"] = "move",
-                ["button"] = "none",
-                ["x"] = (int)(Bounds["x"]!.GetValue<double>() + Bounds["width"]!.GetValue<double>() / 2),
-                ["y"] = (int)(Bounds["y"]!.GetValue<double>() + Bounds["height"]!.GetValue<double>() / 2),
-                ["buttons"] = new JsonArray(),
-                ["modifiers"] = new JsonArray(),
-                ["pointerId"] = 0,
-                ["expectedFrameId"] = Ui["frameId"]!.DeepClone(),
-            };
-            var Moved = Invoke("ui.pointer", Pointer);
-            Require(Moved["accepted"]!.GetValue<bool>(), "Pointer movement over a disabled row is accepted: " + Moved);
+                JsonObject? LastResult = null;
+                JsonObject? LastUi = null;
+                for (var Attempt = 0; Attempt < 6; Attempt++)
+                {
+                    var Ui = Snapshot();
+                    var Item = Elements(Ui).Single(Pair => Pair.Host["hostId"]!.GetValue<string>() == HostId &&
+                        Match(Pair.Element, Id)).Element;
+                    if (Attempt == 0 && EventName == "move")
+                    {
+                        Require(Item["visible"]!.GetValue<bool>() && !Item["enabled"]!.GetValue<bool>() &&
+                            !Item["hitTarget"]!.GetValue<bool>(),
+                            "Disabled entries remain visible without an interactive hit target");
+                    }
+                    var Bounds = Item["bounds"]!;
+                    var Pointer = new JsonObject
+                    {
+                        ["hostId"] = HostId,
+                        ["event"] = EventName,
+                        ["button"] = ButtonName,
+                        ["x"] = (int)(Bounds["x"]!.GetValue<double>() + Bounds["width"]!.GetValue<double>() / 2),
+                        ["y"] = (int)(Bounds["y"]!.GetValue<double>() + Bounds["height"]!.GetValue<double>() / 2),
+                        ["buttons"] = EventName == "down" ? new JsonArray("left") : new JsonArray(),
+                        ["modifiers"] = new JsonArray(),
+                        ["pointerId"] = 0,
+                        ["expectedFrameId"] = Ui["frameId"]!.DeepClone(),
+                    };
+                    if (ExpectedElementId is not null)
+                    {
+                        Pointer["expectedElementId"] = ExpectedElementId;
+                    }
+                    var Result = Invoke("ui.pointer", Pointer);
+                    LastResult = Result;
+                    LastUi = Ui;
+                    if (Result["accepted"]?.GetValue<bool>() == true)
+                    {
+                        return (Result, Ui);
+                    }
+                    var Code = Result["diagnostics"]?.AsArray().FirstOrDefault()?["code"]?.GetValue<string>();
+                    if (Code != "UI_FRAME_STALE")
+                    {
+                        return (Result, Ui);
+                    }
+                }
+                return (LastResult!, LastUi!);
+            }
+
+            var Moved = SendMenuPointer("move", "none", null);
+            Require(Moved.Result["accepted"]!.GetValue<bool>(),
+                "Pointer movement over a disabled row is accepted: " + Moved.Result);
             var HoverUi = Snapshot();
             var Hovered = Elements(HoverUi).Single(Pair => Pair.Host["hostId"]!.GetValue<string>() == HostId &&
                 Match(Pair.Element, Id)).Element;
             Require(!Hovered["hovered"]!.GetValue<bool>(), "A disabled menu entry cannot acquire hover");
-            Pointer["event"] = "down";
-            Pointer["button"] = "left";
-            Pointer["expectedElementId"] = Moved["targetElementId"]!.DeepClone();
-            Pointer["expectedFrameId"] = HoverUi["frameId"]!.DeepClone();
-            var Down = Invoke("ui.pointer", Pointer);
-            Require(Down["accepted"]!.GetValue<bool>(), "A disabled row's container receives pointer down: " + Down);
-            Pointer["event"] = "up";
-            Pointer["expectedFrameId"] = Down["frameId"]!.DeepClone();
-            var Up = Invoke("ui.pointer", Pointer);
-            Require(Up["accepted"]!.GetValue<bool>(), "A disabled row's container receives pointer up");
+            var TargetElementId = Moved.Result["targetElementId"]?.GetValue<string>();
+            var Down = SendMenuPointer("down", "left", TargetElementId);
+            Require(Down.Result["accepted"]!.GetValue<bool>(),
+                "A disabled row's container receives pointer down: " + Down.Result);
+            var Up = SendMenuPointer("up", "left", TargetElementId);
+            Require(Up.Result["accepted"]!.GetValue<bool>(),
+                "A disabled row's container receives pointer up: " + Up.Result);
             Require(Content()["contextMenus"]!["sessions"]!.ToJsonString() == Session,
                 "Clicking a disabled menu row keeps its original popup session open");
             SaveFrames("disabled-menu-item");
@@ -418,7 +447,7 @@ internal static class ContentManagerUiValidation
             Require(Elements(Menu).Any(Pair => Match(Pair.Element, "menu-category-content.create.Basic%20Assets") &&
                 Pair.Element["visible"]!.GetValue<bool>()), "Add displays named creation categories");
             SaveFrames("add-content-menu");
-            Require(!Elements(Snapshot()).Any(Pair => Match(Pair.Element, "context-command-content-create-RmlDocument") &&
+            Require(!Elements(Snapshot()).Any(Pair => Match(Pair.Element, "context-command-content-create-UiDocument") &&
                 Pair.Element["visible"]!.GetValue<bool>()), "UI assets are hidden until their second-level menu opens");
             var UiHover = MovePointer("context-submenu-content.create.User%20Interface");
             Require(UiHover["accepted"]!.GetValue<bool>(), "Hover opens the User Interface submenu through native input");
@@ -434,7 +463,7 @@ internal static class ContentManagerUiValidation
             SaveFrames("add-content-submenu");
             var InputHover = MovePointer("context-submenu-content.create.Input");
             Require(InputHover["accepted"]!.GetValue<bool>(), "Hover switches to the Input submenu");
-            Require(!Elements(Snapshot()).Any(Pair => Match(Pair.Element, "context-command-content-create-RmlDocument") &&
+            Require(!Elements(Snapshot()).Any(Pair => Match(Pair.Element, "context-command-content-create-UiDocument") &&
                 Pair.Element["visible"]!.GetValue<bool>()), "Switching submenu closes its sibling");
             Click("context-command-content-create-InputAction");
             Require(Content()["creation"]!["pending"]!["type"]!.GetValue<string>() == "InputAction",
@@ -476,7 +505,7 @@ internal static class ContentManagerUiValidation
                     .Element["expanded"]!.GetValue<bool>(),
                 "Second-level menus flip left near the host edge and expose expanded state");
             SaveFrames("add-content-submenu-left");
-            Click("context-command-content-create-RmlDocument");
+            Click("context-command-content-create-UiDocument");
             Click("content-create-cancel");
             Click("content-add");
             Click("context-command-content-create-Prefab");
@@ -509,7 +538,7 @@ internal static class ContentManagerUiValidation
         RightClickBackground("content");
         CheckDisabledMenuItem("main", "context-command-core.content-up");
         CheckDisabledMenuItem("main", "context-submenu-content.create.User%20Interface");
-        Require(!Elements(Snapshot()).Any(Pair => Match(Pair.Element, "context-command-content-create-RmlDocument") &&
+        Require(!Elements(Snapshot()).Any(Pair => Match(Pair.Element, "context-command-content-create-UiDocument") &&
             Pair.Element["visible"]!.GetValue<bool>()), "Disabled submenu categories cannot open their children");
         SaveFrames("background-context-menu");
         Click("context-command-core.content-clear-filters");

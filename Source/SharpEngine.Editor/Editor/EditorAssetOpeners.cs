@@ -1,9 +1,11 @@
 using SharpEngine.Rendering;
 using System.Text.Json.Nodes;
 using SharpEngine.Assets;
+using SharpEngine.Components;
 using SharpEngine.Editor.Layout;
 using SharpEngine.Logging;
 using SharpEngine.Modules;
+using SharpEngine.UI;
 
 namespace SharpEngine.Editor;
 
@@ -25,7 +27,7 @@ public sealed class EditorAssetOpenContext : SharpEngine.UI.IViewport3DHost
         this.IsSourceFile = IsSourceFile;
     }
 
-    public EditorRuntime Runtime { get; }
+    internal EditorRuntime Runtime { get; }
     public AssetDescriptor Asset { get; }
     public string Path { get; }
     public string EditorId { get; }
@@ -35,15 +37,101 @@ public sealed class EditorAssetOpenContext : SharpEngine.UI.IViewport3DHost
     {
         get;
     }
+    public AssetRegistry? Assets
+    {
+        get
+        {
+            return Runtime.Assets;
+        }
+    }
+    public ComponentRegistry? Components
+    {
+        get
+        {
+            return Runtime.Components;
+        }
+    }
+    public string? ProjectRoot
+    {
+        get
+        {
+            return Runtime.ProjectRoot;
+        }
+    }
+    public IUiRuntime UiRuntime
+    {
+        get
+        {
+            return Runtime.UiRuntime;
+        }
+    }
+    public IEditorSelectionService SelectionService
+    {
+        get
+        {
+            return Runtime.Services;
+        }
+    }
+    public IWorldAuthoringService WorldAuthoring
+    {
+        get
+        {
+            return Runtime.Services;
+        }
+    }
     public void ShowPane(string PaneId) => Runtime.ShowPane(PaneId);
+
+    public UiHost CreateCanvasHost(string SlotId)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(SlotId);
+        var CanvasHost = new UiHost(EditorRootId, SlotId);
+        CanvasHost.TexturePathResolver = UriOrPath =>
+            UiEditorHostBridge.ResolveTexturePath(Runtime.Assets, UriOrPath);
+        Runtime.NativeCanvases.Register(SlotId, CanvasHost);
+        return CanvasHost;
+    }
+
+    public void DestroyCanvasHost(string SlotId)
+    {
+        if (string.IsNullOrWhiteSpace(SlotId))
+        {
+            return;
+        }
+        Runtime.NativeCanvases.Unregister(SlotId);
+    }
+
+    public void UpdateCanvasHost(
+        UiHost Host,
+        string ViewportElementId,
+        float DeltaSeconds,
+        float FallbackWidth = 800.0f,
+        float FallbackHeight = 600.0f)
+    {
+        ArgumentNullException.ThrowIfNull(Host);
+        ArgumentException.ThrowIfNullOrWhiteSpace(ViewportElementId);
+        UiEditorHostBridge.UpdateCanvasHost(
+            this,
+            Host,
+            ViewportElementId,
+            DeltaSeconds,
+            FallbackWidth,
+            FallbackHeight);
+    }
     public bool TryGetElementRect(string ElementId, out SharpEngine.UI.UiRect Bounds)
+    {
+        string? _;
+        return TryGetElementHostAndRect(ElementId, out _, out Bounds);
+    }
+
+    internal bool TryGetElementHostAndRect(string ElementId, out string? HostId, out SharpEngine.UI.UiRect Bounds)
     {
         var Found = Runtime.TryGetAssetEditorElementRect(EditorRootId, ElementId, out Bounds);
         if (Found)
         {
+            HostId = EditorRootId;
             return true;
         }
-        return Runtime.AssetOpeners.TryGetFloatingElementRect(EditorRootId, ElementId, out Bounds);
+        return Runtime.AssetOpeners.TryGetFloatingHostForElement(EditorRootId, ElementId, out HostId, out Bounds);
     }
     internal JsonObject? ReadElementLayout(string ElementId) => Runtime.ReadAssetEditorElementLayout(EditorRootId, ElementId);
     public void SubmitViewportFrame(string Kind, ViewportFrame Frame) =>
@@ -137,13 +225,20 @@ public sealed class EditorAssetOpenerRegistry
 
     internal bool TryGetFloatingElementRect(string RootId, string ElementId, out SharpEngine.UI.UiRect Bounds)
     {
+        string? _;
+        return TryGetFloatingHostForElement(RootId, ElementId, out _, out Bounds);
+    }
+
+    internal bool TryGetFloatingHostForElement(string RootId, string ElementId, out string? HostId, out SharpEngine.UI.UiRect Bounds)
+    {
         foreach (var Editor in Editors.Values)
         {
             if (Editor.RootId == RootId)
             {
-                return Editor.TryGetFloatingElementRect(ElementId, out Bounds);
+                return Editor.TryGetFloatingHostForElement(ElementId, out HostId, out Bounds);
             }
         }
+        HostId = null;
         Bounds = default;
         return false;
     }
@@ -436,7 +531,7 @@ public sealed partial class EditorRuntime
 
     public void ShowPane(string PaneId)
     {
-        if (_layout is null || !EditorPaneIds.IsBuiltIn(PaneId))
+        if (_layout is null || (!EditorPaneIds.IsBuiltIn(PaneId) && !IsDynamicPaneRegistered(PaneId)))
         {
             throw new ArgumentException($"Unknown editor pane '{PaneId}'", nameof(PaneId));
         }

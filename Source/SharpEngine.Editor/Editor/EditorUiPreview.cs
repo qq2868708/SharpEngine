@@ -2,14 +2,22 @@ using System.Text.Json.Nodes;
 
 namespace SharpEngine.Editor;
 
-/// <summary>Current authoring input. Preview factories must not modify or save it.</summary>
-public sealed record EditorUiPreviewSource(string AssetId, string SourcePath,
-    string SourceText, long Revision, long DependencyRevision = 0, float Width = 1920, float Height = 1080);
+/// <summary>Current authoring input for UI editor integrations.</summary>
+public sealed record EditorUiPreviewSource(
+    string AssetId,
+    string SourcePath,
+    string SourceText,
+    long Revision,
+    long DependencyRevision = 0,
+    float Width = 1920,
+    float Height = 1080);
 
-public sealed record EditorUiPreviewDocument(string Rml, string SourcePath,
-    float Width = 1920, float Height = 1080);
+public sealed record EditorUiPreviewDocument(
+    string Rml,
+    string SourcePath,
+    float Width = 1920,
+    float Height = 1080);
 
-/// <summary>One editor-owned use of project UI code, independent of Game and World state.</summary>
 public interface IEditorUiPreview : IDisposable
 {
     EditorUiPreviewDocument BuildDocument(EditorUiPreviewSource Source);
@@ -19,15 +27,15 @@ public interface IEditorUiPreview : IDisposable
 
 public static class EditorUiAssetEditor
 {
-    public static IAssetEditorInstance Create(EditorAssetOpenContext Context,
+    public static IAssetEditorInstance Create(
+        EditorAssetOpenContext Context,
         IEditorUiPreview Preview)
     {
         ArgumentNullException.ThrowIfNull(Preview);
-        return new UiAssetEditorInstance(Context, Preview);
+        return new UiAssetEditorInstance(Context);
     }
 }
 
-/// <summary>Optional native document presentation, isolated from the editor's stylesheet.</summary>
 public interface IAssetEditorDocumentPreview
 {
     string PreviewElementId

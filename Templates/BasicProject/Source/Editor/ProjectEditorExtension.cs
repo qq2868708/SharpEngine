@@ -71,7 +71,7 @@ public sealed class ProjectEditorExtension : IEditorExtension, IMenuExtension,
             getChecked: Command => Command.TransformSnapEnabled));
         RegisterCommand(Context, new EditorCommand(
             "project.select-main-camera", "Select Main Camera",
-            Command => Command.Runtime.InvokeUiAction("editor.select-camera"),
+            Command => Command.SelectionService.SelectEntity(Command.World?.ActiveCamera?.Id),
             Command => Command.World?.ActiveCamera is not null));
         RegisterCommand(Context, new EditorCommand(
             "project.show-asset-path", "Show Asset Path",

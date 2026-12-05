@@ -95,6 +95,7 @@ public sealed partial class EditorRuntime
                 {
                     CollapsedSettingCollections.Remove(Key);
                 }
+                SettingsInspectorRevision++;
                 RefreshSettingsWindow(Scope);
                 return true;
             }
@@ -168,6 +169,7 @@ public sealed partial class EditorRuntime
             {
                 throw new InvalidDataException(Error);
             }
+            SettingsInspectorRevision++;
             if (SettingsValueEditing.Contains(Scope) || SettingsValuePointerCommit.Contains(Scope))
             {
                 SettingsCollectionRefreshPending.Add(Scope);

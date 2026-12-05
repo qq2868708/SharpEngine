@@ -42,8 +42,10 @@ try
     DevelopmentSettingsValidation.Run(temporary.FullName, Require);
     McpConfigurationValidation.Run(temporary.FullName, Require);
     AssetIndexValidation.Run(temporary.FullName, Require);
-    UiControlsValidation.Run(temporary.FullName, Require, root);
+    SharpEngine.EditorValidation.UiControlsValidation.Run(temporary.FullName, Require, root);
     UiResponsiveLayoutValidation.Run(temporary.FullName, Require);
+    SharpEngine.EditorValidation.UiCompositionAuthoringValidation.Run(temporary.FullName, Require);
+    SharpEngine.EditorValidation.UiPackagedStylesValidation.Run(temporary.FullName, Require);
     SharpEngine.EditorValidation.UiEditorValidation.Run(temporary.FullName, Require);
     var worlds = Directory.CreateDirectory(Path.Combine(temporary.FullName, "Content", "Worlds"));
     var assets = Directory.CreateDirectory(Path.Combine(temporary.FullName, "Content", "Assets"));
@@ -80,23 +82,93 @@ try
         """);
     var worldPath = Path.Combine(worlds.FullName, "Main.sworld");
     File.Copy(Path.Combine(root, "Content", "Worlds", "Main.sworld"), worldPath);
-    var uiPath = Path.Combine(ui.FullName, "Main.rml");
-    File.WriteAllText(uiPath, """
-        <rml data-sharpengine-schema-version="1" data-view-model="validation.main@1">
-        <head><link type="text/rcss" href="Main.rcss" /></head>
-        <body><div id="screen" class="screen"><span id="headline" class="headline" data-bind="screen.title">Validation UI</span><button id="continue" data-command="screen.continue">Continue</button></div></body>
-        </rml>
-        """);
-    File.WriteAllText(Path.Combine(ui.FullName, "Main.rcss"),
-        ".screen { display: flex; flex-direction: column; } .headline { color: #ffffff; }");
-    // Runtime screen fixtures: one .sui package and one bare RML document.
+    var uiThemePath = Path.Combine(ui.FullName, "Main.suitheme");
+    File.WriteAllText(uiThemePath,
+        SharpEngine.Assets.UiThemeAsset.CreateDefault("Validation Theme").Serialize());
+    var uiStylePath = Path.Combine(ui.FullName, "Main.suistyle");
+    File.WriteAllText(uiStylePath,
+        SharpEngine.Assets.UiStyleAsset.Create(
+            "Validation Style",
+            "project://ui/main-theme",
+            new Dictionary<string, SharpEngine.Assets.UiStylePresetData>(StringComparer.Ordinal)
+            {
+                ["txt.headline"] = new SharpEngine.Assets.UiStylePresetData
+                {
+                    TargetKind = "Text",
+                    Normal = new SharpEngine.Assets.UiStyleStateData
+                    {
+                        TextColor = "#ffffff",
+                    },
+                    FontSize = "20",
+                },
+                ["btn.primary"] = new SharpEngine.Assets.UiStylePresetData
+                {
+                    TargetKind = "Button",
+                    Normal = new SharpEngine.Assets.UiStyleStateData
+                    {
+                        Background = "accent.primary",
+                        TextColor = "#ffffff",
+                    },
+                },
+            }).Serialize());
+    var uiPath = Path.Combine(ui.FullName, "Main.sui");
+    File.WriteAllText(uiPath, SharpEngine.Assets.UiDocumentAsset.Create(
+        "Validation Main",
+        new SharpEngine.Assets.UiWidgetNode
+        {
+            Id = "screen",
+            Type = "VerticalStack",
+            Children =
+            [
+                new SharpEngine.Assets.UiWidgetNode
+                {
+                    Id = "headline",
+                    Type = "Text",
+                    StyleId = "txt.headline",
+                    Props = new SharpEngine.Assets.UiWidgetPropsData
+                    {
+                        Text = "Validation UI",
+                    },
+                    Bindings = new Dictionary<string, SharpEngine.Assets.UiPropertyBindingData>(StringComparer.Ordinal)
+                    {
+                        ["Text"] = new SharpEngine.Assets.UiPropertyBindingData("screen.title", SharpEngine.Assets.UiBindingMode.OneWay),
+                    },
+                },
+                new SharpEngine.Assets.UiWidgetNode
+                {
+                    Id = "continue",
+                    Type = "Button",
+                    StyleId = "btn.primary",
+                    Props = new SharpEngine.Assets.UiWidgetPropsData
+                    {
+                        Text = "Continue",
+                    },
+                },
+            ],
+        },
+        Theme: "project://ui/main-theme",
+        Styles: ["project://ui/main-style"],
+        ViewModelContract: "validation.main@1").Serialize());
     File.WriteAllText(Path.Combine(ui.FullName, "Screen.sui"),
-        SharpEngine.Assets.UiDocumentAsset.Create("Runtime Screen", """
-            <rml><head><link type="text/rcss" href="Main.rcss" /></head>
-            <body><div id="screen" class="screen"><span id="label">Runtime screen</span></div></body></rml>
-            """).Serialize());
-    File.WriteAllText(Path.Combine(ui.FullName, "Plain.rml"),
-        "<rml><body><div id=\"root\"><span id=\"label\">Plain screen</span></div></body></rml>");
+        SharpEngine.Assets.UiDocumentAsset.Create(
+            "Runtime Screen",
+            new SharpEngine.Assets.UiWidgetNode
+            {
+                Id = "screen",
+                Type = "VerticalStack",
+                Children =
+                [
+                    new SharpEngine.Assets.UiWidgetNode
+                    {
+                        Id = "label",
+                        Type = "Text",
+                        Props = new SharpEngine.Assets.UiWidgetPropsData
+                        {
+                            Text = "Runtime screen",
+                        },
+                    },
+                ],
+            }).Serialize());
     var materialPath = Path.Combine(materialDirectory.FullName, "Validation.material.json");
     File.WriteAllText(materialPath, """
         {"schemaVersion":1,"name":"Validation Material","shader":"Standard","baseColor":[0.2,0.4,0.7,1],"metallic":0.1,"roughness":0.6}
@@ -122,10 +194,10 @@ try
     File.WriteAllText(Path.Combine(assets.FullName, "assets.json"), """
         {"schemaVersion":2,"assets":[
           {"id":"worlds/main","type":"World","path":"Worlds/Main.sworld"},
-          {"id":"ui/main","type":"RmlDocument","path":"UI/Main.rml"},
-          {"id":"ui/main-style","type":"StyleSheet","path":"UI/Main.rcss"},
+          {"id":"ui/main-theme","type":"UiTheme","path":"UI/Main.suitheme","importer":"SharpEngine.UiThemeJson"},
+          {"id":"ui/main-style","type":"UiStyle","path":"UI/Main.suistyle","importer":"SharpEngine.UiStyleJson"},
+          {"id":"ui/main","type":"UiDocument","path":"UI/Main.sui","importer":"SharpEngine.UiDocumentJson"},
           {"id":"ui/screen","type":"UiDocument","path":"UI/Screen.sui","importer":"SharpEngine.UiDocumentJson"},
-          {"id":"ui/plain","type":"RmlDocument","path":"UI/Plain.rml"},
           {"id":"materials/validation","type":"Material","path":"Assets/Materials/Validation.material.json"},
           {"id":"meshes/validation","type":"Mesh","path":"Assets/Meshes/Validation.mesh.json"},
           {"id":"input/actions/validation-move","type":"InputAction","path":"Input/Actions/ValidationMove.inputaction.json"},
@@ -438,7 +510,7 @@ try
     runtime.InvokeUiAction("editor.select-asset:project://ui/main");
     Require(!runtime.DescribeEditorJson().Contains("\"assetId\": \"project://ui/main\"",
             StringComparison.Ordinal),
-        "Selecting an RML asset must only select it, without opening an editor tool");
+        "Selecting a UI asset must only select it, without opening an editor tool");
     runtime.InvokeUiAction("editor.open-asset:project://ui/main");
     string AssetEditorRoot(string AssetId)
     {
@@ -457,50 +529,47 @@ try
             .GetProperty("dirty").GetBoolean();
     }
     var ProjectUiRoot = AssetEditorRoot("project://ui/main");
-    Require(runtime.DescribeEditorJson().Contains("validation.main@1", StringComparison.Ordinal) &&
-        runtime.DescribeEditorJson().Contains("\"viewModelContractAvailable\": true",
-            StringComparison.Ordinal),
-        "Opening an RML asset must create an independent UI editor root");
-    runtime.OpenAsset("engine://ui/editor");
-    var EngineUiRoot = AssetEditorRoot("engine://ui/editor");
+    Require(runtime.DescribeEditorJson().Contains("validation.main@1", StringComparison.Ordinal),
+        "Opening a UI asset must create an independent UI editor root");
+    runtime.OpenAsset("engine://ui/main");
+    var EngineUiRoot = AssetEditorRoot("engine://ui/main");
     Require(ProjectUiRoot != EngineUiRoot,
-        "Different RML assets must own different top-level editor roots");
+        "Different UI assets must own different top-level editor roots");
     var ReusedUi = runtime.OpenAsset("project://ui/main");
     Require(ReusedUi.Success && ReusedUi.Code == "ASSET_EDITOR_REUSED" &&
         AssetEditorRoot("project://ui/main") == ProjectUiRoot,
-        "Opening the same RML asset must focus and reuse its editor root");
+        "Opening the same UI asset must focus and reuse its editor root");
     runtime.InvokeUiAction($"editor.host-action:{ProjectUiRoot}:editor.ui-select:headline");
-    runtime.InvokeUiAction($"editor.host-action:{ProjectUiRoot}:editor.ui-change:text:Edited through UI Editor");
+    runtime.InvokeUiAction($"editor.host-action:{ProjectUiRoot}:editor.ui-prop:text:Edited through UI Editor");
     Require(AssetEditorDirty("project://ui/main"),
         "UI property changes must dirty only the open UI document");
     runtime.InvokeUiAction($"editor.host-action:{ProjectUiRoot}:editor.asset-command:undo");
     Require(!AssetEditorDirty("project://ui/main"),
         "UI edits must participate in document-local Undo");
-    runtime.InvokeUiAction($"editor.host-action:{ProjectUiRoot}:editor.ui-change:text:Saved UI headline");
+    runtime.InvokeUiAction($"editor.host-action:{ProjectUiRoot}:editor.ui-prop:text:Saved UI headline");
     runtime.InvokeUiAction($"editor.host-action:{ProjectUiRoot}:editor.asset-save");
     Require(File.ReadAllText(uiPath).Contains("Saved UI headline", StringComparison.Ordinal) &&
         !AssetEditorDirty("project://ui/main"),
-        "UI Save must validate and atomically replace the authoritative RML source");
+        "UI Save must validate and atomically replace the authoritative .sui v2 source");
     runtime.InvokeUiAction(
-        $"editor.host-action:{ProjectUiRoot}:editor.ui-style:font-size:19px");
+        $"editor.host-action:{ProjectUiRoot}:editor.ui-local:fontSize:19");
     Require(AssetEditorDirty("project://ui/main"),
-        "UI style edits must participate in the document transaction history");
-    using (var UiState = System.Text.Json.JsonDocument.Parse(runtime.DescribeUiEditorJson()))
+        "UI local style edits must participate in the document transaction history");
+    using (var EditorSnapshotDoc = System.Text.Json.JsonDocument.Parse(runtime.DescribeEditorJson()))
     {
-        var EditorState = UiState.RootElement.GetProperty("editors").EnumerateArray()
+        var EditorState = EditorSnapshotDoc.RootElement.GetProperty("assetTools").GetProperty("editors").EnumerateArray()
             .Single(Editor => Editor.GetProperty("assetId").GetString() == "project://ui/main")
             .GetProperty("state");
-        Require(EditorState.GetProperty("schemaVersion").GetInt32() == 3 &&
-            EditorState.GetProperty("selectedKey").GetString() == "#headline" &&
-            EditorState.GetProperty("elements").GetArrayLength() == 3 &&
-            EditorState.GetProperty("styleSheet").GetProperty("files")
-                .GetArrayLength() == 1,
-            "UI editor state must describe identity, elements and linked stylesheets");
+        Require(EditorState.GetProperty("schemaVersion").GetInt32() == 2 &&
+            EditorState.GetProperty("selectedNodeId").GetString() == "headline" &&
+            EditorState.GetProperty("nodeCount").GetInt32() == 3 &&
+            EditorState.GetProperty("viewModelContract").GetString() == "validation.main@1",
+            "UI editor state must describe schemaVersion 2, selectedNodeId, nodeCount and ViewModel contract");
     }
     runtime.InvokeUiAction(
         $"editor.host-action:{ProjectUiRoot}:editor.asset-command:undo");
     Require(!AssetEditorDirty("project://ui/main"),
-        "Undo must revert a UI style edit to the saved source");
+        "Undo must revert a UI local style edit to the saved source");
 
     foreach (var AssetId in new[]
     {
@@ -509,7 +578,8 @@ try
         "engine://meshes/uefn-mannequin",
         "engine://skeletons/uefn-mannequin",
         "engine://materials/default",
-        "engine://ui/editor-style",
+        "engine://ui/default-theme",
+        "engine://ui/default-styles",
         "engine://input/actions/demo.move",
         "engine://input/contexts/demo-gameplay",
     })
@@ -566,21 +636,38 @@ try
     var ProjectStyleOpen = runtime.OpenAsset("project://ui/main-style");
     var ProjectStyleRoot = AssetEditorRoot("project://ui/main-style");
     runtime.InvokeUiAction(
-        $"editor.host-action:{ProjectStyleRoot}:editor.asset-command:add-line");
+        $"editor.host-action:{ProjectStyleRoot}:editor.asset-command:add-preset");
+    Require(AssetEditorDirty("project://ui/main-style"),
+        "UiStyle add-preset command must dirty only the open style asset");
     runtime.InvokeUiAction(
-        $"editor.host-action:{ProjectStyleRoot}:editor.stylesheet-line:1:.probe {{ color: #123456; }}");
-    runtime.InvokeUiAction(
-        $"editor.host-action:{ProjectStyleRoot}:editor.stylesheet-line-remove:1");
+        $"editor.host-action:{ProjectStyleRoot}:editor.asset-command:undo");
     Require(!AssetEditorDirty("project://ui/main-style"),
-        "StyleSheet editor add and remove line actions must restore the savepoint exactly");
+        "UiStyle add-preset Undo must restore the savepoint exactly");
     runtime.InvokeUiAction(
-        $"editor.host-action:{ProjectStyleRoot}:editor.stylesheet-line:0:.screen {{ color: #abcdef; }}");
+        $"editor.host-action:{ProjectStyleRoot}:editor.uistyle-select-preset:txt.headline");
+    runtime.InvokeUiAction(
+        $"editor.host-action:{ProjectStyleRoot}:editor.uistyle-state-prop:textColor:#abcdef");
     Require(ProjectStyleOpen.Success && AssetEditorDirty("project://ui/main-style"),
-        "StyleSheet editor must retain an editable RCSS text document");
+        "UiStyle editor must allow structured preset state editing");
     runtime.InvokeUiAction($"editor.host-action:{ProjectStyleRoot}:editor.asset-save");
-    Require(File.ReadAllText(Path.Combine(ui.FullName, "Main.rcss")).Contains("#abcdef",
-            StringComparison.Ordinal) && !AssetEditorDirty("project://ui/main-style"),
-        "StyleSheet editor Save must persist a syntax-valid RCSS source");
+    Require(File.ReadAllText(uiStylePath).Contains("#abcdef", StringComparison.Ordinal) &&
+        !AssetEditorDirty("project://ui/main-style"),
+        "UiStyle editor Save must persist a valid .suistyle source");
+
+    var ProjectThemeOpen = runtime.OpenAsset("project://ui/main-theme");
+    var ProjectThemeRoot = AssetEditorRoot("project://ui/main-theme");
+    runtime.InvokeUiAction(
+        $"editor.host-action:{ProjectThemeRoot}:editor.uitheme-color:accent.primary:#3388ff");
+    Require(ProjectThemeOpen.Success && AssetEditorDirty("project://ui/main-theme"),
+        "UiTheme editor must author color tokens");
+    runtime.InvokeUiAction($"editor.host-action:{ProjectThemeRoot}:editor.asset-command:undo");
+    Require(!AssetEditorDirty("project://ui/main-theme"),
+        "UiTheme Undo must restore its savepoint");
+    runtime.InvokeUiAction($"editor.host-action:{ProjectThemeRoot}:editor.asset-command:redo");
+    runtime.InvokeUiAction($"editor.host-action:{ProjectThemeRoot}:editor.asset-save");
+    Require(File.ReadAllText(uiThemePath).Contains("#3388ff", StringComparison.Ordinal) &&
+        !AssetEditorDirty("project://ui/main-theme"),
+        "UiTheme Redo and Save must persist the updated color token");
 
     var ProjectActionOpen = runtime.OpenAsset(
         "project://input/actions/validation-move");

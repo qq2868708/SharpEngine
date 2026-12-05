@@ -1,5 +1,6 @@
 using SharpEngine.Input;
 using SharpEngine.Modules;
+using SharpEngine.UI;
 
 namespace __PROJECT_NAMESPACE__;
 
@@ -8,15 +9,18 @@ public sealed class __PROJECT_NAMESPACE__Module : ISharpEngineModule
     private IDisposable? MainScreenContract;
     private IDisposable? MoveInput;
     private IDisposable? PrimaryInput;
+    private MainScreenViewModel? ViewModel;
 
     public void Startup(ModuleContext Context)
     {
+        ViewModel = new MainScreenViewModel();
         MainScreenContract = Context.Ui?.RegisterViewModel<MainScreenViewModel>(
             "game.main-screen", 1);
+        Context.Ui?.ShowScreen("project://ui/main", ViewModel);
+
         MoveInput = Context.Input?.BindAction(InputRoute.Gameplay,
             "project://input/actions/gameplay.move", 0, Input =>
             {
-                // Consume the shared Action here; connect Performed values to your gameplay.
                 if (Input.Phase != InputActionPhase.Performed)
                 {
                     Context.Logger.Info($"Move {Input.Phase}: {Input.Value.X}, {Input.Value.Y}");
@@ -42,48 +46,77 @@ public sealed class __PROJECT_NAMESPACE__Module : ISharpEngineModule
         MoveInput = null;
         MainScreenContract?.Dispose();
         MainScreenContract = null;
+        ViewModel = null;
     }
 }
 
-public sealed class MainScreenViewModel
+[UiViewModel("game.main-screen", 1)]
+public sealed partial class MainScreenViewModel : UiViewModelBase
 {
-    public MainScreenState Screen
-    {
-        get;
-    } = new();
+    private string TitleValue = "__DISPLAY_NAME__";
+    private string SubtitleValue = "Minimal 3D Sample";
+    private double HealthValue = 100.0;
+    private string StatusMessageValue = "Connected";
 
-    public PlayerHudState Player
-    {
-        get;
-    } = new();
-}
-
-public sealed class MainScreenState
-{
     public string Title
     {
-        get;
-        set;
-    } = "__DISPLAY_NAME__";
+        get
+        {
+            return TitleValue;
+        }
+        set
+        {
+            SetField(ref TitleValue, value);
+        }
+    }
 
-    public string Status
+    public string Subtitle
     {
-        get;
-        set;
-    } = "Connected";
-}
+        get
+        {
+            return SubtitleValue;
+        }
+        set
+        {
+            SetField(ref SubtitleValue, value);
+        }
+    }
 
-public sealed class PlayerHudState
-{
-    public int Health
+    public double Health
     {
-        get;
-        set;
-    } = 100;
+        get
+        {
+            return HealthValue;
+        }
+        set
+        {
+            SetField(ref HealthValue, Math.Clamp(value, 0.0, 100.0));
+        }
+    }
 
-    public int Energy
+    public string StatusMessage
     {
-        get;
-        set;
-    } = 72;
+        get
+        {
+            return StatusMessageValue;
+        }
+        set
+        {
+            SetField(ref StatusMessageValue, value);
+        }
+    }
+
+    [UiCommand("heal")]
+    public void Heal()
+    {
+        Health = Math.Min(100.0, Health + 20.0);
+        StatusMessage = $"Healed ({Health:0}%)";
+    }
+
+    [UiCommand("reset")]
+    public void Reset()
+    {
+        Health = 100.0;
+        StatusMessage = "Ready";
+    }
 }

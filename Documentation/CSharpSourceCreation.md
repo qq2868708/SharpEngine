@@ -73,7 +73,7 @@ Validation:
 
 ```powershell
 dotnet run --project Tools/SourceCreationValidation/SharpEngine.SourceCreationValidation.csproj `
-  -c Debug -p:SharpEngineRoot=D:/SharpEngine/Saved/Validation/CodeCreationEngine/ -- D:/SharpEngine
+  -c Debug -p:SharpEngineRoot=D:\SharpEngine\Saved\Validation\CodeCreationEngine\ -- D:\SharpEngine
 ```
 
 The integration fixture compiles real project Modules and checks creation,

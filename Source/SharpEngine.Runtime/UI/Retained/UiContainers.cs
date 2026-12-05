@@ -1,0 +1,582 @@
+namespace SharpEngine.UI;
+
+public sealed class CanvasWidget : UiWidget
+{
+    public CanvasWidget() : base("Canvas", "group")
+    {
+    }
+
+    public UiThickness Padding
+    {
+        get;
+        set;
+    } = UiThickness.Zero;
+
+    protected override UiSize MeasureCore(UiSize Available)
+    {
+        var ContentAvailable = new UiSize(
+            MathF.Max(0.0f, Available.Width - Padding.Horizontal),
+            MathF.Max(0.0f, Available.Height - Padding.Vertical));
+        var MaxRight = 0.0f;
+        var MaxBottom = 0.0f;
+        for (var I = 0; I < Children.Count; I++)
+        {
+            var Child = Children[I];
+            var ChildSize = Child.Measure(ContentAvailable);
+            if (!Child.Visible)
+            {
+                continue;
+            }
+            var Right = Child.Slot.OffsetX + ChildSize.Width;
+            var Bottom = Child.Slot.OffsetY + ChildSize.Height;
+            if (Right > MaxRight)
+            {
+                MaxRight = Right;
+            }
+            if (Bottom > MaxBottom)
+            {
+                MaxBottom = Bottom;
+            }
+        }
+        return new UiSize(MaxRight + Padding.Horizontal, MaxBottom + Padding.Vertical);
+    }
+
+    protected override void ArrangeCore(UiRect Bounds, UiRect ChildClip)
+    {
+        var Content = Bounds.Deflate(Padding);
+        for (var I = 0; I < Children.Count; I++)
+        {
+            var Child = Children[I];
+            if (!Child.Visible)
+            {
+                Child.Arrange(new UiRect(Content.X, Content.Y, 0.0f, 0.0f), ChildClip);
+                continue;
+            }
+            var W = Child.Slot.Width.Mode == UiSizeMode.Percent
+                ? Child.Slot.Width.ClampResult(Content.Width * MathF.Max(0.0f, Child.Slot.Width.Value)) + Child.Slot.Margin.Horizontal
+                : Child.Slot.Width.Mode == UiSizeMode.Fill
+                    ? Content.Width
+                    : Child.DesiredSize.Width;
+            var H = Child.Slot.Height.Mode == UiSizeMode.Percent
+                ? Child.Slot.Height.ClampResult(Content.Height * MathF.Max(0.0f, Child.Slot.Height.Value)) + Child.Slot.Margin.Vertical
+                : Child.Slot.Height.Mode == UiSizeMode.Fill
+                    ? Content.Height
+                    : Child.DesiredSize.Height;
+
+            var AnchorOriginX = Content.X + Child.Slot.AnchorX * Content.Width;
+            var AnchorOriginY = Content.Y + Child.Slot.AnchorY * Content.Height;
+            var Left = AnchorOriginX + Child.Slot.OffsetX - Child.Slot.AnchorX * W;
+            var Top = AnchorOriginY + Child.Slot.OffsetY - Child.Slot.AnchorY * H;
+            Child.ArrangeSlot(new UiRect(Left, Top, W, H), ChildClip, true, true);
+        }
+    }
+
+    protected override void Paint(UiCanvasDrawList DrawList)
+    {
+        var Appearance = ResolveAppearance();
+        PaintStyledBox(DrawList, ArrangedBounds, Appearance, Host?.TextureResolver);
+    }
+}
+
+internal static class UiStackLayoutHelper
+{
+    internal static UiSize MeasureStack(
+        IReadOnlyList<UiWidget> Children,
+        UiThickness Padding,
+        float Gap,
+        bool Horizontal,
+        UiSize Available)
+    {
+        var ContentW = MathF.Max(0.0f, Available.Width - Padding.Horizontal);
+        var ContentH = MathF.Max(0.0f, Available.Height - Padding.Vertical);
+        var VisibleCount = 0;
+        var TotalMain = 0.0f;
+        var MaxCross = 0.0f;
+        var TotalFillWeight = 0.0f;
+
+        for (var I = 0; I < Children.Count; I++)
+        {
+            var Child = Children[I];
+            if (!Child.Visible)
+            {
+                Child.Measure(new UiSize(0.0f, 0.0f));
+                continue;
+            }
+            VisibleCount++;
+            var MainAxis = Horizontal ? Child.Slot.Width : Child.Slot.Height;
+            if (MainAxis.Mode == UiSizeMode.Fill)
+            {
+                TotalFillWeight += MathF.Max(0.01f, MainAxis.Value);
+                continue;
+            }
+            var ChildAvail = new UiSize(ContentW, ContentH);
+            var Measured = Child.Measure(ChildAvail);
+            TotalMain += Horizontal ? Measured.Width : Measured.Height;
+            var Cross = Horizontal ? Measured.Height : Measured.Width;
+            if (Cross > MaxCross)
+            {
+                MaxCross = Cross;
+            }
+        }
+
+        var TotalGap = VisibleCount > 1 ? Gap * (VisibleCount - 1) : 0.0f;
+        var MainAvail = Horizontal ? ContentW : ContentH;
+        var RemainingMain = MathF.Max(0.0f, MainAvail - TotalMain - TotalGap);
+
+        if (TotalFillWeight > 0.0f)
+        {
+            for (var I = 0; I < Children.Count; I++)
+            {
+                var Child = Children[I];
+                if (!Child.Visible)
+                {
+                    continue;
+                }
+                var MainAxis = Horizontal ? Child.Slot.Width : Child.Slot.Height;
+                if (MainAxis.Mode != UiSizeMode.Fill)
+                {
+                    continue;
+                }
+                var Share = RemainingMain * (MathF.Max(0.01f, MainAxis.Value) / TotalFillWeight);
+                var Budget = Horizontal ? new UiSize(Share, ContentH) : new UiSize(ContentW, Share);
+                var Measured = Child.Measure(Budget);
+                TotalMain += Share;
+                var Cross = Horizontal ? Measured.Height : Measured.Width;
+                if (Cross > MaxCross)
+                {
+                    MaxCross = Cross;
+                }
+            }
+        }
+
+        TotalMain += TotalGap;
+        return Horizontal
+            ? new UiSize(TotalMain + Padding.Horizontal, MaxCross + Padding.Vertical)
+            : new UiSize(MaxCross + Padding.Horizontal, TotalMain + Padding.Vertical);
+    }
+
+    internal static void ArrangeStack(
+        IReadOnlyList<UiWidget> Children,
+        UiRect Bounds,
+        UiRect ChildClip,
+        UiThickness Padding,
+        float Gap,
+        bool Horizontal)
+    {
+        var Content = Bounds.Deflate(Padding);
+        var VisibleCount = 0;
+        var NonFillMain = 0.0f;
+        var TotalFillWeight = 0.0f;
+
+        for (var I = 0; I < Children.Count; I++)
+        {
+            var Child = Children[I];
+            if (!Child.Visible)
+            {
+                continue;
+            }
+            VisibleCount++;
+            var MainAxis = Horizontal ? Child.Slot.Width : Child.Slot.Height;
+            if (MainAxis.Mode == UiSizeMode.Fill)
+            {
+                TotalFillWeight += MathF.Max(0.01f, MainAxis.Value);
+            }
+            else if (MainAxis.Mode == UiSizeMode.Percent)
+            {
+                var Extent = Horizontal ? Content.Width : Content.Height;
+                var MarginSum = Horizontal ? Child.Slot.Margin.Horizontal : Child.Slot.Margin.Vertical;
+                NonFillMain += MainAxis.ClampResult(Extent * MathF.Max(0.0f, MainAxis.Value)) + MarginSum;
+            }
+            else
+            {
+                NonFillMain += Horizontal ? Child.DesiredSize.Width : Child.DesiredSize.Height;
+            }
+        }
+
+        var TotalGap = VisibleCount > 1 ? Gap * (VisibleCount - 1) : 0.0f;
+        var MainExtent = Horizontal ? Content.Width : Content.Height;
+        var RemainingMain = MathF.Max(0.0f, MainExtent - NonFillMain - TotalGap);
+
+        var Cursor = Horizontal ? Content.X : Content.Y;
+        for (var I = 0; I < Children.Count; I++)
+        {
+            var Child = Children[I];
+            if (!Child.Visible)
+            {
+                Child.Arrange(new UiRect(Content.X, Content.Y, 0.0f, 0.0f), ChildClip);
+                continue;
+            }
+            var MainAxis = Horizontal ? Child.Slot.Width : Child.Slot.Height;
+            float AllocatedMain;
+            if (MainAxis.Mode == UiSizeMode.Fill)
+            {
+                var Weight = MathF.Max(0.01f, MainAxis.Value);
+                AllocatedMain = RemainingMain * (Weight / MathF.Max(0.01f, TotalFillWeight));
+            }
+            else if (MainAxis.Mode == UiSizeMode.Percent)
+            {
+                var MarginSum = Horizontal ? Child.Slot.Margin.Horizontal : Child.Slot.Margin.Vertical;
+                AllocatedMain = MainAxis.ClampResult(MainExtent * MathF.Max(0.0f, MainAxis.Value)) + MarginSum;
+            }
+            else
+            {
+                AllocatedMain = Horizontal ? Child.DesiredSize.Width : Child.DesiredSize.Height;
+            }
+
+            var SlotRect = Horizontal
+                ? new UiRect(Cursor, Content.Y, AllocatedMain, Content.Height)
+                : new UiRect(Content.X, Cursor, Content.Width, AllocatedMain);
+            Child.ArrangeSlot(SlotRect, ChildClip, Horizontal, !Horizontal);
+            Cursor += AllocatedMain + Gap;
+        }
+    }
+}
+
+public sealed class HorizontalStackWidget : UiWidget
+{
+    public HorizontalStackWidget() : base("HorizontalStack", "group")
+    {
+    }
+
+    public float Gap
+    {
+        get;
+        set;
+    }
+    public UiThickness Padding
+    {
+        get;
+        set;
+    } = UiThickness.Zero;
+
+    protected override UiSize MeasureCore(UiSize Available)
+    {
+        return UiStackLayoutHelper.MeasureStack(Children, Padding, Gap, Horizontal: true, Available);
+    }
+
+    protected override void ArrangeCore(UiRect Bounds, UiRect ChildClip)
+    {
+        UiStackLayoutHelper.ArrangeStack(Children, Bounds, ChildClip, Padding, Gap, Horizontal: true);
+    }
+
+    protected override void Paint(UiCanvasDrawList DrawList)
+    {
+        var Appearance = ResolveAppearance();
+        PaintStyledBox(DrawList, ArrangedBounds, Appearance, Host?.TextureResolver);
+    }
+}
+
+public sealed class VerticalStackWidget : UiWidget
+{
+    public VerticalStackWidget() : base("VerticalStack", "group")
+    {
+    }
+
+    public float Gap
+    {
+        get;
+        set;
+    }
+    public UiThickness Padding
+    {
+        get;
+        set;
+    } = UiThickness.Zero;
+
+    protected override UiSize MeasureCore(UiSize Available)
+    {
+        return UiStackLayoutHelper.MeasureStack(Children, Padding, Gap, Horizontal: false, Available);
+    }
+
+    protected override void ArrangeCore(UiRect Bounds, UiRect ChildClip)
+    {
+        UiStackLayoutHelper.ArrangeStack(Children, Bounds, ChildClip, Padding, Gap, Horizontal: false);
+    }
+
+    protected override void Paint(UiCanvasDrawList DrawList)
+    {
+        var Appearance = ResolveAppearance();
+        PaintStyledBox(DrawList, ArrangedBounds, Appearance, Host?.TextureResolver);
+    }
+}
+
+public sealed class OverlayWidget : UiWidget
+{
+    public OverlayWidget() : base("Overlay", "group")
+    {
+    }
+
+    public UiThickness Padding
+    {
+        get;
+        set;
+    } = UiThickness.Zero;
+
+    protected override UiSize MeasureCore(UiSize Available)
+    {
+        var InnerAvail = new UiSize(
+            MathF.Max(0.0f, Available.Width - Padding.Horizontal),
+            MathF.Max(0.0f, Available.Height - Padding.Vertical));
+        var Inner = base.MeasureCore(InnerAvail);
+        return new UiSize(Inner.Width + Padding.Horizontal, Inner.Height + Padding.Vertical);
+    }
+
+    protected override void ArrangeCore(UiRect Bounds, UiRect ChildClip)
+    {
+        base.ArrangeCore(Bounds.Deflate(Padding), ChildClip);
+    }
+
+    protected override void Paint(UiCanvasDrawList DrawList)
+    {
+        var Appearance = ResolveAppearance();
+        PaintStyledBox(DrawList, ArrangedBounds, Appearance, Host?.TextureResolver);
+    }
+}
+
+public sealed class ScrollViewWidget : UiWidget
+{
+    private const float ScrollbarWidth = 8.0f;
+    private float ScrollXValue;
+    private float ScrollYValue;
+    private float ExtentWidth;
+    private float ExtentHeight;
+    private bool DraggingVerticalThumb;
+    private float DragStartY;
+    private float DragStartScrollY;
+
+    public ScrollViewWidget() : base("ScrollView", "group")
+    {
+        Interactive = true;
+        Slot = Slot with
+        {
+            ClipContent = true,
+        };
+    }
+
+    public bool AllowVertical
+    {
+        get;
+        set;
+    } = true;
+    public bool AllowHorizontal
+    {
+        get;
+        set;
+    }
+    public float WheelStep
+    {
+        get;
+        set;
+    } = 36.0f;
+
+    public float ScrollX
+    {
+        get
+        {
+            return ScrollXValue;
+        }
+        set
+        {
+            var Clamped = ClampScrollX(value);
+            if (MathF.Abs(Clamped - ScrollXValue) > 0.01f)
+            {
+                ScrollXValue = Clamped;
+                InvalidateLayout();
+            }
+        }
+    }
+
+    public float ScrollY
+    {
+        get
+        {
+            return ScrollYValue;
+        }
+        set
+        {
+            var Clamped = ClampScrollY(value);
+            if (MathF.Abs(Clamped - ScrollYValue) > 0.01f)
+            {
+                ScrollYValue = Clamped;
+                InvalidateLayout();
+            }
+        }
+    }
+
+    public void RevealRect(UiRect ChildRect)
+    {
+        var ViewTop = ArrangedBounds.Y;
+        var ViewBottom = ArrangedBounds.Bottom;
+        if (ChildRect.Y < ViewTop)
+        {
+            ScrollY = ScrollYValue + (ChildRect.Y - ViewTop);
+        }
+        else if (ChildRect.Bottom > ViewBottom)
+        {
+            ScrollY = ScrollYValue + (ChildRect.Bottom - ViewBottom);
+        }
+    }
+
+    protected override UiSize MeasureCore(UiSize Available)
+    {
+        var ChildAvailW = AllowHorizontal ? 100000.0f : MathF.Max(0.0f, Available.Width);
+        var ChildAvailH = AllowVertical ? 100000.0f : MathF.Max(0.0f, Available.Height);
+        var MaxW = 0.0f;
+        var MaxH = 0.0f;
+        for (var I = 0; I < Children.Count; I++)
+        {
+            var Measured = Children[I].Measure(new UiSize(ChildAvailW, ChildAvailH));
+            if (Measured.Width > MaxW)
+            {
+                MaxW = Measured.Width;
+            }
+            if (Measured.Height > MaxH)
+            {
+                MaxH = Measured.Height;
+            }
+        }
+        ExtentWidth = MaxW;
+        ExtentHeight = MaxH;
+        return new UiSize(
+            MathF.Min(Available.Width, MaxW),
+            MathF.Min(Available.Height, MaxH));
+    }
+
+    protected override void ArrangeCore(UiRect Bounds, UiRect ChildClip)
+    {
+        ScrollXValue = ClampScrollX(ScrollXValue);
+        ScrollYValue = ClampScrollY(ScrollYValue);
+
+        var HasVScroll = AllowVertical && ExtentHeight > Bounds.Height + 0.5f;
+        var ContentW = HasVScroll ? MathF.Max(0.0f, Bounds.Width - ScrollbarWidth - 2.0f) : Bounds.Width;
+        var VirtualW = AllowHorizontal ? MathF.Max(ContentW, ExtentWidth) : ContentW;
+        var VirtualH = AllowVertical ? MathF.Max(Bounds.Height, ExtentHeight) : Bounds.Height;
+
+        var Shifted = new UiRect(
+            Bounds.X - ScrollXValue,
+            Bounds.Y - ScrollYValue,
+            VirtualW,
+            VirtualH);
+        var InnerClip = Bounds.Intersect(ChildClip);
+        for (var I = 0; I < Children.Count; I++)
+        {
+            Children[I].Arrange(Shifted, InnerClip);
+        }
+    }
+
+    protected override void Paint(UiCanvasDrawList DrawList)
+    {
+        var Appearance = ResolveAppearance();
+        PaintStyledBox(DrawList, ArrangedBounds, Appearance, Host?.TextureResolver);
+    }
+
+    protected override void PaintChildren(UiCanvasDrawList DrawList, UiRect CurrentClip)
+    {
+        base.PaintChildren(DrawList, CurrentClip);
+        if (AllowVertical && ExtentHeight > ArrangedBounds.Height + 0.5f && ArrangedBounds.Height > 16.0f)
+        {
+            var TrackRect = new UiRect(
+                ArrangedBounds.Right - ScrollbarWidth - 1.0f,
+                ArrangedBounds.Y + 2.0f,
+                ScrollbarWidth,
+                ArrangedBounds.Height - 4.0f);
+            DrawList.AddRoundedRectFilled(TrackRect, new UiColor(20, 26, 34, 160), UiCornerRadius.All(4.0f));
+            var ThumbRect = ComputeVerticalThumbRect(TrackRect);
+            var ThumbColor = DraggingVerticalThumb ? new UiColor(115, 145, 178, 230) : new UiColor(84, 106, 132, 200);
+            DrawList.AddRoundedRectFilled(ThumbRect, ThumbColor, UiCornerRadius.All(4.0f));
+        }
+    }
+
+    internal protected override bool OnWheel(float X, float Y, float WheelX, float WheelY, uint Modifiers)
+    {
+        if (AllowVertical && ExtentHeight > ArrangedBounds.Height + 0.5f && MathF.Abs(WheelY) > 0.001f)
+        {
+            ScrollY = ScrollYValue + WheelY * WheelStep;
+            return true;
+        }
+        if (AllowHorizontal && ExtentWidth > ArrangedBounds.Width + 0.5f && MathF.Abs(WheelX) > 0.001f)
+        {
+            ScrollX = ScrollXValue + WheelX * WheelStep;
+            return true;
+        }
+        return false;
+    }
+
+    internal protected override bool OnPointerDown(float X, float Y, uint Button, uint Modifiers)
+    {
+        if (Button != 1 || !AllowVertical || ExtentHeight <= ArrangedBounds.Height + 0.5f)
+        {
+            return false;
+        }
+        var TrackRect = new UiRect(
+            ArrangedBounds.Right - ScrollbarWidth - 1.0f,
+            ArrangedBounds.Y + 2.0f,
+            ScrollbarWidth,
+            ArrangedBounds.Height - 4.0f);
+        if (!TrackRect.Contains(X, Y))
+        {
+            return false;
+        }
+        DraggingVerticalThumb = true;
+        DragStartY = Y;
+        DragStartScrollY = ScrollYValue;
+        Host?.CapturePointer(this);
+        InvalidatePaint();
+        return true;
+    }
+
+    internal protected override bool OnPointerMove(float X, float Y, uint Buttons, uint Modifiers)
+    {
+        if (!DraggingVerticalThumb)
+        {
+            return false;
+        }
+        var TrackHeight = MathF.Max(1.0f, ArrangedBounds.Height - 4.0f);
+        var MaxScroll = MathF.Max(0.0f, ExtentHeight - ArrangedBounds.Height);
+        var ThumbHeight = MathF.Max(20.0f, TrackHeight * (ArrangedBounds.Height / MathF.Max(1.0f, ExtentHeight)));
+        var UsableTrack = MathF.Max(1.0f, TrackHeight - ThumbHeight);
+        var DeltaY = Y - DragStartY;
+        ScrollY = DragStartScrollY + (DeltaY / UsableTrack) * MaxScroll;
+        return true;
+    }
+
+    internal protected override bool OnPointerUp(float X, float Y, uint Button, uint Modifiers)
+    {
+        if (!DraggingVerticalThumb)
+        {
+            return false;
+        }
+        DraggingVerticalThumb = false;
+        Host?.ReleasePointerCapture(this);
+        InvalidatePaint();
+        return true;
+    }
+
+    internal protected override bool OnPointerCancel()
+    {
+        DraggingVerticalThumb = false;
+        return true;
+    }
+
+    private UiRect ComputeVerticalThumbRect(UiRect TrackRect)
+    {
+        var Ratio = ArrangedBounds.Height / MathF.Max(1.0f, ExtentHeight);
+        var ThumbH = Math.Clamp(TrackRect.Height * Ratio, 20.0f, TrackRect.Height);
+        var MaxScroll = MathF.Max(1.0f, ExtentHeight - ArrangedBounds.Height);
+        var Travel = TrackRect.Height - ThumbH;
+        var Offset = (ScrollYValue / MaxScroll) * Travel;
+        return new UiRect(TrackRect.X, TrackRect.Y + Offset, TrackRect.Width, ThumbH);
+    }
+
+    private float ClampScrollX(float Candidate)
+    {
+        var Max = AllowHorizontal ? MathF.Max(0.0f, ExtentWidth - ArrangedBounds.Width) : 0.0f;
+        return Math.Clamp(Candidate, 0.0f, Max);
+    }
+
+    private float ClampScrollY(float Candidate)
+    {
+        var Max = AllowVertical ? MathF.Max(0.0f, ExtentHeight - ArrangedBounds.Height) : 0.0f;
+        return Math.Clamp(Candidate, 0.0f, Max);
+    }
+}

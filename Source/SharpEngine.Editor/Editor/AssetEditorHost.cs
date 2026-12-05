@@ -99,14 +99,22 @@ internal sealed class AssetEditorHost : IDisposable
     public string RootId { get; }
     internal bool TryGetFloatingElementRect(string ElementId, out SharpEngine.UI.UiRect Bounds)
     {
-        foreach (var HostId in LiveFloatingHosts)
+        string? HostId;
+        return TryGetFloatingHostForElement(ElementId, out HostId, out Bounds);
+    }
+
+    internal bool TryGetFloatingHostForElement(string ElementId, out string? HostId, out SharpEngine.UI.UiRect Bounds)
+    {
+        foreach (var Candidate in LiveFloatingHosts)
         {
-            var Found = Runtime.TryGetAssetEditorElementRect(HostId, ElementId, out Bounds);
+            var Found = Runtime.TryGetAssetEditorElementRect(Candidate, ElementId, out Bounds);
             if (Found)
             {
+                HostId = Candidate;
                 return true;
             }
         }
+        HostId = null;
         Bounds = default;
         return false;
     }

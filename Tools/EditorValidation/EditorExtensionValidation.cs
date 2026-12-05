@@ -1,7 +1,12 @@
+using System.Reflection;
 using System.Runtime.InteropServices;
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using System.Xml.Linq;
+using SharpEngine.Assets;
 using SharpEngine.Editor;
+using SharpEngine.Editor.Layout;
+using SharpEngine.UI;
 using SharpEngine.World;
 using SharpEngine.Timeline;
 
@@ -26,6 +31,8 @@ internal static unsafe class EditorExtensionValidation
     private static string _toolbar = "";
     private static string _menus = "";
     private static string _contextMenu = "";
+    private static string ViewportOverlaysMarkup = "";
+    private static string ComponentInspectorMarkup = "";
     private static int _toolbarUpdates;
     private static readonly Dictionary<string, string> Properties = new();
 
@@ -41,6 +48,8 @@ internal static unsafe class EditorExtensionValidation
         if (key == "toolbarLeft") { _toolbar = markup; _toolbarUpdates++; }
         else if (key == "topMenus") _menus = markup;
         else if (key == "contextMenu") _contextMenu = markup;
+        else if (key == "viewportExtensionOverlays") ViewportOverlaysMarkup = markup;
+        else if (key == "componentInspector") ComponentInspectorMarkup = markup;
     }
 
     [UnmanagedCallersOnly(CallConvs = [typeof(System.Runtime.CompilerServices.CallConvCdecl)])]
@@ -324,14 +333,355 @@ internal static unsafe class EditorExtensionValidation
                 runtime.Commands.Commands.All(command => command.Id != "validation.reset"),
                 "A failed module startup must call Shutdown to release partial registrations");
 
+            VerifyPublicSurfaceHidesEditorRuntime(require);
+            VerifyDecoupledDomainServices(runtime, require);
+
             runtime.RegisterExtension(new TransformExtension());
             runtime.Shutdown();
             using var snapshot = JsonDocument.Parse(runtime.DescribeEditorJson());
             require(_toolbar.Length == 0 &&
+                ViewportOverlaysMarkup.Length == 0 &&
                 snapshot.RootElement.GetProperty("extensions").GetProperty("commands").GetArrayLength() == 0,
-                "Editor shutdown must release module callbacks and clear the extension Toolbar");
+                "Editor shutdown must release module callbacks and clear the extension Toolbar and overlays");
         }
         finally { runtime.Shutdown(); }
+    }
+
+    private static void VerifyPublicSurfaceHidesEditorRuntime(Action<bool, string> Require)
+    {
+        Type[] PublicContextTypes =
+        [
+            typeof(EditorModuleContext),
+            typeof(EditorContext),
+            typeof(EditorCommandContext),
+            typeof(EditorAssetOpenContext),
+        ];
+        const BindingFlags PublicFlags = BindingFlags.Public | BindingFlags.Instance | BindingFlags.Static;
+        foreach (var ContextType in PublicContextTypes)
+        {
+            var ExposedProperty = ContextType.GetProperties(PublicFlags)
+                .FirstOrDefault(Property => Property.PropertyType == typeof(EditorRuntime));
+            var ExposedField = ContextType.GetFields(PublicFlags)
+                .FirstOrDefault(Field => Field.FieldType == typeof(EditorRuntime));
+            Require(
+                ExposedProperty is null && ExposedField is null,
+                $"Public surface of {ContextType.Name} must not expose EditorRuntime");
+        }
+    }
+
+    private static void VerifyDecoupledDomainServices(EditorRuntime Runtime, Action<bool, string> Require)
+    {
+        var ServiceExt = new DomainServicesExtension();
+        var DomainReg = Runtime.RegisterExtension(ServiceExt);
+        Runtime.Update(0.016f);
+
+        var Context = Runtime.Context;
+        var Created = Context.WorldAuthoring.CreateEntity("DomainServiceEntity");
+        Require(Created["success"]?.GetValue<bool>() == true,
+            "IWorldAuthoringService.CreateEntity must succeed in authoring mode");
+        var CreatedId = Context.SelectionService.SelectedEntityId;
+        Require(!string.IsNullOrEmpty(CreatedId),
+            "Creating an entity via IWorldAuthoringService updates selection");
+
+        var Added = Context.WorldAuthoring.AddComponent(CreatedId!, "engine.directional-light");
+        Require(Added["success"]?.GetValue<bool>() == true,
+            "IWorldAuthoringService.AddComponent must attach a built-in component");
+        var LightCompId = Context.SelectionService.SelectedEntity!.Components
+            .First(Item => Item.TypeId == "engine.directional-light").ComponentId;
+        var Patched = Context.WorldAuthoring.PatchComponent(
+            CreatedId!,
+            LightCompId,
+            new JsonObject
+            {
+                ["Intensity"] = 2.5,
+            });
+        Require(Patched["success"]?.GetValue<bool>() == true,
+            "IWorldAuthoringService.PatchComponent must patch component state");
+        Require(Context.WorldAuthoring.Undo() && Context.WorldAuthoring.Redo(),
+            "IWorldAuthoringService Undo/Redo must revert and replay edits cleanly");
+
+        Context.SelectionService.SelectScene();
+        Require(Context.SelectionService.SelectedEntityId is null &&
+            Context.SelectionService.Current.Kind == EditorSelectionKind.Scene,
+            "IEditorSelectionService.SelectScene must clear entity selection");
+        Context.SelectionService.SelectEntity(CreatedId);
+        Require(string.Equals(Context.SelectionService.SelectedEntityId, CreatedId, StringComparison.Ordinal),
+            "IEditorSelectionService.SelectEntity must select the requested entity");
+
+        var SomeAsset = Context.Assets!.Assets.First(Item => Item.Exists);
+        Context.SelectionService.SelectAsset(SomeAsset.Id);
+        Require(string.Equals(Context.SelectionService.SelectedAsset?.Id, SomeAsset.Id, StringComparison.Ordinal),
+            "IEditorSelectionService.SelectAsset must select the requested asset");
+        Context.SelectionService.SelectEntity(CreatedId);
+
+        Context.Inspector.RefreshInspector();
+        Require(
+            ComponentInspectorMarkup.Contains("validation-custom-drawer", StringComparison.Ordinal) &&
+            ComponentInspectorMarkup.Contains("validation-component-extension", StringComparison.Ordinal),
+            "IEditorInspectorService property drawer and component extension must render in Inspector");
+
+        Require(Context.Dock.IsPaneVisible("validation.domain-pane"),
+            "IEditorDockService dynamic pane with DefaultVisible=true must become visible");
+        Require(ServiceExt.Pane!.TickCount >= 1,
+            "IEditorPaneExtension.Tick must execute during EditorRuntime.Update");
+        Context.Dock.HidePane("validation.domain-pane");
+        Runtime.Update(0.016f);
+        Require(!Context.Dock.IsPaneVisible("validation.domain-pane") && ServiceExt.Pane.ClosedCount == 1,
+            "Hiding a dynamic pane must invoke IEditorPaneExtension.OnClosed once");
+        Context.Dock.ShowPane("validation.domain-pane");
+        Runtime.Update(0.016f);
+        Require(Context.Dock.IsPaneVisible("validation.domain-pane"),
+            "ShowPane must reopen and activate a dynamic pane");
+
+        var DockSession = new EditorLayoutSession(new EditorLayoutStore().LoadDefault(Runtime.EngineRoot));
+        DockSession.RegisterDynamicPane("validation.session-pane", DefaultVisible: true);
+        var PersistentSnapshot = DockSession.CreatePersistentSnapshot();
+        Require(!DockSession.IsDirty &&
+            !EditorLayoutValidator.EnumeratePanes(PersistentSnapshot.MainHost.Root)
+                .Contains("validation.session-pane", StringComparer.Ordinal) &&
+            !PersistentSnapshot.HiddenPaneIds.Contains("validation.session-pane", StringComparer.Ordinal),
+            "Dynamic panes must not dirty or leak into persistent EditorLayout snapshots");
+        DockSession.ResetToEngineDefault(new EditorLayoutStore().LoadDefault(Runtime.EngineRoot));
+        Require(DockSession.UnregisterDynamicPane("validation.session-pane"),
+            "UnregisterDynamicPane must cleanly remove transient dynamic panes");
+
+        Require(
+            ViewportOverlaysMarkup.Contains("extOverlayCanvas-validation.domain-overlay", StringComparison.Ordinal),
+            "Visible IViewportOverlayExtension must emit a dedicated viewport canvas overlay");
+        ServiceExt.Overlay!.VisibleFlag = false;
+        Runtime.Update(0.016f);
+        Require(ViewportOverlaysMarkup.Length == 0,
+            "Hiding IViewportOverlayExtension must remove its overlay canvas element completely");
+        ServiceExt.Overlay.VisibleFlag = true;
+        Runtime.Update(0.016f);
+        Require(
+            ViewportOverlaysMarkup.Contains("extOverlayCanvas-validation.domain-overlay", StringComparison.Ordinal),
+            "Re-enabling IViewportOverlayExtension must restore its overlay canvas");
+
+        Require(Context.Play.State == EditorPlayState.Stopped && Context.Play.CanPlay,
+            "IEditorPlayService must report initial Stopped state");
+        Context.Play.Play();
+        Require(Context.Play.State == EditorPlayState.Playing,
+            "IEditorPlayService.Play must enter Playing state");
+        Context.Play.Pause();
+        Require(Context.Play.State == EditorPlayState.Paused,
+            "IEditorPlayService.Pause must enter Paused state");
+        Context.Play.Step();
+        Context.Play.Stop();
+        Require(Context.Play.State == EditorPlayState.Stopped,
+            "IEditorPlayService.Stop must restore Stopped state");
+
+        DomainReg.Dispose();
+        Runtime.Update(0.016f);
+        Context.SelectionService.SelectEntity(CreatedId);
+        Context.Inspector.RefreshInspector();
+        Require(
+            !Context.Dock.IsPaneVisible("validation.domain-pane") &&
+            ViewportOverlaysMarkup.Length == 0 &&
+            !ComponentInspectorMarkup.Contains("validation-custom-drawer", StringComparison.Ordinal) &&
+            !ComponentInspectorMarkup.Contains("validation-component-extension", StringComparison.Ordinal),
+            "Disposing a domain-services extension must clean up panes, overlays, drawers, and component inspector extensions");
+    }
+
+    private sealed class DomainServicesExtension : IEditorExtension
+    {
+        private readonly List<IDisposable> Handles = new();
+
+        public ValidationPane? Pane
+        {
+            get;
+            private set;
+        }
+
+        public ValidationOverlay? Overlay
+        {
+            get;
+            private set;
+        }
+
+        public void Startup(EditorContext Context)
+        {
+            Pane = new ValidationPane();
+            Overlay = new ValidationOverlay();
+            Handles.Add(Context.Dock.RegisterPane(Pane));
+            Handles.Add(Context.ViewportOverlays.RegisterOverlay(Overlay));
+            Handles.Add(Context.Inspector.RegisterPropertyDrawer(new ValidationPropertyDrawer()));
+            Handles.Add(Context.Inspector.RegisterComponentExtension(new ValidationComponentInspectorExtension()));
+        }
+
+        public void Shutdown()
+        {
+            for (var Index = Handles.Count - 1; Index >= 0; Index--)
+            {
+                Handles[Index].Dispose();
+            }
+            Handles.Clear();
+        }
+    }
+
+    private sealed class ValidationPane : IEditorPaneExtension
+    {
+        public int TickCount
+        {
+            get;
+            private set;
+        }
+
+        public int ClosedCount
+        {
+            get;
+            private set;
+        }
+
+        public string PaneId
+        {
+            get
+            {
+                return "validation.domain-pane";
+            }
+        }
+
+        public string Title
+        {
+            get
+            {
+                return "Validation Domain Pane";
+            }
+        }
+
+        public bool DefaultVisible
+        {
+            get
+            {
+                return true;
+            }
+        }
+
+        public UiWidget BuildRoot(EditorPaneContext Context)
+        {
+            var Root = new VerticalStackWidget
+            {
+                Id = "validation-domain-pane-root",
+            };
+            Root.AddChild(new TextWidget
+            {
+                Id = "validation-domain-pane-label",
+                Text = "Domain Pane Ready",
+            });
+            return Root;
+        }
+
+        public void Tick(EditorPaneContext Context, float DeltaSeconds)
+        {
+            TickCount++;
+        }
+
+        public void OnClosed(EditorPaneContext Context)
+        {
+            ClosedCount++;
+        }
+    }
+
+    private sealed class ValidationOverlay : IViewportOverlayExtension
+    {
+        public bool VisibleFlag
+        {
+            get;
+            set;
+        } = true;
+
+        public string Id
+        {
+            get
+            {
+                return "validation.domain-overlay";
+            }
+        }
+
+        public EditorViewportOverlayAnchor Anchor
+        {
+            get
+            {
+                return EditorViewportOverlayAnchor.BottomRight;
+            }
+        }
+
+        public int Width
+        {
+            get
+            {
+                return 180;
+            }
+        }
+
+        public int Height
+        {
+            get
+            {
+                return 64;
+            }
+        }
+
+        public bool IsVisible(EditorViewportOverlayContext Context)
+        {
+            return VisibleFlag;
+        }
+
+        public UiWidget BuildRoot(EditorViewportOverlayContext Context)
+        {
+            return new TextWidget
+            {
+                Id = "validation-overlay-text",
+                Text = "Overlay HUD",
+            };
+        }
+    }
+
+    private sealed class ValidationPropertyDrawer : IPropertyDrawer
+    {
+        public int Order
+        {
+            get
+            {
+                return -10;
+            }
+        }
+
+        public bool CanHandle(PropertyNodeDescriptor Node)
+        {
+            return string.Equals(Node.JsonName, "Intensity", StringComparison.Ordinal);
+        }
+
+        public string BuildMarkup(PropertyDrawerContext Context)
+        {
+            return "<div class=\"validation-custom-drawer\">Custom Drawer</div>" + Context.RenderDefault();
+        }
+
+        public bool TryHandleAction(PropertyNodeDescriptor Node, string Action)
+        {
+            return false;
+        }
+    }
+
+    private sealed class ValidationComponentInspectorExtension : IComponentInspectorExtension
+    {
+        public string TargetComponentTypeId
+        {
+            get
+            {
+                return "engine.transform";
+            }
+        }
+
+        public string BuildInspectorMarkup(ComponentInspectorContext Context)
+        {
+            return "<div class=\"validation-component-extension\">Transform Extension</div>";
+        }
+
+        public bool TryHandleAction(ComponentInspectorContext Context, string Action)
+        {
+            return false;
+        }
     }
 
     private sealed class TransformExtension : IEditorExtension

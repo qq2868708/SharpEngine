@@ -99,6 +99,9 @@ public sealed partial class EditorRuntime
     private string _toolbarRightMarkup = string.Empty;
     private string ViewportCustomBarMarkup = string.Empty;
     private string TimelineCustomBarMarkup = string.Empty;
+    private string ViewportExtensionOverlaysMarkup = string.Empty;
+    private readonly Dictionary<string, DynamicPaneRegistration> DynamicPanes = new(StringComparer.Ordinal);
+    private readonly List<ViewportOverlayRegistration> ViewportOverlays = new();
     private bool _rightPointerPending;
     private bool _rightPointerDragging;
     private int _rightPointerX;
@@ -127,6 +130,12 @@ public sealed partial class EditorRuntime
         _contextMenus = new EditorContextMenuRegistry(_commands, MarkExtensionUiDirty);
         CustomBarRegistry = new EditorCustomBarRegistry(this, MarkExtensionUiDirty);
         AssetOpeners = new EditorAssetOpenerRegistry(this);
+        NativeCanvases = new EditorNativeCanvasRegistry();
+        NativeCanvases.InstallHandlers();
+        PropertyInspector = new StructuredPropertyInspector(NotifyPropertyInspectorChanged);
+        Services = new EditorServiceHub(this);
+        System.Runtime.CompilerServices.RuntimeHelpers.RunModuleConstructor(typeof(EditorRuntime).Assembly.ManifestModule.ModuleHandle);
+        SharpEngine.UI.UiCustomWidgetRegistry.RegisterAssembly(typeof(EditorRuntime).Assembly);
         _commandContext = new EditorCommandContext(this);
         PopupMenus = new EditorPopupMenu(_nativeApi, _commands);
         _context = new EditorContext(this, _commands, _menus, _toolbar, _contextMenus,
@@ -141,6 +150,40 @@ public sealed partial class EditorRuntime
 
     public WorldDocument? World => _world;
     public AssetRegistry? Assets => _assets;
+    internal EditorNativeCanvasRegistry NativeCanvases { get; }
+    internal EditorServiceHub Services { get; }
+    internal string? ProjectRoot
+    {
+        get
+        {
+            return _projectRoot;
+        }
+    }
+    internal bool IsRuntimeWorldActive
+    {
+        get
+        {
+            return _runtimeWorld is not null;
+        }
+    }
+    internal ulong ComponentMutationRevision
+    {
+        get
+        {
+            return ComponentRevision;
+        }
+    }
+    internal bool CanPlayFromExtension
+    {
+        get
+        {
+            return ProjectCodeAvailable;
+        }
+    }
+    internal StructuredPropertyInspector PropertyInspector
+    {
+        get;
+    }
     public ContentManager? Content => _contentManagers?.Active;
     public ContentManagerCoordinator? ContentManagers => _contentManagers;
     public EditorCommandRegistry Commands => _commands;
@@ -515,6 +558,7 @@ public sealed partial class EditorRuntime
         contentLayout.ContentManagers = _contentManagers.Capture().ToList();
         contentLayout.ActiveContentManagerId = _contentManagers.ActivePaneId;
         _layout = new EditorLayoutSession(contentLayout);
+        SyncDynamicPanesToLayout();
         HideLegacyAssetEditorPanes();
         ReportProgress?.Invoke(57, "World", "Loading the initial world");
         var loadedWorld = WorldAssetWorkflow.LoadInitial(_engineRoot, _projectRoot,
@@ -626,6 +670,7 @@ public sealed partial class EditorRuntime
                 SharpLog.Error("EditorExtension", "Editor extension update failed", Exception);
             }
         }
+        TickDynamicUiExtensions(DeltaSeconds);
         // Conditions can depend on project C# state. Compare the resulting markup
         // before publishing, so an unchanged state preserves RmlUi focus/hover.
         RefreshExtensionUi();
@@ -1005,6 +1050,10 @@ public sealed partial class EditorRuntime
         }
         if (HandleUiEditorAction(action)) return;
         if (HandleComponentAction(action) || HandlePrefabAction(action)) return;
+        if (TryHandleInspectorExtensionAction(action))
+        {
+            return;
+        }
         if (_world is null || _assets is null) return;
         if (action.StartsWith("editor.context:", StringComparison.Ordinal))
         {
@@ -1059,19 +1108,14 @@ public sealed partial class EditorRuntime
                 SetStatus("Authoring Undo/Redo is disabled while Playing or Paused");
                 return;
             }
-            var result = action == "editor.undo"
-                ? _authoring.Undo(_authoring.DocumentRevision)
-                : _authoring.Redo(_authoring.DocumentRevision);
-            if (!result.Success)
+            if (action == "editor.undo")
             {
-                SetStatus(result.Message);
-                return;
+                UndoWorldFromExtension();
             }
-            RefreshHierarchy();
-            RefreshInspector();
-            RefreshWorldTitle();
-            MarkExtensionUiDirty();
-            SetStatus($"{result.Message} · revision {result.AfterRevision}");
+            else
+            {
+                RedoWorldFromExtension();
+            }
             return;
         }
         if (TryContentAction(action, "activate", out var contentPaneId, out _))
@@ -1320,6 +1364,8 @@ public sealed partial class EditorRuntime
         ShutdownMcp();
         foreach (var registration in _extensions.Values.Reverse().ToArray())
             registration.Dispose();
+        ClearDynamicExtensionSurfaces();
+        PropertyInspector.Clear();
         ShutdownDevelopmentSettings();
         SubsystemLifetime.Dispose();
         _contentManagers?.Dispose();
@@ -1327,6 +1373,7 @@ public sealed partial class EditorRuntime
         _toolbar.Clear();
         _menus.Clear();
         CustomBarRegistry.Clear();
+        NativeCanvases.Clear();
         AssetOpeners.Clear();
         _commands.Clear();
         RefreshExtensionUi();
@@ -1616,6 +1663,17 @@ public sealed partial class EditorRuntime
         _extensionUiDirty = true;
     }
 
+    private void NotifyPropertyInspectorChanged()
+    {
+        MarkExtensionUiDirty();
+        if (_world is not null && Components is not null)
+        {
+            RefreshComponentInspector(force: true);
+        }
+        SettingsInspectorRevision++;
+        RefreshSettingsUi();
+    }
+
     private static bool TryContentAction(string action, string operation,
         out string paneId, out string value)
     {
@@ -1746,6 +1804,7 @@ public sealed partial class EditorRuntime
         if (action == "editor.dock-reset-layout")
         {
             _layout.ResetToEngineDefault(_defaultLayout!);
+            NotifyHiddenDynamicPanesAfterReset();
             var contentLayout = _layout.Document;
             SetContentManagers(new ContentManagerCoordinator(_assets!,
                 contentLayout.ContentManagers, contentLayout.ActiveContentManagerId));
@@ -1891,8 +1950,9 @@ public sealed partial class EditorRuntime
     {
         if (_layout is null || _world is null) return;
         var title = WorldTabTitle();
+        var DynamicTitles = CollectDynamicPaneTitles();
         var document = _layout.Document;
-        PublishDockHost(document.MainHost, title, force);
+        PublishDockHost(document.MainHost, title, force, DynamicTitles);
         var desired = new HashSet<string>(StringComparer.Ordinal);
         foreach (var floating in _layout.FloatingHosts)
         {
@@ -1900,12 +1960,12 @@ public sealed partial class EditorRuntime
             if (!_liveDockHosts.Contains(floating.HostId))
                 _nativeApi.CreateDockWindow(floating.HostId,
                     EditorDockMarkup.PaneLabel(
-                        EditorLayoutValidator.EnumeratePanes(floating.Root).First(), title));
+                        EditorLayoutValidator.EnumeratePanes(floating.Root).First(), title, DynamicTitles));
             PublishDockHost(new DockHostState
             {
                 HostId = floating.HostId,
                 Root = floating.Root,
-            }, title, force);
+            }, title, force, DynamicTitles);
         }
         foreach (var hostId in _liveDockHosts.Where(id => !desired.Contains(id)).ToArray())
         {
@@ -1916,11 +1976,16 @@ public sealed partial class EditorRuntime
         foreach (var hostId in desired) _liveDockHosts.Add(hostId);
     }
 
-    private void PublishDockHost(DockHostState host, string viewportTitle, bool force)
+    private void PublishDockHost(
+        DockHostState host,
+        string viewportTitle,
+        bool force,
+        IReadOnlyDictionary<string, string>? DynamicPaneTitles)
     {
         var markup = EditorDockMarkup.Build(host, viewportTitle,
             _contentManagers?.ActivePaneId ?? EditorPaneIds.Content,
-            _contentManagers?.Capture());
+            _contentManagers?.Capture(),
+            DynamicPaneTitles);
         if (!force && _dockMarkup.TryGetValue(host.HostId, out var previous) &&
             previous == markup) return;
         if (_nativeApi.SetHostMarkup(host.HostId, "workspace", markup))

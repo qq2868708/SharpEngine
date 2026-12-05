@@ -1,5 +1,6 @@
 using SharpEngine.Modules;
 using SharpEngine.Assets;
+using SharpEngine.Components;
 using SharpEngine.Logging;
 using SharpEngine.World;
 using SharpEngine.UI;
@@ -293,9 +294,58 @@ public sealed class EditorCommandContext
         ContentPaneId = ContentPane.PaneId;
     }
 
-    public EditorRuntime Runtime => _runtime;
+    internal EditorRuntime Runtime => _runtime;
     public WorldDocument? World => _runtime.World;
     public AssetRegistry? Assets => _runtime.Assets;
+    public ComponentRegistry? Components
+    {
+        get
+        {
+            return _runtime.Components;
+        }
+    }
+    public IEditorSelectionService SelectionService
+    {
+        get
+        {
+            return _runtime.Services;
+        }
+    }
+    public IWorldAuthoringService WorldAuthoring
+    {
+        get
+        {
+            return _runtime.Services;
+        }
+    }
+    public IEditorPlayService Play
+    {
+        get
+        {
+            return _runtime.Services;
+        }
+    }
+    public IEditorDockService Dock
+    {
+        get
+        {
+            return _runtime.Services;
+        }
+    }
+    public IEditorInspectorService Inspector
+    {
+        get
+        {
+            return _runtime.Services;
+        }
+    }
+    public IViewportOverlayService ViewportOverlays
+    {
+        get
+        {
+            return _runtime.Services;
+        }
+    }
     public EditorSelection Selection
     {
         get
@@ -385,7 +435,7 @@ public sealed class EditorContext
         CustomBars = customBars;
     }
 
-    public EditorRuntime Runtime { get; }
+    internal EditorRuntime Runtime { get; }
     public EditorCommandRegistry Commands { get; }
     public EditorMenuRegistry Menus { get; }
     public EditorToolbarRegistry Toolbar { get; }
@@ -407,6 +457,69 @@ public sealed class EditorContext
     public AssetDescriptor? SelectedAsset => Runtime.SelectedAsset;
     public string? SelectedFolderPath => Runtime.SelectedFolderPath;
     public EditorPlayState PlayState => Runtime.PlayState;
+    public ComponentRegistry? Components
+    {
+        get
+        {
+            return Runtime.Components;
+        }
+    }
+    public string? ProjectRoot
+    {
+        get
+        {
+            return Runtime.ProjectRoot;
+        }
+    }
+    public IUiRuntime UiRuntime
+    {
+        get
+        {
+            return Runtime.UiRuntime;
+        }
+    }
+    public IEditorSelectionService SelectionService
+    {
+        get
+        {
+            return Runtime.Services;
+        }
+    }
+    public IWorldAuthoringService WorldAuthoring
+    {
+        get
+        {
+            return Runtime.Services;
+        }
+    }
+    public IEditorPlayService Play
+    {
+        get
+        {
+            return Runtime.Services;
+        }
+    }
+    public IEditorDockService Dock
+    {
+        get
+        {
+            return Runtime.Services;
+        }
+    }
+    public IEditorInspectorService Inspector
+    {
+        get
+        {
+            return Runtime.Services;
+        }
+    }
+    public IViewportOverlayService ViewportOverlays
+    {
+        get
+        {
+            return Runtime.Services;
+        }
+    }
     public bool TransformSnapEnabled
     {
         get => Runtime.TransformSnapEnabled;

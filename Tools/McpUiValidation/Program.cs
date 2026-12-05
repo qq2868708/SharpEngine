@@ -27,7 +27,8 @@ if (args.Contains("--inspector-only", StringComparer.Ordinal) && string.IsNullOr
 {
     settingsProject = UiEditorUiValidation.CreateProject(root);
 }
-if ((args.Contains("--content-only", StringComparer.Ordinal) || args.Contains("--context-menus-only", StringComparer.Ordinal)) &&
+if ((args.Contains("--content-only", StringComparer.Ordinal) || args.Contains("--context-menus-only", StringComparer.Ordinal) ||
+        args.Contains("--settings-only", StringComparer.Ordinal)) &&
     string.IsNullOrWhiteSpace(settingsProject))
 {
     settingsProject = ContentManagerUiValidation.CreateProject(root, configuration);
@@ -48,7 +49,8 @@ if (args.Contains("--ui-editor-only", StringComparer.Ordinal))
 {
     settingsProject = UiEditorUiValidation.CreateProject(root);
 }
-if (args.Contains("--basic-asset-editors-only", StringComparer.Ordinal) ||
+if ((args.Contains("--asset-editors-only", StringComparer.Ordinal) && string.IsNullOrWhiteSpace(settingsProject)) ||
+    args.Contains("--basic-asset-editors-only", StringComparer.Ordinal) ||
     args.Contains("--skeleton-gizmo-only", StringComparer.Ordinal) ||
     args.Contains("--static-mesh-sockets-only", StringComparer.Ordinal) ||
     args.Contains("--state-machine-only", StringComparer.Ordinal) ||

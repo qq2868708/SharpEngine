@@ -1,5 +1,4 @@
 using System.Text.Json.Nodes;
-using System.Xml.Linq;
 using SharpEngine.Assets;
 using SharpEngine.Editor;
 using SharpEngine.Editor.Layout;
@@ -9,6 +8,7 @@ using SharpEngine.UI;
 public sealed class DynamicUiEditorModule : ISharpEngineModule
 {
     private IDisposable? Registration;
+
     public void Startup(ModuleContext Context)
     {
         var Editor = Context as EditorModuleContext;
@@ -17,6 +17,7 @@ public sealed class DynamicUiEditorModule : ISharpEngineModule
             Registration = Editor.RegisterEditorExtension(new DynamicUiExtension());
         }
     }
+
     public void Shutdown()
     {
         Registration?.Dispose();
@@ -27,15 +28,24 @@ public sealed class DynamicUiEditorModule : ISharpEngineModule
 sealed class DynamicUiExtension : IEditorExtension
 {
     private readonly List<IDisposable> Registrations = [];
+
     public void Startup(EditorContext Context)
     {
+        Registrations.Add(Context.Dock.RegisterPane(new DynamicExtensionPane()));
         string[] Assets = ["engine://animations/uefn-mannequin-walk", "engine://animations/uefn-mannequin-idle"];
-        foreach (var Asset in Assets)
+        for (var Index = 0; Index < Assets.Length; Index++)
         {
-            Registrations.Add(Context.AssetOpeners.Register(new EditorAssetOpener("validation.dynamic-ui." + Registrations.Count,
-                "SkeletalAnimation", Open, Priority: 100, AssetId: Asset, EditorId: "dynamic-ui-validation")));
+            var Asset = Assets[Index];
+            Registrations.Add(Context.AssetOpeners.Register(new EditorAssetOpener(
+                "validation.dynamic-ui." + Index,
+                "SkeletalAnimation",
+                Open,
+                Priority: 100,
+                AssetId: Asset,
+                EditorId: "dynamic-ui-validation")));
         }
     }
+
     public void Shutdown()
     {
         foreach (var Registration in Registrations)
@@ -44,15 +54,80 @@ sealed class DynamicUiExtension : IEditorExtension
         }
         Registrations.Clear();
     }
-    private static IAssetEditorInstance Open(EditorAssetOpenContext Context) { return new DynamicUiEditor(Context); }
+
+    private static IAssetEditorInstance Open(EditorAssetOpenContext Context)
+    {
+        return new DynamicUiEditor(Context);
+    }
+}
+
+sealed class DynamicExtensionPane : IEditorPaneExtension
+{
+    public string PaneId
+    {
+        get
+        {
+            return "validation.dynamic-pane";
+        }
+    }
+
+    public string Title
+    {
+        get
+        {
+            return "Dynamic Extension Pane";
+        }
+    }
+
+    public bool DefaultVisible
+    {
+        get
+        {
+            return true;
+        }
+    }
+
+    public UiWidget BuildRoot(EditorPaneContext Context)
+    {
+        var Root = new VerticalStackWidget
+        {
+            Id = "dynamic-ext-pane-root",
+            Gap = 8.0f,
+            Padding = new UiThickness(12.0f, 12.0f, 12.0f, 12.0f),
+        };
+        var Header = new TextWidget
+        {
+            Id = "ext-pane-header",
+            Text = "Decoupled Domain Pane",
+        };
+        var SpawnButton = new ButtonWidget
+        {
+            Id = "ext-pane-spawn-entity",
+            Text = "Spawn Via Service",
+        };
+        SpawnButton.Clicked += () =>
+        {
+            _ = Context.WorldAuthoring.CreateEntity("FromExtensionPane");
+        };
+        Root.AddChild(Header);
+        Root.AddChild(SpawnButton);
+        return Root;
+    }
 }
 
 sealed class DynamicUiEditor : IAssetEditorInstance
 {
     private readonly EditorAssetOpenContext Context;
-    private readonly UiLayoutInstance Ui;
+    private readonly string SlotId;
+    private readonly UiHost CanvasHost;
+    private readonly UiScreenInstance ScreenInstance;
     private readonly string Source;
     private readonly string SourcePath;
+    private VerticalStackWidget? RuntimePanel;
+    private ButtonWidget? RuntimeButton;
+    private TextWidget? CounterLabel;
+    private TextInputWidget? RuntimeInput;
+    private TextWidget? MirrorLabel;
     private int Clicks;
     private int Refreshes;
     private string LastText = string.Empty;
@@ -60,10 +135,35 @@ sealed class DynamicUiEditor : IAssetEditorInstance
     public DynamicUiEditor(EditorAssetOpenContext Context)
     {
         this.Context = Context;
-        SourcePath = Path.Combine(Context.Runtime.Assets!.ProjectRoot!, "Content/UI/Dynamic.rml");
+        SourcePath = Path.Combine(Context.ProjectRoot!, "Content/UI/Dynamic.sui");
         Source = File.ReadAllText(SourcePath);
-        Ui = UiLayoutTemplate.Parse(Source).CreateInstance(Context.EditorRootId);
+
+        var Document = UiDocumentAsset.Load(SourcePath);
+        var Instantiator = new UiScreenInstantiator(Context.Assets!);
+        ScreenInstance = Instantiator.Instantiate(Document);
+
+        SlotId = "dynamic-ui:" + Context.EditorRootId;
+        CanvasHost = Context.CreateCanvasHost(SlotId);
+        CanvasHost.Theme = ScreenInstance.Theme;
+        CanvasHost.Root = ScreenInstance.Root;
+
+        var AddButton = CanvasHost.FindById("fixture-add") as ButtonWidget;
+        if (AddButton is not null)
+        {
+            AddButton.Clicked += AddControlsIfMissing;
+        }
+        var RefreshButton = CanvasHost.FindById("fixture-refresh") as ButtonWidget;
+        if (RefreshButton is not null)
+        {
+            RefreshButton.Clicked += RefreshLayout;
+        }
+        var RemoveButton = CanvasHost.FindById("fixture-remove") as ButtonWidget;
+        if (RemoveButton is not null)
+        {
+            RemoveButton.Clicked += RemoveControls;
+        }
     }
+
     public AssetDescriptor Asset
     {
         get
@@ -71,6 +171,7 @@ sealed class DynamicUiEditor : IAssetEditorInstance
             return Context.Asset;
         }
     }
+
     public string EditorId
     {
         get
@@ -78,6 +179,7 @@ sealed class DynamicUiEditor : IAssetEditorInstance
             return "dynamic-ui-validation";
         }
     }
+
     public string Title
     {
         get
@@ -85,6 +187,7 @@ sealed class DynamicUiEditor : IAssetEditorInstance
             return Asset.Name;
         }
     }
+
     public string PrimaryPaneId
     {
         get
@@ -92,6 +195,7 @@ sealed class DynamicUiEditor : IAssetEditorInstance
             return "content";
         }
     }
+
     public bool IsDirty
     {
         get
@@ -99,6 +203,7 @@ sealed class DynamicUiEditor : IAssetEditorInstance
             return false;
         }
     }
+
     public bool IsReadOnly
     {
         get
@@ -106,14 +211,17 @@ sealed class DynamicUiEditor : IAssetEditorInstance
             return true;
         }
     }
+
     public IReadOnlyList<AssetEditorPaneDefinition> Panes
     {
         get;
     } = [new("content", "Runtime UI", false)];
+
     public IReadOnlyList<AssetEditorCommandDefinition> Commands
     {
         get;
     } = [];
+
     public EditorLayoutDocument CreateDefaultLayout()
     {
         return new EditorLayoutDocument
@@ -141,74 +249,151 @@ sealed class DynamicUiEditor : IAssetEditorInstance
             ContentManagers = [],
         };
     }
-    public bool CanExecuteCommand(string CommandId) { return false; }
+
+    public bool CanExecuteCommand(string CommandId)
+    {
+        return false;
+    }
+
     public void ExecuteCommand(string CommandId)
     {
     }
+
     public void Save()
     {
     }
+
     public void Update(float DeltaSeconds)
     {
+        Context.UpdateCanvasHost(CanvasHost, "dynamicUiCanvas", DeltaSeconds, 800.0f, 600.0f);
     }
-    public void Dispose() { Ui.Dispose(); }
+
+    public void Dispose()
+    {
+        Context.DestroyCanvasHost(SlotId);
+        ScreenInstance.Dispose();
+    }
+
     public bool TryHandleAction(string Action)
     {
-        if (Ui.TryHandleAction(Action))
-        {
-            return true;
-        }
         if (Action == "fixture.add")
         {
-            if (Ui.Find("runtime-panel") is null)
-            {
-                AddControls();
-            }
+            AddControlsIfMissing();
             return true;
         }
         if (Action == "fixture.refresh")
         {
-            Refreshes++;
+            RefreshLayout();
             return true;
         }
         if (Action == "fixture.remove")
         {
-            Ui.Find("runtime-panel")?.Remove();
+            RemoveControls();
             return true;
         }
         return false;
     }
-    private void AddControls()
+
+    private void AddControlsIfMissing()
     {
-        var Panel = new UiContainer("runtime-panel");
-        Panel.SetAttribute("style", "display:flex;flex-direction:column;width:340px;margin-top:12px;");
-        var Button = new UiButton("runtime-button", "Code ${Literal} <&>");
-        var Counter = new UiLabel("counter", Clicks.ToString());
-        var Input = new UiTextField("runtime-input");
-        var Mirror = new UiLabel("mirror", "empty");
-        Button.Clicked += () =>
+        if (RuntimePanel is not null)
+        {
+            return;
+        }
+        var HostPanel = CanvasHost.FindById("panel");
+        if (HostPanel is null)
+        {
+            return;
+        }
+
+        RuntimePanel = new VerticalStackWidget
+        {
+            Id = Context.EditorRootId + "-runtime-panel",
+            Gap = 6.0f,
+        };
+        RuntimeButton = new ButtonWidget
+        {
+            Id = Context.EditorRootId + "-runtime-button",
+            ActionName = Context.EditorRootId + ".runtime-click",
+            Text = "Code ${Literal} <&>",
+        };
+        CounterLabel = new TextWidget
+        {
+            Id = Context.EditorRootId + "-counter",
+            Text = Clicks.ToString(),
+        };
+        RuntimeInput = new TextInputWidget
+        {
+            Id = Context.EditorRootId + "-runtime-input",
+        };
+        MirrorLabel = new TextWidget
+        {
+            Id = Context.EditorRootId + "-mirror",
+            Text = "empty",
+        };
+
+        RuntimeButton.Clicked += () =>
         {
             Clicks++;
-            Counter.Text = Clicks.ToString();
+            if (CounterLabel is not null)
+            {
+                CounterLabel.Text = Clicks.ToString();
+            }
         };
-        Input.ValueChanged += Value =>
+        RuntimeInput.TextChanged += Value =>
         {
             LastText = Value;
-            Mirror.Text = Value;
+            if (MirrorLabel is not null)
+            {
+                MirrorLabel.Text = Value;
+            }
         };
-        Panel.Add(Button);
-        Panel.Add(Counter);
-        Panel.Add(Input);
-        Panel.Add(Mirror);
-        Ui.Find("panel")!.Add(Panel);
+
+        RuntimePanel.AddChild(RuntimeButton);
+        RuntimePanel.AddChild(CounterLabel);
+        RuntimePanel.AddChild(RuntimeInput);
+        RuntimePanel.AddChild(MirrorLabel);
+        HostPanel.AddChild(RuntimePanel);
+        Context.UpdateCanvasHost(CanvasHost, "dynamicUiCanvas", 0.0f, 800.0f, 600.0f);
     }
+
+    private void RefreshLayout()
+    {
+        Refreshes++;
+        var Caption = CanvasHost.FindById("caption") as TextWidget;
+        if (Caption is not null)
+        {
+            Caption.Text = "Original layout · refresh " + Refreshes;
+        }
+        Context.UpdateCanvasHost(CanvasHost, "dynamicUiCanvas", 0.0f, 800.0f, 600.0f);
+    }
+
+    private void RemoveControls()
+    {
+        if (RuntimePanel is null)
+        {
+            return;
+        }
+        var HostPanel = CanvasHost.FindById("panel");
+        if (HostPanel is not null)
+        {
+            HostPanel.RemoveChild(RuntimePanel);
+        }
+        RuntimePanel = null;
+        RuntimeButton = null;
+        CounterLabel = null;
+        RuntimeInput = null;
+        MirrorLabel = null;
+        Context.UpdateCanvasHost(CanvasHost, "dynamicUiCanvas", 0.0f, 800.0f, 600.0f);
+    }
+
     public string BuildPaneMarkup(string PaneId)
     {
-        return Ui.Render(new(800, 600), new JsonObject
-        {
-            ["Caption"] = "Original layout · refresh " + Refreshes,
-        });
+        return "<div class=\"viewport3d\"><viewport id=\"dynamicUiCanvas\" data-native-ui-canvas=\"" +
+            SlotId +
+            "\" tabindex=\"0\" /></div>";
     }
+
     public JsonObject Describe()
     {
         return new JsonObject
@@ -217,12 +402,12 @@ sealed class DynamicUiEditor : IAssetEditorInstance
             ["clicks"] = Clicks,
             ["text"] = LastText,
             ["refreshes"] = Refreshes,
-            ["buttonId"] = Ui.Find("runtime-button")?.ElementId,
-            ["inputId"] = Ui.Find("runtime-input")?.ElementId,
+            ["buttonId"] = RuntimeButton?.Id,
+            ["inputId"] = RuntimeInput?.Id,
             ["sourcePath"] = SourcePath,
             ["sourceUnchanged"] = Source == File.ReadAllText(SourcePath),
             ["dirty"] = false,
-            ["ui"] = Ui.Describe(),
+            ["ui"] = JsonNode.Parse(CanvasHost.DescribeHostJson("editor-asset")),
         };
     }
 }
