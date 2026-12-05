@@ -523,9 +523,11 @@ int wmain(int argc, wchar_t** argv)
         wc.hCursor = LoadCursor(nullptr, IDC_ARROW);
         wc.hIcon = SharpEngine::Windows::LoadBrandIcon(wc.hInstance, GetSystemMetrics(SM_CXICON), GetSystemMetrics(SM_CYICON));
         RegisterClassW(&wc);
+        RECT windowRect{ 0, 0, static_cast<LONG>(RenderWidth), static_cast<LONG>(RenderHeight) };
+        AdjustWindowRect(&windowRect, WS_OVERLAPPEDWINDOW, FALSE);
         Window =
             CreateWindowW(wc.lpszClassName, L"SharpEngine Game", WS_OVERLAPPEDWINDOW, CW_USEDEFAULT, CW_USEDEFAULT,
-                          static_cast<int>(RenderWidth), static_cast<int>(RenderHeight), nullptr, nullptr, wc.hInstance, nullptr);
+                          windowRect.right - windowRect.left, windowRect.bottom - windowRect.top, nullptr, nullptr, wc.hInstance, nullptr);
         if (!Window)
         {
             return 3;
@@ -536,7 +538,8 @@ int wmain(int argc, wchar_t** argv)
     {
         Window, RenderWidth, RenderHeight, renderOptions.EnableValidation,
         backendType,
-        renderOptions.EnableVSync
+        renderOptions.EnableVSync,
+        renderOptions.VSyncExplicit
     };
     if (!RC_Initialize(&renderDesc))
     {
@@ -691,7 +694,10 @@ int wmain(int argc, wchar_t** argv)
         {
             break;
         }
-        Sleep(1);
+        if (headless || hidden)
+        {
+            Sleep(1);
+        }
     }
     RenderStats stats{};
     RC_GetStats(&stats);

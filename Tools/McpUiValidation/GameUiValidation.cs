@@ -1121,13 +1121,21 @@ internal static class GameUiValidation
                         File.WriteAllBytes(Path.Combine(Output, "game-ui.png"), Bytes);
                         var Image = DecodeFrame(Bytes);
 
-                        var Clipped = Image.Pixel(1100, 610);
-                        var Outside = Image.Pixel(1170, 610);
+                        var ClipBounds = Find("clip-test")!["bounds"]!.AsObject();
+                        var ClipLeft = ClipBounds["x"]!.GetValue<double>();
+                        var ClipTop = ClipBounds["y"]!.GetValue<double>();
+                        var ClipW = ClipBounds["width"]!.GetValue<double>();
+                        var ClipH = ClipBounds["height"]!.GetValue<double>();
+                        var Clipped = Image.Pixel((int)(ClipLeft + ClipW * 0.65), (int)(ClipTop + ClipH * 0.45));
+                        var Outside = Image.Pixel((int)(ClipLeft + ClipW * 1.25), (int)(ClipTop + ClipH * 0.45));
                         Check(Clipped.R > 200 && Clipped.G < 60 && Clipped.B > 80 &&
                             !(Outside.R > 200 && Outside.G < 60 && Outside.B > 80),
                             $"Native 2D canvas clipping respects scissor bounds: inside={Clipped}, outside={Outside}");
 
-                        var Alpha = Image.Pixel(840, 630);
+                        var AlphaBounds = Find("alpha-test")!["bounds"]!.AsObject();
+                        var Alpha = Image.Pixel(
+                            (int)(AlphaBounds["x"]!.GetValue<double>() + AlphaBounds["width"]!.GetValue<double>() * 0.4),
+                            (int)(AlphaBounds["y"]!.GetValue<double>() + AlphaBounds["height"]!.GetValue<double>() * 0.5));
                         Check(Alpha.R is >= 120 and <= 135 && Alpha.G < 5 && Alpha.B < 5,
                             $"Retained UI premultiplied alpha blends cleanly without seams: {Alpha}");
 

@@ -497,6 +497,7 @@ struct RmlUiShell::Impl
     Win32FileInterface Files;
     RenderBackendType Backend = RenderBackendType::OpenGL;
     bool EnableVSync = true;
+    bool VSyncExplicit = false;
     bool EnableValidation = false;
     bool Ready{};
     bool StartupPending{};
@@ -3113,7 +3114,8 @@ bool RmlUiShell::Initialize(HWND window,
                             const std::filesystem::path& engineRoot,
                             RenderBackendType backend, bool enableVSync,
                             bool enableValidation,
-                            const std::filesystem::path& DocumentRelativePath)
+                            const std::filesystem::path& DocumentRelativePath,
+                            bool vsyncExplicit)
 {
     auto& state = *State;
     if (state.Ready || !window) return false;
@@ -3122,6 +3124,7 @@ bool RmlUiShell::Initialize(HWND window,
     state.EngineRoot = engineRoot;
     state.Backend = backend;
     state.EnableVSync = enableVSync;
+    state.VSyncExplicit = vsyncExplicit;
     state.EnableValidation = enableValidation;
     state.ComInitialized = SUCCEEDED(
         CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED));
@@ -3139,7 +3142,7 @@ bool RmlUiShell::Initialize(HWND window,
     {
         window, static_cast<uint32_t>(renderClient.right),
         static_cast<uint32_t>(renderClient.bottom), enableValidation, backend,
-        enableVSync
+        enableVSync, vsyncExplicit
     };
     host->Surface = CreateRenderBackend(surfaceDesc);
     if (!host->Surface)
@@ -3320,7 +3323,7 @@ HWND RmlUiShell::CreateEditorHostWindow(std::string_view rootId,
     {
         host->Window, static_cast<uint32_t>(client.right),
         static_cast<uint32_t>(client.bottom), state.EnableValidation, state.Backend,
-        state.EnableVSync
+        false, false
     };
     host->Surface = CreateRenderBackend(surfaceDesc);
     if (!host->Surface)

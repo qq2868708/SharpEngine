@@ -15,6 +15,262 @@ internal sealed partial class UiAssetEditorInstance
         ResizeSE,
     }
 
+    private sealed class UiArtboardViewportWidget : UiWidget
+    {
+        private UiWidget? ScreenRootValue;
+
+        public UiArtboardViewportWidget() : base("ArtboardViewport", "group")
+        {
+            Interactive = true;
+        }
+
+        internal UiWidget? ScreenRoot
+        {
+            get
+            {
+                return ScreenRootValue;
+            }
+        }
+
+        internal float PreviewWidth
+        {
+            get;
+            set;
+        } = 1280.0f;
+
+        internal float PreviewHeight
+        {
+            get;
+            set;
+        } = 720.0f;
+
+        internal float ReferenceWidth
+        {
+            get;
+            set;
+        } = 1280.0f;
+
+        internal float ReferenceHeight
+        {
+            get;
+            set;
+        } = 720.0f;
+
+        internal bool AutoFit
+        {
+            get;
+            set;
+        } = true;
+
+        internal float Zoom
+        {
+            get;
+            set;
+        } = 1.0f;
+
+        internal float PanX
+        {
+            get;
+            set;
+        } = 24.0f;
+
+        internal float PanY
+        {
+            get;
+            set;
+        } = 24.0f;
+
+        internal float PanOffsetX
+        {
+            get;
+            set;
+        }
+
+        internal float PanOffsetY
+        {
+            get;
+            set;
+        }
+
+        internal UiRect ArtboardRect
+        {
+            get;
+            private set;
+        }
+
+        internal float DpiScale
+        {
+            get;
+            private set;
+        } = 1.0f;
+
+        internal float FitScale
+        {
+            get;
+            private set;
+        } = 1.0f;
+
+        internal float EffectiveZoom
+        {
+            get;
+            private set;
+        } = 1.0f;
+
+        internal float VisualScale
+        {
+            get;
+            private set;
+        } = 1.0f;
+
+        internal float LogicalWidth
+        {
+            get;
+            private set;
+        } = 1280.0f;
+
+        internal float LogicalHeight
+        {
+            get;
+            private set;
+        } = 720.0f;
+
+        internal Action<UiCanvasDrawList>? PaintOverlay
+        {
+            get;
+            set;
+        }
+
+        internal void SetScreenRoot(UiWidget? NextRoot)
+        {
+            ClearChildren();
+            ScreenRootValue = NextRoot;
+            if (NextRoot is not null)
+            {
+                AddChild(NextRoot);
+            }
+        }
+
+        internal UiRect LogicalToScreen(UiRect Logical)
+        {
+            return new UiRect(
+                ArtboardRect.X + Logical.X * VisualScale,
+                ArtboardRect.Y + Logical.Y * VisualScale,
+                Logical.Width * VisualScale,
+                Logical.Height * VisualScale);
+        }
+
+        internal (float X, float Y) ScreenToLogical(float ScreenX, float ScreenY)
+        {
+            var Scale = MathF.Max(0.01f, VisualScale);
+            return ((ScreenX - ArtboardRect.X) / Scale, (ScreenY - ArtboardRect.Y) / Scale);
+        }
+
+        private void ComputeLogicalMetrics()
+        {
+            var SafePrevW = MathF.Max(100.0f, PreviewWidth);
+            var SafePrevH = MathF.Max(100.0f, PreviewHeight);
+            var SafeRefW = MathF.Max(1.0f, ReferenceWidth);
+            var SafeRefH = MathF.Max(1.0f, ReferenceHeight);
+
+            DpiScale = Math.Clamp(MathF.Min(SafePrevW / SafeRefW, SafePrevH / SafeRefH), 0.05f, 16.0f);
+            LogicalWidth = SafePrevW / DpiScale;
+            LogicalHeight = SafePrevH / DpiScale;
+        }
+
+        protected override UiSize MeasureCore(UiSize Available)
+        {
+            ComputeLogicalMetrics();
+            if (ScreenRootValue is not null)
+            {
+                ScreenRootValue.Measure(new UiSize(LogicalWidth, LogicalHeight));
+            }
+            return Available;
+        }
+
+        protected override void ArrangeCore(UiRect Bounds, UiRect ChildClip)
+        {
+            ComputeLogicalMetrics();
+
+            var SafePrevW = MathF.Max(100.0f, PreviewWidth);
+            var SafePrevH = MathF.Max(100.0f, PreviewHeight);
+
+            if (AutoFit)
+            {
+                var AvailW = MathF.Max(40.0f, Bounds.Width - 36.0f);
+                var AvailH = MathF.Max(40.0f, Bounds.Height - 36.0f);
+                FitScale = Math.Clamp(MathF.Min(AvailW / SafePrevW, AvailH / SafePrevH), 0.05f, 8.0f);
+            }
+            else
+            {
+                FitScale = 1.0f;
+            }
+
+            EffectiveZoom = Math.Clamp(FitScale * Zoom, 0.05f, 8.0f);
+            VisualScale = MathF.Max(0.01f, EffectiveZoom * DpiScale);
+
+            var ArtW = SafePrevW * EffectiveZoom;
+            var ArtH = SafePrevH * EffectiveZoom;
+            var ArtX = AutoFit
+                ? MathF.Round((Bounds.Width - ArtW) * 0.5f + PanOffsetX)
+                : MathF.Round(PanX);
+            var ArtY = AutoFit
+                ? MathF.Round((Bounds.Height - ArtH) * 0.5f + PanOffsetY)
+                : MathF.Round(PanY);
+            ArtboardRect = new UiRect(Bounds.X + ArtX, Bounds.Y + ArtY, ArtW, ArtH);
+
+            if (ScreenRootValue is not null)
+            {
+                ScreenRootValue.Measure(new UiSize(LogicalWidth, LogicalHeight));
+                var LogicalRect = new UiRect(0.0f, 0.0f, LogicalWidth, LogicalHeight);
+                ScreenRootValue.Arrange(LogicalRect, LogicalRect);
+            }
+        }
+
+        protected override void Paint(UiCanvasDrawList DrawList)
+        {
+            DrawList.AddRectFilled(ArrangedBounds, new UiColor(13, 17, 23, 255));
+            DrawList.AddRectFilled(ArtboardRect, new UiColor(16, 20, 27, 255));
+        }
+
+        protected override void PaintChildren(UiCanvasDrawList DrawList, UiRect CurrentClip)
+        {
+            var ClippedArtboard = ArtboardRect.Intersect(CurrentClip);
+            if (ScreenRootValue is not null && ClippedArtboard.Width > 0.0f && ClippedArtboard.Height > 0.0f)
+            {
+                DrawList.PushClip(ClippedArtboard);
+                DrawList.PushTransform(ArtboardRect.X, ArtboardRect.Y, VisualScale);
+                var LogicalRect = new UiRect(0.0f, 0.0f, LogicalWidth, LogicalHeight);
+                ScreenRootValue.PaintTree(DrawList, LogicalRect);
+                DrawList.PopTransform();
+                DrawList.PopClip();
+            }
+
+            DrawList.AddRoundedRectBorder(
+                ArtboardRect,
+                new UiBorderSpec(1.0f, new UiColor(58, 75, 99, 255)),
+                UiCornerRadius.Zero);
+
+            PaintOverlay?.Invoke(DrawList);
+        }
+
+        public override UiWidget? HitTest(float X, float Y)
+        {
+            if (!Visible)
+            {
+                return null;
+            }
+            if (ScreenRootValue is not null)
+            {
+                var Hit = ScreenRootValue.HitTest(X, Y);
+                if (Hit is not null)
+                {
+                    return Hit;
+                }
+            }
+            return this;
+        }
+    }
+
     private DragOperationKind ActiveDrag = DragOperationKind.None;
     private float DragStartX;
     private float DragStartY;
@@ -25,6 +281,7 @@ internal sealed partial class UiAssetEditorInstance
     private float DragInitialWidth;
     private float DragInitialHeight;
     private string DragBaselineSource = string.Empty;
+    private UiArtboardViewportWidget? ArtboardViewport;
 
     private void UpdateCanvas(float DeltaSeconds)
     {
@@ -37,11 +294,35 @@ internal sealed partial class UiAssetEditorInstance
             CurrentDocument?.ReferenceSize.Height ?? 720.0f);
     }
 
+    private void SyncArtboardParameters()
+    {
+        var Viewport = ArtboardViewport;
+        if (Viewport is null || CurrentDocument is null)
+        {
+            RebuildCanvas(Force: true);
+            return;
+        }
+
+        Viewport.PreviewWidth = PreviewWidth;
+        Viewport.PreviewHeight = PreviewHeight;
+        Viewport.ReferenceWidth = MathF.Max(1.0f, CurrentDocument.ReferenceSize.Width);
+        Viewport.ReferenceHeight = MathF.Max(1.0f, CurrentDocument.ReferenceSize.Height);
+        Viewport.AutoFit = AutoFit;
+        Viewport.Zoom = Zoom;
+        Viewport.PanX = PanX;
+        Viewport.PanY = PanY;
+        Viewport.PanOffsetX = PanOffsetX;
+        Viewport.PanOffsetY = PanOffsetY;
+        Viewport.InvalidateLayout();
+        UpdateCanvas(0.0f);
+    }
+
     private void RebuildCanvas(bool Force = false)
     {
-        var Sig = $"{Document.Revision}|{Mode}|{SelectedNodeId}|{ActiveSampleName}|{Zoom:0.###}|{PanX:0.###}|{PanY:0.###}";
+        var Sig = $"{Document.Revision}|{Mode}|{ActiveSampleName}";
         if (!Force && string.Equals(LastCanvasSignature, Sig, StringComparison.Ordinal))
         {
+            SyncArtboardParameters();
             return;
         }
         LastCanvasSignature = Sig;
@@ -52,6 +333,7 @@ internal sealed partial class UiAssetEditorInstance
 
         if (CurrentDocument is null)
         {
+            ArtboardViewport = null;
             CanvasHost.Root = null;
             UpdateCanvas(0.0f);
             return;
@@ -83,59 +365,29 @@ internal sealed partial class UiAssetEditorInstance
 
         CanvasHost.Theme = ActiveScreenInstance.Theme;
 
-        var RefWidth = MathF.Max(100.0f, CurrentDocument.ReferenceSize.Width * Zoom);
-        var RefHeight = MathF.Max(100.0f, CurrentDocument.ReferenceSize.Height * Zoom);
-
-        var Workspace = new CanvasWidget
+        var Viewport = new UiArtboardViewportWidget
         {
-            Id = "ui-editor-workspace",
+            Id = "ui-editor-artboard",
             Slot = new UiLayoutSlot
             {
                 Width = UiAxisSize.Fill(),
                 Height = UiAxisSize.Fill(),
             },
+            PreviewWidth = PreviewWidth,
+            PreviewHeight = PreviewHeight,
+            ReferenceWidth = MathF.Max(1.0f, CurrentDocument.ReferenceSize.Width),
+            ReferenceHeight = MathF.Max(1.0f, CurrentDocument.ReferenceSize.Height),
+            AutoFit = AutoFit,
+            Zoom = Zoom,
+            PanX = PanX,
+            PanY = PanY,
+            PanOffsetX = PanOffsetX,
+            PanOffsetY = PanOffsetY,
+            PaintOverlay = PaintDesignSelection,
         };
-
-        var Artboard = new PanelWidget
-        {
-            Id = "ui-editor-artboard",
-            Slot = new UiLayoutSlot
-            {
-                AnchorX = 0.0f,
-                AnchorY = 0.0f,
-                OffsetX = PanX,
-                OffsetY = PanY,
-                Width = UiAxisSize.Fixed(RefWidth),
-                Height = UiAxisSize.Fixed(RefHeight),
-                ClipContent = true,
-            },
-            LocalStyle = new UiLocalStyleOverrides
-            {
-                BackgroundColor = new UiColor(16, 20, 27, 255),
-                BorderColor = new UiColor(58, 75, 99, 255),
-                BorderThickness = 1.0f,
-            },
-        };
-        Artboard.AddChild(ActiveScreenInstance.Root);
-        Workspace.AddChild(Artboard);
-
-        if (string.Equals(Mode, "Design", StringComparison.Ordinal))
-        {
-            var SelectionOverlay = new CustomPaintWidget
-            {
-                Id = "ui-editor-gizmo-overlay",
-                Interactive = false,
-                Slot = new UiLayoutSlot
-                {
-                    Width = UiAxisSize.Fill(),
-                    Height = UiAxisSize.Fill(),
-                },
-            };
-            SelectionOverlay.PaintCustom += PaintDesignSelection;
-            Workspace.AddChild(SelectionOverlay);
-        }
-
-        CanvasHost.Root = Workspace;
+        Viewport.SetScreenRoot(ActiveScreenInstance.Root);
+        ArtboardViewport = Viewport;
+        CanvasHost.Root = Viewport;
         UpdateCanvas(0.0f);
     }
 
@@ -169,10 +421,19 @@ internal sealed partial class UiAssetEditorInstance
     {
         if (string.Equals(Mode, "Preview", StringComparison.Ordinal))
         {
+            var DispatchX = X;
+            var DispatchY = Y;
+            var ViewportRef = ArtboardViewport;
+            if (ViewportRef is not null)
+            {
+                var (MappedX, MappedY) = ViewportRef.ScreenToLogical(X, Y);
+                DispatchX = (int)MathF.Round(MappedX);
+                DispatchY = (int)MathF.Round(MappedY);
+            }
             var PreviewOk = CanvasHost.DispatchPointer(
                 EventKind,
-                X,
-                Y,
+                DispatchX,
+                DispatchY,
                 Button,
                 Buttons,
                 Modifiers,
@@ -192,12 +453,13 @@ internal sealed partial class UiAssetEditorInstance
         Handled = true;
         var Fx = (float)X;
         var Fy = (float)Y;
+        var Viewport = ArtboardViewport;
 
         if (EventKind == 4)
         {
             var Factor = WheelY > 0.0f ? 1.1f : 0.9f;
             Zoom = Math.Clamp(Zoom * Factor, 0.25f, 4.0f);
-            RebuildCanvas(Force: true);
+            SyncArtboardParameters();
             ResultFragment = BuildDesignPointerFragment(SelectedNodeId);
             return true;
         }
@@ -209,18 +471,19 @@ internal sealed partial class UiAssetEditorInstance
                 ActiveDrag = DragOperationKind.Pan;
                 DragStartX = Fx;
                 DragStartY = Fy;
-                DragStartPanX = PanX;
-                DragStartPanY = PanY;
+                DragStartPanX = AutoFit ? PanOffsetX : PanX;
+                DragStartPanY = AutoFit ? PanOffsetY : PanY;
                 ResultFragment = BuildDesignPointerFragment(SelectedNodeId);
                 return true;
             }
 
-            if (Button == 1 && CurrentDocument is not null)
+            if (Button == 1 && CurrentDocument is not null && Viewport is not null)
             {
                 var SelectedWidget = CanvasHost.FindById(SelectedNodeId);
                 if (SelectedWidget is not null && !string.Equals(SelectedNodeId, CurrentDocument.Root.Id, StringComparison.Ordinal))
                 {
-                    var HandleRect = ComputeResizeHandleRect(SelectedWidget.ArrangedBounds);
+                    var SelectedScreenBox = Viewport.LogicalToScreen(SelectedWidget.ArrangedBounds);
+                    var HandleRect = ComputeResizeHandleRect(SelectedScreenBox);
                     if (!IsReadOnly && HandleRect.Contains(Fx, Fy))
                     {
                         StartGeometryDrag(DragOperationKind.ResizeSE, Fx, Fy, SelectedWidget);
@@ -229,11 +492,12 @@ internal sealed partial class UiAssetEditorInstance
                     }
                 }
 
-                var Hit = FindDocumentNodeAtPoint(Fx, Fy);
+                var (Lx, Ly) = Viewport.ScreenToLogical(Fx, Fy);
+                var Hit = FindDocumentNodeAtPoint(Lx, Ly);
                 if (Hit is not null)
                 {
                     SelectedNodeId = Hit.Id;
-                    RebuildCanvas(Force: true);
+                    SyncArtboardParameters();
                     var TargetWidget = CanvasHost.FindById(Hit.Id);
                     if (!IsReadOnly && TargetWidget is not null && !string.Equals(Hit.Id, CurrentDocument.Root.Id, StringComparison.Ordinal))
                     {
@@ -317,11 +581,11 @@ internal sealed partial class UiAssetEditorInstance
             }
         }
 
-        ResultFragment = $"\"focusBefore\":null,\"focusAfter\":null,\"eventPath\":[]";
+        ResultFragment = "\"focusBefore\":null,\"focusAfter\":null,\"eventPath\":[]";
         return true;
     }
 
-    private UiWidgetNode? FindDocumentNodeAtPoint(float X, float Y)
+    private UiWidgetNode? FindDocumentNodeAtPoint(float LogicalX, float LogicalY)
     {
         if (CurrentDocument is null)
         {
@@ -334,7 +598,7 @@ internal sealed partial class UiAssetEditorInstance
         void Visit(UiWidgetNode Node)
         {
             var Widget = CanvasHost.FindById(Node.Id);
-            if (Widget is not null && Widget.Visible && Widget.ArrangedBounds.Contains(X, Y))
+            if (Widget is not null && Widget.Visible && Widget.ArrangedBounds.Contains(LogicalX, LogicalY))
             {
                 Best = Node;
             }
@@ -367,19 +631,31 @@ internal sealed partial class UiAssetEditorInstance
         DragBaselineSource = Document.Source;
     }
 
-    private void ApplyActiveDrag(float DeltaX, float DeltaY)
+    private void ApplyActiveDrag(float DeltaScreenX, float DeltaScreenY)
     {
         if (ActiveDrag == DragOperationKind.Pan)
         {
-            PanX = DragStartPanX + DeltaX;
-            PanY = DragStartPanY + DeltaY;
-            RebuildCanvas(Force: true);
+            if (AutoFit)
+            {
+                PanOffsetX = DragStartPanX + DeltaScreenX;
+                PanOffsetY = DragStartPanY + DeltaScreenY;
+            }
+            else
+            {
+                PanX = DragStartPanX + DeltaScreenX;
+                PanY = DragStartPanY + DeltaScreenY;
+            }
+            SyncArtboardParameters();
             return;
         }
         if (CurrentDocument is null)
         {
             return;
         }
+
+        var Scale = MathF.Max(0.01f, ArtboardViewport?.VisualScale ?? 1.0f);
+        var DeltaLx = DeltaScreenX / Scale;
+        var DeltaLy = DeltaScreenY / Scale;
 
         var NextSlot = DragStartSlot;
         if (ActiveDrag == DragOperationKind.Move)
@@ -388,14 +664,14 @@ internal sealed partial class UiAssetEditorInstance
             {
                 NextSlot = DragStartSlot with
                 {
-                    OffsetX = MathF.Round(DragStartSlot.OffsetX + DeltaX),
-                    OffsetY = MathF.Round(DragStartSlot.OffsetY + DeltaY),
+                    OffsetX = MathF.Round(DragStartSlot.OffsetX + DeltaLx),
+                    OffsetY = MathF.Round(DragStartSlot.OffsetY + DeltaLy),
                 };
             }
             else
             {
-                var NextLeft = MathF.Max(0.0f, MathF.Round(DragStartSlot.Margin.Left + DeltaX));
-                var NextTop = MathF.Max(0.0f, MathF.Round(DragStartSlot.Margin.Top + DeltaY));
+                var NextLeft = MathF.Max(0.0f, MathF.Round(DragStartSlot.Margin.Left + DeltaLx));
+                var NextTop = MathF.Max(0.0f, MathF.Round(DragStartSlot.Margin.Top + DeltaLy));
                 NextSlot = DragStartSlot with
                 {
                     Margin = new UiThickness(NextLeft, NextTop, DragStartSlot.Margin.Right, DragStartSlot.Margin.Bottom),
@@ -407,9 +683,9 @@ internal sealed partial class UiAssetEditorInstance
             NextSlot = DragStartSlot with
             {
                 WidthMode = "Fixed",
-                Width = MathF.Max(20.0f, MathF.Round(DragInitialWidth + DeltaX)),
+                Width = MathF.Max(20.0f, MathF.Round(DragInitialWidth + DeltaLx)),
                 HeightMode = "Fixed",
-                Height = MathF.Max(20.0f, MathF.Round(DragInitialHeight + DeltaY)),
+                Height = MathF.Max(20.0f, MathF.Round(DragInitialHeight + DeltaLy)),
             };
         }
 
@@ -418,7 +694,17 @@ internal sealed partial class UiAssetEditorInstance
             Slot = NextSlot,
         });
         CurrentDocument = CurrentDocument.WithRoot(Replaced);
-        RebuildCanvas(Force: true);
+
+        var LiveWidget = CanvasHost.FindById(SelectedNodeId);
+        if (LiveWidget is not null)
+        {
+            LiveWidget.Slot = NextSlot.ToRuntimeSlot();
+            UpdateCanvas(0.0f);
+        }
+        else
+        {
+            SyncArtboardParameters();
+        }
     }
 
     private void FinishActiveDrag(bool Cancelled)
@@ -452,18 +738,23 @@ internal sealed partial class UiAssetEditorInstance
         return "\"targetElementId\":" + JsonValue.Create(SelectedId)!.ToJsonString() + ",\"eventPath\":[]";
     }
 
-    private void PaintDesignSelection(UiCanvasDrawList DrawList, UiRect Bounds)
+    private void PaintDesignSelection(UiCanvasDrawList DrawList)
     {
+        if (!string.Equals(Mode, "Design", StringComparison.Ordinal))
+        {
+            return;
+        }
+        var Viewport = ArtboardViewport;
         var Target = CanvasHost.FindById(SelectedNodeId);
-        if (Target is null || !Target.Visible)
+        if (Viewport is null || Target is null || !Target.Visible)
         {
             return;
         }
-        var Box = Target.ArrangedBounds;
-        if (Box.Width <= 0.0f || Box.Height <= 0.0f)
+        if (Target.ArrangedBounds.Width <= 0.0f || Target.ArrangedBounds.Height <= 0.0f)
         {
             return;
         }
+        var Box = Viewport.LogicalToScreen(Target.ArrangedBounds);
         var Accent = new UiColor(88, 166, 255, 255);
         DrawList.AddRoundedRectBorder(Box, new UiBorderSpec(1.5f, Accent), UiCornerRadius.Zero);
         if (CurrentDocument is not null &&

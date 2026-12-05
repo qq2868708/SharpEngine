@@ -489,7 +489,8 @@ int wmain(int argc,wchar_t** argv)
     Splash.Report(16, "RenderCore / RmlUi", "Initializing graphics, fonts and editor shell");
     if (!ui.Initialize(static_cast<HWND>(window.Window), engineRoot,
         renderOptions.Backend, renderOptions.EnableVSync,
-        renderOptions.EnableValidation, BrowserMode ? "Content/UI/Rml/ProjectBrowser.rml" : "Content/UI/Rml/Editor.rml"))
+        renderOptions.EnableValidation, BrowserMode ? "Content/UI/Rml/ProjectBrowser.rml" : "Content/UI/Rml/Editor.rml",
+        renderOptions.VSyncExplicit))
     {
         EngineLog::Error("RmlUi", "Initialization failed");
         ui.Shutdown(); Platform::Shutdown(); return -1;
@@ -638,9 +639,15 @@ int wmain(int argc,wchar_t** argv)
             }
             Splash.Close();
         }
-        ++frames; if (frameLimit && frames>=frameLimit) break;
-        // Rendering and presentation count toward the minimum frame interval.
-        std::this_thread::sleep_until(now + std::chrono::milliseconds(8));
+        ++frames;
+        if (frameLimit && frames >= frameLimit)
+        {
+            break;
+        }
+        if (IsIconic(static_cast<HWND>(window.Window)))
+        {
+            Sleep(10);
+        }
     }
     EngineLog::Info(BrowserMode ? "ProjectBrowser" : "Editor", "Frames rendered=" + std::to_string(frames));
     if (!screenshot.empty() && !ui.CaptureScreenshot(screenshot))

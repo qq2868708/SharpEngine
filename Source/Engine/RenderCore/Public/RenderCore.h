@@ -31,6 +31,7 @@ extern "C"
         bool EnableValidation;
         RenderBackendType Backend = RenderBackendType::OpenGL;
         bool EnableVSync = true;
+        bool VSyncExplicit = false;
     };
 
     struct RenderVertex

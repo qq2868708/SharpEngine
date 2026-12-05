@@ -313,7 +313,9 @@ try
         "Render telemetry must remain a read-only transient capability");
     var Render = Structured(Tool(6, "render.describe", new JsonObject()));
     var ExpectedBackend = RenderBackend?["--render-backend=".Length..] ?? "opengl";
-    var ExpectedVSync = RenderVSync?["--render-vsync=".Length..] != "off";
+    var ExpectedVSync = RenderVSync is null
+        ? string.Equals(configuration, "Shipping", StringComparison.OrdinalIgnoreCase)
+        : RenderVSync["--render-vsync=".Length..] != "off";
     var ExpectedValidation = RenderValidation?[
         "--render-validation=".Length..] == "on";
     Require(Render["backend"]?.GetValue<string>() == ExpectedBackend &&

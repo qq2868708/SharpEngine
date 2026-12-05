@@ -19,6 +19,10 @@ internal sealed partial class UiAssetEditorInstance
         var Doc = CurrentDocument;
         var RefW = Doc is null ? 1280 : (int)MathF.Round(Doc.ReferenceSize.Width);
         var RefH = Doc is null ? 720 : (int)MathF.Round(Doc.ReferenceSize.Height);
+        var PrevW = (int)MathF.Round(PreviewWidth);
+        var PrevH = (int)MathF.Round(PreviewHeight);
+        var DpiScale = Math.Clamp(MathF.Min(PrevW / (float)Math.Max(1, RefW), PrevH / (float)Math.Max(1, RefH)), 0.05f, 16.0f);
+
         var Markup = new StringBuilder();
         Markup.Append("<div class=\"viewport3d\">");
         Markup.Append("<div class=\"ui-editor-toolbar\">");
@@ -37,6 +41,18 @@ internal sealed partial class UiAssetEditorInstance
         Markup.Append(UiEditorHostBridge.BuildButton("uiEditorZoomOut", "-", "editor.ui-zoom:out"));
         Markup.Append(UiEditorHostBridge.BuildButton("uiEditorZoomReset", $"{MathF.Round(Zoom * 100.0f):0}%", "editor.ui-zoom:reset"));
         Markup.Append(UiEditorHostBridge.BuildButton("uiEditorZoomIn", "+", "editor.ui-zoom:in"));
+        Markup.Append(UiEditorHostBridge.BuildButton(
+            "uiEditorFit",
+            "Fit",
+            "editor.ui-fit",
+            true,
+            AutoFit ? "asset-button selected" : "asset-button"));
+        Markup.Append(UiEditorHostBridge.BuildButton(
+            "uiEditorActualSize",
+            "1:1",
+            "editor.ui-actual-size",
+            true,
+            !AutoFit ? "asset-button selected" : "asset-button"));
         if (Doc is not null && Doc.DesignSamples.Count > 0)
         {
             var SampleOptions = Doc.DesignSamples.Keys
@@ -50,11 +66,22 @@ internal sealed partial class UiAssetEditorInstance
                 false));
         }
         Markup.Append("</div>");
+        Markup.Append("<div class=\"ui-preview-controls\"><span>Preview</span>")
+            .Append(UiValueEditors.Input(new UiValueInput("uiPreviewWidth", PrevW.ToString(CultureInfo.InvariantCulture), "editor.ui-preview:width:", Kind: "integer")))
+            .Append("<span>x</span>")
+            .Append(UiValueEditors.Input(new UiValueInput("uiPreviewHeight", PrevH.ToString(CultureInfo.InvariantCulture), "editor.ui-preview:height:", Kind: "integer")))
+            .Append(UiEditorHostBridge.BuildButton("uiPreviewSize720p", "720p", "editor.ui-preview-size:1280:720", true, PrevW == 1280 && PrevH == 720 ? "asset-button selected" : "asset-button"))
+            .Append(UiEditorHostBridge.BuildButton("uiPreviewSize1080p", "1080p", "editor.ui-preview-size:1920:1080", true, PrevW == 1920 && PrevH == 1080 ? "asset-button selected" : "asset-button"))
+            .Append(UiEditorHostBridge.BuildButton("uiPreviewSize1440p", "1440p", "editor.ui-preview-size:2560:1440", true, PrevW == 2560 && PrevH == 1440 ? "asset-button selected" : "asset-button"))
+            .Append(UiEditorHostBridge.BuildButton("uiPreviewSizeWide", "Wide", "editor.ui-preview-size:2560:1080", true, PrevW == 2560 && PrevH == 1080 ? "asset-button selected" : "asset-button"))
+            .Append(UiEditorHostBridge.BuildButton("uiPreviewSizePortrait", "Portrait", "editor.ui-preview-size:720:1280", true, PrevW == 720 && PrevH == 1280 ? "asset-button selected" : "asset-button"))
+            .Append("</div>");
         Markup.Append("<viewport id=\"uiEditorDesignCanvas\" data-native-ui-canvas=\"")
             .Append(AssetEditorInstanceUtilities.EscapeAttribute(SlotId))
             .Append("\" tabindex=\"0\" />");
+        var ZoomTag = AutoFit ? $"Fit {MathF.Round(Zoom * 100.0f):0}%" : $"{MathF.Round(Zoom * 100.0f):0}%";
         Markup.Append("<div class=\"viewport3d-footer\"><span>")
-            .Append(AssetEditorInstanceUtilities.Escape($"{Mode} | {RefW}x{RefH} | Zoom {MathF.Round(Zoom * 100.0f):0}%"))
+            .Append(AssetEditorInstanceUtilities.Escape($"{Mode} | Ref {RefW}x{RefH} | Preview {PrevW}x{PrevH} | DPI {DpiScale:0.##}x | {ZoomTag}"))
             .Append("</span></div></div>");
         return Markup.ToString();
     }
@@ -65,83 +92,220 @@ internal sealed partial class UiAssetEditorInstance
         {
             return "<div class=\"ui-editor-empty\">Parse error in .sui document.</div>";
         }
-        var Markup = new StringBuilder("<div class=\"ui-hierarchy\">");
-        AppendTreeRow(Markup, CurrentDocument.Root, 0);
+
+        var TreeNodes = new List<UiTreeNode>();
+        var ByKey = new Dictionary<string, UiWidgetNode>(StringComparer.Ordinal);
+        CollectTreeNodes(CurrentDocument.Root, null, TreeNodes, ByKey);
+
+        var Included = string.IsNullOrEmpty(TreeSearch) ? null : ComputeIncludedTreeKeys(CurrentDocument.Root);
+        var Visible = UiTreeProjection.Visible(TreeNodes, CollapsedTreeNodes, Included);
+        var Rows = Visible.Select(Entry =>
+        {
+            var Node = ByKey[Entry.Key];
+            var IsRef = string.Equals(Node.Type, "WidgetUse", StringComparison.Ordinal);
+            var Display = string.IsNullOrWhiteSpace(Node.Name) ? Node.Id : Node.Name;
+            var Detail = IsRef
+                ? $"REF / {Node.Props.ComponentAsset} / #{Node.Id}"
+                : $"{Node.Type} / #{Node.Id}";
+            return new UiTreeRow(
+                Node.Id,
+                Display,
+                Detail,
+                EditorResourceUris.IconSource(ResolveWidgetIcon(Node.Type)),
+                Entry.Depth,
+                string.Equals(Node.Id, SelectedNodeId, StringComparison.Ordinal),
+                Entry.HasChildren,
+                Entry.Expanded,
+                "editor.ui-select:" + Uri.EscapeDataString(Node.Id),
+                "editor.ui-tree-toggle:" + Uri.EscapeDataString(Node.Id),
+                "uiTreeNode-" + Node.Id,
+                "uiTreeToggle-" + Node.Id,
+                ToggleEnabled: string.IsNullOrEmpty(TreeSearch),
+                RowClass: IsRef ? "reference" : string.Empty);
+        }).ToArray();
+
+        WidgetTreeView.SetRows(Rows);
+
+        var Selected = FindSelectedNode();
+        var IsSelectedRef = Selected is not null &&
+            string.Equals(Selected.Type, "WidgetUse", StringComparison.Ordinal) &&
+            !string.IsNullOrWhiteSpace(Selected.Props.ComponentAsset);
+
+        var Markup = new StringBuilder("<div class=\"ui-tree-panel\">");
+        Markup.Append("<div class=\"ui-tree-search-bar\"><input id=\"uiTreeSearch\" type=\"text\" class=\"ui-tree-search\" value=\"")
+            .Append(AssetEditorInstanceUtilities.EscapeAttribute(TreeSearch))
+            .Append("\" placeholder=\"Search name, type or id\" data-change-action=\"editor.ui-tree-search:\" />")
+            .Append(UiEditorHostBridge.BuildButton("uiTreeClear", "Clear", "editor.ui-tree-search:", true, "ui-tool-button"))
+            .Append("</div>");
+        Markup.Append("<div class=\"ui-element-tools ui-tree-tools\">")
+            .Append(UiEditorHostBridge.BuildButton("uiTreeExpand", "Expand", "editor.ui-tree-expand", true, "ui-tool-button"))
+            .Append(UiEditorHostBridge.BuildButton("uiTreeCollapse", "Collapse", "editor.ui-tree-collapse", true, "ui-tool-button"))
+            .Append(UiEditorHostBridge.BuildButton("uiTreeMoveUp", "Up", "editor.asset-command:move-up", CanExecuteCommand("move-up"), "ui-tool-button"))
+            .Append(UiEditorHostBridge.BuildButton("uiTreeMoveDown", "Down", "editor.asset-command:move-down", CanExecuteCommand("move-down"), "ui-tool-button"))
+            .Append(UiEditorHostBridge.BuildButton("uiTreeDuplicate", "Dup", "editor.asset-command:duplicate", CanExecuteCommand("duplicate"), "ui-tool-button"))
+            .Append(UiEditorHostBridge.BuildButton("uiTreeDelete", "Del", "editor.asset-command:delete", CanExecuteCommand("delete"), "ui-tool-button"));
+        if (IsSelectedRef)
+        {
+            Markup.Append(UiEditorHostBridge.BuildButton(
+                "uiTreeOpenRef-" + Selected!.Id,
+                "Open Ref",
+                "editor.ui-open-ref:" + Uri.EscapeDataString(Selected.Props.ComponentAsset!),
+                true,
+                "ui-tool-button"));
+        }
         Markup.Append("</div>");
+        Markup.Append("<div class=\"ui-tree-scroll-slot\"><div id=\"uiWidgetTree\" class=\"ui-element-hierarchy\">")
+            .Append(WidgetTreeView.BuildLayout(default))
+            .Append("</div></div></div>");
         return Markup.ToString();
     }
 
-    private void AppendTreeRow(StringBuilder Markup, UiWidgetNode Node, int Depth)
+    private static void CollectTreeNodes(
+        UiWidgetNode Node,
+        string? ParentId,
+        List<UiTreeNode> Output,
+        Dictionary<string, UiWidgetNode> ByKey)
     {
-        var IsSelected = string.Equals(Node.Id, SelectedNodeId, StringComparison.Ordinal);
-        var Label = string.IsNullOrWhiteSpace(Node.Name) ? Node.Id : $"{Node.Name} ({Node.Id})";
-        var IsRef = string.Equals(Node.Type, "WidgetUse", StringComparison.Ordinal);
-        var Badge = IsRef ? $"[REF -> {Node.Props.ComponentAsset}]" : $"[{Node.Type}]";
-
-        Markup.Append("<div class=\"ui-tree-item\" style=\"padding-left:")
-            .Append((Depth * 14).ToString(CultureInfo.InvariantCulture))
-            .Append("px;\">");
-        Markup.Append(UiEditorHostBridge.BuildButton(
-            "uiTreeNode-" + Node.Id,
-            $"{Label} {Badge}",
-            "editor.ui-select:" + Uri.EscapeDataString(Node.Id),
-            true,
-            IsSelected ? "ui-hierarchy-row selected" : "ui-hierarchy-row"));
-        if (IsRef && !string.IsNullOrWhiteSpace(Node.Props.ComponentAsset))
+        Output.Add(new UiTreeNode(Node.Id, ParentId));
+        ByKey[Node.Id] = Node;
+        if (string.Equals(Node.Type, "WidgetUse", StringComparison.Ordinal))
         {
-            Markup.Append(UiEditorHostBridge.BuildButton(
-                "uiTreeOpenRef-" + Node.Id,
-                "Open",
-                "editor.ui-open-ref:" + Uri.EscapeDataString(Node.Props.ComponentAsset)));
+            return;
         }
-        Markup.Append("</div>");
-
-        if (!IsRef)
+        for (var Index = 0; Index < Node.Children.Count; Index++)
         {
-            for (var Index = 0; Index < Node.Children.Count; Index++)
+            CollectTreeNodes(Node.Children[Index], Node.Id, Output, ByKey);
+        }
+    }
+
+    private HashSet<string> ComputeIncludedTreeKeys(UiWidgetNode Root)
+    {
+        var Included = new HashSet<string>(StringComparer.Ordinal);
+        Visit(Root, []);
+        return Included;
+
+        void Visit(UiWidgetNode Node, List<string> Ancestors)
+        {
+            var MatchText = $"{Node.Name} {Node.Type} {Node.Id} {Node.StyleId} {Node.Props.ComponentAsset}";
+            var Matches = MatchText.Contains(TreeSearch, StringComparison.OrdinalIgnoreCase);
+            if (Matches)
             {
-                AppendTreeRow(Markup, Node.Children[Index], Depth + 1);
+                Included.Add(Node.Id);
+                for (var I = 0; I < Ancestors.Count; I++)
+                {
+                    Included.Add(Ancestors[I]);
+                }
             }
+            if (string.Equals(Node.Type, "WidgetUse", StringComparison.Ordinal))
+            {
+                return;
+            }
+            Ancestors.Add(Node.Id);
+            for (var I = 0; I < Node.Children.Count; I++)
+            {
+                Visit(Node.Children[I], Ancestors);
+            }
+            Ancestors.RemoveAt(Ancestors.Count - 1);
         }
+    }
+
+    private static string ResolveWidgetIcon(string TypeName)
+    {
+        return TypeName switch
+        {
+            "Canvas" or "Overlay" or "ScrollView" or "Panel" => "control-container",
+            "HorizontalStack" => "control-horizontal",
+            "VerticalStack" => "control-vertical",
+            "Slot" => "control-slot",
+            "WidgetUse" => "control-reference",
+            "If" => "filter",
+            "Repeat" => "reset",
+            "Text" => "control-text",
+            "Image" => "texture",
+            "Button" => "control-button",
+            "TextInput" or "NumberInput" => "control-input",
+            "CheckBox" => "control-checkbox",
+            "Select" => "list",
+            "Slider" => "control-slider",
+            "ProgressBar" => "control-progress",
+            "ColorPicker" => "style",
+            "TreeView" => "list",
+            _ => "ui",
+        };
     }
 
     private string BuildPalettePaneMarkup()
     {
-        var Markup = new StringBuilder("<div id=\"uiEditorPalette\" class=\"asset-inspector data-asset-properties\">");
-        AppendPaletteSection(Markup, "Layout Containers (Closed)", BuiltinContainerTypes);
-        AppendPaletteSection(Markup, "Controls", BuiltinControlTypes);
-        AppendPaletteSection(Markup, "Composition", BuiltinCompositionTypes);
+        var Markup = new StringBuilder("<div id=\"uiEditorPalette\" class=\"ui-control-palette\">");
+        AppendPaletteSection(Markup, "Layout Containers (Closed)", "Layout", BuiltinContainerTypes);
+        AppendPaletteSection(Markup, "Controls", "Control", BuiltinControlTypes);
+        AppendPaletteSection(Markup, "Composition", "Template", BuiltinCompositionTypes);
 
         var Customs = UiCustomWidgetRegistry.AllMetadata();
         if (Customs.Count > 0)
         {
-            Markup.Append("<div class=\"ui-section-title\">Custom Widgets ([UiWidget])</div>");
+            Markup.Append("<div class=\"ui-palette-category\">Custom Widgets ([UiWidget])</div><div class=\"ui-palette-group\">");
             foreach (var Meta in Customs)
             {
                 var Payload = "CustomWidget:" + Uri.EscapeDataString(Meta.TypeId);
-                Markup.Append(UiEditorHostBridge.BuildButton(
+                AppendPaletteButton(
+                    Markup,
                     "uiPaletteCustom-" + Meta.TypeId,
-                    $"{Meta.DisplayName} ({Meta.Category})",
+                    Meta.DisplayName,
+                    Meta.Category,
                     "editor.ui-add:" + Payload,
-                    !IsReadOnly));
+                    EditorResourceUris.IconSource("ui"),
+                    !IsReadOnly);
             }
+            Markup.Append("</div>");
         }
 
         Markup.Append("</div>");
         return Markup.ToString();
     }
 
-    private void AppendPaletteSection(StringBuilder Markup, string Header, string[] Types)
+    private void AppendPaletteSection(StringBuilder Markup, string Header, string Badge, string[] Types)
     {
-        Markup.Append("<div class=\"ui-section-title\">").Append(AssetEditorInstanceUtilities.Escape(Header)).Append("</div>");
+        Markup.Append("<div class=\"ui-palette-category\">")
+            .Append(AssetEditorInstanceUtilities.Escape(Header))
+            .Append("</div><div class=\"ui-palette-group\">");
         foreach (var TypeName in Types)
         {
-            Markup.Append(UiEditorHostBridge.BuildButton(
+            AppendPaletteButton(
+                Markup,
                 "uiPalette-" + TypeName,
-                "+ " + TypeName,
+                TypeName,
+                Badge,
                 "editor.ui-add:" + TypeName,
-                !IsReadOnly));
+                EditorResourceUris.IconSource(ResolveWidgetIcon(TypeName)),
+                !IsReadOnly);
         }
+        Markup.Append("</div>");
+    }
+
+    private static void AppendPaletteButton(
+        StringBuilder Markup,
+        string Id,
+        string Label,
+        string Badge,
+        string Action,
+        string IconUri,
+        bool Enabled)
+    {
+        Markup.Append("<button id=\"").Append(AssetEditorInstanceUtilities.EscapeAttribute(Id))
+            .Append("\" class=\"ui-palette-item");
+        if (!Enabled)
+        {
+            Markup.Append(" disabled\" disabled=\"disabled\" aria-disabled=\"true\" tabindex=\"-1\"");
+        }
+        else
+        {
+            Markup.Append("\" data-action=\"").Append(AssetEditorInstanceUtilities.EscapeAttribute(Action)).Append('"');
+        }
+        Markup.Append("><img class=\"ui-palette-icon\" src=\"").Append(AssetEditorInstanceUtilities.EscapeAttribute(IconUri))
+            .Append("\" /><span class=\"ui-palette-name\">").Append(AssetEditorInstanceUtilities.Escape(Label))
+            .Append("</span><span class=\"ui-palette-badge\">").Append(AssetEditorInstanceUtilities.Escape(Badge))
+            .Append("</span></button>");
     }
 
     private string BuildDiagnosticsPaneMarkup()

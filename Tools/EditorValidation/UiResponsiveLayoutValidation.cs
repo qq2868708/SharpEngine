@@ -146,6 +146,72 @@ internal static class UiResponsiveLayoutValidation
             MathF.Abs(Host.Root.ArrangedBounds.Height - 540.0f) < 0.5f,
             "Responsive percent sizing recomputes accurately across viewport resolution changes");
 
+        Host.ReferenceSize = new UiSize(1280.0f, 720.0f);
+        var DpiPanel = new PanelWidget
+        {
+            Id = "hud-panel",
+            Slot = new UiLayoutSlot
+            {
+                Width = UiAxisSize.Fixed(320.0f),
+                Height = UiAxisSize.Fixed(120.0f),
+            },
+        };
+        var DpiCanvas = new CanvasWidget
+        {
+            Id = "dpi-canvas",
+        };
+        DpiCanvas.AddChild(DpiPanel);
+        Host.Root = DpiCanvas;
+        Host.Update(0.0f, 1280.0f, 720.0f);
+        Check(MathF.Abs(Host.EffectiveScale - 1.0f) < 0.001f &&
+            MathF.Abs(DpiPanel.ArrangedBounds.Width - 320.0f) < 0.5f &&
+            MathF.Abs(DpiPanel.ArrangedBounds.Height - 120.0f) < 0.5f,
+            "ReferenceSize scaling keeps 1.0 scale at the authored baseline resolution");
+
+        Host.Update(0.0f, 1920.0f, 1080.0f);
+        Check(MathF.Abs(Host.EffectiveScale - 1.5f) < 0.001f &&
+            MathF.Abs(DpiPanel.ArrangedBounds.Width - 320.0f) < 0.5f &&
+            MathF.Abs(DpiPanel.ArrangedBounds.Height - 120.0f) < 0.5f,
+            "ReferenceSize scaling preserves logical layout dimensions when the viewport grows to 1080p");
+
+        var RuntimeJson = Host.DescribeHostJson("runtime");
+        var ScaledWidth = 0.0f;
+        var ScaledHeight = 0.0f;
+        var ReportedScale = 0.0f;
+        using (var JsonDoc = System.Text.Json.JsonDocument.Parse(RuntimeJson))
+        {
+            System.Text.Json.JsonElement ScaleElement;
+            if (JsonDoc.RootElement.TryGetProperty("contentScale", out ScaleElement))
+            {
+                ReportedScale = ScaleElement.GetSingle();
+            }
+
+            System.Text.Json.JsonElement ElementsArray;
+            if (JsonDoc.RootElement.TryGetProperty("elements", out ElementsArray))
+            {
+                foreach (var Element in ElementsArray.EnumerateArray())
+                {
+                    System.Text.Json.JsonElement IdElement;
+                    if (Element.TryGetProperty("semanticId", out IdElement) &&
+                        string.Equals(IdElement.GetString(), "hud-panel", StringComparison.Ordinal))
+                    {
+                        System.Text.Json.JsonElement BoundsElement;
+                        if (Element.TryGetProperty("bounds", out BoundsElement))
+                        {
+                            ScaledWidth = BoundsElement.GetProperty("width").GetSingle();
+                            ScaledHeight = BoundsElement.GetProperty("height").GetSingle();
+                        }
+                        break;
+                    }
+                }
+            }
+        }
+        Check(MathF.Abs(ReportedScale - 1.5f) < 0.001f &&
+            MathF.Abs(ScaledWidth - 480.0f) < 0.5f &&
+            MathF.Abs(ScaledHeight - 180.0f) < 0.5f,
+            "ReferenceSize scaling exports scaled physical bounds and contentScale in runtime host telemetry");
+        Host.ReferenceSize = null;
+
         var RejectedUnknownType = false;
         try
         {

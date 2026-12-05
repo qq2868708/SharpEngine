@@ -179,11 +179,16 @@ bool RenderBackend_OpenGL::Initialize(const RenderInitDesc* desc)
         wglGetProcAddress("wglGetSwapIntervalEXT"));
     if (!SwapInterval)
     {
-        if (!desc->EnableVSync)
+        if (!desc->EnableVSync && desc->VSyncExplicit)
         {
             EngineLog::Error("RenderCore",
                 "OpenGL cannot disable VSync: WGL_EXT_swap_control is unavailable");
             return false;
+        }
+        if (!desc->EnableVSync)
+        {
+            EngineLog::Warning("RenderCore",
+                "OpenGL could not disable VSync: WGL_EXT_swap_control is unavailable; keeping driver default");
         }
         Stats.VSyncEnabled = true;
     }
@@ -192,17 +197,31 @@ bool RenderBackend_OpenGL::Initialize(const RenderInitDesc* desc)
         const int RequestedInterval = desc->EnableVSync ? 1 : 0;
         if (SwapInterval(RequestedInterval) == FALSE)
         {
-            EngineLog::Error("RenderCore", "OpenGL swap interval update failed");
-            return false;
+            if (desc->VSyncExplicit)
+            {
+                EngineLog::Error("RenderCore", "OpenGL swap interval update failed");
+                return false;
+            }
+            EngineLog::Warning("RenderCore", "OpenGL swap interval update failed; continuing with driver default");
+            const int EffectiveInterval = GetSwapInterval ? GetSwapInterval() : 1;
+            Stats.VSyncEnabled = EffectiveInterval != 0;
         }
-        const int EffectiveInterval = GetSwapInterval ? GetSwapInterval() :
-            RequestedInterval;
-        Stats.VSyncEnabled = EffectiveInterval != 0;
-        if (!desc->EnableVSync && Stats.VSyncEnabled)
+        else
         {
-            EngineLog::Error("RenderCore",
-                "OpenGL driver kept VSync enabled after an explicit off request");
-            return false;
+            const int EffectiveInterval = GetSwapInterval ? GetSwapInterval() :
+                RequestedInterval;
+            Stats.VSyncEnabled = EffectiveInterval != 0;
+            if (!desc->EnableVSync && Stats.VSyncEnabled)
+            {
+                if (desc->VSyncExplicit)
+                {
+                    EngineLog::Error("RenderCore",
+                        "OpenGL driver kept VSync enabled after an explicit off request");
+                    return false;
+                }
+                EngineLog::Warning("RenderCore",
+                    "OpenGL driver kept VSync enabled; continuing without VSync guarantee");
+            }
         }
     }
     State->Renderer = std::make_unique<Surface::UiRenderer>();

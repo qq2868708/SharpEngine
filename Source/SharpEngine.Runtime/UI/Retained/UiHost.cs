@@ -23,6 +23,8 @@ public sealed class UiHost
     private bool SubmittedOnce;
     private float LastWidth = -1.0f;
     private float LastHeight = -1.0f;
+    private UiSize? ReferenceSizeValue;
+    private float CurrentScale = 1.0f;
     private string LastPublishedSnapshot = string.Empty;
 
     internal Func<string, (int TextureId, int Width, int Height)> TextureResolver
@@ -79,6 +81,39 @@ public sealed class UiHost
             ThemeValue = value ?? UiThemeTokens.DefaultDark;
             MarkLayoutDirty();
         }
+    }
+
+    public UiSize? ReferenceSize
+    {
+        get
+        {
+            return ReferenceSizeValue;
+        }
+        set
+        {
+            if (ReferenceSizeValue != value)
+            {
+                ReferenceSizeValue = value;
+                MarkLayoutDirty();
+            }
+        }
+    }
+
+    public float EffectiveScale
+    {
+        get
+        {
+            return CurrentScale;
+        }
+    }
+
+    public float ComputeScale(float Width, float Height)
+    {
+        if (ReferenceSizeValue is { Width: > 1.0f, Height: > 1.0f } Ref && Width > 0.0f && Height > 0.0f)
+        {
+            return Math.Clamp(MathF.Min(Width / Ref.Width, Height / Ref.Height), 0.05f, 16.0f);
+        }
+        return 1.0f;
     }
 
     public UiWidget? Root
@@ -255,12 +290,15 @@ public sealed class UiHost
         RootValue?.AdvanceAnimation(MathF.Max(0.001f, DeltaSeconds), ref KeepAnimating);
         ActivePopupValue?.AdvanceAnimation(MathF.Max(0.001f, DeltaSeconds), ref KeepAnimating);
 
+        var NextScale = ComputeScale(Width, Height);
         if (!SubmittedOnce || LayoutDirty ||
-            MathF.Abs(LastWidth - Width) > 0.25f || MathF.Abs(LastHeight - Height) > 0.25f)
+            MathF.Abs(LastWidth - Width) > 0.25f || MathF.Abs(LastHeight - Height) > 0.25f ||
+            MathF.Abs(CurrentScale - NextScale) > 0.0005f)
         {
             LastWidth = Width;
             LastHeight = Height;
-            PerformLayout(Width, Height);
+            CurrentScale = NextScale;
+            PerformLayout(Width / CurrentScale, Height / CurrentScale);
             LayoutDirty = false;
             PaintDirty = true;
         }
@@ -298,13 +336,15 @@ public sealed class UiHost
         Handled = false;
         if (LastWidth > 0.0f && LastHeight > 0.0f && LayoutDirty)
         {
-            PerformLayout(LastWidth, LastHeight);
+            CurrentScale = ComputeScale(LastWidth, LastHeight);
+            PerformLayout(LastWidth / CurrentScale, LastHeight / CurrentScale);
             LayoutDirty = false;
             PaintDirty = true;
         }
 
-        var Fx = (float)X;
-        var Fy = (float)Y;
+        var Scale = MathF.Max(0.01f, CurrentScale);
+        var Fx = X / Scale;
+        var Fy = Y / Scale;
 
         if (EventKind == 3)
         {
@@ -402,7 +442,8 @@ public sealed class UiHost
 
         if (LastWidth > 0.0f && LastHeight > 0.0f && LayoutDirty)
         {
-            PerformLayout(LastWidth, LastHeight);
+            CurrentScale = ComputeScale(LastWidth, LastHeight);
+            PerformLayout(LastWidth / CurrentScale, LastHeight / CurrentScale);
             LayoutDirty = false;
             PaintDirty = true;
         }
@@ -458,7 +499,8 @@ public sealed class UiHost
 
         if (LastWidth > 0.0f && LastHeight > 0.0f && LayoutDirty)
         {
-            PerformLayout(LastWidth, LastHeight);
+            CurrentScale = ComputeScale(LastWidth, LastHeight);
+            PerformLayout(LastWidth / CurrentScale, LastHeight / CurrentScale);
             LayoutDirty = false;
             PaintDirty = true;
         }
@@ -488,7 +530,7 @@ public sealed class UiHost
         Builder.Append(",\"kind\":").Append(JsonQuote(HostKind));
         Builder.Append(",\"bounds\":{\"x\":0,\"y\":0,\"width\":").Append(UiColorUtilities.FormatFloat(MathF.Max(0.0f, LastWidth)));
         Builder.Append(",\"height\":").Append(UiColorUtilities.FormatFloat(MathF.Max(0.0f, LastHeight))).Append('}');
-        Builder.Append(",\"contentScale\":1,\"visible\":true");
+        Builder.Append(",\"contentScale\":").Append(UiColorUtilities.FormatFloat(CurrentScale)).Append(",\"visible\":true");
         Builder.Append(",\"focusedElementId\":").Append(FocusId is null ? "null" : JsonQuote(FocusId));
         Builder.Append(",\"hoveredElementId\":").Append(HoverId is null ? "null" : JsonQuote(HoverId));
         Builder.Append(",\"pointerCapture\":");
@@ -551,9 +593,19 @@ public sealed class UiHost
     private void RenderAndSubmit(float Width, float Height)
     {
         DrawList.Clear();
-        var FullRect = new UiRect(0.0f, 0.0f, Width, Height);
-        RootValue?.PaintTree(DrawList, FullRect);
-        ActivePopupValue?.PaintTree(DrawList, FullRect);
+        var Scale = MathF.Max(0.01f, CurrentScale);
+        var LogicalRect = new UiRect(0.0f, 0.0f, Width / Scale, Height / Scale);
+        var UseScale = MathF.Abs(Scale - 1.0f) > 0.001f;
+        if (UseScale)
+        {
+            DrawList.PushTransform(0.0f, 0.0f, Scale);
+        }
+        RootValue?.PaintTree(DrawList, LogicalRect);
+        ActivePopupValue?.PaintTree(DrawList, LogicalRect);
+        if (UseScale)
+        {
+            DrawList.PopTransform();
+        }
         DrawList.PinAndSubmit(HostId, SlotId, Width, Height);
 
         var Snapshot = string.Equals(HostId, "game", StringComparison.Ordinal)
@@ -622,14 +674,24 @@ public sealed class UiHost
             Builder.Append(",\"parentId\":").Append(string.IsNullOrEmpty(ParentId) ? "null" : JsonQuote(ParentId));
             Builder.Append(",\"role\":").Append(JsonQuote(W.Role));
             Builder.Append(",\"semanticId\":").Append(JsonQuote(Semantic));
-            Builder.Append(",\"bounds\":{\"x\":").Append(UiColorUtilities.FormatFloat(W.ArrangedBounds.X))
-                   .Append(",\"y\":").Append(UiColorUtilities.FormatFloat(W.ArrangedBounds.Y))
-                   .Append(",\"width\":").Append(UiColorUtilities.FormatFloat(W.ArrangedBounds.Width))
-                   .Append(",\"height\":").Append(UiColorUtilities.FormatFloat(W.ArrangedBounds.Height)).Append('}');
-            Builder.Append(",\"clip\":{\"x\":").Append(UiColorUtilities.FormatFloat(W.ClipBounds.X))
-                   .Append(",\"y\":").Append(UiColorUtilities.FormatFloat(W.ClipBounds.Y))
-                   .Append(",\"width\":").Append(UiColorUtilities.FormatFloat(W.ClipBounds.Width))
-                   .Append(",\"height\":").Append(UiColorUtilities.FormatFloat(W.ClipBounds.Height)).Append('}');
+            var ScaledBounds = new UiRect(
+                W.ArrangedBounds.X * CurrentScale,
+                W.ArrangedBounds.Y * CurrentScale,
+                W.ArrangedBounds.Width * CurrentScale,
+                W.ArrangedBounds.Height * CurrentScale);
+            var ScaledClip = new UiRect(
+                W.ClipBounds.X * CurrentScale,
+                W.ClipBounds.Y * CurrentScale,
+                W.ClipBounds.Width * CurrentScale,
+                W.ClipBounds.Height * CurrentScale);
+            Builder.Append(",\"bounds\":{\"x\":").Append(UiColorUtilities.FormatFloat(ScaledBounds.X))
+                   .Append(",\"y\":").Append(UiColorUtilities.FormatFloat(ScaledBounds.Y))
+                   .Append(",\"width\":").Append(UiColorUtilities.FormatFloat(ScaledBounds.Width))
+                   .Append(",\"height\":").Append(UiColorUtilities.FormatFloat(ScaledBounds.Height)).Append('}');
+            Builder.Append(",\"clip\":{\"x\":").Append(UiColorUtilities.FormatFloat(ScaledClip.X))
+                   .Append(",\"y\":").Append(UiColorUtilities.FormatFloat(ScaledClip.Y))
+                   .Append(",\"width\":").Append(UiColorUtilities.FormatFloat(ScaledClip.Width))
+                   .Append(",\"height\":").Append(UiColorUtilities.FormatFloat(ScaledClip.Height)).Append('}');
             Builder.Append(",\"visible\":").Append(VisibleNow ? "true" : "false");
             Builder.Append(",\"enabled\":").Append(W.Enabled ? "true" : "false");
             Builder.Append(",\"focusable\":").Append(W.Focusable ? "true" : "false");

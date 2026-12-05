@@ -74,6 +74,15 @@ manifests, scene assets, or Undo/Redo state. The active backend is reported in
 the native `RenderCore` startup log. Editor retains its semantic UI snapshots
 and pinned rendered-frame resources with either API.
 
+`Debug` and `Development` builds default to `--render-vsync=off` with uncapped
+active-window frame pacing (sleeping only when minimized, hidden, or headless)
+and disable VSync on secondary floating/asset-editor windows. `Shipping` builds
+default to `--render-vsync=on`. Passing `--render-vsync=on` or `--render-vsync=off`
+overrides the build default; an explicit `--render-vsync=off` fails startup
+validation if the graphics driver forces vertical sync, whereas the unforced
+non-Shipping default logs a warning and continues if the driver overrides swap
+interval.
+
 Editor also accepts `--render-offscreen` (or `-RenderOffscreen`), selecting the
 existing CPU framebuffer for all Editor UI hosts. It cannot be combined with an
 explicit graphics backend. Editor still owns hidden native host windows for its

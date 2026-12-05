@@ -69,6 +69,7 @@ internal sealed unsafe class NativeUiScreenHost : IUiScreenHost
 
         ActiveInstance = Instance;
         Host.Theme = Instance.Theme;
+        Host.ReferenceSize = Document.ReferenceSize;
         Host.Root = Instance.Root;
         Instance.Session.RefreshAll();
 
@@ -81,6 +82,7 @@ internal sealed unsafe class NativeUiScreenHost : IUiScreenHost
     {
         ActiveInstance?.Dispose();
         ActiveInstance = null;
+        Host.ReferenceSize = null;
         Host.Root = null;
         Host.Update(0.0f, MathF.Max(1.0f, LastWidth), MathF.Max(1.0f, LastHeight));
 

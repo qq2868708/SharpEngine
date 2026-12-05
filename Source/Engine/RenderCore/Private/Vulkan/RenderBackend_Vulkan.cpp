@@ -198,9 +198,14 @@ bool RenderBackend_Vulkan::Initialize(const RenderInitDesc* desc)
     Stats.ValidationEnabled = State->Renderer.IsValidationEnabled();
     if (!desc->EnableVSync && Stats.VSyncEnabled)
     {
-        EngineLog::Error("RenderCore",
-            "Vulkan cannot disable VSync: immediate/mailbox present is unavailable");
-        return false;
+        if (desc->VSyncExplicit)
+        {
+            EngineLog::Error("RenderCore",
+                "Vulkan cannot disable VSync: immediate/mailbox present is unavailable");
+            return false;
+        }
+        EngineLog::Warning("RenderCore",
+            "Vulkan immediate/mailbox present is unavailable; continuing with FIFO VSync");
     }
     if (desc->EnableValidation && !Stats.ValidationEnabled)
     {

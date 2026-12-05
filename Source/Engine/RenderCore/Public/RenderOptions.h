@@ -9,7 +9,11 @@
 struct RenderOptions
 {
     RenderBackendType Backend = RenderBackendType::OpenGL;
+#if defined(SHARPENGINE_SHIPPING)
     bool EnableVSync = true;
+#else
+    bool EnableVSync = false;
+#endif
     bool EnableValidation = false;
     bool BackendExplicit = false;
     bool VSyncExplicit = false;

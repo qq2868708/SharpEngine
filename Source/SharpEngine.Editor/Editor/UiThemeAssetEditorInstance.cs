@@ -15,6 +15,7 @@ internal sealed class UiThemeAssetEditorInstance : IAssetEditorInstance
     private readonly UiHost CanvasHost;
     private UiThemeAsset? CurrentTheme;
     private string LastPreviewSignature = string.Empty;
+    private readonly Dictionary<string, (string Signature, string Markup)> PaneMarkupCache = new(StringComparer.Ordinal);
 
     public UiThemeAssetEditorInstance(EditorAssetOpenContext Context)
     {
@@ -259,7 +260,20 @@ internal sealed class UiThemeAssetEditorInstance : IAssetEditorInstance
 
     public string BuildPaneMarkup(string PaneId)
     {
-        return PaneId switch
+        var Signature = PaneId switch
+        {
+            "preview" => SlotId,
+            "tokens" => $"{Document.Revision}|{IsReadOnly}|{Asset.Id}",
+            "diagnostics" => $"{Document.Revision}|{Document.Diagnostics.Count}",
+            "source" => Document.Revision.ToString(CultureInfo.InvariantCulture),
+            _ => string.Empty,
+        };
+        (string Signature, string Markup) Cached;
+        if (PaneMarkupCache.TryGetValue(PaneId, out Cached) && string.Equals(Cached.Signature, Signature, StringComparison.Ordinal))
+        {
+            return Cached.Markup;
+        }
+        var Markup = PaneId switch
         {
             "preview" => BuildPreviewPane(),
             "tokens" => BuildTokensPane(),
@@ -267,6 +281,8 @@ internal sealed class UiThemeAssetEditorInstance : IAssetEditorInstance
             "source" => AssetEditorInstanceUtilities.Source(Document.Source),
             _ => string.Empty,
         };
+        PaneMarkupCache[PaneId] = (Signature, Markup);
+        return Markup;
     }
 
     public void Save()

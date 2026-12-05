@@ -7,12 +7,16 @@ namespace SharpEngine.UI;
 
 public sealed unsafe class UiCanvasDrawList
 {
+    private readonly record struct CanvasTransform(float OffsetX, float OffsetY, float Scale);
+
     private readonly List<NativeUiVertex> Vertices = new(1024);
     private readonly List<int> Indices = new(2048);
     private readonly List<NativeUiDrawCommand> Commands = new(64);
     private readonly List<string> ViewportSlots = new();
     private readonly Stack<UiRect> ClipStack = new();
+    private readonly Stack<CanvasTransform> TransformStack = new();
 
+    private CanvasTransform CurrentTransform = new(0.0f, 0.0f, 1.0f);
     private bool HasActiveCommand;
     private NativeUiDrawCommand ActiveCommand;
 
@@ -23,8 +27,37 @@ public sealed unsafe class UiCanvasDrawList
         Commands.Clear();
         ViewportSlots.Clear();
         ClipStack.Clear();
+        TransformStack.Clear();
+        CurrentTransform = new CanvasTransform(0.0f, 0.0f, 1.0f);
         HasActiveCommand = false;
         ActiveCommand = default;
+    }
+
+    public void PushTransform(float OffsetX, float OffsetY, float Scale)
+    {
+        TransformStack.Push(CurrentTransform);
+        var ClampedScale = MathF.Max(0.01f, Scale);
+        CurrentTransform = new CanvasTransform(
+            CurrentTransform.OffsetX + OffsetX * CurrentTransform.Scale,
+            CurrentTransform.OffsetY + OffsetY * CurrentTransform.Scale,
+            CurrentTransform.Scale * ClampedScale);
+    }
+
+    public void PopTransform()
+    {
+        if (TransformStack.Count > 0)
+        {
+            CurrentTransform = TransformStack.Pop();
+        }
+    }
+
+    private UiRect TransformRect(UiRect Rect)
+    {
+        return new UiRect(
+            CurrentTransform.OffsetX + Rect.X * CurrentTransform.Scale,
+            CurrentTransform.OffsetY + Rect.Y * CurrentTransform.Scale,
+            Rect.Width * CurrentTransform.Scale,
+            Rect.Height * CurrentTransform.Scale);
     }
 
     internal int CommandCount
@@ -37,7 +70,8 @@ public sealed unsafe class UiCanvasDrawList
 
     public void PushClip(UiRect ClipRect)
     {
-        var Effective = ClipStack.Count > 0 ? ClipStack.Peek().Intersect(ClipRect) : ClipRect;
+        var Physical = TransformRect(ClipRect);
+        var Effective = ClipStack.Count > 0 ? ClipStack.Peek().Intersect(Physical) : Physical;
         ClipStack.Push(Effective);
     }
 
@@ -52,6 +86,7 @@ public sealed unsafe class UiCanvasDrawList
     public void AddViewportSlot(UiRect Bounds, string SlotKind)
     {
         FlushActiveCommand();
+        var Physical = TransformRect(Bounds);
         var SlotIndex = ViewportSlots.Count;
         ViewportSlots.Add(SlotKind ?? "scene");
         Commands.Add(new NativeUiDrawCommand
@@ -60,10 +95,10 @@ public sealed unsafe class UiCanvasDrawList
             IndexCount = 0,
             TextureId = 0,
             ScissorEnabled = 0,
-            ScissorX = (int)MathF.Floor(Bounds.X),
-            ScissorY = (int)MathF.Floor(Bounds.Y),
-            ScissorWidth = Math.Max(0, (int)MathF.Ceiling(Bounds.Width)),
-            ScissorHeight = Math.Max(0, (int)MathF.Ceiling(Bounds.Height)),
+            ScissorX = (int)MathF.Floor(Physical.X),
+            ScissorY = (int)MathF.Floor(Physical.Y),
+            ScissorWidth = Math.Max(0, (int)MathF.Ceiling(Physical.Width)),
+            ScissorHeight = Math.Max(0, (int)MathF.Ceiling(Physical.Height)),
             ViewportSlotIndex = SlotIndex,
         });
     }
@@ -498,7 +533,18 @@ public sealed unsafe class UiCanvasDrawList
             return;
         }
         var Font = UiFontEngine.Shared;
-        var Layout = Font.LayoutText(Text, FontRole, FontSize, Bounds.Width, Overflow);
+        var IsIdentity =
+            MathF.Abs(CurrentTransform.Scale - 1.0f) < 0.001f &&
+            MathF.Abs(CurrentTransform.OffsetX) < 0.001f &&
+            MathF.Abs(CurrentTransform.OffsetY) < 0.001f;
+        var DrawBounds = IsIdentity ? Bounds : TransformRect(Bounds);
+        var DrawFontSize = IsIdentity
+            ? FontSize
+            : Math.Clamp(MathF.Round(FontSize * CurrentTransform.Scale * 2.0f) * 0.5f, 6.0f, 192.0f);
+        var LayoutWidth = IsIdentity
+            ? Bounds.Width
+            : DrawBounds.Width + MathF.Max(2.0f, CurrentTransform.Scale * 4.0f);
+        var Layout = Font.LayoutText(Text, FontRole, DrawFontSize, LayoutWidth, Overflow);
         if (Layout.Lines.Count == 0)
         {
             return;
@@ -507,9 +553,9 @@ public sealed unsafe class UiCanvasDrawList
         var TotalHeight = Layout.Height;
         var StartY = AlignV switch
         {
-            UiVerticalAlignment.Top => Bounds.Y,
-            UiVerticalAlignment.Bottom => Bounds.Bottom - TotalHeight,
-            _ => Bounds.Y + (Bounds.Height - TotalHeight) * 0.5f,
+            UiVerticalAlignment.Top => DrawBounds.Y,
+            UiVerticalAlignment.Bottom => DrawBounds.Bottom - TotalHeight,
+            _ => DrawBounds.Y + (DrawBounds.Height - TotalHeight) * 0.5f,
         };
 
         EnsureDrawCommand(-1);
@@ -518,9 +564,9 @@ public sealed unsafe class UiCanvasDrawList
             var Line = Layout.Lines[LineIndex];
             var CursorX = AlignH switch
             {
-                UiTextAlignment.Center => Bounds.X + (Bounds.Width - Line.Width) * 0.5f,
-                UiTextAlignment.Right => Bounds.Right - Line.Width,
-                _ => Bounds.X,
+                UiTextAlignment.Center => DrawBounds.X + (DrawBounds.Width - Line.Width) * 0.5f,
+                UiTextAlignment.Right => DrawBounds.Right - Line.Width,
+                _ => DrawBounds.X,
             };
             var BaselineY = StartY + LineIndex * Layout.LineHeight + Layout.Ascender;
 
@@ -531,16 +577,16 @@ public sealed unsafe class UiCanvasDrawList
                 var Status = Rune.DecodeFromUtf16(Layout.DisplayText.AsSpan(Index, LineEnd - Index), out var Codepoint, out var Consumed);
                 var Step = Math.Max(1, Consumed);
                 var Code = Status == System.Buffers.OperationStatus.Done ? (uint)Codepoint.Value : (uint)'?';
-                var Metric = Font.GetGlyph(FontRole, FontSize, Code);
+                var Metric = Font.GetGlyph(FontRole, DrawFontSize, Code);
                 if (Metric.Width > 0.0f && Metric.Height > 0.0f)
                 {
                     var Gx = MathF.Round(CursorX + Metric.BearingX);
                     var Gy = MathF.Round(BaselineY - Metric.BearingY);
                     var Base = Vertices.Count;
-                    EmitVertex(Gx, Gy, Metric.U0, Metric.V0, Color);
-                    EmitVertex(Gx + Metric.Width, Gy, Metric.U1, Metric.V0, Color);
-                    EmitVertex(Gx + Metric.Width, Gy + Metric.Height, Metric.U1, Metric.V1, Color);
-                    EmitVertex(Gx, Gy + Metric.Height, Metric.U0, Metric.V1, Color);
+                    EmitPhysicalVertex(Gx, Gy, Metric.U0, Metric.V0, Color);
+                    EmitPhysicalVertex(Gx + Metric.Width, Gy, Metric.U1, Metric.V0, Color);
+                    EmitPhysicalVertex(Gx + Metric.Width, Gy + Metric.Height, Metric.U1, Metric.V1, Color);
+                    EmitPhysicalVertex(Gx, Gy + Metric.Height, Metric.U0, Metric.V1, Color);
                     AddQuadIndices(Base);
                 }
                 CursorX += Metric.AdvanceX;
@@ -676,6 +722,13 @@ public sealed unsafe class UiCanvasDrawList
     }
 
     private void EmitVertex(float X, float Y, float U, float V, UiColor Color)
+    {
+        var PhysX = CurrentTransform.OffsetX + X * CurrentTransform.Scale;
+        var PhysY = CurrentTransform.OffsetY + Y * CurrentTransform.Scale;
+        EmitPhysicalVertex(PhysX, PhysY, U, V, Color);
+    }
+
+    private void EmitPhysicalVertex(float X, float Y, float U, float V, UiColor Color)
     {
         UiColorUtilities.ToPremultipliedBytes(Color, out var R, out var G, out var B, out var A);
         Vertices.Add(new NativeUiVertex

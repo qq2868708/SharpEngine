@@ -48,7 +48,8 @@ public:
     bool Initialize(HWND window, const std::filesystem::path& engineRoot,
                     RenderBackendType backend = RenderBackendType::OpenGL,
                     bool enableVSync = true, bool enableValidation = false,
-                    const std::filesystem::path& DocumentRelativePath = "Content/UI/Rml/Editor.rml");
+                    const std::filesystem::path& DocumentRelativePath = "Content/UI/Rml/Editor.rml",
+                    bool vsyncExplicit = false);
     void Shutdown();
     bool Render(bool ObserveUi = false);
     void ShowWindows();

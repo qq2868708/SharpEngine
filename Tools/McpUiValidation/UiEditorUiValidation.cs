@@ -482,6 +482,19 @@ internal static class UiEditorUiValidation
         Check(Math.Abs(State()["zoom"]!.GetValue<double>() - 1.0) < 0.01,
             "Reset zoom returns viewport magnification to 100%");
 
+        Click("uiPreviewSize1080p");
+        var Preview1080 = State();
+        Check(Math.Abs(Preview1080["previewWidth"]!.GetValue<double>() - 1920.0) < 0.5 &&
+            Math.Abs(Preview1080["previewHeight"]!.GetValue<double>() - 1080.0) < 0.5 &&
+            !Preview1080["dirty"]!.GetValue<bool>(),
+            "Changing UI editor preview resolution updates transient preview dimensions without dirtying .sui");
+        Click("uiPreviewSize720p");
+        var Preview720 = State();
+        Check(Math.Abs(Preview720["previewWidth"]!.GetValue<double>() - 1280.0) < 0.5 &&
+            Math.Abs(Preview720["previewHeight"]!.GetValue<double>() - 720.0) < 0.5 &&
+            !Preview720["dirty"]!.GetValue<bool>(),
+            "Restoring 720p preview resolution keeps .sui clean");
+
         EnsureVisibleInPane("uiPalette-CheckBox", "uiEditorPalette");
         Click("uiPalette-CheckBox");
         var AddedState = State();

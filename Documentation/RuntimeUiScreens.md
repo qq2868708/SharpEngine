@@ -52,6 +52,7 @@ Ui.ShowScreen(new UiScreenRequest(
 ## 数据驱动、封闭容器与无选择器样式
 
 - **封闭 5 类布局容器**：`.sui` v2 节点图仅支持 `Canvas`、`HorizontalStack`、`VerticalStack`、`Overlay` 与 `ScrollView`，子项通过 `UiLayoutSlot`（`widthMode`/`heightMode`：`Auto`、`Fixed`、`Fill`、`Percent` 与对齐/边距）明确布局语义。
+- **分辨率无关 DPI 等比缩放（`ReferenceSize`）**：`.sui` 文档的 `referenceSize`（默认 `1280x720`）经 `NativeUiScreenHost` 传入 `UiHost.ReferenceSize`。当游戏运行窗口分辨率变化时，`UiHost.EffectiveScale` 按 `min(viewportWidth / refW, viewportHeight / refH)` 计算等比缩放系数，控件保留逻辑参考坐标系尺寸排版，同时物理绘制顶点、FreeType 字形光栅化分辨率、指针坐标反向映射与 `DescribeHostJson` 输出的 `contentScale` / `bounds` / `clip` 同步等比缩放，避免因窗口切换导致 HUD 元素变小或文字糊化。
 - **语义控件**：内置 `Panel`、`Text`、`Image`、`Button`、`TextInput`、`NumberInput`、`CheckBox`、`Select`、`Slider`、`ProgressBar`、`ColorPicker`、`TreeView`、`WidgetUse`、`Slot`、`If`、`Repeat` 与 `[UiWidget]` 自定义组件（`CustomWidget`）。
 - **无 CSS 选择器 cascade**：样式完全结构化。`.suitheme`（`UiThemeAsset`）定义颜色、圆角、字体与字号 Token；`.suistyle`（`UiStyleAsset`）按 `styleId` 定义控件的 `Normal`/`Hovered`/`Pressed`/`Disabled`/`Focused` 外观并引用 Theme Token；节点仅通过 `styleId` 和受限的 `localStyle` 取值，杜绝复杂后代/属性选择器。
 - **编译期 MVVM 绑定**：使用 `[UiViewModel("...")]`、`[UiProperty]` 与 `[UiCommand]` 标注 ViewModel 类，`SharpEngine.ComponentGenerator`（`UiViewModelGenerator`）在编译期生成无反射访问器与 `UiViewModelRegistry` 注册，并通过 `UiScreenInstantiator` / `UiBindingSession` 实时同步 UI 状态与命令调用。

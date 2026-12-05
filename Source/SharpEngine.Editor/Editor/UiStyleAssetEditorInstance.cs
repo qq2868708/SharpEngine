@@ -42,6 +42,8 @@ internal sealed class UiStyleAssetEditorInstance : IAssetEditorInstance
     private string SelectedPresetId = string.Empty;
     private string ActiveStateTab = "Normal";
     private string LastPreviewSignature = string.Empty;
+    private readonly UiTreeView PresetsTreeView = new([]);
+    private readonly Dictionary<string, (string Signature, string Markup)> PaneMarkupCache = new(StringComparer.Ordinal);
 
     public UiStyleAssetEditorInstance(EditorAssetOpenContext Context)
     {
@@ -369,7 +371,21 @@ internal sealed class UiStyleAssetEditorInstance : IAssetEditorInstance
 
     public string BuildPaneMarkup(string PaneId)
     {
-        return PaneId switch
+        var Signature = PaneId switch
+        {
+            "preview" => SlotId,
+            "presets" => $"{Document.Revision}|{SelectedPresetId}|{IsReadOnly}|{Asset.Id}|{Context.Runtime.Assets?.Assets.Count ?? 0}",
+            "inspector" => $"{Document.Revision}|{SelectedPresetId}|{ActiveStateTab}|{IsReadOnly}",
+            "diagnostics" => $"{Document.Revision}|{Document.Diagnostics.Count}",
+            "source" => Document.Revision.ToString(CultureInfo.InvariantCulture),
+            _ => string.Empty,
+        };
+        (string Signature, string Markup) Cached;
+        if (PaneMarkupCache.TryGetValue(PaneId, out Cached) && string.Equals(Cached.Signature, Signature, StringComparison.Ordinal))
+        {
+            return Cached.Markup;
+        }
+        var Markup = PaneId switch
         {
             "preview" => BuildPreviewPane(),
             "presets" => BuildPresetsPane(),
@@ -378,6 +394,8 @@ internal sealed class UiStyleAssetEditorInstance : IAssetEditorInstance
             "source" => AssetEditorInstanceUtilities.Source(Document.Source),
             _ => string.Empty,
         };
+        PaneMarkupCache[PaneId] = (Signature, Markup);
+        return Markup;
     }
 
     public void Save()
@@ -450,18 +468,29 @@ internal sealed class UiStyleAssetEditorInstance : IAssetEditorInstance
         }
 
         Markup.Append("<div class=\"ui-section-title\">Style Presets</div>");
-        foreach (var Pair in CurrentStyle.Styles.OrderBy(Entry => Entry.Key, StringComparer.Ordinal))
-        {
-            var ActiveClass = string.Equals(Pair.Key, SelectedPresetId, StringComparison.Ordinal) ? " selected" : string.Empty;
-            var Enc = Uri.EscapeDataString(Pair.Key);
-            Markup.Append(UiEditorHostBridge.BuildButton(
-                "uiStylePreset-" + Enc,
-                $"{Pair.Key} [{Pair.Value.TargetKind}]",
-                "editor.uistyle-select-preset:" + Enc,
-                true,
-                "ui-hierarchy-row" + ActiveClass));
-        }
-        Markup.Append("</div>");
+        var PresetRows = CurrentStyle.Styles
+            .OrderBy(Entry => Entry.Key, StringComparer.Ordinal)
+            .Select(Pair =>
+            {
+                var Enc = Uri.EscapeDataString(Pair.Key);
+                return new UiTreeRow(
+                    Pair.Key,
+                    Pair.Key,
+                    $"{Pair.Value.TargetKind} preset",
+                    EditorResourceUris.IconSource("style"),
+                    0,
+                    string.Equals(Pair.Key, SelectedPresetId, StringComparison.Ordinal),
+                    false,
+                    false,
+                    "editor.uistyle-select-preset:" + Enc,
+                    string.Empty,
+                    "uiStylePreset-" + Enc,
+                    string.Empty);
+            }).ToArray();
+        PresetsTreeView.SetRows(PresetRows);
+        Markup.Append("<div class=\"ui-presets-tree\">")
+            .Append(PresetsTreeView.BuildLayout(default))
+            .Append("</div></div>");
         return Markup.ToString();
     }
 

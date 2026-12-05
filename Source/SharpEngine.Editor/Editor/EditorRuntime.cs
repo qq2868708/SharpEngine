@@ -67,6 +67,7 @@ public sealed partial class EditorRuntime
     private readonly HashSet<string> _collapsedHierarchy = new(StringComparer.OrdinalIgnoreCase);
     private float _seconds;
     private float _statsElapsed;
+    private int _statsFrames;
     private int _frameCount;
     private UiRect _lastViewport;
     private readonly Dictionary<string, string> _uiText = new(StringComparer.Ordinal);
@@ -741,16 +742,21 @@ public sealed partial class EditorRuntime
                 });
                 foreach (var diagnostic in frame.Diagnostics) Log(diagnostic);
             }
+            _statsFrames++;
             _statsElapsed += Math.Max(0, DeltaSeconds);
-            if (_statsElapsed > 0.3f || _frameCount == 1)
+            if (_statsElapsed >= 0.25f || _frameCount == 1)
             {
-                SetText("fps", DeltaSeconds > 0 ? $"{1 / DeltaSeconds:0} FPS" : "— FPS");
+                var AverageFps = _statsElapsed > 0.0001f
+                    ? _statsFrames / _statsElapsed
+                    : (DeltaSeconds > 0.0f ? 1.0f / DeltaSeconds : 0.0f);
+                SetText("fps", AverageFps > 0.0f ? $"{AverageFps:0} FPS" : "— FPS");
                 SetText("viewportStats",
                     $"{frame.EntityCount} entities · {TriangleCount} triangles · " +
                     $"{_world.Entities.Count(entity => entity.Kind == WorldEntityKind.Light)} scene lights · {PlayState}");
                 SetText("assetSource", $"{PlayState} · {_seconds:0.0}s");
                 if (PlayState == EditorPlayState.Playing) RefreshInspector();
                 _statsElapsed = 0;
+                _statsFrames = 0;
             }
         }
         _mcpSession?.Pump();
