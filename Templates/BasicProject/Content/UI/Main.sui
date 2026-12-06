@@ -12,6 +12,31 @@
     "project://ui/main-style"
   ],
   "viewModelContract": "game.main-screen@1",
+  "controller": "game.main-hud",
+  "animations": [
+    {
+      "name": "HudIntro",
+      "duration": 0.25,
+      "autoPlay": true,
+      "tracks": [
+        {
+          "targetId": "hud-panel",
+          "property": "Opacity",
+          "keyframes": [
+            {
+              "time": 0,
+              "value": 0
+            },
+            {
+              "time": 0.25,
+              "value": 1,
+              "easing": "EaseOut"
+            }
+          ]
+        }
+      ]
+    }
+  ],
   "designSamples": {
     "Default": {
       "title": "SharpEngine",

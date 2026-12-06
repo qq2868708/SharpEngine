@@ -120,3 +120,24 @@ public sealed partial class MainScreenViewModel : UiViewModelBase
         StatusMessage = "Ready";
     }
 }
+
+[UiController("game.main-hud", "Main HUD Controller")]
+public sealed partial class MainHudController : UiControllerBase
+{
+    [UiBindWidget("hud-health-bar")]
+    private ProgressBarWidget? HealthBar;
+
+    [UiBindWidget("hud-status-text")]
+    private TextWidget? StatusText;
+
+    [UiBindAnimation("HudIntro")]
+    private UiAnimationHandle? IntroAnimation;
+
+    protected override void OnMount()
+    {
+        if (HealthBar is not null && StatusText is not null && IntroAnimation is not null)
+        {
+            StatusText.Tooltip = $"Animation: {IntroAnimation.Name}";
+        }
+    }
+}

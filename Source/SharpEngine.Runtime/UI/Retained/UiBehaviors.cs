@@ -5,6 +5,62 @@ namespace SharpEngine.UI;
 
 public abstract class UiBehaviorBase
 {
+    private readonly struct DragCapabilityFlags
+    {
+        public DragCapabilityFlags(bool DragSource, bool DropTarget)
+        {
+            this.DragSource = DragSource;
+            this.DropTarget = DropTarget;
+        }
+
+        public bool DragSource
+        {
+            get;
+        }
+
+        public bool DropTarget
+        {
+            get;
+        }
+    }
+
+    private static readonly ConditionalWeakTable<Type, object> CapabilityBoxCache = new();
+
+    internal bool IsDragSource
+    {
+        get
+        {
+            return this is IUiDragSource || ResolveCapabilities(GetType()).DragSource;
+        }
+    }
+
+    internal bool IsDropTarget
+    {
+        get
+        {
+            return this is IUiDropTarget || ResolveCapabilities(GetType()).DropTarget;
+        }
+    }
+
+    private static DragCapabilityFlags ResolveCapabilities(Type BehaviorType)
+    {
+        object? Boxed;
+        if (CapabilityBoxCache.TryGetValue(BehaviorType, out Boxed) && Boxed is DragCapabilityFlags Cached)
+        {
+            return Cached;
+        }
+        const BindingFlags Flags = BindingFlags.Instance | BindingFlags.NonPublic | BindingFlags.Public;
+        var TryBegin = BehaviorType.GetMethod(nameof(TryBeginDrag), Flags);
+        var CanAccept = BehaviorType.GetMethod(nameof(CanAcceptDrop), Flags);
+        var OnDropMethod = BehaviorType.GetMethod(nameof(OnDrop), Flags);
+        var HasDrag = TryBegin is not null && TryBegin.DeclaringType != typeof(UiBehaviorBase);
+        var HasDrop = (CanAccept is not null && CanAccept.DeclaringType != typeof(UiBehaviorBase)) ||
+            (OnDropMethod is not null && OnDropMethod.DeclaringType != typeof(UiBehaviorBase));
+        var FlagsValue = new DragCapabilityFlags(HasDrag, HasDrop);
+        CapabilityBoxCache.AddOrUpdate(BehaviorType, FlagsValue);
+        return FlagsValue;
+    }
+
     public UiWidget? Owner
     {
         get;
@@ -38,6 +94,29 @@ public abstract class UiBehaviorBase
     }
 
     protected virtual void OnPointerUp(float X, float Y, uint Button)
+    {
+    }
+
+    protected virtual UiDragPayload? TryBeginDrag(float X, float Y)
+    {
+        return null;
+    }
+
+    protected virtual void OnDragCompleted(UiDragPayload Payload, bool Accepted)
+    {
+    }
+
+    protected virtual bool CanAcceptDrop(UiDragPayload Payload)
+    {
+        return false;
+    }
+
+    protected virtual bool OnDrop(UiDragPayload Payload, float X, float Y)
+    {
+        return false;
+    }
+
+    protected virtual void OnDragHoverChanged(UiDragPayload? Payload, bool IsHovered)
     {
     }
 
@@ -108,6 +187,58 @@ public abstract class UiBehaviorBase
         }
         OnPointerUp(X, Y, Button);
     }
+
+    internal UiDragPayload? TryBeginDragInternal(float X, float Y)
+    {
+        if (!IsAttached)
+        {
+            return null;
+        }
+        return TryBeginDrag(X, Y);
+    }
+
+    internal void DragCompletedInternal(UiDragPayload Payload, bool Accepted)
+    {
+        if (!IsAttached)
+        {
+            return;
+        }
+        OnDragCompleted(Payload, Accepted);
+    }
+
+    internal bool CanAcceptDropInternal(UiDragPayload Payload)
+    {
+        if (!IsAttached)
+        {
+            return false;
+        }
+        return CanAcceptDrop(Payload);
+    }
+
+    internal bool DropInternal(UiDragPayload Payload, float X, float Y)
+    {
+        if (!IsAttached)
+        {
+            return false;
+        }
+        return OnDrop(Payload, X, Y);
+    }
+
+    internal void DragHoverChangedInternal(UiDragPayload? Payload, bool IsHovered)
+    {
+        if (!IsAttached)
+        {
+            return;
+        }
+        OnDragHoverChanged(Payload, IsHovered);
+    }
+}
+
+public interface IUiGeneratedBehavior
+{
+    bool TryGetUiProperty(string PropertyName, out object? Value);
+
+    bool TrySetUiProperty(string PropertyName, object? Value);
 }
 
 public sealed record UiBehaviorMetadata(
@@ -123,6 +254,17 @@ public static class UiBehaviorRegistry
     private static readonly object Sync = new();
     private static readonly Dictionary<string, UiBehaviorMetadata> MetadataById = new(StringComparer.Ordinal);
     private static readonly ConditionalWeakTable<Assembly, List<string>> ScannedAssemblies = new();
+    private static readonly ConditionalWeakTable<Type, Func<UiBehaviorBase>> GeneratedFactories = new();
+
+    public static void RegisterGeneratedFactory(Type BehaviorType, Func<UiBehaviorBase> Factory)
+    {
+        ArgumentNullException.ThrowIfNull(BehaviorType);
+        ArgumentNullException.ThrowIfNull(Factory);
+        lock (Sync)
+        {
+            GeneratedFactories.AddOrUpdate(BehaviorType, Factory);
+        }
+    }
 
     public static void RegisterAssembly(Assembly TargetAssembly)
     {
@@ -239,6 +381,17 @@ public static class UiBehaviorRegistry
             return false;
         }
         Metadata = Found;
+        Func<UiBehaviorBase>? FastFactory;
+        bool HasFactory;
+        lock (Sync)
+        {
+            HasFactory = GeneratedFactories.TryGetValue(Found.BehaviorType, out FastFactory);
+        }
+        if (HasFactory && FastFactory is not null)
+        {
+            Behavior = FastFactory();
+            return Behavior is not null;
+        }
         Behavior = Activator.CreateInstance(Found.BehaviorType) as UiBehaviorBase;
         return Behavior is not null;
     }

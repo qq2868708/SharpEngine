@@ -285,11 +285,16 @@ internal sealed partial class UiAssetEditorInstance
 
     private void UpdateCanvas(float DeltaSeconds)
     {
-        if (DeltaSeconds > 0.0f &&
-            string.Equals(Mode, "Preview", StringComparison.Ordinal) &&
-            ActiveScreenInstance is not null)
+        if (DeltaSeconds > 0.0f && ActiveScreenInstance is not null)
         {
-            ActiveScreenInstance.Tick(DeltaSeconds);
+            if (string.Equals(Mode, "Preview", StringComparison.Ordinal))
+            {
+                ActiveScreenInstance.Tick(DeltaSeconds);
+            }
+            else if (ActiveScreenInstance.HasPlayingAnimations)
+            {
+                ActiveScreenInstance.TickAnimationsOnly(DeltaSeconds);
+            }
         }
         UiEditorHostBridge.UpdateCanvasHost(
             Context,
@@ -377,6 +382,10 @@ internal sealed partial class UiAssetEditorInstance
             EffectiveSampleJson,
             DocumentAssetId: Context.Asset.Id);
         ActiveScreenInstance.Session.RefreshAll();
+        if (!IsPreviewMode)
+        {
+            ActiveScreenInstance.StopAllDocumentAnimations(ResetTargets: true);
+        }
 
         for (var Index = 0; Index < ActiveScreenInstance.Diagnostics.Count; Index++)
         {

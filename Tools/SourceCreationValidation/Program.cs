@@ -93,6 +93,19 @@ Check(!File.ReadAllText(component.Path!).Contains("OnInitialize"), "minimal comp
 Check(!sources.Create(new("Source/Game/Game.csproj", "Actors/AI", "Brain", "component")).Success, "existing source is never overwritten");
 Check(!sources.Create(new("Source/Game.Editor/Game.Editor.csproj", "", "Bad", "component")).Success, "Editor Modules reject scene components");
 Check(sources.Create(new("Source/Game.Editor/Game.Editor.csproj", "Tools", "Helper", "class")).Success, "Editor plain class is supported");
+var UiControllerSource = sources.Create(new("Source/Game/Game.csproj", "UI", "SampleHudController", "ui-controller", CustomTypeId: "sample.ui.sample-hud"));
+var UiBehaviorSource = sources.Create(new("Source/Game/Game.csproj", "UI", "SamplePulseBehavior", "ui-behavior", CustomTypeId: "sample.ui.sample-pulse"));
+var UiViewModelSource = sources.Create(new("Source/Game/Game.csproj", "UI", "SampleHudViewModel", "ui-viewmodel", CustomTypeId: "sample.ui.sample-vm@1"));
+var UiWidgetSource = sources.Create(new("Source/Game/Game.csproj", "UI", "SampleBadgeWidget", "ui-widget", CustomTypeId: "sample.ui.sample-badge"));
+Check(UiControllerSource.Success && File.ReadAllText(UiControllerSource.Path!).Contains("partial class SampleHudController"), "Runtime ui-controller template generates partial UiControllerBase");
+Check(UiBehaviorSource.Success && File.ReadAllText(UiBehaviorSource.Path!).Contains("partial class SamplePulseBehavior"), "Runtime ui-behavior template generates partial UiBehaviorBase");
+Check(UiViewModelSource.Success && File.ReadAllText(UiViewModelSource.Path!).Contains("partial class SampleHudViewModel"), "Runtime ui-viewmodel template generates partial UiViewModelBase");
+Check(UiWidgetSource.Success && File.ReadAllText(UiWidgetSource.Path!).Contains("[UiWidget("), "Runtime ui-widget template generates [UiWidget] class");
+foreach (var RejectedTemplate in new[] { "ui-controller", "ui-behavior", "ui-viewmodel", "ui-widget" })
+{
+    Check(!sources.Create(new("Source/Game.Editor/Game.Editor.csproj", "UI", "BadUi_" + RejectedTemplate.Replace("-", "_"), RejectedTemplate)).Success,
+        "Editor Modules reject UI template: " + RejectedTemplate);
+}
 var editorProject = Path.Combine(root, "Source", "Game.Editor", "Game.Editor.csproj");
 File.WriteAllText(editorProject, File.ReadAllText(editorProject).Replace("</Project>", "<ItemGroup><Compile Remove=\"Excluded/**/*.cs\" /></ItemGroup></Project>"));
 var excluded = sources.Create(new("Source/Game.Editor/Game.Editor.csproj", "Excluded", "Ignored", "class"));
@@ -108,6 +121,22 @@ var input = InputRuntimeService.Load(runtime.Assets!);
 using var service = new ProjectCodeService(runtime, input, null);
 WaitFor("Idle");
 Check(runtime.Components!.Find(component.ComponentTypeId!) is not null, "automatic build loads new component with shared base type");
+SharpEngine.UI.UiControllerBase? CreatedUiController;
+SharpEngine.UI.UiControllerMetadata? CreatedUiControllerMeta;
+SharpEngine.UI.UiBehaviorBase? CreatedUiBehavior;
+SharpEngine.UI.UiBehaviorMetadata? CreatedUiBehaviorMeta;
+SharpEngine.UI.UiWidget? CreatedUiWidget;
+Check(SharpEngine.UI.UiControllerRegistry.TryCreate("sample.ui.sample-hud", out CreatedUiController, out CreatedUiControllerMeta) &&
+      CreatedUiController is SharpEngine.UI.IUiGeneratedController,
+    "automatic build compiles ui-controller with UiControllerBehaviorGenerator");
+Check(SharpEngine.UI.UiBehaviorRegistry.TryCreate("sample.ui.sample-pulse", out CreatedUiBehavior, out CreatedUiBehaviorMeta) &&
+      CreatedUiBehavior is SharpEngine.UI.IUiGeneratedBehavior,
+    "automatic build compiles ui-behavior with UiControllerBehaviorGenerator");
+Check(SharpEngine.UI.UiViewModelRegistry.TryCreateDefault("sample.ui.sample-vm@1") is not null,
+    "automatic build registers ui-viewmodel via UiViewModelGenerator");
+Check(SharpEngine.UI.UiCustomWidgetRegistry.TryCreate("sample.ui.sample-badge", out CreatedUiWidget) &&
+      CreatedUiWidget is not null,
+    "automatic build registers ui-widget custom widget");
 if (args.Contains("--settings-only"))
 {
     JsonNode Page() => JsonNode.Parse(runtime.DescribeSettingsJson())!["pages"]!.AsArray().Single(page => page!["id"]!.GetValue<string>() == "sample.reload")!;

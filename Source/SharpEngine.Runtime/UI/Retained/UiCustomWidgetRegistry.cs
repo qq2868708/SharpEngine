@@ -192,6 +192,16 @@ public static class UiCustomWidgetRegistry
             {
                 continue;
             }
+            var GenController = Target as IUiGeneratedController;
+            var GenBehavior = Target as IUiGeneratedBehavior;
+            if (GenController is not null && GenController.TrySetUiProperty(Match.Name, Pair.Value))
+            {
+                continue;
+            }
+            if (GenBehavior is not null && GenBehavior.TrySetUiProperty(Match.Name, Pair.Value))
+            {
+                continue;
+            }
             object? Converted;
             if (UiValueConverter.TryConvertObject(Pair.Value, Match.Property.PropertyType, out Converted))
             {

@@ -242,7 +242,7 @@ internal sealed partial class UiAssetEditorInstance
     {
         return TypeName switch
         {
-            "Canvas" or "Overlay" or "ScrollView" or "Panel" => "control-container",
+            "Canvas" or "Overlay" or "ScrollView" or "Panel" or "WrapStack" or "UniformGrid" => "control-container",
             "HorizontalStack" => "control-horizontal",
             "VerticalStack" => "control-vertical",
             "Slot" => "control-slot",
@@ -258,7 +258,7 @@ internal sealed partial class UiAssetEditorInstance
             "Slider" => "control-slider",
             "ProgressBar" => "control-progress",
             "ColorPicker" => "style",
-            "TreeView" => "list",
+            "TreeView" or "ListView" => "list",
             _ => "ui",
         };
     }
@@ -274,9 +274,9 @@ internal sealed partial class UiAssetEditorInstance
 
     private static readonly (string Key, string Label, string Badge, string[] Types)[] BuiltinPaletteCategories =
     [
-        ("Panel", "Panel", "Panel", ["Canvas", "Overlay", "HorizontalStack", "VerticalStack", "ScrollView"]),
+        ("Panel", "Panel", "Panel", ["Canvas", "Overlay", "HorizontalStack", "VerticalStack", "WrapStack", "UniformGrid", "ScrollView"]),
         ("Common", "Common", "Common", ["Panel", "Text", "Image", "Button", "CheckBox", "ProgressBar", "Slider"]),
-        ("Input", "Input", "Input", ["TextInput", "NumberInput", "Select", "ColorPicker", "TreeView"]),
+        ("Input", "Input", "Input", ["TextInput", "NumberInput", "Select", "ColorPicker", "TreeView", "ListView"]),
         ("Primitives", "Primitives", "Template", ["Slot", "WidgetUse", "If", "Repeat"]),
     ];
 
@@ -641,6 +641,14 @@ internal sealed partial class UiAssetEditorInstance
             ControllerOptions,
             "editor.ui-doc:controller:",
             IsReadOnly));
+        Markup.Append("<div class=\"ui-element-tools\">")
+            .Append(UiEditorHostBridge.BuildButton(
+                "uiDocCreateController",
+                "Create C# Controller",
+                "editor.ui-doc:createController",
+                !IsReadOnly && !string.IsNullOrWhiteSpace(Context.Runtime.ProjectRoot),
+                "asset-button"))
+            .Append("</div>");
 
         if (ActiveCtrlMeta is not null && ActiveCtrlMeta.WidgetSlots.Count > 0)
         {
@@ -685,6 +693,170 @@ internal sealed partial class UiAssetEditorInstance
                 Attached,
                 "editor.ui-doc:toggleStyle:" + Option.Id,
                 IsReadOnly));
+        }
+
+        AppendAnimationsSection(Markup, Doc);
+    }
+
+    private void AppendAnimationsSection(StringBuilder Markup, UiDocumentAsset Doc)
+    {
+        Markup.Append("<div class=\"ui-section-subtitle\">Animations</div>");
+        Markup.Append("<div class=\"ui-element-tools\">")
+            .Append(UiEditorHostBridge.BuildButton("uiAnimPresetFadeIn", "+ FadeIn", "editor.ui-anim:preset:FadeIn", !IsReadOnly, "asset-button"))
+            .Append(UiEditorHostBridge.BuildButton("uiAnimPresetPopIn", "+ PopIn", "editor.ui-anim:preset:PopIn", !IsReadOnly, "asset-button"))
+            .Append(UiEditorHostBridge.BuildButton("uiAnimPresetPulse", "+ Pulse", "editor.ui-anim:preset:Pulse", !IsReadOnly, "asset-button"))
+            .Append(UiEditorHostBridge.BuildButton("uiAnimStopAll", "Stop Preview", "editor.ui-anim:stopAll", true, "asset-button"))
+            .Append("</div>");
+
+        if (Doc.Animations.Count == 0)
+        {
+            Markup.Append("<div class=\"ui-section-empty\">No animations authored. Add a preset or define \"animations\" in .sui.</div>");
+            return;
+        }
+
+        var TargetOptions = Doc.DescendantsAndSelf()
+            .Where(Node => !string.IsNullOrWhiteSpace(Node.Id))
+            .Select(Node => (Node.Id, $"{(string.IsNullOrWhiteSpace(Node.Name) ? Node.Id : Node.Name)} (#{Node.Id})"))
+            .ToArray();
+        var PropertyOptions = new (string Id, string Label)[]
+        {
+            ("Opacity", "Opacity"),
+            ("OffsetX", "OffsetX"),
+            ("OffsetY", "OffsetY"),
+            ("Scale", "Scale"),
+            ("BackgroundColor", "BackgroundColor"),
+            ("TextColor", "TextColor"),
+            ("BorderColor", "BorderColor"),
+        };
+        var EasingOptions = new (string Id, string Label)[]
+        {
+            ("SmoothStep", "SmoothStep"),
+            ("Linear", "Linear"),
+            ("EaseIn", "EaseIn"),
+            ("EaseOut", "EaseOut"),
+            ("EaseInOut", "EaseInOut"),
+            ("BackOut", "BackOut"),
+        };
+
+        for (var ClipIndex = 0; ClipIndex < Doc.Animations.Count; ClipIndex++)
+        {
+            var Clip = Doc.Animations[ClipIndex];
+            var Tracks = Clip.Tracks ?? Array.Empty<UiAnimationTrackData>();
+            Markup.Append("<div class=\"ui-behavior-card\">");
+            Markup.Append("<div class=\"ui-behavior-card-header\"><span>")
+                .Append(AssetEditorInstanceUtilities.Escape($"{Clip.Name} ({Clip.Duration:0.##}s)"))
+                .Append("</span>")
+                .Append(UiEditorHostBridge.BuildButton(
+                    $"uiAnimPlay-{ClipIndex}",
+                    "Preview",
+                    $"editor.ui-anim:play:{ClipIndex}",
+                    true,
+                    "asset-button"))
+                .Append(UiEditorHostBridge.BuildButton(
+                    $"uiAnimRemove-{ClipIndex}",
+                    "Remove",
+                    $"editor.ui-anim:remove:{ClipIndex}",
+                    !IsReadOnly,
+                    "asset-button"))
+                .Append("</div>");
+
+            Markup.Append(AssetEditorInstanceUtilities.Field(
+                "Clip Name",
+                Clip.Name,
+                $"editor.ui-anim:name:{ClipIndex}:",
+                IsReadOnly,
+                Id: $"uiAnimName-{ClipIndex}"));
+            Markup.Append(UiValueEditors.Number(
+                "Duration (s)",
+                new UiValueInput(
+                    $"uiAnimDur-{ClipIndex}",
+                    Clip.Duration.ToString("0.###", CultureInfo.InvariantCulture),
+                    $"editor.ui-anim:duration:{ClipIndex}:",
+                    IsReadOnly,
+                    "number")));
+            Markup.Append(UiValueEditors.Boolean(
+                "AutoPlay",
+                $"uiAnimAutoPlay-{ClipIndex}",
+                Clip.AutoPlay,
+                $"editor.ui-anim:toggleAutoPlay:{ClipIndex}",
+                IsReadOnly));
+            Markup.Append(UiValueEditors.Boolean(
+                "Loop",
+                $"uiAnimLoop-{ClipIndex}",
+                Clip.Loop,
+                $"editor.ui-anim:toggleLoop:{ClipIndex}",
+                IsReadOnly));
+
+            for (var TrackIndex = 0; TrackIndex < Tracks.Count; TrackIndex++)
+            {
+                var Track = Tracks[TrackIndex];
+                var IsColorProp = Track.Property.EndsWith("Color", StringComparison.Ordinal);
+                var StartText = Track.Keyframes.Count > 0
+                    ? (IsColorProp
+                        ? (Track.Keyframes[0].Color ?? "#ffffff")
+                        : (Track.Keyframes[0].Value?.ToString("0.###", CultureInfo.InvariantCulture) ?? "0"))
+                    : (IsColorProp ? "#ffffff" : "0");
+                var EndText = Track.Keyframes.Count > 1
+                    ? (IsColorProp
+                        ? (Track.Keyframes[Track.Keyframes.Count - 1].Color ?? "#ffffff")
+                        : (Track.Keyframes[Track.Keyframes.Count - 1].Value?.ToString("0.###", CultureInfo.InvariantCulture) ?? "1"))
+                    : StartText;
+                var EndEasing = Track.Keyframes.Count > 0
+                    ? Track.Keyframes[Track.Keyframes.Count - 1].Easing
+                    : "SmoothStep";
+
+                Markup.Append(UiValueEditors.Choice(
+                    $"Track {TrackIndex + 1} Target",
+                    $"uiAnimTarget-{ClipIndex}-{TrackIndex}",
+                    Track.TargetId,
+                    TargetOptions,
+                    $"editor.ui-anim:trackTarget:{ClipIndex}:{TrackIndex}:",
+                    IsReadOnly));
+                Markup.Append(UiValueEditors.Choice(
+                    "Property",
+                    $"uiAnimProp-{ClipIndex}-{TrackIndex}",
+                    Track.Property,
+                    PropertyOptions,
+                    $"editor.ui-anim:trackProp:{ClipIndex}:{TrackIndex}:",
+                    IsReadOnly));
+                Markup.Append(AssetEditorInstanceUtilities.Field(
+                    "Start Value",
+                    StartText,
+                    $"editor.ui-anim:trackStart:{ClipIndex}:{TrackIndex}:",
+                    IsReadOnly,
+                    Id: $"uiAnimStart-{ClipIndex}-{TrackIndex}"));
+                Markup.Append(AssetEditorInstanceUtilities.Field(
+                    "End Value",
+                    EndText,
+                    $"editor.ui-anim:trackEnd:{ClipIndex}:{TrackIndex}:",
+                    IsReadOnly,
+                    Id: $"uiAnimEnd-{ClipIndex}-{TrackIndex}"));
+                Markup.Append(UiValueEditors.Choice(
+                    "Easing",
+                    $"uiAnimEase-{ClipIndex}-{TrackIndex}",
+                    EndEasing,
+                    EasingOptions,
+                    $"editor.ui-anim:trackEase:{ClipIndex}:{TrackIndex}:",
+                    IsReadOnly));
+                Markup.Append("<div class=\"ui-element-tools\">")
+                    .Append(UiEditorHostBridge.BuildButton(
+                        $"uiAnimDelTrack-{ClipIndex}-{TrackIndex}",
+                        "Remove Track",
+                        $"editor.ui-anim:removeTrack:{ClipIndex}:{TrackIndex}",
+                        !IsReadOnly,
+                        "asset-button"))
+                    .Append("</div>");
+            }
+
+            Markup.Append("<div class=\"ui-element-tools\">")
+                .Append(UiEditorHostBridge.BuildButton(
+                    $"uiAnimAddTrack-{ClipIndex}",
+                    "+ Add Track",
+                    $"editor.ui-anim:addTrack:{ClipIndex}",
+                    !IsReadOnly,
+                    "asset-button"))
+                .Append("</div>");
+            Markup.Append("</div>");
         }
     }
 
@@ -758,12 +930,23 @@ internal sealed partial class UiAssetEditorInstance
         {
             case "HorizontalStack":
             case "VerticalStack":
+            case "WrapStack":
+            case "UniformGrid":
             case "Repeat":
                 Markup.Append(UiValueEditors.Number("Gap", new UiValueInput("uiPropGap", (Props.Gap ?? 4.0f).ToString("0.##", CultureInfo.InvariantCulture), "editor.ui-prop:gap:", IsReadOnly, "number")));
+                if (Node.Type == "UniformGrid")
+                {
+                    Markup.Append(UiValueEditors.Number("Columns", new UiValueInput("uiPropColumns", (Props.Columns ?? 4).ToString(CultureInfo.InvariantCulture), "editor.ui-prop:columns:", IsReadOnly, "integer")));
+                }
                 if (Node.Type == "Repeat")
                 {
                     Markup.Append(AssetEditorInstanceUtilities.Field("Items Path", Props.ItemsPath ?? string.Empty, "editor.ui-prop:itemsPath:", IsReadOnly, Id: "uiPropItemsPath"));
                 }
+                break;
+            case "ListView":
+                Markup.Append(AssetEditorInstanceUtilities.Field("Items Path", Props.ItemsPath ?? string.Empty, "editor.ui-prop:itemsPath:", IsReadOnly, Id: "uiPropItemsPath"));
+                Markup.Append(UiValueEditors.Number("Item Height", new UiValueInput("uiPropItemHeight", (Props.ItemHeight ?? 32.0f).ToString("0.##", CultureInfo.InvariantCulture), "editor.ui-prop:itemHeight:", IsReadOnly, "number")));
+                Markup.Append(UiValueEditors.Number("Gap", new UiValueInput("uiPropGap", (Props.Gap ?? 2.0f).ToString("0.##", CultureInfo.InvariantCulture), "editor.ui-prop:gap:", IsReadOnly, "number")));
                 break;
             case "If":
                 Markup.Append(AssetEditorInstanceUtilities.Field("Condition Path", Props.ConditionPath ?? string.Empty, "editor.ui-prop:conditionPath:", IsReadOnly, Id: "uiPropConditionPath"));
@@ -799,6 +982,15 @@ internal sealed partial class UiAssetEditorInstance
                     UiEditorHostBridge.BuildAssetOptions(Context.Runtime.Assets, "Texture", "(None)"),
                     "editor.ui-prop:imageAsset:",
                     IsReadOnly));
+                Markup.Append(AssetEditorInstanceUtilities.Field(
+                    "9-Slice Margins",
+                    Props.NineSliceMargins.HasValue
+                        ? $"{Props.NineSliceMargins.Value.Left:0.##}, {Props.NineSliceMargins.Value.Top:0.##}, {Props.NineSliceMargins.Value.Right:0.##}, {Props.NineSliceMargins.Value.Bottom:0.##}"
+                        : string.Empty,
+                    "editor.ui-prop:nineSliceMargins:",
+                    IsReadOnly,
+                    Hint: "L, T, R, B",
+                    Id: "uiPropNineSlice"));
                 Markup.Append(UiValueEditors.Boolean("Preserve Aspect", "uiPropAspect", Props.PreserveAspect ?? true, "editor.ui-prop:toggleAspect", IsReadOnly));
                 break;
             case "Slot":
@@ -1541,6 +1733,10 @@ internal sealed partial class UiAssetEditorInstance
         {
             return HandleBehaviorAction(Action["editor.ui-behavior:".Length..]);
         }
+        if (Action.StartsWith("editor.ui-anim:", StringComparison.Ordinal))
+        {
+            return HandleAnimationAction(Action["editor.ui-anim:".Length..]);
+        }
         if (Action.StartsWith("editor.ui-local:", StringComparison.Ordinal))
         {
             return HandleLocalStyleAction(Action["editor.ui-local:".Length..]);
@@ -1612,6 +1808,10 @@ internal sealed partial class UiAssetEditorInstance
         {
             return SyncMissingControllerWidgetSlots(Doc);
         }
+        if (string.Equals(Payload, "createController", StringComparison.Ordinal))
+        {
+            return ScaffoldCSharpControllerForDocument(Doc);
+        }
         if (Payload.StartsWith("toggleStyle:", StringComparison.Ordinal))
         {
             var UriVal = Payload["toggleStyle:".Length..].Trim();
@@ -1625,7 +1825,7 @@ internal sealed partial class UiAssetEditorInstance
             {
                 Styles.Add(UriVal);
             }
-            CommitDocument(UiDocumentAsset.Create(Doc.Name, Doc.Root, Doc.ReferenceSize, Doc.Theme, Styles, Doc.ViewModelContract, Doc.Parameters, Doc.DesignSamples, Doc.Controller));
+            CommitDocument(UiDocumentAsset.Create(Doc.Name, Doc.Root, Doc.ReferenceSize, Doc.Theme, Styles, Doc.ViewModelContract, Doc.Parameters, Doc.DesignSamples, Doc.Controller, Doc.Animations));
             return true;
         }
 
@@ -1641,7 +1841,7 @@ internal sealed partial class UiAssetEditorInstance
             case "name":
                 if (!string.IsNullOrWhiteSpace(Val))
                 {
-                    CommitDocument(UiDocumentAsset.Create(Val, Doc.Root, Doc.ReferenceSize, Doc.Theme, Doc.Styles, Doc.ViewModelContract, Doc.Parameters, Doc.DesignSamples, Doc.Controller));
+                    CommitDocument(UiDocumentAsset.Create(Val, Doc.Root, Doc.ReferenceSize, Doc.Theme, Doc.Styles, Doc.ViewModelContract, Doc.Parameters, Doc.DesignSamples, Doc.Controller, Doc.Animations));
                 }
                 return true;
             case "refWidth":
@@ -1649,7 +1849,7 @@ internal sealed partial class UiAssetEditorInstance
                 float W;
                 if (float.TryParse(Val, NumberStyles.Float, CultureInfo.InvariantCulture, out W) && W > 64.0f)
                 {
-                    CommitDocument(UiDocumentAsset.Create(Doc.Name, Doc.Root, new UiSize(W, Doc.ReferenceSize.Height), Doc.Theme, Doc.Styles, Doc.ViewModelContract, Doc.Parameters, Doc.DesignSamples, Doc.Controller));
+                    CommitDocument(UiDocumentAsset.Create(Doc.Name, Doc.Root, new UiSize(W, Doc.ReferenceSize.Height), Doc.Theme, Doc.Styles, Doc.ViewModelContract, Doc.Parameters, Doc.DesignSamples, Doc.Controller, Doc.Animations));
                 }
                 return true;
             }
@@ -1658,21 +1858,392 @@ internal sealed partial class UiAssetEditorInstance
                 float H;
                 if (float.TryParse(Val, NumberStyles.Float, CultureInfo.InvariantCulture, out H) && H > 64.0f)
                 {
-                    CommitDocument(UiDocumentAsset.Create(Doc.Name, Doc.Root, new UiSize(Doc.ReferenceSize.Width, H), Doc.Theme, Doc.Styles, Doc.ViewModelContract, Doc.Parameters, Doc.DesignSamples, Doc.Controller));
+                    CommitDocument(UiDocumentAsset.Create(Doc.Name, Doc.Root, new UiSize(Doc.ReferenceSize.Width, H), Doc.Theme, Doc.Styles, Doc.ViewModelContract, Doc.Parameters, Doc.DesignSamples, Doc.Controller, Doc.Animations));
                 }
                 return true;
             }
             case "theme":
-                CommitDocument(UiDocumentAsset.Create(Doc.Name, Doc.Root, Doc.ReferenceSize, string.IsNullOrEmpty(Val) ? null : Val, Doc.Styles, Doc.ViewModelContract, Doc.Parameters, Doc.DesignSamples, Doc.Controller));
+                CommitDocument(UiDocumentAsset.Create(Doc.Name, Doc.Root, Doc.ReferenceSize, string.IsNullOrEmpty(Val) ? null : Val, Doc.Styles, Doc.ViewModelContract, Doc.Parameters, Doc.DesignSamples, Doc.Controller, Doc.Animations));
                 return true;
             case "contract":
-                CommitDocument(UiDocumentAsset.Create(Doc.Name, Doc.Root, Doc.ReferenceSize, Doc.Theme, Doc.Styles, string.IsNullOrEmpty(Val) ? null : Val, Doc.Parameters, Doc.DesignSamples, Doc.Controller));
+                CommitDocument(UiDocumentAsset.Create(Doc.Name, Doc.Root, Doc.ReferenceSize, Doc.Theme, Doc.Styles, string.IsNullOrEmpty(Val) ? null : Val, Doc.Parameters, Doc.DesignSamples, Doc.Controller, Doc.Animations));
                 return true;
             case "controller":
-                CommitDocument(UiDocumentAsset.Create(Doc.Name, Doc.Root, Doc.ReferenceSize, Doc.Theme, Doc.Styles, Doc.ViewModelContract, Doc.Parameters, Doc.DesignSamples, string.IsNullOrEmpty(Val) ? null : Val));
+                CommitDocument(UiDocumentAsset.Create(Doc.Name, Doc.Root, Doc.ReferenceSize, Doc.Theme, Doc.Styles, Doc.ViewModelContract, Doc.Parameters, Doc.DesignSamples, string.IsNullOrEmpty(Val) ? null : Val, Doc.Animations));
                 return true;
         }
         return false;
+    }
+
+    private bool HandleAnimationAction(string Payload)
+    {
+        var Doc = CurrentDocument;
+        if (Doc is null)
+        {
+            return false;
+        }
+        if (string.Equals(Payload, "stopAll", StringComparison.Ordinal))
+        {
+            ActiveScreenInstance?.StopAllDocumentAnimations(ResetTargets: true);
+            UpdateCanvas(0.0f);
+            return true;
+        }
+        if (Payload.StartsWith("play:", StringComparison.Ordinal))
+        {
+            int Index;
+            if (int.TryParse(Payload["play:".Length..], NumberStyles.Integer, CultureInfo.InvariantCulture, out Index) &&
+                Index >= 0 && Index < Doc.Animations.Count && ActiveScreenInstance is not null)
+            {
+                ActiveScreenInstance.StopAllDocumentAnimations(ResetTargets: true);
+                ActiveScreenInstance.PlayDocumentAnimation(Doc.Animations[Index].Name, Restart: true, Reverse: false);
+                UpdateCanvas(0.016f);
+            }
+            return true;
+        }
+        if (IsReadOnly)
+        {
+            return false;
+        }
+
+        if (Payload.StartsWith("preset:", StringComparison.Ordinal))
+        {
+            var PresetName = Payload["preset:".Length..].Trim();
+            var Selected = FindSelectedNode();
+            var TargetNode = Selected is not null && !string.Equals(Selected.Id, Doc.Root.Id, StringComparison.Ordinal)
+                ? Selected
+                : (Doc.Root.Children.Count > 0 ? Doc.Root.Children[0] : Doc.Root);
+            var TargetId = TargetNode.Id;
+            var BaseName = PresetName;
+            var ClipName = BaseName;
+            var Suffix = 2;
+            while (Doc.Animations.Any(Existing => string.Equals(Existing.Name, ClipName, StringComparison.OrdinalIgnoreCase)))
+            {
+                ClipName = BaseName + Suffix.ToString(CultureInfo.InvariantCulture);
+                Suffix++;
+            }
+
+            UiAnimationClipData NewClip = PresetName switch
+            {
+                "PopIn" => new UiAnimationClipData(
+                    ClipName,
+                    0.28f,
+                    false,
+                    true,
+                    [
+                        new UiAnimationTrackData(TargetId, "Opacity", [new UiAnimationKeyframeData(0.0f, 0.0f), new UiAnimationKeyframeData(0.28f, 1.0f, Easing: "EaseOut")]),
+                        new UiAnimationTrackData(TargetId, "Scale", [new UiAnimationKeyframeData(0.0f, 0.88f), new UiAnimationKeyframeData(0.28f, 1.0f, Easing: "BackOut")]),
+                    ]),
+                "Pulse" => new UiAnimationClipData(
+                    ClipName,
+                    0.8f,
+                    true,
+                    false,
+                    [
+                        new UiAnimationTrackData(TargetId, "Scale", [new UiAnimationKeyframeData(0.0f, 1.0f), new UiAnimationKeyframeData(0.4f, 1.05f, Easing: "EaseInOut"), new UiAnimationKeyframeData(0.8f, 1.0f, Easing: "EaseInOut")]),
+                    ]),
+                _ => new UiAnimationClipData(
+                    ClipName,
+                    0.25f,
+                    false,
+                    true,
+                    [
+                        new UiAnimationTrackData(TargetId, "Opacity", [new UiAnimationKeyframeData(0.0f, 0.0f), new UiAnimationKeyframeData(0.25f, 1.0f, Easing: "EaseOut")]),
+                    ]),
+            };
+
+            var NextClips = new List<UiAnimationClipData>(Doc.Animations)
+            {
+                NewClip,
+            };
+            CommitAnimations(Doc, NextClips);
+            return true;
+        }
+
+        if (Payload.StartsWith("remove:", StringComparison.Ordinal))
+        {
+            int Index;
+            if (int.TryParse(Payload["remove:".Length..], NumberStyles.Integer, CultureInfo.InvariantCulture, out Index) &&
+                Index >= 0 && Index < Doc.Animations.Count)
+            {
+                var NextClips = new List<UiAnimationClipData>(Doc.Animations);
+                NextClips.RemoveAt(Index);
+                CommitAnimations(Doc, NextClips);
+            }
+            return true;
+        }
+        if (Payload.StartsWith("toggleAutoPlay:", StringComparison.Ordinal))
+        {
+            int Index;
+            if (int.TryParse(Payload["toggleAutoPlay:".Length..], NumberStyles.Integer, CultureInfo.InvariantCulture, out Index) &&
+                Index >= 0 && Index < Doc.Animations.Count)
+            {
+                var NextClips = new List<UiAnimationClipData>(Doc.Animations);
+                NextClips[Index] = NextClips[Index] with
+                {
+                    AutoPlay = !NextClips[Index].AutoPlay,
+                };
+                CommitAnimations(Doc, NextClips);
+            }
+            return true;
+        }
+        if (Payload.StartsWith("toggleLoop:", StringComparison.Ordinal))
+        {
+            int Index;
+            if (int.TryParse(Payload["toggleLoop:".Length..], NumberStyles.Integer, CultureInfo.InvariantCulture, out Index) &&
+                Index >= 0 && Index < Doc.Animations.Count)
+            {
+                var NextClips = new List<UiAnimationClipData>(Doc.Animations);
+                NextClips[Index] = NextClips[Index] with
+                {
+                    Loop = !NextClips[Index].Loop,
+                };
+                CommitAnimations(Doc, NextClips);
+            }
+            return true;
+        }
+        if (Payload.StartsWith("addTrack:", StringComparison.Ordinal))
+        {
+            int Index;
+            if (int.TryParse(Payload["addTrack:".Length..], NumberStyles.Integer, CultureInfo.InvariantCulture, out Index) &&
+                Index >= 0 && Index < Doc.Animations.Count)
+            {
+                var Selected = FindSelectedNode() ?? Doc.Root;
+                var Clip = Doc.Animations[Index];
+                var Tracks = new List<UiAnimationTrackData>(Clip.Tracks ?? Array.Empty<UiAnimationTrackData>())
+                {
+                    new UiAnimationTrackData(
+                        Selected.Id,
+                        "OffsetY",
+                        [new UiAnimationKeyframeData(0.0f, 12.0f), new UiAnimationKeyframeData(Clip.Duration, 0.0f, Easing: "EaseOut")]),
+                };
+                var NextClips = new List<UiAnimationClipData>(Doc.Animations);
+                NextClips[Index] = Clip with
+                {
+                    Tracks = Tracks,
+                };
+                CommitAnimations(Doc, NextClips);
+            }
+            return true;
+        }
+
+        if (Payload.StartsWith("removeTrack:", StringComparison.Ordinal))
+        {
+            var Parts = Payload["removeTrack:".Length..].Split(':', 2);
+            int ClipIdx;
+            int TrackIdx;
+            if (Parts.Length == 2 &&
+                int.TryParse(Parts[0], NumberStyles.Integer, CultureInfo.InvariantCulture, out ClipIdx) &&
+                int.TryParse(Parts[1], NumberStyles.Integer, CultureInfo.InvariantCulture, out TrackIdx) &&
+                ClipIdx >= 0 && ClipIdx < Doc.Animations.Count)
+            {
+                var Clip = Doc.Animations[ClipIdx];
+                var Tracks = new List<UiAnimationTrackData>(Clip.Tracks ?? Array.Empty<UiAnimationTrackData>());
+                if (TrackIdx >= 0 && TrackIdx < Tracks.Count)
+                {
+                    Tracks.RemoveAt(TrackIdx);
+                    var NextClips = new List<UiAnimationClipData>(Doc.Animations);
+                    NextClips[ClipIdx] = Clip with
+                    {
+                        Tracks = Tracks,
+                    };
+                    CommitAnimations(Doc, NextClips);
+                }
+            }
+            return true;
+        }
+
+        var FirstColon = Payload.IndexOf(':');
+        if (FirstColon <= 0)
+        {
+            return false;
+        }
+        var Cmd = Payload[..FirstColon];
+        var Rest = Payload[(FirstColon + 1)..];
+        if (Cmd is "name" or "duration")
+        {
+            var SecondColon = Rest.IndexOf(':');
+            if (SecondColon <= 0)
+            {
+                return true;
+            }
+            int ClipIdx;
+            if (!int.TryParse(Rest[..SecondColon], NumberStyles.Integer, CultureInfo.InvariantCulture, out ClipIdx) ||
+                ClipIdx < 0 || ClipIdx >= Doc.Animations.Count)
+            {
+                return true;
+            }
+            var Value = Rest[(SecondColon + 1)..].Trim();
+            var NextClips = new List<UiAnimationClipData>(Doc.Animations);
+            if (Cmd == "name" && !string.IsNullOrWhiteSpace(Value))
+            {
+                NextClips[ClipIdx] = NextClips[ClipIdx] with
+                {
+                    Name = Value,
+                };
+                CommitAnimations(Doc, NextClips);
+            }
+            else if (Cmd == "duration")
+            {
+                float Dur;
+                if (float.TryParse(Value, NumberStyles.Float, CultureInfo.InvariantCulture, out Dur) &&
+                    float.IsFinite(Dur) && Dur > 0.01f)
+                {
+                    NextClips[ClipIdx] = NextClips[ClipIdx] with
+                    {
+                        Duration = Math.Clamp(Dur, 0.05f, 60.0f),
+                    };
+                    CommitAnimations(Doc, NextClips);
+                }
+            }
+            return true;
+        }
+
+        if (Cmd is "trackTarget" or "trackProp" or "trackStart" or "trackEnd" or "trackEase")
+        {
+            var Parts = Rest.Split(':', 3);
+            int ClipIdx;
+            int TrackIdx;
+            if (Parts.Length < 3 ||
+                !int.TryParse(Parts[0], NumberStyles.Integer, CultureInfo.InvariantCulture, out ClipIdx) ||
+                !int.TryParse(Parts[1], NumberStyles.Integer, CultureInfo.InvariantCulture, out TrackIdx) ||
+                ClipIdx < 0 || ClipIdx >= Doc.Animations.Count)
+            {
+                return true;
+            }
+            var Clip = Doc.Animations[ClipIdx];
+            var Tracks = new List<UiAnimationTrackData>(Clip.Tracks ?? Array.Empty<UiAnimationTrackData>());
+            if (TrackIdx < 0 || TrackIdx >= Tracks.Count)
+            {
+                return true;
+            }
+            var Track = Tracks[TrackIdx];
+            var Value = Parts[2].Trim();
+            var Keys = new List<UiAnimationKeyframeData>(Track.Keyframes);
+            if (Keys.Count == 0)
+            {
+                Keys.Add(new UiAnimationKeyframeData(0.0f, 0.0f));
+            }
+            if (Keys.Count == 1)
+            {
+                Keys.Add(new UiAnimationKeyframeData(Clip.Duration, 1.0f));
+            }
+
+            if (Cmd == "trackTarget" && !string.IsNullOrWhiteSpace(Value))
+            {
+                Track = Track with
+                {
+                    TargetId = Value,
+                };
+            }
+            else if (Cmd == "trackProp" && !string.IsNullOrWhiteSpace(Value))
+            {
+                var IsColor = Value.EndsWith("Color", StringComparison.Ordinal);
+                Track = Track with
+                {
+                    Property = Value,
+                    Keyframes = IsColor
+                        ? [new UiAnimationKeyframeData(0.0f, Color: "#1e293b"), new UiAnimationKeyframeData(Clip.Duration, Color: "#3b82f6")]
+                        : [new UiAnimationKeyframeData(0.0f, 0.0f), new UiAnimationKeyframeData(Clip.Duration, 1.0f)],
+                };
+            }
+            else if (Cmd == "trackStart")
+            {
+                var IsColor = Track.Property.EndsWith("Color", StringComparison.Ordinal);
+                if (IsColor)
+                {
+                    Keys[0] = Keys[0] with
+                    {
+                        Color = Value,
+                        Value = null,
+                    };
+                }
+                else
+                {
+                    float Parsed;
+                    if (float.TryParse(Value, NumberStyles.Float, CultureInfo.InvariantCulture, out Parsed))
+                    {
+                        Keys[0] = Keys[0] with
+                        {
+                            Value = Parsed,
+                            Color = null,
+                        };
+                    }
+                }
+                Track = Track with
+                {
+                    Keyframes = Keys,
+                };
+            }
+            else if (Cmd == "trackEnd")
+            {
+                var LastIdx = Keys.Count - 1;
+                var IsColor = Track.Property.EndsWith("Color", StringComparison.Ordinal);
+                if (IsColor)
+                {
+                    Keys[LastIdx] = Keys[LastIdx] with
+                    {
+                        Time = Clip.Duration,
+                        Color = Value,
+                        Value = null,
+                    };
+                }
+                else
+                {
+                    float Parsed;
+                    if (float.TryParse(Value, NumberStyles.Float, CultureInfo.InvariantCulture, out Parsed))
+                    {
+                        Keys[LastIdx] = Keys[LastIdx] with
+                        {
+                            Time = Clip.Duration,
+                            Value = Parsed,
+                            Color = null,
+                        };
+                    }
+                }
+                Track = Track with
+                {
+                    Keyframes = Keys,
+                };
+            }
+            else if (Cmd == "trackEase" && !string.IsNullOrWhiteSpace(Value))
+            {
+                var LastIdx = Keys.Count - 1;
+                Keys[LastIdx] = Keys[LastIdx] with
+                {
+                    Easing = Value,
+                };
+                Track = Track with
+                {
+                    Keyframes = Keys,
+                };
+            }
+
+            Tracks[TrackIdx] = Track;
+            var NextClips = new List<UiAnimationClipData>(Doc.Animations);
+            NextClips[ClipIdx] = Clip with
+            {
+                Tracks = Tracks,
+            };
+            CommitAnimations(Doc, NextClips);
+            return true;
+        }
+
+        return false;
+    }
+
+    private void CommitAnimations(UiDocumentAsset Doc, IReadOnlyList<UiAnimationClipData> Clips)
+    {
+        CommitDocument(UiDocumentAsset.Create(
+            Doc.Name,
+            Doc.Root,
+            Doc.ReferenceSize,
+            Doc.Theme,
+            Doc.Styles,
+            Doc.ViewModelContract,
+            Doc.Parameters,
+            Doc.DesignSamples,
+            Doc.Controller,
+            Clips));
     }
 
     private bool SyncMissingControllerWidgetSlots(UiDocumentAsset Doc)
@@ -1752,6 +2323,203 @@ internal sealed partial class UiAssetEditorInstance
         });
         CommitDocument(Doc.WithRoot(NextRoot), GeneratedNodes[0].Id);
         return true;
+    }
+
+    private bool ScaffoldCSharpControllerForDocument(UiDocumentAsset Doc)
+    {
+        if (Document.IsReadOnly)
+        {
+            return false;
+        }
+        var Modules = Context.Runtime.GetSourceModules();
+        SourceModule? RuntimeModule = null;
+        for (var Index = 0; Index < Modules.Count; Index++)
+        {
+            if (string.Equals(Modules[Index].Type, "Runtime", StringComparison.OrdinalIgnoreCase))
+            {
+                RuntimeModule = Modules[Index];
+                break;
+            }
+        }
+        if (RuntimeModule is null)
+        {
+            Context.Runtime.SetEditorStatus("Open a project with a Runtime Module before creating a C# UI Controller");
+            return false;
+        }
+
+        var RawTitle = Path.GetFileNameWithoutExtension(Context.Asset.RelativePath);
+        if (string.IsNullOrWhiteSpace(RawTitle))
+        {
+            RawTitle = Doc.Name;
+        }
+        var BaseName = ToPascalIdentifier(RawTitle, "Screen");
+        if (!BaseName.EndsWith("Controller", StringComparison.Ordinal))
+        {
+            BaseName += "Controller";
+        }
+
+        var BoundWidgets = CollectScaffoldBoundWidgets(Doc.Root);
+        var CandidateName = BaseName;
+        var CandidateTypeId = CSharpSourceCreation.BuildLowerContractId(RuntimeModule.RootNamespace, CandidateName);
+        if (UiControllerRegistry.TryGetMetadata(CandidateTypeId, out _))
+        {
+            CommitDocument(UiDocumentAsset.Create(
+                Doc.Name,
+                Doc.Root,
+                Doc.ReferenceSize,
+                Doc.Theme,
+                Doc.Styles,
+                Doc.ViewModelContract,
+                Doc.Parameters,
+                Doc.DesignSamples,
+                CandidateTypeId,
+                Doc.Animations));
+            Context.Runtime.SetEditorStatus($"Bound existing UI Controller '{CandidateTypeId}'");
+            return true;
+        }
+
+        CreateSourceResult Result = new(1, false, "SOURCE_CREATE_REJECTED", "Could not create C# Controller");
+        for (var Attempt = 1; Attempt <= 16; Attempt++)
+        {
+            CandidateName = Attempt == 1 ? BaseName : BaseName + Attempt.ToString(CultureInfo.InvariantCulture);
+            CandidateTypeId = CSharpSourceCreation.BuildLowerContractId(RuntimeModule.RootNamespace, CandidateName);
+            Result = Context.Runtime.CreateCSharpSource(new CreateSourceRequest(
+                RuntimeModule.ProjectPath,
+                "UI",
+                CandidateName,
+                "ui-controller",
+                CustomTypeId: CandidateTypeId,
+                BoundWidgets: BoundWidgets));
+            if (Result.Success ||
+                Result.Message.IndexOf("already exists", StringComparison.OrdinalIgnoreCase) < 0)
+            {
+                break;
+            }
+        }
+
+        if (!Result.Success)
+        {
+            Context.Runtime.SetEditorStatus($"Create C# Controller failed: {Result.Message}");
+            return false;
+        }
+
+        var BoundTypeId = !string.IsNullOrWhiteSpace(Result.ComponentTypeId) ? Result.ComponentTypeId! : CandidateTypeId;
+        CommitDocument(UiDocumentAsset.Create(
+            Doc.Name,
+            Doc.Root,
+            Doc.ReferenceSize,
+            Doc.Theme,
+            Doc.Styles,
+            Doc.ViewModelContract,
+            Doc.Parameters,
+            Doc.DesignSamples,
+            BoundTypeId,
+            Doc.Animations));
+        Context.Runtime.SetEditorStatus($"Created {CandidateName}.cs ({BoundTypeId}); project build queued");
+        return true;
+    }
+
+    private static IReadOnlyList<ScaffoldBoundWidgetSpec> CollectScaffoldBoundWidgets(UiWidgetNode Root)
+    {
+        var Specs = new List<ScaffoldBoundWidgetSpec>();
+        var SeenMembers = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
+        void Visit(UiWidgetNode Node, bool IsRoot)
+        {
+            if (!IsRoot && !string.IsNullOrWhiteSpace(Node.Id) &&
+                Node.Type is not ("If" or "Repeat" or "WidgetUse" or "Slot"))
+            {
+                var ShouldBind = Node.Type is "Button" or "TextInput" or "NumberInput" or "CheckBox" or "Select" or
+                    "Slider" or "ProgressBar" or "ColorPicker" or "TreeView" or "ListView" or "Text" or "Image" or
+                    "ScrollView" or "CustomWidget";
+                if (ShouldBind)
+                {
+                    var RawName = !string.IsNullOrWhiteSpace(Node.Name) ? Node.Name : Node.Id;
+                    var BaseMember = ToPascalIdentifier(RawName, "Widget");
+                    var Member = BaseMember;
+                    var Suffix = 2;
+                    while (!SeenMembers.Add(Member))
+                    {
+                        Member = BaseMember + Suffix.ToString(CultureInfo.InvariantCulture);
+                        Suffix++;
+                    }
+                    Specs.Add(new ScaffoldBoundWidgetSpec(Member, Node.Id, MapNodeTypeToCSharpClass(Node)));
+                }
+            }
+            for (var Index = 0; Index < Node.Children.Count && Specs.Count < 24; Index++)
+            {
+                Visit(Node.Children[Index], false);
+            }
+        }
+
+        Visit(Root, true);
+        return Specs;
+    }
+
+    private static string MapNodeTypeToCSharpClass(UiWidgetNode Node)
+    {
+        if (Node.Type == "CustomWidget" && !string.IsNullOrWhiteSpace(Node.Props.CustomWidgetType))
+        {
+            UiCustomWidgetMetadata? Meta;
+            if (UiCustomWidgetRegistry.TryGetMetadata(Node.Props.CustomWidgetType, out Meta) && Meta is not null)
+            {
+                return Meta.WidgetType.FullName ?? Meta.WidgetType.Name;
+            }
+        }
+        return Node.Type switch
+        {
+            "Canvas" => "CanvasWidget",
+            "HorizontalStack" => "HorizontalStackWidget",
+            "VerticalStack" => "VerticalStackWidget",
+            "WrapStack" => "WrapStackWidget",
+            "UniformGrid" => "UniformGridWidget",
+            "Overlay" => "OverlayWidget",
+            "ScrollView" => "ScrollViewWidget",
+            "Panel" => "PanelWidget",
+            "Text" => "TextWidget",
+            "Image" => "ImageWidget",
+            "Button" => "ButtonWidget",
+            "TextInput" => "TextInputWidget",
+            "NumberInput" => "NumberInputWidget",
+            "CheckBox" => "CheckBoxWidget",
+            "Select" => "SelectWidget",
+            "Slider" => "SliderWidget",
+            "ProgressBar" => "ProgressBarWidget",
+            "ColorPicker" => "ColorPickerWidget",
+            "TreeView" => "TreeViewWidget",
+            "ListView" => "ListViewWidget",
+            "Slot" => "SlotWidget",
+            _ => "UiWidget",
+        };
+    }
+
+    private static string ToPascalIdentifier(string Raw, string Fallback)
+    {
+        var Builder = new System.Text.StringBuilder();
+        var NextUpper = true;
+        for (var Index = 0; Index < Raw.Length; Index++)
+        {
+            var Ch = Raw[Index];
+            if (char.IsLetterOrDigit(Ch))
+            {
+                if (Builder.Length == 0 && char.IsDigit(Ch))
+                {
+                    Builder.Append(Fallback);
+                }
+                Builder.Append(NextUpper ? char.ToUpperInvariant(Ch) : Ch);
+                NextUpper = false;
+            }
+            else
+            {
+                NextUpper = true;
+            }
+        }
+        var Result = Builder.ToString();
+        if (string.IsNullOrWhiteSpace(Result) || !CSharpSourceCreation.Identifier(Result))
+        {
+            return Fallback;
+        }
+        return Result;
     }
 
     private static UiWidgetNode? FindFirstContainerNode(UiWidgetNode Node)
@@ -2195,6 +2963,15 @@ internal sealed partial class UiAssetEditorInstance
                     },
                 });
                 return true;
+            case "nineSliceMargins":
+                EditSelectedNode(N => N with
+                {
+                    Props = N.Props with
+                    {
+                        NineSliceMargins = ParseNineSliceInput(Val),
+                    },
+                });
+                return true;
             case "componentAsset":
                 EditSelectedNode(N => N with
                 {
@@ -2239,6 +3016,33 @@ internal sealed partial class UiAssetEditorInstance
                         Props = N.Props with
                         {
                             Gap = MathF.Max(0.0f, ParsedF),
+                        },
+                    });
+                }
+                return true;
+            case "columns":
+            {
+                int Cols;
+                if (int.TryParse(Val, NumberStyles.Integer, CultureInfo.InvariantCulture, out Cols))
+                {
+                    EditSelectedNode(N => N with
+                    {
+                        Props = N.Props with
+                        {
+                            Columns = Math.Clamp(Cols, 1, 32),
+                        },
+                    });
+                }
+                return true;
+            }
+            case "itemHeight":
+                if (float.TryParse(Val, NumberStyles.Float, CultureInfo.InvariantCulture, out ParsedF))
+                {
+                    EditSelectedNode(N => N with
+                    {
+                        Props = N.Props with
+                        {
+                            ItemHeight = Math.Clamp(ParsedF, 14.0f, 512.0f),
                         },
                     });
                 }
@@ -2556,10 +3360,37 @@ internal sealed partial class UiAssetEditorInstance
         CommitDocument(CurrentDocument.WithRoot(NextRoot));
     }
 
+    private static UiThickness? ParseNineSliceInput(string Raw)
+    {
+        if (string.IsNullOrWhiteSpace(Raw))
+        {
+            return null;
+        }
+        var Parts = Raw.Split([',', ' '], StringSplitOptions.RemoveEmptyEntries);
+        float Single;
+        if (Parts.Length == 1 && float.TryParse(Parts[0], NumberStyles.Float, CultureInfo.InvariantCulture, out Single))
+        {
+            return UiThickness.All(MathF.Max(0.0f, Single));
+        }
+        float L;
+        float T;
+        float R;
+        float B;
+        if (Parts.Length == 4 &&
+            float.TryParse(Parts[0], NumberStyles.Float, CultureInfo.InvariantCulture, out L) &&
+            float.TryParse(Parts[1], NumberStyles.Float, CultureInfo.InvariantCulture, out T) &&
+            float.TryParse(Parts[2], NumberStyles.Float, CultureInfo.InvariantCulture, out R) &&
+            float.TryParse(Parts[3], NumberStyles.Float, CultureInfo.InvariantCulture, out B))
+        {
+            return new UiThickness(MathF.Max(0.0f, L), MathF.Max(0.0f, T), MathF.Max(0.0f, R), MathF.Max(0.0f, B));
+        }
+        return null;
+    }
+
     private static bool CanAcceptChildren(string TypeName)
     {
-        return TypeName is "Canvas" or "HorizontalStack" or "VerticalStack" or "Overlay" or "ScrollView" or
-            "Panel" or "Button" or "If" or "Repeat" or "Slot";
+        return TypeName is "Canvas" or "HorizontalStack" or "VerticalStack" or "WrapStack" or "UniformGrid" or
+            "Overlay" or "ScrollView" or "Panel" or "Button" or "If" or "Repeat" or "ListView" or "Slot";
     }
 
     private static string NextUniqueId(HashSet<string> Used, string Prefix)

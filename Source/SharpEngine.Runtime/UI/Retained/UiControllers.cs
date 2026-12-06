@@ -20,10 +20,31 @@ public abstract class UiControllerBase : INotifyUiChanged
         internal set;
     }
 
+    internal UiAnimationPlayer? AnimationPlayer
+    {
+        get;
+        set;
+    }
+
     public bool IsMounted
     {
         get;
         private set;
+    }
+
+    public bool PlayAnimation(string ClipName, bool Restart = true, bool Reverse = false)
+    {
+        return AnimationPlayer is not null && AnimationPlayer.Play(ClipName, Restart, Reverse);
+    }
+
+    public bool StopAnimation(string ClipName, bool ResetToStart = false)
+    {
+        return AnimationPlayer is not null && AnimationPlayer.Stop(ClipName, ResetToStart);
+    }
+
+    public bool IsAnimationPlaying(string ClipName)
+    {
+        return AnimationPlayer is not null && AnimationPlayer.IsPlaying(ClipName);
     }
 
     protected TViewModel? GetViewModel<TViewModel>() where TViewModel : class
@@ -98,6 +119,71 @@ public abstract class UiControllerBase : INotifyUiChanged
     }
 }
 
+public interface IUiGeneratedController
+{
+    bool TryAssignWidgetSlot(string MemberName, UiWidget? Widget);
+
+    bool TryAssignControllerSlot(string MemberName, UiControllerBase? Controller);
+
+    bool TryAssignAnimationSlot(string MemberName, UiAnimationHandle? Animation);
+
+    bool TryGetUiProperty(string PropertyName, out object? Value);
+
+    bool TrySetUiProperty(string PropertyName, object? Value);
+}
+
+public sealed class UiBoundAnimationSlot
+{
+    private readonly FieldInfo? Field;
+    private readonly PropertyInfo? Property;
+
+    internal UiBoundAnimationSlot(
+        string MemberName,
+        string ClipName,
+        bool Optional,
+        FieldInfo? Field,
+        PropertyInfo? Property)
+    {
+        this.MemberName = MemberName;
+        this.ClipName = ClipName;
+        this.Optional = Optional;
+        this.Field = Field;
+        this.Property = Property;
+    }
+
+    public string MemberName
+    {
+        get;
+    }
+
+    public string ClipName
+    {
+        get;
+    }
+
+    public bool Optional
+    {
+        get;
+    }
+
+    internal void Assign(UiControllerBase Target, UiAnimationHandle? Value)
+    {
+        var Generated = Target as IUiGeneratedController;
+        if (Generated is not null && Generated.TryAssignAnimationSlot(MemberName, Value))
+        {
+            return;
+        }
+        if (Field is not null)
+        {
+            Field.SetValue(Target, Value);
+        }
+        else if (Property is not null)
+        {
+            Property.SetValue(Target, Value);
+        }
+    }
+}
+
 public sealed class UiBoundWidgetSlot
 {
     private readonly FieldInfo? Field;
@@ -141,6 +227,11 @@ public sealed class UiBoundWidgetSlot
 
     internal void Assign(UiControllerBase Target, UiWidget? Value)
     {
+        var Generated = Target as IUiGeneratedController;
+        if (Generated is not null && Generated.TryAssignWidgetSlot(MemberName, Value))
+        {
+            return;
+        }
         if (Field is not null)
         {
             Field.SetValue(Target, Value);
@@ -195,6 +286,11 @@ public sealed class UiBoundControllerSlot
 
     internal void Assign(UiControllerBase Target, UiControllerBase? Value)
     {
+        var Generated = Target as IUiGeneratedController;
+        if (Generated is not null && Generated.TryAssignControllerSlot(MemberName, Value))
+        {
+            return;
+        }
         if (Field is not null)
         {
             Field.SetValue(Target, Value);
@@ -213,13 +309,32 @@ public sealed record UiControllerMetadata(
     Assembly SourceAssembly,
     IReadOnlyList<UiBoundWidgetSlot> WidgetSlots,
     IReadOnlyList<UiBoundControllerSlot> ControllerSlots,
-    IReadOnlyList<UiCustomWidgetProperty> Properties);
+    IReadOnlyList<UiCustomWidgetProperty> Properties,
+    IReadOnlyList<UiBoundAnimationSlot>? AnimationSlots = null)
+{
+    public IReadOnlyList<UiBoundAnimationSlot> AnimationSlots
+    {
+        get;
+        init;
+    } = AnimationSlots ?? Array.Empty<UiBoundAnimationSlot>();
+}
 
 public static class UiControllerRegistry
 {
     private static readonly object Sync = new();
     private static readonly Dictionary<string, UiControllerMetadata> MetadataById = new(StringComparer.Ordinal);
     private static readonly ConditionalWeakTable<Assembly, List<string>> ScannedAssemblies = new();
+    private static readonly ConditionalWeakTable<Type, Func<UiControllerBase>> GeneratedFactories = new();
+
+    public static void RegisterGeneratedFactory(Type ControllerType, Func<UiControllerBase> Factory)
+    {
+        ArgumentNullException.ThrowIfNull(ControllerType);
+        ArgumentNullException.ThrowIfNull(Factory);
+        lock (Sync)
+        {
+            GeneratedFactories.AddOrUpdate(ControllerType, Factory);
+        }
+    }
 
     public static void RegisterAssembly(Assembly TargetAssembly)
     {
@@ -294,6 +409,7 @@ public static class UiControllerRegistry
         var DisplayName = string.IsNullOrWhiteSpace(Attr.DisplayName) ? Candidate.Name : Attr.DisplayName.Trim();
         var WidgetSlots = new List<UiBoundWidgetSlot>();
         var ControllerSlots = new List<UiBoundControllerSlot>();
+        var AnimationSlots = new List<UiBoundAnimationSlot>();
         var SeenMembers = new HashSet<string>(StringComparer.Ordinal);
         const BindingFlags MemberFlags = BindingFlags.DeclaredOnly | BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance;
 
@@ -348,6 +464,25 @@ public static class UiControllerRegistry
                         Field,
                         null));
                 }
+
+                var BindAnimation = Field.GetCustomAttribute<UiBindAnimationAttribute>(false);
+                if (BindAnimation is not null)
+                {
+                    if (Field.FieldType != typeof(UiAnimationHandle))
+                    {
+                        throw new InvalidOperationException(
+                            $"UiController '{TypeId}' field '{Field.Name}' marked with [UiBindAnimation] must be UiAnimationHandle.");
+                    }
+                    var TargetClip = string.IsNullOrWhiteSpace(BindAnimation.ClipName)
+                        ? Field.Name
+                        : BindAnimation.ClipName.Trim();
+                    AnimationSlots.Add(new UiBoundAnimationSlot(
+                        Field.Name,
+                        TargetClip,
+                        BindAnimation.Optional,
+                        Field,
+                        null));
+                }
             }
 
             var Props = Cursor.GetProperties(MemberFlags);
@@ -397,6 +532,25 @@ public static class UiControllerRegistry
                         null,
                         Prop));
                 }
+
+                var BindAnimation = Prop.GetCustomAttribute<UiBindAnimationAttribute>(false);
+                if (BindAnimation is not null)
+                {
+                    if (!Prop.CanWrite || Prop.PropertyType != typeof(UiAnimationHandle))
+                    {
+                        throw new InvalidOperationException(
+                            $"UiController '{TypeId}' property '{Prop.Name}' marked with [UiBindAnimation] must be writable UiAnimationHandle.");
+                    }
+                    var TargetClip = string.IsNullOrWhiteSpace(BindAnimation.ClipName)
+                        ? Prop.Name
+                        : BindAnimation.ClipName.Trim();
+                    AnimationSlots.Add(new UiBoundAnimationSlot(
+                        Prop.Name,
+                        TargetClip,
+                        BindAnimation.Optional,
+                        null,
+                        Prop));
+                }
             }
         }
 
@@ -408,7 +562,8 @@ public static class UiControllerRegistry
             Candidate.Assembly,
             WidgetSlots,
             ControllerSlots,
-            Properties);
+            Properties,
+            AnimationSlots);
     }
 
     public static bool TryGetMetadata(string TypeId, out UiControllerMetadata? Metadata)
@@ -445,6 +600,17 @@ public static class UiControllerRegistry
             return false;
         }
         Metadata = Found;
+        Func<UiControllerBase>? FastFactory;
+        bool HasFactory;
+        lock (Sync)
+        {
+            HasFactory = GeneratedFactories.TryGetValue(Found.ControllerType, out FastFactory);
+        }
+        if (HasFactory && FastFactory is not null)
+        {
+            Controller = FastFactory();
+            return Controller is not null;
+        }
         Controller = Activator.CreateInstance(Found.ControllerType) as UiControllerBase;
         return Controller is not null;
     }
@@ -484,6 +650,18 @@ public static class UiControllerRegistry
         else if (ExpectedWidgetType == typeof(VerticalStackWidget))
         {
             NodeType = "VerticalStack";
+        }
+        else if (ExpectedWidgetType == typeof(WrapStackWidget))
+        {
+            NodeType = "WrapStack";
+        }
+        else if (ExpectedWidgetType == typeof(UniformGridWidget))
+        {
+            NodeType = "UniformGrid";
+        }
+        else if (ExpectedWidgetType == typeof(ListViewWidget))
+        {
+            NodeType = "ListView";
         }
         else if (ExpectedWidgetType == typeof(OverlayWidget))
         {
@@ -572,6 +750,18 @@ public static class UiControllerRegistry
         {
             return string.Equals(Node.Type, "VerticalStack", StringComparison.Ordinal) ||
                 string.Equals(Node.Type, "Repeat", StringComparison.Ordinal);
+        }
+        if (Expected == typeof(WrapStackWidget))
+        {
+            return string.Equals(Node.Type, "WrapStack", StringComparison.Ordinal);
+        }
+        if (Expected == typeof(UniformGridWidget))
+        {
+            return string.Equals(Node.Type, "UniformGrid", StringComparison.Ordinal);
+        }
+        if (Expected == typeof(ListViewWidget))
+        {
+            return string.Equals(Node.Type, "ListView", StringComparison.Ordinal);
         }
         if (Expected == typeof(OverlayWidget))
         {

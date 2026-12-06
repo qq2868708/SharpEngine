@@ -18,6 +18,7 @@ internal sealed class UiBindingDataSource : IUiBindingDataSource
     private readonly object? Target;
     private readonly object? SecondaryTarget;
     private readonly IUiGeneratedViewModel? Generated;
+    private readonly IUiGeneratedController? GeneratedController;
     private readonly JsonObject? JsonData;
     private readonly IReadOnlyDictionary<string, string>? ParameterOverrides;
 
@@ -30,6 +31,7 @@ internal sealed class UiBindingDataSource : IUiBindingDataSource
         this.ParameterOverrides = ParameterOverrides;
         this.SecondaryTarget = SecondaryTarget;
         Generated = Target as IUiGeneratedViewModel;
+        GeneratedController = SecondaryTarget as IUiGeneratedController;
         JsonData = Target as JsonObject;
     }
 
@@ -70,6 +72,10 @@ internal sealed class UiBindingDataSource : IUiBindingDataSource
                 return true;
             }
         }
+        if (GeneratedController is not null && GeneratedController.TryGetUiProperty(Path, out Value))
+        {
+            return true;
+        }
         if (SecondaryTarget is not null)
         {
             return TryResolveReflectionPath(SecondaryTarget, Path, out Value);
@@ -103,6 +109,10 @@ internal sealed class UiBindingDataSource : IUiBindingDataSource
             {
                 return true;
             }
+        }
+        if (GeneratedController is not null && GeneratedController.TrySetUiProperty(Path, Value))
+        {
+            return true;
         }
         if (SecondaryTarget is not null)
         {

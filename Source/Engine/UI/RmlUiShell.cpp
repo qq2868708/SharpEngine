@@ -3953,6 +3953,10 @@ LRESULT CALLBACK RmlUiShell::WindowProcedure(HWND window, UINT message,
                 {
                     host->Win32CanvasCaptureSlot.clear();
                 }
+                if (CanvasBtnDown && Handled == 0 && Accepted == 0)
+                {
+                    host->Win32CanvasCaptureSlot.clear();
+                }
                 if (Handled != 0)
                 {
                     canvasPointerHandled = true;
@@ -5077,8 +5081,12 @@ std::string RmlUiShell::PointerInput(std::string_view hostId, uint32_t event,
         Rml::Element* CandidateViewport = Impl::FindNativeCanvasSlotElement(target, HoverCanvasSlot);
         if (CandidateViewport != nullptr && !HoverCanvasSlot.empty())
         {
+            const bool TargetsRmlHostElement = !expectedElementId.empty() &&
+                expectedElementId.rfind("host/", 0) == 0 &&
+                expectedElementId.find("playUiCanvas") == std::string::npos;
             const auto SlotFound = host->NativeCanvases.find(HoverCanvasSlot);
-            if (SlotFound != host->NativeCanvases.end() && SlotFound->second.HasBounds)
+            if (!(HoverCanvasSlot == "pie.ui" && TargetsRmlHostElement) &&
+                SlotFound != host->NativeCanvases.end() && SlotFound->second.HasBounds)
             {
                 NativeCanvasSlot = HoverCanvasSlot;
                 NativeCanvasViewport = CandidateViewport;

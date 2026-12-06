@@ -453,6 +453,22 @@ internal static class UiBuiltInStyles
         CornerRadius = 4.0f,
     };
 
+    internal static UiInteractiveStyle Container
+    {
+        get;
+    } = new()
+    {
+        StyleId = "container.default",
+        TargetKind = "Container",
+        Normal = new UiVisualStateStyle(
+            Background: UiBrush.None,
+            BorderColor: UiColor.Transparent,
+            TextColor: Tokens.Colors["text.primary"]),
+        Padding = UiThickness.Zero,
+        CornerRadius = 0.0f,
+        BorderThickness = 0.0f,
+    };
+
     internal static UiInteractiveStyle ProgressBar
     {
         get;
@@ -478,6 +494,7 @@ internal static class UiBuiltInStyles
             "Slider" => Slider,
             "ProgressBar" => ProgressBar,
             "Text" => Text,
+            "Canvas" or "Overlay" or "HorizontalStack" or "VerticalStack" or "ScrollView" or "WrapStack" or "UniformGrid" or "Slot" or "Image" => Container,
             _ => Panel,
         };
     }

@@ -15,8 +15,10 @@ public sealed unsafe class UiCanvasDrawList
     private readonly List<string> ViewportSlots = new();
     private readonly Stack<UiRect> ClipStack = new();
     private readonly Stack<CanvasTransform> TransformStack = new();
+    private readonly Stack<float> OpacityStack = new();
 
     private CanvasTransform CurrentTransform = new(0.0f, 0.0f, 1.0f);
+    private float CurrentOpacity = 1.0f;
     private bool HasActiveCommand;
     private NativeUiDrawCommand ActiveCommand;
 
@@ -28,9 +30,25 @@ public sealed unsafe class UiCanvasDrawList
         ViewportSlots.Clear();
         ClipStack.Clear();
         TransformStack.Clear();
+        OpacityStack.Clear();
         CurrentTransform = new CanvasTransform(0.0f, 0.0f, 1.0f);
+        CurrentOpacity = 1.0f;
         HasActiveCommand = false;
         ActiveCommand = default;
+    }
+
+    public void PushOpacity(float Multiplier)
+    {
+        OpacityStack.Push(CurrentOpacity);
+        CurrentOpacity = Math.Clamp(CurrentOpacity * Multiplier, 0.0f, 1.0f);
+    }
+
+    public void PopOpacity()
+    {
+        if (OpacityStack.Count > 0)
+        {
+            CurrentOpacity = OpacityStack.Pop();
+        }
     }
 
     public void PushTransform(float OffsetX, float OffsetY, float Scale)
@@ -730,7 +748,8 @@ public sealed unsafe class UiCanvasDrawList
 
     private void EmitPhysicalVertex(float X, float Y, float U, float V, UiColor Color)
     {
-        UiColorUtilities.ToPremultipliedBytes(Color, out var R, out var G, out var B, out var A);
+        var EffectiveColor = CurrentOpacity < 0.999f ? Color.MultiplyAlpha(CurrentOpacity) : Color;
+        UiColorUtilities.ToPremultipliedBytes(EffectiveColor, out var R, out var G, out var B, out var A);
         Vertices.Add(new NativeUiVertex
         {
             X = X,

@@ -16,6 +16,8 @@ internal sealed partial class UiAssetEditorInstance : IAssetEditorInstance
         "Canvas",
         "HorizontalStack",
         "VerticalStack",
+        "WrapStack",
+        "UniformGrid",
         "Overlay",
         "ScrollView",
     ];
@@ -34,6 +36,7 @@ internal sealed partial class UiAssetEditorInstance : IAssetEditorInstance
         "ProgressBar",
         "ColorPicker",
         "TreeView",
+        "ListView",
     ];
 
     private static readonly string[] BuiltinCompositionTypes =
@@ -727,6 +730,8 @@ internal sealed partial class UiAssetEditorInstance : IAssetEditorInstance
             "SEUI_BIND_WIDGET_TYPE" or
             "SEUI_BIND_CONTROLLER_MISSING" or
             "SEUI_BIND_CONTROLLER_TYPE" or
+            "SEUI_BIND_ANIMATION_MISSING" or
+            "SEUI_ANIMATION_TARGET_MISSING" or
             "SEUI_BEHAVIOR_MISSING";
     }
 
@@ -804,6 +809,7 @@ internal sealed partial class UiAssetEditorInstance : IAssetEditorInstance
                     }
                 }
             }
+            ValidateDocumentAnimations(Doc, List);
             ValidateDocumentController(Doc, Assets, List);
             if (!string.IsNullOrWhiteSpace(Doc.ViewModelContract) || !string.IsNullOrWhiteSpace(Doc.Controller))
             {
@@ -911,6 +917,48 @@ internal sealed partial class UiAssetEditorInstance : IAssetEditorInstance
             }
             catch
             {
+            }
+        }
+
+        var DefinedClips = new HashSet<string>(
+            Doc.Animations.Select(Clip => Clip.Name),
+            StringComparer.OrdinalIgnoreCase);
+        for (var Index = 0; Index < Meta.AnimationSlots.Count; Index++)
+        {
+            var AnimSlot = Meta.AnimationSlots[Index];
+            if (!DefinedClips.Contains(AnimSlot.ClipName) && !AnimSlot.Optional)
+            {
+                Diags.Add(new AssetDocumentDiagnostic(
+                    "error",
+                    "SEUI_BIND_ANIMATION_MISSING",
+                    $"Controller '{Meta.TypeId}' slot '{AnimSlot.MemberName}' requires animation clip '{AnimSlot.ClipName}'"));
+            }
+        }
+    }
+
+    private static void ValidateDocumentAnimations(
+        UiDocumentAsset Doc,
+        List<AssetDocumentDiagnostic> Diags)
+    {
+        if (Doc.Animations.Count == 0)
+        {
+            return;
+        }
+        var LocalNodes = Doc.DescendantsAndSelf().ToDictionary(Node => Node.Id, StringComparer.Ordinal);
+        for (var ClipIndex = 0; ClipIndex < Doc.Animations.Count; ClipIndex++)
+        {
+            var Clip = Doc.Animations[ClipIndex];
+            var Tracks = Clip.Tracks ?? Array.Empty<UiAnimationTrackData>();
+            for (var TrackIndex = 0; TrackIndex < Tracks.Count; TrackIndex++)
+            {
+                var Track = Tracks[TrackIndex];
+                if (!LocalNodes.ContainsKey(Track.TargetId))
+                {
+                    Diags.Add(new AssetDocumentDiagnostic(
+                        "warning",
+                        "SEUI_ANIMATION_TARGET_MISSING",
+                        $"Animation '{Clip.Name}' track '{Track.Property}' references missing widget '#{Track.TargetId}'"));
+                }
             }
         }
     }

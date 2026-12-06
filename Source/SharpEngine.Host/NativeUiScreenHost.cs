@@ -8,13 +8,13 @@ namespace SharpEngine.Host;
 
 /// <summary>Presents runtime UI screens through the pure-C# retained <see cref="UiHost"/>
 /// and submits 2D canvas draw lists and snapshots through <see cref="NativeUiBridge"/>.</summary>
-internal sealed unsafe class NativeUiScreenHost : IUiScreenHost
+internal sealed unsafe class NativeUiScreenHost : IUiLayeredScreenHost
 {
     private readonly NativeEngineApiTable* Api;
     private readonly Func<string, bool>? ActionHandler;
     private readonly UiHost Host;
+    private readonly UiScreenStackPresenter Presenter;
     private AssetRegistry? ActiveAssets;
-    private UiScreenInstance? ActiveInstance;
     private float LastWidth = 1280.0f;
     private float LastHeight = 720.0f;
 
@@ -25,6 +25,7 @@ internal sealed unsafe class NativeUiScreenHost : IUiScreenHost
         Host = new UiHost("game", "main");
         Host.TexturePathResolver = ResolveTexturePath;
         Host.ActionTriggered += OnHostActionTriggered;
+        Presenter = new UiScreenStackPresenter(Host);
         NativeUiBridge.SetInputHandlers(HandleNativePointer, HandleNativeKey);
     }
 
@@ -34,56 +35,45 @@ internal sealed unsafe class NativeUiScreenHost : IUiScreenHost
         UiScreenRequest Request,
         out string Message)
     {
-        Message = string.Empty;
         ArgumentNullException.ThrowIfNull(Document);
         ArgumentNullException.ThrowIfNull(Assets);
         ArgumentNullException.ThrowIfNull(Request);
+        var Key = string.IsNullOrWhiteSpace(Request.ScreenKey)
+            ? $"layer:{Request.Layer}"
+            : Request.ScreenKey.Trim();
+        var Single = new[]
+        {
+            new UiResolvedScreenEntry(Key, Document, Request, 0),
+        };
+        return SyncScreenStack(Single, Assets, out Message);
+    }
 
+    public bool SyncScreenStack(
+        IReadOnlyList<UiResolvedScreenEntry> Entries,
+        AssetRegistry Assets,
+        out string Message)
+    {
+        ArgumentNullException.ThrowIfNull(Entries);
+        ArgumentNullException.ThrowIfNull(Assets);
         ActiveAssets = Assets;
-        ActiveInstance?.Dispose();
-        ActiveInstance = null;
-
-        var TargetViewModel = Request.ViewModel;
-        if (TargetViewModel is null && !string.IsNullOrWhiteSpace(Document.ViewModelContract))
+        if (Entries.Count == 0)
         {
-            TargetViewModel = UiViewModelRegistry.TryCreateDefault(Document.ViewModelContract);
+            Message = string.Empty;
+            return ClearDocument();
         }
-
-        var Instantiator = new UiScreenInstantiator(Assets);
-        var Instance = Instantiator.Instantiate(
-            Document,
-            TargetViewModel,
-            Request.Values,
-            Request.Parts,
-            Request.WidgetSlots,
-            Request.AssetId);
-
-        for (var Index = 0; Index < Instance.Diagnostics.Count; Index++)
+        if (!Presenter.SyncStack(Entries, Assets, out Message))
         {
-            var Diagnostic = Instance.Diagnostics[Index];
-            if (string.Equals(Diagnostic.Severity, "error", StringComparison.OrdinalIgnoreCase))
-            {
-                SharpLog.Warning("UiRuntime", $"{Diagnostic.Code} ({Diagnostic.NodeId}): {Diagnostic.Message}");
-            }
+            return false;
         }
-
-        ActiveInstance = Instance;
-        Host.Theme = Instance.Theme;
-        Host.ReferenceSize = Document.ReferenceSize;
-        Host.Root = Instance.Root;
-        Instance.Session.RefreshAll();
-
-        ResolveViewportSize(Request.Width, Request.Height, out LastWidth, out LastHeight);
+        var PrimaryRequest = Entries[0].Request;
+        ResolveViewportSize(PrimaryRequest.Width, PrimaryRequest.Height, out LastWidth, out LastHeight);
         Host.Update(0.0f, LastWidth, LastHeight);
         return true;
     }
 
     public bool ClearDocument()
     {
-        ActiveInstance?.Dispose();
-        ActiveInstance = null;
-        Host.ReferenceSize = null;
-        Host.Root = null;
+        Presenter.Clear();
         Host.Update(0.0f, MathF.Max(1.0f, LastWidth), MathF.Max(1.0f, LastHeight));
 
         if (Api is not null && Api->Version >= 19 && Api->ClearUiDocument is not null)
@@ -100,11 +90,7 @@ internal sealed unsafe class NativeUiScreenHost : IUiScreenHost
             LastWidth = Width;
             LastHeight = Height;
         }
-        if (ActiveInstance is not null)
-        {
-            ActiveInstance.Tick(DeltaSeconds);
-        }
-        Host.Update(DeltaSeconds, LastWidth, LastHeight);
+        Presenter.Tick(DeltaSeconds, LastWidth, LastHeight);
     }
 
     private void ResolveViewportSize(float RequestWidth, float RequestHeight, out float Width, out float Height)
@@ -189,9 +175,9 @@ internal sealed unsafe class NativeUiScreenHost : IUiScreenHost
             ExpectedElementId,
             out Handled,
             out ResultFragment);
-        if (Ok && Handled && ActiveInstance is not null)
+        if (Ok && Handled)
         {
-            ActiveInstance.Session.FlushDirty();
+            Presenter.FlushDirtySessions();
             Host.Update(0.0f, LastWidth, LastHeight);
         }
         return Ok;
@@ -222,9 +208,9 @@ internal sealed unsafe class NativeUiScreenHost : IUiScreenHost
             TextUtf8,
             out Handled,
             out ResultFragment);
-        if (Ok && Handled && ActiveInstance is not null)
+        if (Ok && Handled)
         {
-            ActiveInstance.Session.FlushDirty();
+            Presenter.FlushDirtySessions();
             Host.Update(0.0f, LastWidth, LastHeight);
         }
         return Ok;

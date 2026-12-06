@@ -100,7 +100,10 @@ public sealed partial class EditorRuntime
     private string _toolbarRightMarkup = string.Empty;
     private string ViewportCustomBarMarkup = string.Empty;
     private string TimelineCustomBarMarkup = string.Empty;
+    private string ViewportPlayUiMarkup = string.Empty;
     private string ViewportExtensionOverlaysMarkup = string.Empty;
+    private readonly EditorPieUiScreenHost PieUiScreenHost;
+    private IReadOnlyList<UiResolvedScreenEntry>? PrePlayUiStack;
     private readonly Dictionary<string, DynamicPaneRegistration> DynamicPanes = new(StringComparer.Ordinal);
     private readonly List<ViewportOverlayRegistration> ViewportOverlays = new();
     private bool _rightPointerPending;
@@ -133,6 +136,20 @@ public sealed partial class EditorRuntime
         AssetOpeners = new EditorAssetOpenerRegistry(this);
         NativeCanvases = new EditorNativeCanvasRegistry();
         NativeCanvases.InstallHandlers();
+        PieUiScreenHost = new EditorPieUiScreenHost(
+            NativeCanvases,
+            Action =>
+            {
+                _ = _uiRuntime.HandleScreenAction(Action);
+            },
+            MarkExtensionUiDirty,
+            () =>
+            {
+                if (PlayState == EditorPlayState.Playing && !_uiRuntime.HasModalScreen)
+                {
+                    RequestPlayInputCapture();
+                }
+            });
         PropertyInspector = new StructuredPropertyInspector(NotifyPropertyInspectorChanged);
         Services = new EditorServiceHub(this);
         System.Runtime.CompilerServices.RuntimeHelpers.RunModuleConstructor(typeof(EditorRuntime).Assembly.ManifestModule.ModuleHandle);
@@ -538,6 +555,8 @@ public sealed partial class EditorRuntime
         ApplyEngineShortcuts(Force: true);
         ReportProgress?.Invoke(43, "AssetRegistry", "Scanning engine and project assets");
         _assets = AssetRegistry.Load(_engineRoot, _projectRoot, _projectManifest);
+        PieUiScreenHost.UpdateAssets(_assets);
+        _uiRuntime.AttachScreenHost(PieUiScreenHost, _assets);
         ReportProgress?.Invoke(51, "EditorLayout", "Restoring editor layout and content browsers");
         _defaultLayout = _layoutStore.LoadDefault(_engineRoot);
         try
@@ -684,6 +703,32 @@ public sealed partial class EditorRuntime
         }
         _frameCount++;
         UpdateNavigationMovement(DeltaSeconds);
+        if (PlayState != EditorPlayState.Stopped)
+        {
+            if (_uiRuntime.HasModalScreen && PlayInputCaptured)
+            {
+                ReleasePlayInputCapture();
+            }
+            var PlayUiDelta = PlayState == EditorPlayState.Playing && float.IsFinite(DeltaSeconds)
+                ? Math.Clamp(DeltaSeconds, 0.0f, 0.1f)
+                : 0.0f;
+            UiRect PlayUiBounds;
+            UiRect FallbackViewport;
+            if (_nativeApi.TryGetHostUiElementRect("main", "playUiCanvas", out PlayUiBounds) &&
+                PlayUiBounds.Width > 1.0f && PlayUiBounds.Height > 1.0f)
+            {
+                PieUiScreenHost.Tick(PlayUiDelta, PlayUiBounds.Width, PlayUiBounds.Height);
+            }
+            else if (_nativeApi.TryGetViewportRect(out FallbackViewport) &&
+                FallbackViewport.Width > 1.0f && FallbackViewport.Height > 1.0f)
+            {
+                PieUiScreenHost.Tick(PlayUiDelta, FallbackViewport.Width, FallbackViewport.Height);
+            }
+            else if (!HasLiveUi)
+            {
+                PieUiScreenHost.Tick(PlayUiDelta, 1280.0f, 720.0f);
+            }
+        }
         if (PlayState == EditorPlayState.Playing && float.IsFinite(DeltaSeconds))
         {
             _seconds += Math.Clamp(DeltaSeconds, 0, 0.1f);
@@ -1253,7 +1298,7 @@ public sealed partial class EditorRuntime
                     BeginComponentPlay();
                 }
                 PlayState = EditorPlayState.Playing;
-                if (actionHostId == "main")
+                if (actionHostId == "main" && !_uiRuntime.HasModalScreen)
                 {
                     RequestPlayInputCapture();
                 }
@@ -1381,6 +1426,7 @@ public sealed partial class EditorRuntime
         _toolbar.Clear();
         _menus.Clear();
         CustomBarRegistry.Clear();
+        PieUiScreenHost.Dispose();
         NativeCanvases.Clear();
         AssetOpeners.Clear();
         _commands.Clear();
@@ -2071,6 +2117,8 @@ public sealed partial class EditorRuntime
                     EditorLayoutDocument.CreateDefaultContentManagers();
                 var activeContent = _contentManagers?.ActivePaneId ?? EditorPaneIds.Content;
                 _assets = AssetRegistry.Load(_engineRoot, _projectRoot, _projectManifest);
+                PieUiScreenHost.UpdateAssets(_assets);
+                _uiRuntime.UpdateAssets(_assets);
                 SetContentManagers(new ContentManagerCoordinator(_assets, contentStates,
                     activeContent));
                 _authoring.MarkSavepoint();
@@ -2228,6 +2276,8 @@ public sealed partial class EditorRuntime
     internal void ReloadAssetRegistry()
     {
         _assets = AssetRegistry.Load(_engineRoot, _projectRoot, _projectManifest);
+        PieUiScreenHost.UpdateAssets(_assets);
+        _uiRuntime.UpdateAssets(_assets);
         var ContentStates = _contentManagers?.Capture() ??
             EditorLayoutDocument.CreateDefaultContentManagers();
         var ActiveContent = _contentManagers?.ActivePaneId ?? EditorPaneIds.Content;

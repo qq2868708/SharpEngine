@@ -78,11 +78,25 @@ public sealed partial class EditorRuntime : IComponentRuntime
         }
         _world = new WorldDocument(_runtimeWorld.Frame, _world.Registry, "runtime:" + _world.SourcePath);
         _inspectorEditing = false;
+        PrePlayUiStack = _uiRuntime.CaptureStackSnapshot();
+        var ViewportW = _lastViewport.Width > 1.0f ? _lastViewport.Width : 1280.0f;
+        var ViewportH = _lastViewport.Height > 1.0f ? _lastViewport.Height : 720.0f;
+        PieUiScreenHost.EnterPlay(_assets, ViewportW, ViewportH);
+        MarkExtensionUiDirty();
+        RefreshExtensionUi();
         RefreshLists(); RefreshComponentInspector(force: true);
     }
     private void EndComponentPlay()
     {
         ReleasePlayInputCapture();
+        PieUiScreenHost.ExitPlay();
+        if (PrePlayUiStack is not null)
+        {
+            _uiRuntime.RestoreStackSnapshot(PrePlayUiStack);
+            PrePlayUiStack = null;
+        }
+        MarkExtensionUiDirty();
+        RefreshExtensionUi();
         _runtimeWorld?.Dispose(); _runtimeWorld = null;
         Instance?.Dispose();
         Instance = null;

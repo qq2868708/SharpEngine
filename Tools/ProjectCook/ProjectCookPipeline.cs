@@ -950,6 +950,27 @@ internal static class ProjectCookPipeline
             }
         }
 
+        if (Document.Animations.Count > 0)
+        {
+            var LocalNodeIds = Document.DescendantsAndSelf()
+                .Select(Node => Node.Id)
+                .ToHashSet(StringComparer.Ordinal);
+            for (var ClipIndex = 0; ClipIndex < Document.Animations.Count; ClipIndex++)
+            {
+                var Clip = Document.Animations[ClipIndex];
+                var Tracks = Clip.Tracks ?? Array.Empty<UiAnimationTrackData>();
+                for (var TrackIndex = 0; TrackIndex < Tracks.Count; TrackIndex++)
+                {
+                    var Track = Tracks[TrackIndex];
+                    if (!LocalNodeIds.Contains(Track.TargetId))
+                    {
+                        throw new CookException("SECOOK_UI_ANIMATION_INVALID",
+                            $"UI document '{Descriptor.Id}' animation '{Clip.Name}' track '{Track.Property}' references missing widget '#{Track.TargetId}'.");
+                    }
+                }
+            }
+        }
+
         UiControllerMetadata? ControllerMeta = null;
         if (!string.IsNullOrWhiteSpace(Document.Controller))
         {
@@ -1079,6 +1100,19 @@ internal static class ProjectCookPipeline
                     $"UI document '{Descriptor.Id}' WidgetUse '#{CtrlSlot.NodeId}' controller '{ChildDoc.Controller ?? "(none)"}' does not match {CtrlSlot.ExpectedControllerType.Name}.");
             }
         }
+
+        var DefinedClips = new HashSet<string>(
+            Document.Animations.Select(Clip => Clip.Name),
+            StringComparer.OrdinalIgnoreCase);
+        for (var Index = 0; Index < ControllerMeta.AnimationSlots.Count; Index++)
+        {
+            var AnimSlot = ControllerMeta.AnimationSlots[Index];
+            if (!DefinedClips.Contains(AnimSlot.ClipName) && !AnimSlot.Optional)
+            {
+                throw new CookException("SECOOK_UI_CONTROLLER_INVALID",
+                    $"UI document '{Descriptor.Id}' controller '{ControllerMeta.TypeId}' slot '{AnimSlot.MemberName}' requires animation clip '{AnimSlot.ClipName}'.");
+            }
+        }
     }
 
     private static void ValidateNodeRecursive(
@@ -1101,7 +1135,9 @@ internal static class ProjectCookPipeline
         }
 
         Type? PushedRepeatItem = null;
-        if (string.Equals(Node.Type, "Repeat", StringComparison.Ordinal))
+        if (string.Equals(Node.Type, "Repeat", StringComparison.Ordinal) ||
+            (string.Equals(Node.Type, "ListView", StringComparison.Ordinal) &&
+             !string.IsNullOrWhiteSpace(Node.Props.ItemsPath)))
         {
             var ItemsPath = Node.Props.ItemsPath;
             if (string.IsNullOrWhiteSpace(ItemsPath))
@@ -1112,7 +1148,7 @@ internal static class ProjectCookPipeline
             if (!TryResolveEnumerableInScopes(Scopes, ItemsPath, out PushedRepeatItem) || PushedRepeatItem is null)
             {
                 throw new CookException("SECOOK_UI_BINDING_INVALID",
-                    $"UI document '{Descriptor.Id}' Repeat node '{Node.Id}' itemsPath '{ItemsPath}' does not resolve to a readable collection on contract '{ContractLabel}'.");
+                    $"UI document '{Descriptor.Id}' {Node.Type} node '{Node.Id}' itemsPath '{ItemsPath}' does not resolve to a readable collection on contract '{ContractLabel}'.");
             }
         }
 

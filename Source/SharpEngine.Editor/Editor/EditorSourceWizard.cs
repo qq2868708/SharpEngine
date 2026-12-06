@@ -23,6 +23,16 @@ public sealed partial class EditorRuntime
     public string DescribeSourceModulesJson() => JsonSerializer.Serialize(new
     { schemaVersion = 1, modules = SourceCommands().Modules() }, new JsonSerializerOptions(JsonSerializerDefaults.Web));
 
+    internal IReadOnlyList<SourceModule> GetSourceModules()
+    {
+        return string.IsNullOrWhiteSpace(_projectManifest) ? Array.Empty<SourceModule>() : SourceCommands().Modules();
+    }
+
+    internal void SetEditorStatus(string Message)
+    {
+        SetStatus(Message);
+    }
+
     public CreateSourceResult CreateCSharpSource(CreateSourceRequest request)
     {
         if (Environment.CurrentManagedThreadId != _sourceOwnerThread)
@@ -109,8 +119,19 @@ public sealed partial class EditorRuntime
         html.Append("</div><div class=\"settings-content\"><div class=\"settings-header\"><span class=\"settings-heading\">New C# Class</span></div><div class=\"settings-fields\">");
         html.Append("<div class=\"settings-field\"><div class=\"settings-field-copy\"><label>Template</label></div><div class=\"settings-control\"><button id=\"source-template-class\" class=\"settings-action ")
             .Append(_sourceTemplate == "class" ? "primary" : "").Append("\" data-action=\"editor.source-template:class\">Plain Class</button>");
-        if (module.Type == "Runtime") html.Append("<button id=\"source-template-component\" class=\"settings-action ")
-            .Append(_sourceTemplate == "component" ? "primary" : "").Append("\" data-action=\"editor.source-template:component\">Component</button>");
+        if (module.Type == "Runtime")
+        {
+            html.Append("<button id=\"source-template-component\" class=\"settings-action ")
+                .Append(_sourceTemplate == "component" ? "primary" : "").Append("\" data-action=\"editor.source-template:component\">Component</button>")
+                .Append("<button id=\"source-template-ui-controller\" class=\"settings-action ")
+                .Append(_sourceTemplate == "ui-controller" ? "primary" : "").Append("\" data-action=\"editor.source-template:ui-controller\">UI Controller</button>")
+                .Append("<button id=\"source-template-ui-behavior\" class=\"settings-action ")
+                .Append(_sourceTemplate == "ui-behavior" ? "primary" : "").Append("\" data-action=\"editor.source-template:ui-behavior\">UI Behavior</button>")
+                .Append("<button id=\"source-template-ui-viewmodel\" class=\"settings-action ")
+                .Append(_sourceTemplate == "ui-viewmodel" ? "primary" : "").Append("\" data-action=\"editor.source-template:ui-viewmodel\">UI ViewModel</button>")
+                .Append("<button id=\"source-template-ui-widget\" class=\"settings-action ")
+                .Append(_sourceTemplate == "ui-widget" ? "primary" : "").Append("\" data-action=\"editor.source-template:ui-widget\">UI Widget</button>");
+        }
         html.Append("</div></div>");
         html.Append("<div class=\"settings-field\"><div class=\"settings-field-copy\"><label>Module directory</label></div><span>").Append(Escape(Path.GetDirectoryName(module.ProjectPath) ?? "")).Append("</span></div>");
         Field("directory", "Subdirectory", _sourceDirectory);

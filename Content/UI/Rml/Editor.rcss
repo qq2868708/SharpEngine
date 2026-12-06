@@ -76,6 +76,8 @@ input:focus { border-color: #5d94d2; }
 #center { flex-grow: 1; min-width: 0px; display: flex; flex-direction: column; background-color: #11151a; position: relative; }
 #viewportCanvas { flex-grow: 1; min-height: 100px; background-color: #11151a; }
 #viewportOverlay { position: absolute; top: 0px; left: 0px; right: 0px; height: 0px; z-index: 20; background-color: transparent; }
+.viewport-play-ui { position: absolute; top: 0px; left: 0px; right: 0px; bottom: 26px; z-index: 18; pointer-events: none; }
+.viewport-play-ui viewport { display: block; width: 100%; height: 100%; pointer-events: auto; }
 .viewport-extension-overlays { position: absolute; top: 0px; left: 0px; right: 0px; bottom: 26px; z-index: 19; pointer-events: none; }
 .viewport-extension-overlay { position: absolute; pointer-events: auto; }
 .viewport-custom-bar { position: absolute; top: 10px; left: 17px; display: flex; align-items: flex-start; }

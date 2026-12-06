@@ -21,6 +21,24 @@ public sealed record UiBehaviorAttachmentData(
     string TypeId,
     IReadOnlyDictionary<string, string>? Properties = null);
 
+public sealed record UiAnimationKeyframeData(
+    float Time,
+    float? Value = null,
+    string? Color = null,
+    string Easing = "SmoothStep");
+
+public sealed record UiAnimationTrackData(
+    string TargetId,
+    string Property,
+    IReadOnlyList<UiAnimationKeyframeData> Keyframes);
+
+public sealed record UiAnimationClipData(
+    string Name,
+    float Duration = 0.35f,
+    bool Loop = false,
+    bool AutoPlay = false,
+    IReadOnlyList<UiAnimationTrackData>? Tracks = null);
+
 public sealed record UiWidgetSlotData
 {
     public string WidthMode
@@ -230,12 +248,27 @@ public sealed record UiWidgetPropsData
         get;
         init;
     }
+    public UiThickness? NineSliceMargins
+    {
+        get;
+        init;
+    }
     public bool? PreserveAspect
     {
         get;
         init;
     }
     public float? Gap
+    {
+        get;
+        init;
+    }
+    public int? Columns
+    {
+        get;
+        init;
+    }
+    public float? ItemHeight
     {
         get;
         init;
@@ -420,16 +453,16 @@ public sealed class UiDocumentAsset
 
     public static readonly IReadOnlySet<string> AllowedNodeTypes = new HashSet<string>(StringComparer.Ordinal)
     {
-        "Canvas", "HorizontalStack", "VerticalStack", "Overlay", "ScrollView",
+        "Canvas", "HorizontalStack", "VerticalStack", "WrapStack", "UniformGrid", "Overlay", "ScrollView",
         "Panel", "Text", "Image", "Button", "TextInput", "NumberInput",
-        "CheckBox", "Select", "Slider", "ProgressBar", "ColorPicker", "TreeView",
+        "CheckBox", "Select", "Slider", "ProgressBar", "ColorPicker", "TreeView", "ListView",
         "WidgetUse", "Slot", "If", "Repeat", "CustomWidget",
     };
 
     private static readonly HashSet<string> AllowedRootFields = new(StringComparer.Ordinal)
     {
         "$schema", "schemaVersion", "name", "referenceSize", "theme", "styles",
-        "viewModelContract", "controller", "parameters", "designSamples", "root",
+        "viewModelContract", "controller", "parameters", "designSamples", "animations", "root",
     };
 
     private static readonly HashSet<string> AllowedNodeFields = new(StringComparer.Ordinal)
@@ -459,7 +492,8 @@ public sealed class UiDocumentAsset
         IReadOnlyList<UiParameterDefinition> Parameters,
         IReadOnlyDictionary<string, JsonObject> DesignSamples,
         UiWidgetNode Root,
-        string? Controller = null)
+        string? Controller = null,
+        IReadOnlyList<UiAnimationClipData>? Animations = null)
     {
         this.Name = Name;
         this.ReferenceSize = ReferenceSize;
@@ -470,6 +504,7 @@ public sealed class UiDocumentAsset
         this.DesignSamples = DesignSamples;
         this.Root = Root;
         this.Controller = Controller;
+        this.Animations = Animations ?? Array.Empty<UiAnimationClipData>();
     }
 
     public string Name
@@ -504,6 +539,10 @@ public sealed class UiDocumentAsset
     {
         get;
     }
+    public IReadOnlyList<UiAnimationClipData> Animations
+    {
+        get;
+    }
     public UiWidgetNode Root
     {
         get;
@@ -518,7 +557,8 @@ public sealed class UiDocumentAsset
         string? ViewModelContract = null,
         IReadOnlyList<UiParameterDefinition>? Parameters = null,
         IReadOnlyDictionary<string, JsonObject>? DesignSamples = null,
-        string? Controller = null)
+        string? Controller = null,
+        IReadOnlyList<UiAnimationClipData>? Animations = null)
     {
         var Asset = new UiDocumentAsset(
             string.IsNullOrWhiteSpace(Name) ? "Untitled Screen" : Name.Trim(),
@@ -529,7 +569,8 @@ public sealed class UiDocumentAsset
             Parameters ?? Array.Empty<UiParameterDefinition>(),
             DesignSamples ?? new Dictionary<string, JsonObject>(StringComparer.Ordinal),
             Root,
-            string.IsNullOrWhiteSpace(Controller) ? null : Controller.Trim());
+            string.IsNullOrWhiteSpace(Controller) ? null : Controller.Trim(),
+            Animations ?? Array.Empty<UiAnimationClipData>());
         return Parse(Asset.Serialize());
     }
 
@@ -544,7 +585,8 @@ public sealed class UiDocumentAsset
             Parameters,
             new Dictionary<string, JsonObject>(StringComparer.Ordinal),
             Root,
-            Controller);
+            Controller,
+            Animations);
     }
 
     public UiDocumentAsset WithRoot(UiWidgetNode NextRoot)
@@ -558,7 +600,8 @@ public sealed class UiDocumentAsset
             Parameters,
             DesignSamples,
             NextRoot,
-            Controller).Serialize());
+            Controller,
+            Animations).Serialize());
     }
 
     public JsonObject ToJson()
@@ -616,6 +659,10 @@ public sealed class UiDocumentAsset
                 SamplesObj[Pair.Key] = Pair.Value.DeepClone();
             }
             Result["designSamples"] = SamplesObj;
+        }
+        if (Animations.Count > 0)
+        {
+            Result["animations"] = SerializeAnimations(Animations);
         }
         Result["root"] = SerializeNode(Root);
         return Result;
@@ -721,6 +768,7 @@ public sealed class UiDocumentAsset
         }
         var Parameters = ParseParameters(Root["parameters"], Source);
         var Samples = ParseSamples(Root["designSamples"], Source);
+        var Animations = ParseAnimations(Root["animations"], Source);
 
         var RootNodeObj = Root["root"] as JsonObject;
         if (RootNodeObj is null)
@@ -740,7 +788,8 @@ public sealed class UiDocumentAsset
             Parameters,
             Samples,
             RootNode,
-            Controller);
+            Controller,
+            Animations);
     }
 
     public static UiDocumentAsset Load(string Path)
@@ -1043,8 +1092,11 @@ public sealed class UiDocumentAsset
             Text = (Obj["text"] as JsonValue)?.GetValue<string?>(),
             Placeholder = (Obj["placeholder"] as JsonValue)?.GetValue<string?>(),
             ImageAsset = (Obj["imageAsset"] as JsonValue)?.GetValue<string?>(),
+            NineSliceMargins = Obj["nineSliceMargins"] is null ? null : UiStyleAsset.ParseThickness(Obj["nineSliceMargins"], Source),
             PreserveAspect = (Obj["preserveAspect"] as JsonValue)?.GetValue<bool?>(),
             Gap = (Obj["gap"] as JsonValue)?.GetValue<float?>(),
+            Columns = (Obj["columns"] as JsonValue)?.GetValue<int?>(),
+            ItemHeight = (Obj["itemHeight"] as JsonValue)?.GetValue<float?>(),
             Padding = Obj["padding"] is null ? null : UiStyleAsset.ParseThickness(Obj["padding"], Source),
             AllowVertical = (Obj["allowVertical"] as JsonValue)?.GetValue<bool?>(),
             AllowHorizontal = (Obj["allowHorizontal"] as JsonValue)?.GetValue<bool?>(),
@@ -1317,6 +1369,10 @@ public sealed class UiDocumentAsset
         {
             Obj["imageAsset"] = Props.ImageAsset;
         }
+        if (Props.NineSliceMargins.HasValue)
+        {
+            Obj["nineSliceMargins"] = UiStyleAsset.SerializeThickness(Props.NineSliceMargins.Value);
+        }
         if (Props.PreserveAspect.HasValue)
         {
             Obj["preserveAspect"] = Props.PreserveAspect.Value;
@@ -1324,6 +1380,14 @@ public sealed class UiDocumentAsset
         if (Props.Gap.HasValue)
         {
             Obj["gap"] = Props.Gap.Value;
+        }
+        if (Props.Columns.HasValue)
+        {
+            Obj["columns"] = Props.Columns.Value;
+        }
+        if (Props.ItemHeight.HasValue)
+        {
+            Obj["itemHeight"] = Props.ItemHeight.Value;
         }
         if (Props.Padding.HasValue)
         {
@@ -1504,5 +1568,148 @@ public sealed class UiDocumentAsset
     private static InvalidDataException Error(string Code, string Source, string Message)
     {
         return new InvalidDataException($"{Code}: {Source}: {Message}");
+    }
+
+    private static IReadOnlyList<UiAnimationClipData> ParseAnimations(JsonNode? Node, string Source)
+    {
+        if (Node is null)
+        {
+            return Array.Empty<UiAnimationClipData>();
+        }
+        var Arr = Node as JsonArray;
+        if (Arr is null)
+        {
+            throw Error("SEUI_ANIMATION_INVALID", Source, "'animations' must be a JSON array");
+        }
+        var Clips = new List<UiAnimationClipData>(Arr.Count);
+        var SeenClipNames = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var ClipItem in Arr)
+        {
+            var ClipObj = ClipItem as JsonObject;
+            if (ClipObj is null)
+            {
+                throw Error("SEUI_ANIMATION_INVALID", Source, "Each entry in 'animations' must be a JSON object");
+            }
+            var ClipName = (ClipObj["name"] as JsonValue)?.GetValue<string?>()?.Trim();
+            if (string.IsNullOrWhiteSpace(ClipName))
+            {
+                throw Error("SEUI_ANIMATION_INVALID", Source, "Animation clip requires a non-empty 'name'");
+            }
+            if (!SeenClipNames.Add(ClipName))
+            {
+                throw Error("SEUI_ANIMATION_INVALID", Source, $"Duplicate animation clip '{ClipName}'");
+            }
+            var Duration = (ClipObj["duration"] as JsonValue)?.GetValue<float?>() ?? 0.35f;
+            if (!float.IsFinite(Duration) || Duration <= 0.0f)
+            {
+                throw Error("SEUI_ANIMATION_INVALID", Source, $"Animation clip '{ClipName}' duration must be positive");
+            }
+            var Loop = (ClipObj["loop"] as JsonValue)?.GetValue<bool?>() ?? false;
+            var AutoPlay = (ClipObj["autoPlay"] as JsonValue)?.GetValue<bool?>() ?? false;
+            var Tracks = new List<UiAnimationTrackData>();
+            var TracksArr = ClipObj["tracks"] as JsonArray;
+            if (TracksArr is not null)
+            {
+                foreach (var TrackItem in TracksArr)
+                {
+                    var TrackObj = TrackItem as JsonObject;
+                    if (TrackObj is null)
+                    {
+                        throw Error("SEUI_ANIMATION_INVALID", Source, $"Animation clip '{ClipName}' track must be an object");
+                    }
+                    var TargetId = (TrackObj["targetId"] as JsonValue)?.GetValue<string?>()?.Trim();
+                    var Property = (TrackObj["property"] as JsonValue)?.GetValue<string?>()?.Trim();
+                    if (string.IsNullOrWhiteSpace(TargetId) || string.IsNullOrWhiteSpace(Property))
+                    {
+                        throw Error("SEUI_ANIMATION_INVALID", Source, $"Animation track in '{ClipName}' requires 'targetId' and 'property'");
+                    }
+                    var Keyframes = new List<UiAnimationKeyframeData>();
+                    var KeysArr = TrackObj["keyframes"] as JsonArray;
+                    if (KeysArr is not null)
+                    {
+                        foreach (var KeyItem in KeysArr)
+                        {
+                            var KeyObj = KeyItem as JsonObject;
+                            if (KeyObj is null)
+                            {
+                                throw Error("SEUI_ANIMATION_INVALID", Source, $"Animation keyframe in '{ClipName}' must be an object");
+                            }
+                            var Time = (KeyObj["time"] as JsonValue)?.GetValue<float?>() ?? 0.0f;
+                            if (!float.IsFinite(Time) || Time < 0.0f)
+                            {
+                                throw Error("SEUI_ANIMATION_INVALID", Source, $"Keyframe time in '{ClipName}' must be >= 0");
+                            }
+                            var Val = (KeyObj["value"] as JsonValue)?.GetValue<float?>();
+                            var ColorVal = (KeyObj["color"] as JsonValue)?.GetValue<string?>();
+                            var Easing = (KeyObj["easing"] as JsonValue)?.GetValue<string?>()?.Trim() ?? "SmoothStep";
+                            Keyframes.Add(new UiAnimationKeyframeData(Time, Val, ColorVal, Easing));
+                        }
+                    }
+                    Tracks.Add(new UiAnimationTrackData(TargetId, Property, Keyframes));
+                }
+            }
+            Clips.Add(new UiAnimationClipData(ClipName, Duration, Loop, AutoPlay, Tracks));
+        }
+        return Clips;
+    }
+
+    private static JsonArray SerializeAnimations(IReadOnlyList<UiAnimationClipData> Clips)
+    {
+        var Arr = new JsonArray();
+        for (var Index = 0; Index < Clips.Count; Index++)
+        {
+            var Clip = Clips[Index];
+            var ClipObj = new JsonObject
+            {
+                ["name"] = Clip.Name,
+                ["duration"] = Clip.Duration,
+            };
+            if (Clip.Loop)
+            {
+                ClipObj["loop"] = true;
+            }
+            if (Clip.AutoPlay)
+            {
+                ClipObj["autoPlay"] = true;
+            }
+            var TrackList = Clip.Tracks ?? Array.Empty<UiAnimationTrackData>();
+            var TracksArr = new JsonArray();
+            for (var TrackIndex = 0; TrackIndex < TrackList.Count; TrackIndex++)
+            {
+                var Track = TrackList[TrackIndex];
+                var KeysArr = new JsonArray();
+                for (var KeyIndex = 0; KeyIndex < Track.Keyframes.Count; KeyIndex++)
+                {
+                    var Keyframe = Track.Keyframes[KeyIndex];
+                    var KeyObj = new JsonObject
+                    {
+                        ["time"] = Keyframe.Time,
+                    };
+                    if (Keyframe.Value.HasValue)
+                    {
+                        KeyObj["value"] = Keyframe.Value.Value;
+                    }
+                    if (!string.IsNullOrWhiteSpace(Keyframe.Color))
+                    {
+                        KeyObj["color"] = Keyframe.Color;
+                    }
+                    if (!string.IsNullOrWhiteSpace(Keyframe.Easing) &&
+                        !string.Equals(Keyframe.Easing, "SmoothStep", StringComparison.Ordinal))
+                    {
+                        KeyObj["easing"] = Keyframe.Easing;
+                    }
+                    KeysArr.Add(KeyObj);
+                }
+                TracksArr.Add(new JsonObject
+                {
+                    ["targetId"] = Track.TargetId,
+                    ["property"] = Track.Property,
+                    ["keyframes"] = KeysArr,
+                });
+            }
+            ClipObj["tracks"] = TracksArr;
+            Arr.Add(ClipObj);
+        }
+        return Arr;
     }
 }

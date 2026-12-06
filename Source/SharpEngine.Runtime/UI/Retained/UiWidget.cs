@@ -220,6 +220,53 @@ public abstract class UiWidget
         get;
         internal set;
     }
+    public float RenderOpacityMultiplier
+    {
+        get;
+        set;
+    } = 1.0f;
+    public float RenderOffsetX
+    {
+        get;
+        set;
+    }
+    public float RenderOffsetY
+    {
+        get;
+        set;
+    }
+    public float RenderScale
+    {
+        get;
+        set;
+    } = 1.0f;
+    public UiColor? AnimatedBackgroundColor
+    {
+        get;
+        set;
+    }
+    public UiColor? AnimatedTextColor
+    {
+        get;
+        set;
+    }
+    public UiColor? AnimatedBorderColor
+    {
+        get;
+        set;
+    }
+
+    public void ResetAnimationState()
+    {
+        RenderOpacityMultiplier = 1.0f;
+        RenderOffsetX = 0.0f;
+        RenderOffsetY = 0.0f;
+        RenderScale = 1.0f;
+        AnimatedBackgroundColor = null;
+        AnimatedTextColor = null;
+        AnimatedBorderColor = null;
+        InvalidatePaint();
+    }
     internal float HoverBlend
     {
         get;
@@ -422,6 +469,25 @@ public abstract class UiWidget
         {
             return;
         }
+        if (RenderOpacityMultiplier <= 0.001f)
+        {
+            return;
+        }
+
+        var ClampedScale = MathF.Max(0.01f, RenderScale);
+        var PushedTransform = MathF.Abs(RenderOffsetX) > 0.01f ||
+            MathF.Abs(RenderOffsetY) > 0.01f ||
+            MathF.Abs(ClampedScale - 1.0f) > 0.001f;
+        if (PushedTransform)
+        {
+            var CenterX = ArrangedBounds.X + ArrangedBounds.Width * 0.5f;
+            var CenterY = ArrangedBounds.Y + ArrangedBounds.Height * 0.5f;
+            DrawList.PushTransform(
+                CenterX * (1.0f - ClampedScale) + RenderOffsetX,
+                CenterY * (1.0f - ClampedScale) + RenderOffsetY,
+                ClampedScale);
+        }
+
         var PushedClip = SlotValue.ClipContent;
         var NextClip = CurrentClip;
         if (PushedClip)
@@ -429,17 +495,35 @@ public abstract class UiWidget
             NextClip = ArrangedBounds.Intersect(CurrentClip);
             if (NextClip.Width <= 0.0f || NextClip.Height <= 0.0f)
             {
+                if (PushedTransform)
+                {
+                    DrawList.PopTransform();
+                }
                 return;
             }
             DrawList.PushClip(NextClip);
         }
 
+        var PushedOpacity = RenderOpacityMultiplier < 0.999f;
+        if (PushedOpacity)
+        {
+            DrawList.PushOpacity(RenderOpacityMultiplier);
+        }
+
         Paint(DrawList);
         PaintChildren(DrawList, NextClip);
 
+        if (PushedOpacity)
+        {
+            DrawList.PopOpacity();
+        }
         if (PushedClip)
         {
             DrawList.PopClip();
+        }
+        if (PushedTransform)
+        {
+            DrawList.PopTransform();
         }
     }
 
@@ -756,6 +840,18 @@ public abstract class UiWidget
         if (LocalStyleValue.Opacity.HasValue)
         {
             Opacity *= Math.Clamp(LocalStyleValue.Opacity.Value, 0.0f, 1.0f);
+        }
+        if (AnimatedBackgroundColor.HasValue)
+        {
+            NormalBg = UiBrush.Solid(AnimatedBackgroundColor.Value);
+        }
+        if (AnimatedBorderColor.HasValue)
+        {
+            NormalBorder = AnimatedBorderColor.Value;
+        }
+        if (AnimatedTextColor.HasValue)
+        {
+            NormalText = AnimatedTextColor.Value;
         }
 
         if (Opacity < 0.999f)

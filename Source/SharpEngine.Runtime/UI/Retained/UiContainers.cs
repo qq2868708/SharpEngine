@@ -580,3 +580,222 @@ public sealed class ScrollViewWidget : UiWidget
         return Math.Clamp(Candidate, 0.0f, Max);
     }
 }
+
+public sealed class WrapStackWidget : UiWidget
+{
+    public WrapStackWidget() : base("WrapStack", "group")
+    {
+    }
+
+    public float Gap
+    {
+        get;
+        set;
+    } = 4.0f;
+    public float RowGap
+    {
+        get;
+        set;
+    } = 4.0f;
+    public UiThickness Padding
+    {
+        get;
+        set;
+    } = UiThickness.Zero;
+
+    protected override UiSize MeasureCore(UiSize Available)
+    {
+        var InnerW = MathF.Max(0.0f, Available.Width - Padding.Horizontal);
+        var InnerH = MathF.Max(0.0f, Available.Height - Padding.Vertical);
+        var CursorX = 0.0f;
+        var RowHeight = 0.0f;
+        var TotalHeight = 0.0f;
+        var MaxRowWidth = 0.0f;
+        var LineItemCount = 0;
+
+        for (var I = 0; I < Children.Count; I++)
+        {
+            var Child = Children[I];
+            var Measured = Child.Measure(new UiSize(InnerW, InnerH));
+            if (!Child.Visible)
+            {
+                continue;
+            }
+            var NextX = LineItemCount == 0 ? Measured.Width : CursorX + Gap + Measured.Width;
+            if (LineItemCount > 0 && NextX > InnerW + 0.5f)
+            {
+                MaxRowWidth = MathF.Max(MaxRowWidth, CursorX);
+                TotalHeight += RowHeight + RowGap;
+                CursorX = Measured.Width;
+                RowHeight = Measured.Height;
+                LineItemCount = 1;
+            }
+            else
+            {
+                CursorX = NextX;
+                RowHeight = MathF.Max(RowHeight, Measured.Height);
+                LineItemCount++;
+            }
+        }
+        if (LineItemCount > 0)
+        {
+            MaxRowWidth = MathF.Max(MaxRowWidth, CursorX);
+            TotalHeight += RowHeight;
+        }
+        return new UiSize(MaxRowWidth + Padding.Horizontal, TotalHeight + Padding.Vertical);
+    }
+
+    protected override void ArrangeCore(UiRect Bounds, UiRect ChildClip)
+    {
+        var Content = Bounds.Deflate(Padding);
+        var Line = new List<UiWidget>();
+        var CursorX = 0.0f;
+        var CursorY = Content.Y;
+        var RowHeight = 0.0f;
+
+        void FlushRow()
+        {
+            if (Line.Count == 0)
+            {
+                return;
+            }
+            var ItemX = Content.X;
+            for (var Index = 0; Index < Line.Count; Index++)
+            {
+                var Entry = Line[Index];
+                var W = Entry.DesiredSize.Width;
+                Entry.ArrangeSlot(new UiRect(ItemX, CursorY, W, RowHeight), ChildClip, false, false);
+                ItemX += W + Gap;
+            }
+            CursorY += RowHeight + RowGap;
+            Line.Clear();
+            CursorX = 0.0f;
+            RowHeight = 0.0f;
+        }
+
+        for (var I = 0; I < Children.Count; I++)
+        {
+            var Child = Children[I];
+            if (!Child.Visible)
+            {
+                Child.Arrange(new UiRect(Content.X, Content.Y, 0.0f, 0.0f), ChildClip);
+                continue;
+            }
+            var W = Child.DesiredSize.Width;
+            var H = Child.DesiredSize.Height;
+            var NextX = Line.Count == 0 ? W : CursorX + Gap + W;
+            if (Line.Count > 0 && NextX > Content.Width + 0.5f)
+            {
+                FlushRow();
+            }
+            CursorX = Line.Count == 0 ? W : CursorX + Gap + W;
+            RowHeight = MathF.Max(RowHeight, H);
+            Line.Add(Child);
+        }
+        FlushRow();
+    }
+
+    protected override void Paint(UiCanvasDrawList DrawList)
+    {
+        var Appearance = ResolveAppearance();
+        PaintStyledBox(DrawList, ArrangedBounds, Appearance, Host?.TextureResolver);
+    }
+}
+
+public sealed class UniformGridWidget : UiWidget
+{
+    public UniformGridWidget() : base("UniformGrid", "grid")
+    {
+    }
+
+    public int Columns
+    {
+        get;
+        set;
+    } = 4;
+    public float Gap
+    {
+        get;
+        set;
+    } = 4.0f;
+    public UiThickness Padding
+    {
+        get;
+        set;
+    } = UiThickness.Zero;
+
+    protected override UiSize MeasureCore(UiSize Available)
+    {
+        var Cols = Math.Max(1, Columns);
+        var InnerW = MathF.Max(0.0f, Available.Width - Padding.Horizontal);
+        var CellW = MathF.Max(0.0f, (InnerW - Gap * (Cols - 1)) / Cols);
+        var VisibleCount = 0;
+        var MaxCellH = 0.0f;
+
+        for (var I = 0; I < Children.Count; I++)
+        {
+            var Child = Children[I];
+            var Measured = Child.Measure(new UiSize(CellW, Available.Height));
+            if (!Child.Visible)
+            {
+                continue;
+            }
+            VisibleCount++;
+            if (Measured.Height > MaxCellH)
+            {
+                MaxCellH = Measured.Height;
+            }
+        }
+        if (VisibleCount == 0)
+        {
+            return new UiSize(Padding.Horizontal, Padding.Vertical);
+        }
+        var Rows = (VisibleCount + Cols - 1) / Cols;
+        var TotalH = Rows * MaxCellH + Math.Max(0, Rows - 1) * Gap + Padding.Vertical;
+        return new UiSize(Available.Width > 0.0f ? Available.Width : Cols * CellW + Gap * (Cols - 1) + Padding.Horizontal, TotalH);
+    }
+
+    protected override void ArrangeCore(UiRect Bounds, UiRect ChildClip)
+    {
+        var Content = Bounds.Deflate(Padding);
+        var Cols = Math.Max(1, Columns);
+        var CellW = MathF.Max(0.0f, (Content.Width - Gap * (Cols - 1)) / Cols);
+        var MaxCellH = 0.0f;
+
+        for (var I = 0; I < Children.Count; I++)
+        {
+            var Child = Children[I];
+            if (!Child.Visible)
+            {
+                continue;
+            }
+            if (Child.DesiredSize.Height > MaxCellH)
+            {
+                MaxCellH = Child.DesiredSize.Height;
+            }
+        }
+
+        var CellIndex = 0;
+        for (var I = 0; I < Children.Count; I++)
+        {
+            var Child = Children[I];
+            if (!Child.Visible)
+            {
+                Child.Arrange(new UiRect(Content.X, Content.Y, 0.0f, 0.0f), ChildClip);
+                continue;
+            }
+            var Col = CellIndex % Cols;
+            var Row = CellIndex / Cols;
+            var X = Content.X + Col * (CellW + Gap);
+            var Y = Content.Y + Row * (MaxCellH + Gap);
+            Child.ArrangeSlot(new UiRect(X, Y, CellW, MaxCellH), ChildClip, true, true);
+            CellIndex++;
+        }
+    }
+
+    protected override void Paint(UiCanvasDrawList DrawList)
+    {
+        var Appearance = ResolveAppearance();
+        PaintStyledBox(DrawList, ArrangedBounds, Appearance, Host?.TextureResolver);
+    }
+}

@@ -23,6 +23,9 @@ internal sealed class UiStyleAssetEditorInstance : IAssetEditorInstance
         "ColorPicker",
         "Image",
         "TreeView",
+        "ListView",
+        "WrapStack",
+        "UniformGrid",
     ];
 
     private static readonly string[] StateTabs =
@@ -359,6 +362,7 @@ internal sealed class UiStyleAssetEditorInstance : IAssetEditorInstance
                         {
                             ImageAsset = Val,
                         },
+                        "nineSliceMargins" => ParseStateNineSlice(Val, State),
                         "opacity" => ParseNullableOpacity(Val, State),
                         _ => State,
                     };
@@ -593,6 +597,15 @@ internal sealed class UiStyleAssetEditorInstance : IAssetEditorInstance
             UiEditorHostBridge.BuildAssetOptions(Context.Runtime.Assets, "Texture", "(None)"),
             "editor.uistyle-state-prop:imageAsset:",
             IsReadOnly));
+        Markup.Append(AssetEditorInstanceUtilities.Field(
+            "9-Slice Margins",
+            StateData.NineSliceMargins.HasValue
+                ? $"{StateData.NineSliceMargins.Value.Left:0.##}, {StateData.NineSliceMargins.Value.Top:0.##}, {StateData.NineSliceMargins.Value.Right:0.##}, {StateData.NineSliceMargins.Value.Bottom:0.##}"
+                : string.Empty,
+            "editor.uistyle-state-prop:nineSliceMargins:",
+            IsReadOnly,
+            "L, T, R, B",
+            "uiStyleStateNineSlice"));
         Markup.Append(AssetEditorInstanceUtilities.Field(
             "Opacity",
             StateData.Opacity.HasValue ? StateData.Opacity.Value.ToString("0.###", CultureInfo.InvariantCulture) : string.Empty,
@@ -882,6 +895,42 @@ internal sealed class UiStyleAssetEditorInstance : IAssetEditorInstance
         };
         Row.AddChild(Demo);
         return Row;
+    }
+
+    private static UiStyleStateData ParseStateNineSlice(string? Raw, UiStyleStateData Current)
+    {
+        if (string.IsNullOrWhiteSpace(Raw))
+        {
+            return Current with
+            {
+                NineSliceMargins = null,
+            };
+        }
+        var Parts = Raw.Split([',', ' '], StringSplitOptions.RemoveEmptyEntries);
+        float Single;
+        if (Parts.Length == 1 && float.TryParse(Parts[0], NumberStyles.Float, CultureInfo.InvariantCulture, out Single))
+        {
+            return Current with
+            {
+                NineSliceMargins = UiThickness.All(MathF.Max(0.0f, Single)),
+            };
+        }
+        float L;
+        float T;
+        float R;
+        float B;
+        if (Parts.Length == 4 &&
+            float.TryParse(Parts[0], NumberStyles.Float, CultureInfo.InvariantCulture, out L) &&
+            float.TryParse(Parts[1], NumberStyles.Float, CultureInfo.InvariantCulture, out T) &&
+            float.TryParse(Parts[2], NumberStyles.Float, CultureInfo.InvariantCulture, out R) &&
+            float.TryParse(Parts[3], NumberStyles.Float, CultureInfo.InvariantCulture, out B))
+        {
+            return Current with
+            {
+                NineSliceMargins = new UiThickness(MathF.Max(0.0f, L), MathF.Max(0.0f, T), MathF.Max(0.0f, R), MathF.Max(0.0f, B)),
+            };
+        }
+        return Current;
     }
 
     private static string NextPresetId(IEnumerable<string> Existing, string BaseName)

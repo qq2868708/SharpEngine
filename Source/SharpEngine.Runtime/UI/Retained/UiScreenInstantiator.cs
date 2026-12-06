@@ -14,6 +14,8 @@ public sealed record UiInstantiationDiagnostic(
 public sealed class UiScreenInstance : IDisposable
 {
     private readonly IReadOnlyList<UiControllerBase> MountedControllers;
+    private readonly IReadOnlyList<UiAnimationPlayer> AnimationPlayers;
+    private readonly UiAnimationPlayer? RootAnimationPlayer;
 
     internal UiScreenInstance(
         UiWidget Root,
@@ -21,7 +23,9 @@ public sealed class UiScreenInstance : IDisposable
         UiBindingSession Session,
         IReadOnlyList<UiInstantiationDiagnostic> Diagnostics,
         IReadOnlyList<UiControllerBase>? MountedControllers = null,
-        UiControllerBase? RootController = null)
+        UiControllerBase? RootController = null,
+        IReadOnlyList<UiAnimationPlayer>? AnimationPlayers = null,
+        UiAnimationPlayer? RootAnimationPlayer = null)
     {
         this.Root = Root;
         this.Theme = Theme;
@@ -29,6 +33,8 @@ public sealed class UiScreenInstance : IDisposable
         this.Diagnostics = Diagnostics;
         this.MountedControllers = MountedControllers ?? Array.Empty<UiControllerBase>();
         this.RootController = RootController;
+        this.AnimationPlayers = AnimationPlayers ?? Array.Empty<UiAnimationPlayer>();
+        this.RootAnimationPlayer = RootAnimationPlayer;
     }
 
     public UiWidget Root
@@ -57,8 +63,42 @@ public sealed class UiScreenInstance : IDisposable
         return RootController as TController;
     }
 
+    internal bool HasPlayingAnimations
+    {
+        get
+        {
+            for (var Index = 0; Index < AnimationPlayers.Count; Index++)
+            {
+                if (AnimationPlayers[Index].HasActivePlayback)
+                {
+                    return true;
+                }
+            }
+            return false;
+        }
+    }
+
+    internal bool PlayDocumentAnimation(string ClipName, bool Restart = true, bool Reverse = false)
+    {
+        return RootAnimationPlayer is not null && RootAnimationPlayer.Play(ClipName, Restart, Reverse);
+    }
+
+    internal void StopAllDocumentAnimations(bool ResetTargets = true)
+    {
+        RootAnimationPlayer?.StopAll(ResetTargets);
+    }
+
+    internal void TickAnimationsOnly(float DeltaSeconds)
+    {
+        for (var Index = 0; Index < AnimationPlayers.Count; Index++)
+        {
+            AnimationPlayers[Index].Tick(DeltaSeconds);
+        }
+    }
+
     public void Tick(float DeltaSeconds)
     {
+        TickAnimationsOnly(DeltaSeconds);
         for (var Index = 0; Index < MountedControllers.Count; Index++)
         {
             MountedControllers[Index].TickInternal(DeltaSeconds);
@@ -152,6 +192,7 @@ public sealed class UiScreenInstantiator
             ActiveAssetIds.Add(DocumentAssetId);
         }
 
+        var AllAnimationPlayers = new List<UiAnimationPlayer>();
         var RootScope = new DocumentBuildScope();
         var RootWidget = BuildNode(
             Document.Root,
@@ -165,7 +206,19 @@ public sealed class UiScreenInstantiator
             Diagnostics,
             RootScope,
             true,
-            RootControllers);
+            RootControllers,
+            AllAnimationPlayers);
+
+        UiAnimationPlayer? RootAnimPlayer = null;
+        if (Document.Animations.Count > 0 || (RootControllerMeta is not null && RootControllerMeta.AnimationSlots.Count > 0))
+        {
+            RootAnimPlayer = new UiAnimationPlayer(Document.Animations, RootScope.LocalWidgetsById, Diagnostics);
+            AllAnimationPlayers.Add(RootAnimPlayer);
+            if (RootController is not null)
+            {
+                RootController.AnimationPlayer = RootAnimPlayer;
+            }
+        }
 
         if (RootController is not null && RootControllerMeta is not null)
         {
@@ -175,11 +228,13 @@ public sealed class UiScreenInstantiator
                 RootControllerMeta,
                 RootWidget,
                 RootScope,
+                RootAnimPlayer,
                 Diagnostics,
                 RootControllers);
         }
 
         Session.RefreshAll();
+        RootAnimPlayer?.StartAutoPlay();
         for (var Index = 0; Index < RootControllers.Count; Index++)
         {
             RootControllers[Index].MountInternal();
@@ -188,7 +243,15 @@ public sealed class UiScreenInstantiator
         {
             Session.FlushDirty();
         }
-        return new UiScreenInstance(RootWidget, Theme, Session, Diagnostics, RootControllers, RootController);
+        return new UiScreenInstance(
+            RootWidget,
+            Theme,
+            Session,
+            Diagnostics,
+            RootControllers,
+            RootController,
+            AllAnimationPlayers,
+            RootAnimPlayer);
     }
 
     private UiWidget BuildNode(
@@ -203,7 +266,8 @@ public sealed class UiScreenInstantiator
         List<UiInstantiationDiagnostic> Diagnostics,
         DocumentBuildScope Scope,
         bool RecordScopeIds,
-        List<UiControllerBase> AllControllers)
+        List<UiControllerBase> AllControllers,
+        List<UiAnimationPlayer> AllAnimationPlayers)
     {
         if (Node.Type == "WidgetUse")
         {
@@ -219,7 +283,8 @@ public sealed class UiScreenInstantiator
                 Diagnostics,
                 Scope,
                 RecordScopeIds,
-                AllControllers);
+                AllControllers,
+                AllAnimationPlayers);
         }
 
         if (Node.Type == "If")
@@ -236,7 +301,8 @@ public sealed class UiScreenInstantiator
                 Diagnostics,
                 Scope,
                 RecordScopeIds,
-                AllControllers);
+                AllControllers,
+                AllAnimationPlayers);
         }
 
         if (Node.Type == "Repeat")
@@ -253,7 +319,26 @@ public sealed class UiScreenInstantiator
                 Diagnostics,
                 Scope,
                 RecordScopeIds,
-                AllControllers);
+                AllControllers,
+                AllAnimationPlayers);
+        }
+
+        if (Node.Type == "ListView")
+        {
+            return InstantiateListView(
+                Node,
+                Theme,
+                Styles,
+                DataSource,
+                Session,
+                WidgetSlots,
+                LegacyParts,
+                CycleGuard,
+                Diagnostics,
+                Scope,
+                RecordScopeIds,
+                AllControllers,
+                AllAnimationPlayers);
         }
 
         var Widget = CreateConcreteWidget(Node, Diagnostics);
@@ -302,7 +387,8 @@ public sealed class UiScreenInstantiator
                 Diagnostics,
                 Scope,
                 RecordScopeIds,
-                AllControllers);
+                AllControllers,
+                AllAnimationPlayers);
             Widget.AddChild(Child);
         }
         return Widget;
@@ -320,7 +406,8 @@ public sealed class UiScreenInstantiator
         List<UiInstantiationDiagnostic> Diagnostics,
         DocumentBuildScope ParentScope,
         bool RecordScopeIds,
-        List<UiControllerBase> AllControllers)
+        List<UiControllerBase> AllControllers,
+        List<UiAnimationPlayer> AllAnimationPlayers)
     {
         var ComponentUri = Node.Props.ComponentAsset ?? string.Empty;
         var Container = new UiCompositeWidget
@@ -466,7 +553,8 @@ public sealed class UiScreenInstantiator
                         Diagnostics,
                         ParentScope,
                         RecordScopeIds,
-                        AllControllers);
+                        AllControllers,
+                        AllAnimationPlayers);
                 }
             }
 
@@ -485,8 +573,20 @@ public sealed class UiScreenInstantiator
                 Diagnostics,
                 ChildScope,
                 true,
-                AllControllers);
+                AllControllers,
+                AllAnimationPlayers);
             var InnerCount = Session.UpdaterCount - InnerStart;
+
+            UiAnimationPlayer? ChildAnimPlayer = null;
+            if (ChildDoc.Animations.Count > 0 || (ChildControllerMeta is not null && ChildControllerMeta.AnimationSlots.Count > 0))
+            {
+                ChildAnimPlayer = new UiAnimationPlayer(ChildDoc.Animations, ChildScope.LocalWidgetsById, Diagnostics);
+                AllAnimationPlayers.Add(ChildAnimPlayer);
+                if (ChildController is not null)
+                {
+                    ChildController.AnimationPlayer = ChildAnimPlayer;
+                }
+            }
 
             if (ChildController is not null && ChildControllerMeta is not null)
             {
@@ -496,6 +596,7 @@ public sealed class UiScreenInstantiator
                     ChildControllerMeta,
                     InnerRoot,
                     ChildScope,
+                    ChildAnimPlayer,
                     Diagnostics,
                     AllControllers);
                 if (RecordScopeIds && !string.IsNullOrWhiteSpace(Node.Id))
@@ -503,6 +604,7 @@ public sealed class UiScreenInstantiator
                     ParentScope.DirectChildControllersByNodeId[Node.Id] = ChildController;
                 }
             }
+            ChildAnimPlayer?.StartAutoPlay();
 
             if (Node.Bindings is not null)
             {
@@ -595,7 +697,8 @@ public sealed class UiScreenInstantiator
         List<UiInstantiationDiagnostic> Diagnostics,
         DocumentBuildScope Scope,
         bool RecordScopeIds,
-        List<UiControllerBase> AllControllers)
+        List<UiControllerBase> AllControllers,
+        List<UiAnimationPlayer> AllAnimationPlayers)
     {
         var Wrapper = new OverlayWidget
         {
@@ -623,7 +726,8 @@ public sealed class UiScreenInstantiator
                 Diagnostics,
                 Scope,
                 RecordScopeIds,
-                AllControllers));
+                AllControllers,
+                AllAnimationPlayers));
         }
 
         var CondPath = Node.Props.ConditionPath;
@@ -653,7 +757,8 @@ public sealed class UiScreenInstantiator
         List<UiInstantiationDiagnostic> Diagnostics,
         DocumentBuildScope Scope,
         bool RecordScopeIds,
-        List<UiControllerBase> AllControllers)
+        List<UiControllerBase> AllControllers,
+        List<UiAnimationPlayer> AllAnimationPlayers)
     {
         var HostStack = new VerticalStackWidget
         {
@@ -711,7 +816,8 @@ public sealed class UiScreenInstantiator
                         Diagnostics,
                         Scope,
                         false,
-                        AllControllers);
+                        AllControllers,
+                        AllAnimationPlayers);
                     if (!string.IsNullOrEmpty(Child.Id))
                     {
                         Child.Id = Child.Id + "-" + Index;
@@ -725,6 +831,119 @@ public sealed class UiScreenInstantiator
         Session.RegisterBinding(ItemsPath, RebuildItems);
         RebuildItems();
         return HostStack;
+    }
+
+    private UiWidget InstantiateListView(
+        UiWidgetNode Node,
+        UiThemeTokens Theme,
+        Dictionary<string, UiInteractiveStyle> Styles,
+        IUiBindingDataSource DataSource,
+        UiBindingSession Session,
+        IReadOnlyDictionary<string, UiWidget>? WidgetSlots,
+        IReadOnlyDictionary<string, IUiLayoutPart>? LegacyParts,
+        HashSet<string> CycleGuard,
+        List<UiInstantiationDiagnostic> Diagnostics,
+        DocumentBuildScope Scope,
+        bool RecordScopeIds,
+        List<UiControllerBase> AllControllers,
+        List<UiAnimationPlayer> AllAnimationPlayers)
+    {
+        var ListWidget = new ListViewWidget
+        {
+            ItemHeight = Node.Props.ItemHeight ?? 32.0f,
+            Gap = Node.Props.Gap ?? 2.0f,
+            Padding = Node.Props.Padding ?? UiThickness.All(4.0f),
+        };
+        ConfigureBaseProperties(ListWidget, Node, Theme, Styles, Diagnostics);
+        BindWidgetProperties(ListWidget, Node, DataSource, Session);
+        AttachBehaviors(ListWidget, Node, Diagnostics);
+        if (RecordScopeIds && !string.IsNullOrWhiteSpace(Node.Id))
+        {
+            Scope.LocalWidgetsById[Node.Id] = ListWidget;
+        }
+
+        if (Node.Children.Count > 0)
+        {
+            var TemplateNode = Node.Children[0];
+            ListWidget.ItemFactory = (Index, Item) =>
+            {
+                var ItemSource = new UiItemDataSource(DataSource, Item, Index);
+                using var RowSession = new UiBindingSession(null, ItemSource);
+                var RowWidget = BuildNode(
+                    TemplateNode,
+                    Theme,
+                    Styles,
+                    ItemSource,
+                    RowSession,
+                    WidgetSlots,
+                    LegacyParts,
+                    CycleGuard,
+                    Diagnostics,
+                    Scope,
+                    false,
+                    AllControllers,
+                    AllAnimationPlayers);
+                RowSession.RefreshAll();
+                if (!string.IsNullOrEmpty(RowWidget.Id))
+                {
+                    RowWidget.Id = RowWidget.Id + "-" + Index;
+                }
+                return RowWidget;
+            };
+        }
+
+        var ItemsPath = Node.Props.ItemsPath;
+        if (string.IsNullOrWhiteSpace(ItemsPath) &&
+            Node.Bindings is not null &&
+            Node.Bindings.TryGetValue("items", out var ItemsBinding))
+        {
+            ItemsPath = ItemsBinding.Path;
+        }
+        if (!string.IsNullOrWhiteSpace(ItemsPath))
+        {
+            void UpdateListItems()
+            {
+                object? RawItems;
+                if (!DataSource.TryGetValue(ItemsPath, out RawItems) || RawItems is null)
+                {
+                    ListWidget.Items = Array.Empty<object?>();
+                    return;
+                }
+                var Arr = RawItems as JsonArray;
+                if (Arr is not null)
+                {
+                    var ItemsCopy = new object?[Arr.Count];
+                    for (var Index = 0; Index < Arr.Count; Index++)
+                    {
+                        ItemsCopy[Index] = Arr[Index];
+                    }
+                    ListWidget.Items = ItemsCopy;
+                    return;
+                }
+                var TypedList = RawItems as IReadOnlyList<object?>;
+                if (TypedList is not null)
+                {
+                    ListWidget.Items = TypedList;
+                    return;
+                }
+                var EnumItems = RawItems as IEnumerable;
+                if (EnumItems is not null && RawItems is not string)
+                {
+                    var Buffer = new List<object?>();
+                    foreach (var Entry in EnumItems)
+                    {
+                        Buffer.Add(Entry);
+                    }
+                    ListWidget.Items = Buffer;
+                    return;
+                }
+                ListWidget.Items = Array.Empty<object?>();
+            }
+
+            Session.RegisterBinding(ItemsPath, UpdateListItems);
+            UpdateListItems();
+        }
+        return ListWidget;
     }
 
     private static UiWidget CreateConcreteWidget(UiWidgetNode Node, List<UiInstantiationDiagnostic> Diagnostics)
@@ -753,6 +972,24 @@ public sealed class UiScreenInstantiator
                 return new VerticalStackWidget
                 {
                     Gap = Node.Props.Gap ?? 0.0f,
+                    Padding = Node.Props.Padding ?? UiThickness.Zero,
+                };
+            }
+            case "WrapStack":
+            {
+                return new WrapStackWidget
+                {
+                    Gap = Node.Props.Gap ?? 4.0f,
+                    RowGap = Node.Props.Gap ?? 4.0f,
+                    Padding = Node.Props.Padding ?? UiThickness.Zero,
+                };
+            }
+            case "UniformGrid":
+            {
+                return new UniformGridWidget
+                {
+                    Columns = Math.Max(1, Node.Props.Columns ?? 4),
+                    Gap = Node.Props.Gap ?? 4.0f,
                     Padding = Node.Props.Padding ?? UiThickness.Zero,
                 };
             }
@@ -787,6 +1024,7 @@ public sealed class UiScreenInstantiator
                 return new ImageWidget
                 {
                     ImageAsset = Node.Props.ImageAsset ?? string.Empty,
+                    NineSliceMargins = Node.Props.NineSliceMargins,
                     PreserveAspect = Node.Props.PreserveAspect ?? true,
                 };
             }
@@ -1220,6 +1458,7 @@ public sealed class UiScreenInstantiator
         UiControllerMetadata Meta,
         UiWidget DocRootWidget,
         DocumentBuildScope Scope,
+        UiAnimationPlayer? AnimationPlayer,
         List<UiInstantiationDiagnostic> Diagnostics,
         List<UiControllerBase> AllControllers)
     {
@@ -1281,6 +1520,25 @@ public sealed class UiScreenInstantiator
             CtrlSlot.Assign(Controller, BoundChild);
         }
 
+        for (var Index = 0; Index < Meta.AnimationSlots.Count; Index++)
+        {
+            var AnimSlot = Meta.AnimationSlots[Index];
+            UiAnimationHandle? Handle = null;
+            if (AnimationPlayer is null || !AnimationPlayer.TryGetHandle(AnimSlot.ClipName, out Handle) || Handle is null)
+            {
+                if (!AnimSlot.Optional)
+                {
+                    Diagnostics.Add(new UiInstantiationDiagnostic(
+                        "SEUI_BIND_ANIMATION_MISSING",
+                        "error",
+                        Doc.Root.Id,
+                        $"UiController '{Meta.TypeId}' slot '{AnimSlot.MemberName}' requires animation clip '{AnimSlot.ClipName}' in the .sui document."));
+                }
+                continue;
+            }
+            AnimSlot.Assign(Controller, Handle);
+        }
+
         AllControllers.Add(Controller);
     }
 
@@ -1333,6 +1591,11 @@ public sealed class UiScreenInstantiator
         string PropertyName,
         object? Value)
     {
+        var Generated = Controller as IUiGeneratedController;
+        if (Generated is not null && Generated.TrySetUiProperty(PropertyName, Value))
+        {
+            return;
+        }
         var Match = FindMatchingProperty(Meta.Properties, PropertyName);
         if (Match is null || !Match.CanWrite)
         {

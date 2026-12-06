@@ -19,6 +19,18 @@ public sealed class UiHost
     private UiWidget? PressedWidget;
     private UiWidget? CapturedWidget;
     private UiWidget? FocusedWidget;
+    private UiWidget? DragCandidateWidget;
+    private UiBehaviorBase? DragCandidateBehavior;
+    private float DragStartX;
+    private float DragStartY;
+    private float DragCursorX;
+    private float DragCursorY;
+    private UiDragPayload? ActiveDragPayload;
+    private UiWidget? ActiveDragSourceWidget;
+    private UiBehaviorBase? ActiveDragSourceBehavior;
+    private UiWidget? CurrentDropTargetWidget;
+    private UiBehaviorBase? CurrentDropTargetBehavior;
+    private bool CurrentDropTargetCanAccept;
     private UiThemeTokens ThemeValue = UiThemeTokens.DefaultDark;
     private bool LayoutDirty = true;
     private bool PaintDirty = true;
@@ -142,6 +154,7 @@ public sealed class UiHost
             BehaviorHoveredWidgets.Clear();
             ActivePointerBehaviorWidgets.Clear();
             ClosePopup();
+            CancelActiveDrag();
             if (RootValue is not null)
             {
                 RootValue.AttachHostRecursive(this);
@@ -354,6 +367,7 @@ public sealed class UiHost
         {
             UpdateBehaviorHoverChain(null);
             ReleaseActiveBehaviorPointers(Fx, Fy, Button);
+            CancelActiveDrag();
             if (CapturedWidget is not null)
             {
                 var Cancelled = CapturedWidget;
@@ -372,7 +386,11 @@ public sealed class UiHost
         }
 
         UiWidget? RawTarget = null;
-        if (CapturedWidget is not null)
+        if (ActiveDragPayload is not null && ActivePopupValue is null && RootValue is not null)
+        {
+            RawTarget = RootValue.HitTest(Fx, Fy);
+        }
+        else if (CapturedWidget is not null)
         {
             RawTarget = CapturedWidget;
         }
@@ -394,7 +412,8 @@ public sealed class UiHost
         }
 
         var InteractiveTarget = FindInteractiveAncestor(RawTarget);
-        if (EventKind == 1 && InteractiveTarget is null)
+        var HasDragCandidateOnDown = EventKind == 1 && Button == 1 && TryFindDragSource(RawTarget, out _, out _);
+        if (EventKind == 1 && InteractiveTarget is null && !HasDragCandidateOnDown)
         {
             ResultFragment = $"UI_TARGET_NOT_INTERACTIVE|x,y|an interactive hit target|{TargetId}|0";
             return false;
@@ -405,17 +424,68 @@ public sealed class UiHost
 
         if (EventKind == 0)
         {
-            if (CapturedWidget is not null)
+            if (ActiveDragPayload is not null)
             {
-                Handled = CapturedWidget.OnPointerMove(Fx, Fy, Buttons, Modifiers);
+                DragCursorX = Fx;
+                DragCursorY = Fy;
+                UpdateDragHoverTarget(RawTarget);
+                Handled = true;
+                MarkPaintDirty();
             }
-            else if (InteractiveTarget is not null)
+            else if ((Buttons & 1) != 0 && (DragCandidateWidget is not null || DragCandidateBehavior is not null))
             {
-                Handled = InteractiveTarget.OnPointerMove(Fx, Fy, Buttons, Modifiers);
+                var Dx = Fx - DragStartX;
+                var Dy = Fy - DragStartY;
+                if (Dx * Dx + Dy * Dy >= 36.0f)
+                {
+                    var Payload = TryInvokeBeginDrag(DragCandidateWidget, DragCandidateBehavior, Fx, Fy);
+                    if (Payload is not null)
+                    {
+                        if (CapturedWidget is not null)
+                        {
+                            CapturedWidget.OnPointerCancel();
+                            ReleasePointerCapture(CapturedWidget);
+                        }
+                        ActiveDragPayload = Payload;
+                        ActiveDragSourceWidget = DragCandidateWidget;
+                        ActiveDragSourceBehavior = DragCandidateBehavior;
+                        DragCandidateWidget = null;
+                        DragCandidateBehavior = null;
+                        DragCursorX = Fx;
+                        DragCursorY = Fy;
+                        UpdateDragHoverTarget(RawTarget);
+                        Handled = true;
+                        MarkPaintDirty();
+                    }
+                    else
+                    {
+                        DragCandidateWidget = null;
+                        DragCandidateBehavior = null;
+                    }
+                }
+            }
+
+            if (!Handled)
+            {
+                if (CapturedWidget is not null)
+                {
+                    Handled = CapturedWidget.OnPointerMove(Fx, Fy, Buttons, Modifiers);
+                }
+                else if (InteractiveTarget is not null)
+                {
+                    Handled = InteractiveTarget.OnPointerMove(Fx, Fy, Buttons, Modifiers);
+                }
             }
         }
         else if (EventKind == 1)
         {
+            if (Button == 1 && TryFindDragSource(RawTarget, out var SourceWidget, out var SourceBehavior))
+            {
+                DragCandidateWidget = SourceWidget;
+                DragCandidateBehavior = SourceBehavior;
+                DragStartX = Fx;
+                DragStartY = Fy;
+            }
             if (InteractiveTarget is not null && InteractiveTarget.Enabled)
             {
                 Focus(InteractiveTarget.Focusable ? InteractiveTarget : null);
@@ -426,14 +496,32 @@ public sealed class UiHost
                     MarkPaintDirty();
                 }
             }
+            else if (HasDragCandidateOnDown)
+            {
+                NotifyActiveBehaviorPointerDown(RawTarget, Fx, Fy, Button);
+                Handled = true;
+                MarkPaintDirty();
+            }
         }
         else if (EventKind == 2)
         {
-            var UpTarget = CapturedWidget ?? InteractiveTarget;
-            if (UpTarget is not null)
+            DragCandidateWidget = null;
+            DragCandidateBehavior = null;
+            if (ActiveDragPayload is not null && Button == 1)
             {
-                Handled = UpTarget.OnPointerUp(Fx, Fy, Button, Modifiers);
+                UpdateDragHoverTarget(RawTarget);
+                CompleteActiveDrag(Fx, Fy);
+                Handled = true;
                 MarkPaintDirty();
+            }
+            else
+            {
+                var UpTarget = CapturedWidget ?? InteractiveTarget;
+                if (UpTarget is not null)
+                {
+                    Handled = UpTarget.OnPointerUp(Fx, Fy, Button, Modifiers);
+                    MarkPaintDirty();
+                }
             }
             ReleaseActiveBehaviorPointers(Fx, Fy, Button);
         }
@@ -486,7 +574,15 @@ public sealed class UiHost
         var FocusBeforeId = ResolveElementId(FocusedWidget);
         if (EventKind == 0)
         {
-            Handled = FocusedWidget.OnKeyDown(KeyCode, Modifiers);
+            if (KeyCode == 0x1B && ActiveDragPayload is not null)
+            {
+                CancelActiveDrag();
+                Handled = true;
+            }
+            else
+            {
+                Handled = FocusedWidget.OnKeyDown(KeyCode, Modifiers);
+            }
             if (!Handled && KeyCode == 0x1B && ActivePopupValue is not null)
             {
                 ClosePopup();
@@ -611,6 +707,7 @@ public sealed class UiHost
         }
         RootValue?.PaintTree(DrawList, LogicalRect);
         ActivePopupValue?.PaintTree(DrawList, LogicalRect);
+        PaintActiveDragPreview(DrawList, LogicalRect);
         if (UseScale)
         {
             DrawList.PopTransform();
@@ -949,5 +1046,280 @@ public sealed class UiHost
     private static string JsonQuote(string Text)
     {
         return JsonSerializer.Serialize(Text);
+    }
+
+    private void PaintActiveDragPreview(UiCanvasDrawList DrawList, UiRect LogicalBounds)
+    {
+        if (ActiveDragPayload is null)
+        {
+            return;
+        }
+        var Label = string.IsNullOrWhiteSpace(ActiveDragPayload.Label) ? ActiveDragPayload.Kind : ActiveDragPayload.Label;
+        var TextSize = UiFontEngine.Shared.MeasureText(Label, UiFontRole.Bold, 13.0f);
+        var BoxW = MathF.Max(88.0f, TextSize.Width + 24.0f);
+        var BoxH = MathF.Max(30.0f, TextSize.Height + 14.0f);
+        var X = Math.Clamp(DragCursorX + 12.0f, 4.0f, MathF.Max(4.0f, LogicalBounds.Width - BoxW - 4.0f));
+        var Y = Math.Clamp(DragCursorY + 12.0f, 4.0f, MathF.Max(4.0f, LogicalBounds.Height - BoxH - 4.0f));
+        var Rect = new UiRect(X, Y, BoxW, BoxH);
+        var Radius = UiCornerRadius.All(6.0f);
+        var Accent = ActiveDragPayload.AccentColor ?? ThemeValue.Colors["accent.primary"];
+        var BorderColor = (CurrentDropTargetWidget is not null || CurrentDropTargetBehavior is not null) && CurrentDropTargetCanAccept
+            ? new UiColor(72, 199, 142, 255)
+            : Accent;
+        DrawList.AddShadow(Rect, Radius, new UiShadowSpec(0.0f, 4.0f, 10.0f, new UiColor(0, 0, 0, 140)));
+        DrawList.AddRoundedRectFilled(Rect, new UiColor(26, 33, 45, 236), Radius);
+        DrawList.AddRoundedRectBorder(Rect, new UiBorderSpec(1.5f, BorderColor), Radius);
+        DrawList.AddText(
+            Rect,
+            Label,
+            UiFontRole.Bold,
+            13.0f,
+            ThemeValue.Colors["text.primary"],
+            UiTextAlignment.Center,
+            UiVerticalAlignment.Center,
+            UiTextOverflow.Ellipsis);
+    }
+
+    private static bool TryFindDragSource(
+        UiWidget? Leaf,
+        out UiWidget? SourceWidget,
+        out UiBehaviorBase? SourceBehavior)
+    {
+        for (var Cursor = Leaf; Cursor is not null; Cursor = Cursor.Parent)
+        {
+            if (!Cursor.Enabled || !Cursor.Visible)
+            {
+                continue;
+            }
+            if (Cursor is IUiDragSource)
+            {
+                SourceWidget = Cursor;
+                SourceBehavior = null;
+                return true;
+            }
+            for (var Index = 0; Index < Cursor.Behaviors.Count; Index++)
+            {
+                var Beh = Cursor.Behaviors[Index];
+                if (Beh.IsDragSource)
+                {
+                    SourceWidget = null;
+                    SourceBehavior = Beh;
+                    return true;
+                }
+            }
+        }
+        SourceWidget = null;
+        SourceBehavior = null;
+        return false;
+    }
+
+    private static UiDragPayload? TryInvokeBeginDrag(
+        UiWidget? SourceWidget,
+        UiBehaviorBase? SourceBehavior,
+        float X,
+        float Y)
+    {
+        if (SourceWidget is IUiDragSource DirectSource)
+        {
+            return DirectSource.TryBeginDrag(X, Y);
+        }
+        if (SourceBehavior is IUiDragSource BehaviorDirectSource)
+        {
+            return BehaviorDirectSource.TryBeginDrag(X, Y);
+        }
+        if (SourceBehavior is not null)
+        {
+            return SourceBehavior.TryBeginDragInternal(X, Y);
+        }
+        return null;
+    }
+
+    private void UpdateDragHoverTarget(UiWidget? RawTarget)
+    {
+        if (ActiveDragPayload is null)
+        {
+            return;
+        }
+        UiWidget? NextWidget = null;
+        UiBehaviorBase? NextBehavior = null;
+        var CanAccept = false;
+
+        for (var Cursor = RawTarget; Cursor is not null; Cursor = Cursor.Parent)
+        {
+            if (!Cursor.Enabled || !Cursor.Visible)
+            {
+                continue;
+            }
+            var DirectDrop = Cursor as IUiDropTarget;
+            if (DirectDrop is not null)
+            {
+                NextWidget = Cursor;
+                CanAccept = DirectDrop.CanAcceptDrop(ActiveDragPayload);
+                break;
+            }
+            for (var Index = 0; Index < Cursor.Behaviors.Count; Index++)
+            {
+                var Beh = Cursor.Behaviors[Index];
+                var DirectBehDrop = Beh as IUiDropTarget;
+                if (DirectBehDrop is not null)
+                {
+                    NextBehavior = Beh;
+                    CanAccept = DirectBehDrop.CanAcceptDrop(ActiveDragPayload);
+                    break;
+                }
+                if (Beh.IsDropTarget)
+                {
+                    NextBehavior = Beh;
+                    CanAccept = Beh.CanAcceptDropInternal(ActiveDragPayload);
+                    break;
+                }
+            }
+            if (NextBehavior is not null)
+            {
+                break;
+            }
+        }
+
+        if (!ReferenceEquals(CurrentDropTargetWidget, NextWidget) ||
+            !ReferenceEquals(CurrentDropTargetBehavior, NextBehavior))
+        {
+            if (CurrentDropTargetWidget is IUiDropTarget OldWidgetDrop)
+            {
+                OldWidgetDrop.OnDragHoverChanged(null, false);
+            }
+            if (CurrentDropTargetBehavior is IUiDropTarget OldBehDrop)
+            {
+                OldBehDrop.OnDragHoverChanged(null, false);
+            }
+            else if (CurrentDropTargetBehavior is not null)
+            {
+                CurrentDropTargetBehavior.DragHoverChangedInternal(null, false);
+            }
+
+            CurrentDropTargetWidget = NextWidget;
+            CurrentDropTargetBehavior = NextBehavior;
+            CurrentDropTargetCanAccept = CanAccept;
+
+            if (CurrentDropTargetWidget is IUiDropTarget NewWidgetDrop)
+            {
+                NewWidgetDrop.OnDragHoverChanged(ActiveDragPayload, CanAccept);
+            }
+            if (CurrentDropTargetBehavior is IUiDropTarget NewBehDrop)
+            {
+                NewBehDrop.OnDragHoverChanged(ActiveDragPayload, CanAccept);
+            }
+            else if (CurrentDropTargetBehavior is not null)
+            {
+                CurrentDropTargetBehavior.DragHoverChangedInternal(ActiveDragPayload, CanAccept);
+            }
+        }
+        else
+        {
+            CurrentDropTargetCanAccept = CanAccept;
+        }
+    }
+
+    private void CompleteActiveDrag(float X, float Y)
+    {
+        var Payload = ActiveDragPayload;
+        if (Payload is null)
+        {
+            return;
+        }
+        var Accepted = false;
+        if (CurrentDropTargetCanAccept)
+        {
+            if (CurrentDropTargetWidget is IUiDropTarget DirectWidgetDrop)
+            {
+                Accepted = DirectWidgetDrop.OnDrop(Payload, X, Y);
+            }
+            else if (CurrentDropTargetBehavior is IUiDropTarget DirectBehDrop)
+            {
+                Accepted = DirectBehDrop.OnDrop(Payload, X, Y);
+            }
+            else if (CurrentDropTargetBehavior is not null)
+            {
+                Accepted = CurrentDropTargetBehavior.DropInternal(Payload, X, Y);
+            }
+        }
+
+        if (CurrentDropTargetWidget is IUiDropTarget EndWidgetDrop)
+        {
+            EndWidgetDrop.OnDragHoverChanged(null, false);
+        }
+        if (CurrentDropTargetBehavior is IUiDropTarget EndBehDrop)
+        {
+            EndBehDrop.OnDragHoverChanged(null, false);
+        }
+        else if (CurrentDropTargetBehavior is not null)
+        {
+            CurrentDropTargetBehavior.DragHoverChangedInternal(null, false);
+        }
+
+        if (ActiveDragSourceWidget is IUiDragSource DirectSource)
+        {
+            DirectSource.OnDragCompleted(Payload, Accepted);
+        }
+        else if (ActiveDragSourceBehavior is IUiDragSource BehSource)
+        {
+            BehSource.OnDragCompleted(Payload, Accepted);
+        }
+        else if (ActiveDragSourceBehavior is not null)
+        {
+            ActiveDragSourceBehavior.DragCompletedInternal(Payload, Accepted);
+        }
+
+        ClearDragState();
+    }
+
+    internal void CancelActiveDrag()
+    {
+        if (ActiveDragPayload is null)
+        {
+            DragCandidateWidget = null;
+            DragCandidateBehavior = null;
+            return;
+        }
+        var Payload = ActiveDragPayload;
+        if (CurrentDropTargetWidget is IUiDropTarget EndWidgetDrop)
+        {
+            EndWidgetDrop.OnDragHoverChanged(null, false);
+        }
+        if (CurrentDropTargetBehavior is IUiDropTarget EndBehDrop)
+        {
+            EndBehDrop.OnDragHoverChanged(null, false);
+        }
+        else if (CurrentDropTargetBehavior is not null)
+        {
+            CurrentDropTargetBehavior.DragHoverChangedInternal(null, false);
+        }
+
+        if (ActiveDragSourceWidget is IUiDragSource DirectSource)
+        {
+            DirectSource.OnDragCompleted(Payload, false);
+        }
+        else if (ActiveDragSourceBehavior is IUiDragSource BehSource)
+        {
+            BehSource.OnDragCompleted(Payload, false);
+        }
+        else if (ActiveDragSourceBehavior is not null)
+        {
+            ActiveDragSourceBehavior.DragCompletedInternal(Payload, false);
+        }
+
+        ClearDragState();
+        MarkPaintDirty();
+    }
+
+    private void ClearDragState()
+    {
+        DragCandidateWidget = null;
+        DragCandidateBehavior = null;
+        ActiveDragPayload = null;
+        ActiveDragSourceWidget = null;
+        ActiveDragSourceBehavior = null;
+        CurrentDropTargetWidget = null;
+        CurrentDropTargetBehavior = null;
+        CurrentDropTargetCanAccept = false;
     }
 }

@@ -6,7 +6,15 @@ using System.Text.Json;
 namespace SharpEngine.Editor;
 
 public sealed record SourceModule(string Id, string Type, string ProjectPath, string RootNamespace);
-public sealed record CreateSourceRequest(string ModuleProject, string Directory, string Name, string Template);
+public sealed record ScaffoldBoundWidgetSpec(string MemberName, string WidgetId, string CSharpWidgetTypeName);
+public sealed record CreateSourceRequest(
+    string ModuleProject,
+    string Directory,
+    string Name,
+    string Template,
+    string? CustomTypeId = null,
+    string? ViewModelContract = null,
+    IReadOnlyList<ScaffoldBoundWidgetSpec>? BoundWidgets = null);
 public sealed record CreateSourceResult(int SchemaVersion, bool Success, string Code, string Message,
     string? Path = null, string? Namespace = null, string? ComponentTypeId = null);
 
@@ -39,12 +47,19 @@ internal sealed class CSharpSourceCreation(string manifest, string engineRoot, s
             ArgumentNullException.ThrowIfNull(request.ModuleProject);
             ArgumentNullException.ThrowIfNull(request.Directory);
             ArgumentNullException.ThrowIfNull(request.Name);
-            if (request.Template is not ("component" or "class")) throw new ArgumentException("Unknown C# template");
+            var NormalizedTemplate = (request.Template ?? string.Empty).Trim().ToLowerInvariant();
+            if (!IsSupportedTemplate(NormalizedTemplate))
+            {
+                throw new ArgumentException("Unknown C# template");
+            }
             var modules = Modules();
             var module = modules.SingleOrDefault(value => value.ProjectPath.Equals(request.ModuleProject.Replace('\\', '/'), StringComparison.OrdinalIgnoreCase))
                 ?? throw new ArgumentException("Choose a Module declared in this project");
             if (module.Type is not ("Runtime" or "Editor")) throw new ArgumentException("Module type must be Runtime or Editor");
-            if (request.Template == "component" && module.Type != "Runtime") throw new ArgumentException("Components require a Runtime Module");
+            if (NormalizedTemplate != "class" && module.Type != "Runtime")
+            {
+                throw new ArgumentException("Components and UI classes require a Runtime Module");
+            }
             if (!Identifier(request.Name)) throw new ArgumentException("Type name must be a C# identifier, without an extension");
             if (request.Name is "." or ".." || request.Name.IndexOfAny(Path.GetInvalidFileNameChars()) >= 0 ||
                 System.Text.RegularExpressions.Regex.IsMatch(request.Name, "^(CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9])$", System.Text.RegularExpressions.RegexOptions.IgnoreCase))
@@ -65,10 +80,8 @@ internal sealed class CSharpSourceCreation(string manifest, string engineRoot, s
                 if (IsWithin(otherRoot, target)) throw new ArgumentException("Target lies inside another Module; choose an unambiguous Module directory");
             }
             if (File.Exists(target) || System.IO.Directory.Exists(target)) throw new IOException("A file or directory already exists at the destination");
-            var typeId = request.Template == "component" ? Guid.NewGuid().ToString() : null;
-            var source = request.Template == "component"
-                ? $"using SharpEngine.Components;\n\nnamespace {ns};\n\n[ComponentTypeId(\"{typeId}\")]\n[ComponentSchemaVersion(1)]\npublic sealed partial class {request.Name} : SharpComponent\n{{\n}}\n"
-                : $"namespace {ns};\n\npublic sealed class {request.Name}\n{{\n}}\n";
+            string? typeId;
+            var source = RenderTemplateSource(NormalizedTemplate, request, module, ns, out typeId);
             var createdDirectories = new List<string>();
             var missing = new Stack<string>();
             for (var path = directory; !System.IO.Directory.Exists(path); path = Path.GetDirectoryName(path)!) missing.Push(path);
@@ -117,6 +130,244 @@ internal sealed class CSharpSourceCreation(string manifest, string engineRoot, s
         if (process.ExitCode != 0) throw new InvalidOperationException("Module evaluation failed: " + stderr.Result);
         using var json = JsonDocument.Parse(stdout.Result);
         return json.RootElement.Clone();
+    }
+
+    private static bool IsSupportedTemplate(string NormalizedTemplate)
+    {
+        return NormalizedTemplate is "component" or "class" or "ui-controller" or "ui-behavior" or "ui-viewmodel" or "ui-widget";
+    }
+
+    private static string RenderTemplateSource(
+        string NormalizedTemplate,
+        CreateSourceRequest Request,
+        SourceModule Module,
+        string Namespace,
+        out string? TypeId)
+    {
+        if (NormalizedTemplate == "component")
+        {
+            TypeId = Guid.NewGuid().ToString();
+            return $"using SharpEngine.Components;\n\nnamespace {Namespace};\n\n[ComponentTypeId(\"{TypeId}\")]\n[ComponentSchemaVersion(1)]\npublic sealed partial class {Request.Name} : SharpComponent\n{{\n}}\n";
+        }
+        if (NormalizedTemplate == "ui-controller")
+        {
+            TypeId = string.IsNullOrWhiteSpace(Request.CustomTypeId)
+                ? BuildLowerContractId(Module.RootNamespace, Request.Name)
+                : Request.CustomTypeId.Trim();
+            var Builder = new StringBuilder();
+            Builder.AppendLine("using SharpEngine.UI;");
+            Builder.AppendLine();
+            Builder.Append("namespace ").Append(Namespace).AppendLine(";");
+            Builder.AppendLine();
+            Builder.Append("[UiController(\"").Append(TypeId).Append("\", \"").Append(Request.Name).AppendLine("\")]");
+            Builder.Append("public sealed partial class ").Append(Request.Name).AppendLine(" : UiControllerBase");
+            Builder.AppendLine("{");
+            if (Request.BoundWidgets is not null && Request.BoundWidgets.Count > 0)
+            {
+                for (var Index = 0; Index < Request.BoundWidgets.Count; Index++)
+                {
+                    var Slot = Request.BoundWidgets[Index];
+                    Builder.Append("    [UiBindWidget(\"").Append(Slot.WidgetId).AppendLine("\", Optional = true)]");
+                    Builder.Append("    private ").Append(Slot.CSharpWidgetTypeName).Append("? ").Append(Slot.MemberName).AppendLine(";");
+                    Builder.AppendLine();
+                }
+            }
+            Builder.AppendLine("    protected override void OnMount()");
+            Builder.AppendLine("    {");
+            Builder.AppendLine("    }");
+            Builder.AppendLine();
+            Builder.AppendLine("    protected override void OnUnmount()");
+            Builder.AppendLine("    {");
+            Builder.AppendLine("    }");
+            Builder.AppendLine("}");
+            return Builder.ToString();
+        }
+        if (NormalizedTemplate == "ui-behavior")
+        {
+            TypeId = string.IsNullOrWhiteSpace(Request.CustomTypeId)
+                ? BuildLowerContractId(Module.RootNamespace, Request.Name)
+                : Request.CustomTypeId.Trim();
+            var Builder = new StringBuilder();
+            Builder.AppendLine("using SharpEngine.UI;");
+            Builder.AppendLine();
+            Builder.Append("namespace ").Append(Namespace).AppendLine(";");
+            Builder.AppendLine();
+            Builder.Append("[UiBehavior(\"").Append(TypeId).Append("\", \"").Append(Request.Name).AppendLine("\", \"Interaction\")]");
+            Builder.Append("public sealed partial class ").Append(Request.Name).AppendLine(" : UiBehaviorBase");
+            Builder.AppendLine("{");
+            Builder.AppendLine("    [UiProperty]");
+            Builder.AppendLine("    public float Intensity");
+            Builder.AppendLine("    {");
+            Builder.AppendLine("        get;");
+            Builder.AppendLine("        set;");
+            Builder.AppendLine("    } = 1.0f;");
+            Builder.AppendLine();
+            Builder.AppendLine("    protected override void OnAttach()");
+            Builder.AppendLine("    {");
+            Builder.AppendLine("    }");
+            Builder.AppendLine();
+            Builder.AppendLine("    protected override void OnHoverChanged(bool IsHovered)");
+            Builder.AppendLine("    {");
+            Builder.AppendLine("    }");
+            Builder.AppendLine("}");
+            return Builder.ToString();
+        }
+        if (NormalizedTemplate == "ui-viewmodel")
+        {
+            var RawContract = !string.IsNullOrWhiteSpace(Request.CustomTypeId)
+                ? Request.CustomTypeId.Trim()
+                : !string.IsNullOrWhiteSpace(Request.ViewModelContract)
+                    ? Request.ViewModelContract.Trim()
+                    : BuildLowerContractId(Module.RootNamespace, Request.Name);
+            var BaseContract = RawContract;
+            var ContractVersion = 1;
+            var AtIndex = RawContract.LastIndexOf('@');
+            if (AtIndex > 0)
+            {
+                BaseContract = RawContract[..AtIndex].Trim();
+                int ParsedVersion;
+                if (int.TryParse(RawContract[(AtIndex + 1)..], out ParsedVersion) && ParsedVersion > 0)
+                {
+                    ContractVersion = ParsedVersion;
+                }
+            }
+            TypeId = $"{BaseContract}@{ContractVersion}";
+            var Builder = new StringBuilder();
+            Builder.AppendLine("using SharpEngine.UI;");
+            Builder.AppendLine();
+            Builder.Append("namespace ").Append(Namespace).AppendLine(";");
+            Builder.AppendLine();
+            Builder.Append("[UiViewModel(\"").Append(BaseContract).Append("\", ").Append(ContractVersion).AppendLine(")]");
+            Builder.Append("public sealed partial class ").Append(Request.Name).AppendLine(" : UiViewModelBase");
+            Builder.AppendLine("{");
+            Builder.AppendLine("    private string TitleValue = \"Title\";");
+            Builder.AppendLine();
+            Builder.AppendLine("    [UiProperty]");
+            Builder.AppendLine("    public string Title");
+            Builder.AppendLine("    {");
+            Builder.AppendLine("        get");
+            Builder.AppendLine("        {");
+            Builder.AppendLine("            return TitleValue;");
+            Builder.AppendLine("        }");
+            Builder.AppendLine("        set");
+            Builder.AppendLine("        {");
+            Builder.AppendLine("            SetField(ref TitleValue, value);");
+            Builder.AppendLine("        }");
+            Builder.AppendLine("    }");
+            Builder.AppendLine();
+            Builder.AppendLine("    [UiCommand(\"primary\")]");
+            Builder.AppendLine("    public void PrimaryAction()");
+            Builder.AppendLine("    {");
+            Builder.AppendLine("    }");
+            Builder.AppendLine("}");
+            return Builder.ToString();
+        }
+        if (NormalizedTemplate == "ui-widget")
+        {
+            TypeId = string.IsNullOrWhiteSpace(Request.CustomTypeId)
+                ? BuildLowerContractId(Module.RootNamespace, Request.Name)
+                : Request.CustomTypeId.Trim();
+            var Builder = new StringBuilder();
+            Builder.AppendLine("using SharpEngine.UI;");
+            Builder.AppendLine();
+            Builder.Append("namespace ").Append(Namespace).AppendLine(";");
+            Builder.AppendLine();
+            Builder.Append("[UiWidget(\"").Append(TypeId).Append("\", \"").Append(Request.Name).AppendLine("\", \"Custom\")]");
+            Builder.Append("public sealed class ").Append(Request.Name).AppendLine(" : UiWidget, IUiCommandWidget");
+            Builder.AppendLine("{");
+            Builder.Append("    public ").Append(Request.Name).Append("() : base(\"").Append(Request.Name).AppendLine("\", \"custom\")");
+            Builder.AppendLine("    {");
+            Builder.AppendLine("        Interactive = true;");
+            Builder.AppendLine("        Focusable = true;");
+            Builder.AppendLine("    }");
+            Builder.AppendLine();
+            Builder.AppendLine("    public event Action<object?>? CommandTriggered;");
+            Builder.AppendLine();
+            Builder.AppendLine("    [UiProperty]");
+            Builder.AppendLine("    public string Label");
+            Builder.AppendLine("    {");
+            Builder.AppendLine("        get;");
+            Builder.AppendLine("        set;");
+            Builder.AppendLine("    } = \"Custom Widget\";");
+            Builder.AppendLine();
+            Builder.AppendLine("    protected override UiSize MeasureCore(UiSize Available)");
+            Builder.AppendLine("    {");
+            Builder.AppendLine("        return new UiSize(160.0f, 36.0f);");
+            Builder.AppendLine("    }");
+            Builder.AppendLine();
+            Builder.AppendLine("    protected override void Paint(UiCanvasDrawList DrawList)");
+            Builder.AppendLine("    {");
+            Builder.AppendLine("        var FillColor = IsPressed");
+            Builder.AppendLine("            ? new UiColor(36, 98, 178, 255)");
+            Builder.AppendLine("            : IsHovered");
+            Builder.AppendLine("                ? new UiColor(45, 62, 86, 255)");
+            Builder.AppendLine("                : new UiColor(26, 36, 52, 255);");
+            Builder.AppendLine("        var BorderColor = IsHovered");
+            Builder.AppendLine("            ? new UiColor(56, 189, 248, 255)");
+            Builder.AppendLine("            : new UiColor(64, 84, 112, 255);");
+            Builder.AppendLine("        DrawList.AddRoundedRectFilled(ArrangedBounds, FillColor, UiCornerRadius.All(6.0f));");
+            Builder.AppendLine("        DrawList.AddRoundedRectBorder(ArrangedBounds, new UiBorderSpec(1.0f, BorderColor), UiCornerRadius.All(6.0f));");
+            Builder.AppendLine("        DrawList.AddText(");
+            Builder.AppendLine("            ArrangedBounds,");
+            Builder.AppendLine("            Label,");
+            Builder.AppendLine("            UiFontRole.Regular,");
+            Builder.AppendLine("            14.0f,");
+            Builder.AppendLine("            new UiColor(240, 244, 248, 255),");
+            Builder.AppendLine("            UiTextAlignment.Center,");
+            Builder.AppendLine("            UiVerticalAlignment.Center,");
+            Builder.AppendLine("            UiTextOverflow.Ellipsis);");
+            Builder.AppendLine("    }");
+            Builder.AppendLine();
+            Builder.AppendLine("    protected override bool OnPointerUp(float X, float Y, uint Button, uint Modifiers)");
+            Builder.AppendLine("    {");
+            Builder.AppendLine("        if (Button == 1 && ArrangedBounds.Contains(X, Y))");
+            Builder.AppendLine("        {");
+            Builder.AppendLine("            CommandTriggered?.Invoke(Label);");
+            Builder.AppendLine("            return true;");
+            Builder.AppendLine("        }");
+            Builder.AppendLine("        return false;");
+            Builder.AppendLine("    }");
+            Builder.AppendLine("}");
+            return Builder.ToString();
+        }
+        TypeId = null;
+        return $"namespace {Namespace};\n\npublic sealed class {Request.Name}\n{{\n}}\n";
+    }
+
+    internal static string BuildLowerContractId(string RootNamespace, string TypeName)
+    {
+        var Prefix = ToLowerDotDash(RootNamespace);
+        var Suffix = ToLowerDotDash(TypeName);
+        if (Prefix.Length == 0)
+        {
+            return Suffix.Length == 0 ? "custom" : Suffix;
+        }
+        return Suffix.Length == 0 ? Prefix : $"{Prefix}.{Suffix}";
+    }
+
+    private static string ToLowerDotDash(string Input)
+    {
+        var Builder = new StringBuilder();
+        var PrevDash = true;
+        for (var Index = 0; Index < Input.Length; Index++)
+        {
+            var Ch = Input[Index];
+            if (char.IsLetterOrDigit(Ch))
+            {
+                if (char.IsUpper(Ch) && !PrevDash && Builder.Length > 0 && char.IsLower(Input[Index - 1]))
+                {
+                    Builder.Append('-');
+                }
+                Builder.Append(char.ToLowerInvariant(Ch));
+                PrevDash = false;
+            }
+            else if (!PrevDash)
+            {
+                Builder.Append(Ch == '.' ? '.' : '-');
+                PrevDash = true;
+            }
+        }
+        return Builder.ToString().Trim('.', '-');
     }
 
     internal static bool Identifier(string value) => value.Length > 0 && !Keywords.Contains(value) &&

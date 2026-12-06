@@ -136,6 +136,25 @@ public sealed class UiBindControllerAttribute : Attribute
     }
 }
 
+[AttributeUsage(AttributeTargets.Field | AttributeTargets.Property, Inherited = false)]
+public sealed class UiBindAnimationAttribute : Attribute
+{
+    public UiBindAnimationAttribute(string? ClipName = null)
+    {
+        this.ClipName = ClipName;
+    }
+
+    public string? ClipName
+    {
+        get;
+    }
+    public bool Optional
+    {
+        get;
+        set;
+    }
+}
+
 [AttributeUsage(AttributeTargets.Class, Inherited = false)]
 public sealed class UiBehaviorAttribute : Attribute
 {

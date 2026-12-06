@@ -287,6 +287,7 @@ public sealed partial class EditorRuntime
             EditorCustomBarRegistry.ViewportSurfaceId);
         var timelineCustomBar = CustomBarRegistry.BuildMarkup(
             EditorCustomBarRegistry.TimelineSurfaceId);
+        var viewportPlayUi = PieUiScreenHost.BuildMarkup();
         var viewportExtensionOverlays = BuildViewportExtensionOverlaysMarkup();
 
         PublishMarkup("topMenus", menus, ref _menuMarkup);
@@ -295,6 +296,7 @@ public sealed partial class EditorRuntime
         PublishMarkup("toolbarRight", right, ref _toolbarRightMarkup);
         PublishMarkup("viewportCustomBar", viewportCustomBar, ref ViewportCustomBarMarkup);
         PublishMarkup("timelineCustomBar", timelineCustomBar, ref TimelineCustomBarMarkup);
+        PublishMarkup("viewportPlayUi", viewportPlayUi, ref ViewportPlayUiMarkup);
         PublishMarkup("viewportExtensionOverlays", viewportExtensionOverlays,
             ref ViewportExtensionOverlaysMarkup);
         _extensionUiDirty = false;

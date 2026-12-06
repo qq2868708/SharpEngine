@@ -1,10 +1,14 @@
 # C# creation and project code reload
 
 Use **File > New C# Class...** to select an existing project Module, a relative
-subdirectory and a type name. Runtime Modules offer Component (the default) and
-Plain Class; Editor Modules offer Plain Class. Each operation creates one file
-named after its single top-level type. Modules remain under `Source`; assets
-remain under `Content`.
+subdirectory and a type name. Runtime Modules offer Component (the default),
+Plain Class, UI Controller (`ui-controller`), UI Behavior (`ui-behavior`),
+UI ViewModel (`ui-viewmodel`) and Custom UI Widget (`ui-widget`); Editor Modules
+offer Plain Class only. In the UI Asset Editor (`Design` / `Inspector`),
+**Create C# Controller** also scaffolds a matching `partial` `UiControllerBase`
+class and binds the `.sui` document's `controller` field in one step. Each
+operation creates one file named after its single top-level type. Modules remain
+under `Source`; assets remain under `Content`.
 
 The namespace is read-only: evaluated MSBuild `RootNamespace` plus the relative
 directory segments. Invalid identifiers, keywords, filesystem-reserved names,
