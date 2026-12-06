@@ -67,15 +67,44 @@ public sealed class UiHost
             {
                 return;
             }
+            ClearNativeSubmission();
             HostIdValue = value;
             SubmittedOnce = false;
             LastPublishedSnapshot = string.Empty;
             PaintDirty = true;
         }
     }
+
+    public void ClearNativeSubmission()
+    {
+        unsafe
+        {
+            NativeUiBridge.SubmitCanvas(HostIdValue, SlotId, null);
+        }
+        NativeUiBridge.PublishSnapshot(HostIdValue, SlotId, "[]");
+        SubmittedOnce = false;
+        LastPublishedSnapshot = string.Empty;
+        PaintDirty = true;
+    }
     public string SlotId
     {
         get;
+    }
+
+    internal float ViewportWidth
+    {
+        get
+        {
+            return LastWidth;
+        }
+    }
+
+    internal float ViewportHeight
+    {
+        get
+        {
+            return LastHeight;
+        }
     }
     public Func<string, string?>? TexturePathResolver
     {
@@ -268,6 +297,17 @@ public sealed class UiHost
         MarkLayoutDirty();
     }
 
+    public void ShowContextMenu(float LogicalX, float LogicalY, IReadOnlyList<UiPopupMenuItem> Items)
+    {
+        if (Items is null || Items.Count == 0)
+        {
+            return;
+        }
+        var Menu = new UiPopupMenuWidget(Items);
+        OpenPopup(Menu, new UiRect(LogicalX, LogicalY, 0.0f, 0.0f));
+        Focus(Menu);
+    }
+
     internal void ClosePopup()
     {
         if (ActivePopupValue is null)
@@ -412,8 +452,11 @@ public sealed class UiHost
         }
 
         var InteractiveTarget = FindInteractiveAncestor(RawTarget);
-        var HasDragCandidateOnDown = EventKind == 1 && Button == 1 && TryFindDragSource(RawTarget, out _, out _);
-        if (EventKind == 1 && InteractiveTarget is null && !HasDragCandidateOnDown)
+        UiWidget? DragWidgetProbe;
+        UiBehaviorBase? DragBehProbe;
+        var HasDragCandidateOnDown = EventKind == 1 && Button == 1 && TryFindDragSource(RawTarget, out DragWidgetProbe, out DragBehProbe);
+        var HasContextOnRightDown = EventKind == 1 && Button == 2 && HasContextMenuAncestor(RawTarget);
+        if (EventKind == 1 && InteractiveTarget is null && !HasDragCandidateOnDown && !HasContextOnRightDown)
         {
             ResultFragment = $"UI_TARGET_NOT_INTERACTIVE|x,y|an interactive hit target|{TargetId}|0";
             return false;
@@ -479,7 +522,9 @@ public sealed class UiHost
         }
         else if (EventKind == 1)
         {
-            if (Button == 1 && TryFindDragSource(RawTarget, out var SourceWidget, out var SourceBehavior))
+            UiWidget? SourceWidget;
+            UiBehaviorBase? SourceBehavior;
+            if (Button == 1 && TryFindDragSource(RawTarget, out SourceWidget, out SourceBehavior))
             {
                 DragCandidateWidget = SourceWidget;
                 DragCandidateBehavior = SourceBehavior;
@@ -496,9 +541,12 @@ public sealed class UiHost
                     MarkPaintDirty();
                 }
             }
-            else if (HasDragCandidateOnDown)
+            else if (HasDragCandidateOnDown || HasContextOnRightDown)
             {
-                NotifyActiveBehaviorPointerDown(RawTarget, Fx, Fy, Button);
+                if (HasDragCandidateOnDown)
+                {
+                    NotifyActiveBehaviorPointerDown(RawTarget, Fx, Fy, Button);
+                }
                 Handled = true;
                 MarkPaintDirty();
             }
@@ -521,6 +569,11 @@ public sealed class UiHost
                 {
                     Handled = UpTarget.OnPointerUp(Fx, Fy, Button, Modifiers);
                     MarkPaintDirty();
+                }
+                if (!Handled && Button == 2 && TryOpenContextMenu(RawTarget, Fx, Fy))
+                {
+                    Handled = true;
+                    MarkLayoutDirty();
                 }
             }
             ReleaseActiveBehaviorPointers(Fx, Fy, Button);
@@ -567,6 +620,31 @@ public sealed class UiHost
         Handled = false;
         if (FocusedWidget is null || !FocusedWidget.Enabled || !FocusedWidget.Visible)
         {
+            if (EventKind == 0)
+            {
+                if (KeyCode == 0x1B && ActiveDragPayload is not null)
+                {
+                    CancelActiveDrag();
+                    Handled = true;
+                }
+                else if (KeyCode == 0x1B && ActivePopupValue is not null)
+                {
+                    ClosePopup();
+                    Handled = true;
+                }
+                else if (KeyCode == 0x09 && AdvanceFocusTab((Modifiers & 2) != 0))
+                {
+                    Handled = true;
+                }
+                if (Handled)
+                {
+                    FlushPendingLayoutAndPaint();
+                    var RecoveredFocus = FocusedWidget;
+                    var RecoveredFocusId = RecoveredFocus is null ? string.Empty : ResolveElementId(RecoveredFocus);
+                    ResultFragment = BuildKeyFragment(string.Empty, RecoveredFocusId, BuildEventPath(RecoveredFocus));
+                    return true;
+                }
+            }
             ResultFragment = "UI_TARGET_NOT_INTERACTIVE|focus|a focused element|none|0";
             return false;
         }
@@ -602,6 +680,17 @@ public sealed class UiHost
             Handled = FocusedWidget.OnTextInput(TextUtf8);
         }
 
+        FlushPendingLayoutAndPaint();
+
+        var FocusAfter = FocusedWidget;
+        var FocusAfterId = FocusAfter is null ? string.Empty : ResolveElementId(FocusAfter);
+        var Path = BuildEventPath(FocusAfter);
+        ResultFragment = BuildKeyFragment(FocusBeforeId, FocusAfterId, Path);
+        return true;
+    }
+
+    private void FlushPendingLayoutAndPaint()
+    {
         if (LastWidth > 0.0f && LastHeight > 0.0f && LayoutDirty)
         {
             CurrentScale = ComputeScale(LastWidth, LastHeight);
@@ -615,12 +704,6 @@ public sealed class UiHost
             PaintDirty = false;
             SubmittedOnce = true;
         }
-
-        var FocusAfter = FocusedWidget;
-        var FocusAfterId = FocusAfter is null ? string.Empty : ResolveElementId(FocusAfter);
-        var Path = BuildEventPath(FocusAfter);
-        ResultFragment = BuildKeyFragment(FocusBeforeId, FocusAfterId, Path);
-        return true;
     }
 
     public string DescribeHostJson(string HostKind = "runtime")
@@ -834,16 +917,55 @@ public sealed class UiHost
         {
             return;
         }
-        if (HoveredWidget is not null)
+        var PreviousHover = HoveredWidget;
+        if (PreviousHover is not null)
         {
-            HoveredWidget.IsHovered = false;
+            PreviousHover.IsHovered = false;
         }
         HoveredWidget = NextHover;
         if (HoveredWidget is not null)
         {
             HoveredWidget.IsHovered = true;
         }
+        if (PreviousHover is not null)
+        {
+            PreviousHover.OnHoverChanged(false);
+        }
+        if (HoveredWidget is not null)
+        {
+            HoveredWidget.OnHoverChanged(true);
+        }
         MarkPaintDirty();
+    }
+
+    private static bool HasContextMenuAncestor(UiWidget? Leaf)
+    {
+        for (var Cursor = Leaf; Cursor is not null; Cursor = Cursor.Parent)
+        {
+            if (Cursor.Enabled && Cursor.Visible && Cursor.ContextMenuRequested is not null)
+            {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private bool TryOpenContextMenu(UiWidget? Leaf, float LogicalX, float LogicalY)
+    {
+        for (var Cursor = Leaf; Cursor is not null; Cursor = Cursor.Parent)
+        {
+            if (!Cursor.Enabled || !Cursor.Visible)
+            {
+                continue;
+            }
+            var Items = Cursor.OnContextMenu(LogicalX, LogicalY);
+            if (Items is not null && Items.Count > 0)
+            {
+                ShowContextMenu(LogicalX, LogicalY, Items);
+                return true;
+            }
+        }
+        return false;
     }
 
     private void UpdateBehaviorHoverChain(UiWidget? RawTarget)

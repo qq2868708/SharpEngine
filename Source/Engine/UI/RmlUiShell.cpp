@@ -34,6 +34,7 @@
 #include <fstream>
 #include <iomanip>
 #include <iostream>
+#include <map>
 #include <sstream>
 #include <string>
 #include <unordered_map>
@@ -463,7 +464,7 @@ struct RmlUiShell::Impl
             bool HasBounds{};
             bool RenderedThisFrame{};
         };
-        std::unordered_map<std::string, NativeCanvasSlot> NativeCanvases;
+        std::map<std::string, NativeCanvasSlot> NativeCanvases;
         std::string McpCanvasCaptureSlot;
         std::string Win32CanvasCaptureSlot;
         std::string ActiveCanvasFocusSlot;
@@ -725,7 +726,7 @@ struct RmlUiShell::Impl
             {
                 Focus->Blur();
             }
-            if (!Requested && Main->Document)
+            if (Main->Document)
             {
                 if (auto* Viewport = Main->Document->GetElementById("viewportCanvas"))
                 {

@@ -540,6 +540,7 @@ public class TextInputWidget : UiWidget
 
     public event Action<string>? TextChanged;
     public event Action<string>? TextCommitted;
+    public event Action<string>? Submitted;
     public event Action? EditCancelled;
 
     public bool ReadOnly
@@ -548,6 +549,16 @@ public class TextInputWidget : UiWidget
         set;
     }
     public bool IsPassword
+    {
+        get;
+        set;
+    }
+    public bool KeepFocusOnSubmit
+    {
+        get;
+        set;
+    } = true;
+    public Func<uint, uint, bool>? KeyDownInterceptor
     {
         get;
         set;
@@ -611,6 +622,17 @@ public class TextInputWidget : UiWidget
                 InvalidatePaint();
             }
         }
+    }
+
+    public void SetText(string Text)
+    {
+        var Next = Text ?? string.Empty;
+        CommittedValue = Next;
+        OriginalOnFocus = Next;
+        DraftValue = Next;
+        CaretIndex = Next.Length;
+        SelectionAnchor = CaretIndex;
+        InvalidatePaint();
     }
 
     internal override string? DescribeValue()
@@ -819,6 +841,10 @@ public class TextInputWidget : UiWidget
         {
             return false;
         }
+        if (KeyDownInterceptor is not null && KeyDownInterceptor(KeyCode, Modifiers))
+        {
+            return true;
+        }
         var Ctrl = (Modifiers & 1) != 0;
         var Shift = (Modifiers & 2) != 0;
 
@@ -931,6 +957,11 @@ public class TextInputWidget : UiWidget
         if (KeyCode == 0x0D)
         {
             CommitDraft();
+            Submitted?.Invoke(CommittedValue);
+            if (!KeepFocusOnSubmit)
+            {
+                Host?.Focus(null);
+            }
             return true;
         }
         if (KeyCode == 0x1B)
@@ -2435,6 +2466,10 @@ public sealed class ListViewWidget : UiWidget, IUiCommandWidget
     private bool DraggingThumb;
     private float DragStartY;
     private float DragStartScrollY;
+    private int HoveredItemIndex = -1;
+    private bool PendingScrollToEnd;
+    private long LastClickTicks;
+    private int LastClickIndex = -1;
 
     public ListViewWidget() : base("ListView", "list")
     {
@@ -2447,7 +2482,15 @@ public sealed class ListViewWidget : UiWidget, IUiCommandWidget
     }
 
     public event Action<int, object?>? ItemInvoked;
+    public event Action<int, object?>? ItemDoubleClicked;
+    public event Action<int, object?>? SelectionChanged;
     public event Action<object?>? CommandTriggered;
+
+    public Func<object?, string>? CopyTextSelector
+    {
+        get;
+        set;
+    }
 
     public UiThickness Padding
     {
@@ -2504,6 +2547,15 @@ public sealed class ListViewWidget : UiWidget, IUiCommandWidget
         set
         {
             ItemsValue = value ?? Array.Empty<object?>();
+            if (SelectedIndexValue >= ItemsValue.Count)
+            {
+                SelectedIndexValue = -1;
+                SelectionChanged?.Invoke(-1, null);
+            }
+            if (HoveredItemIndex >= ItemsValue.Count)
+            {
+                HoveredItemIndex = -1;
+            }
             ForceInvalidateWindow();
         }
     }
@@ -2532,6 +2584,7 @@ public sealed class ListViewWidget : UiWidget, IUiCommandWidget
         }
         set
         {
+            UpdateExtentHeight();
             var MaxScroll = MathF.Max(0.0f, ExtentHeight - ArrangedBounds.Height);
             var Clamped = Math.Clamp(value, 0.0f, MaxScroll);
             if (MathF.Abs(ScrollOffsetValue - Clamped) > 0.01f)
@@ -2554,6 +2607,8 @@ public sealed class ListViewWidget : UiWidget, IUiCommandWidget
             if (SelectedIndexValue != Next)
             {
                 SelectedIndexValue = Next;
+                var Item = Next >= 0 && Next < ItemsValue.Count ? ItemsValue[Next] : null;
+                SelectionChanged?.Invoke(Next, Item);
                 InvalidatePaint();
             }
         }
@@ -2564,8 +2619,52 @@ public sealed class ListViewWidget : UiWidget, IUiCommandWidget
         ForceInvalidateWindow();
     }
 
+    public void ScrollToEnd()
+    {
+        PendingScrollToEnd = true;
+        UpdateExtentHeight();
+        if (ArrangedBounds.Height > 0.0f)
+        {
+            ScrollOffset = MathF.Max(0.0f, ExtentHeight - ArrangedBounds.Height);
+        }
+        InvalidateLayout();
+    }
+
+    public void ScrollIntoView(int Index)
+    {
+        if (Index < 0 || Index >= ItemsValue.Count)
+        {
+            return;
+        }
+        UpdateExtentHeight();
+        var Stride = MathF.Max(1.0f, ItemHeightValue + GapValue);
+        var RowTop = Padding.Top + Index * Stride;
+        var RowBottom = RowTop + ItemHeightValue;
+        var ViewTop = ScrollOffsetValue;
+        var ViewBottom = ScrollOffsetValue + MathF.Max(0.0f, ArrangedBounds.Height);
+        if (RowTop < ViewTop)
+        {
+            PendingScrollToEnd = false;
+            ScrollOffset = MathF.Max(0.0f, RowTop - Padding.Top);
+        }
+        else if (RowBottom > ViewBottom && ArrangedBounds.Height > 0.0f)
+        {
+            PendingScrollToEnd = false;
+            ScrollOffset = MathF.Max(0.0f, RowBottom - ArrangedBounds.Height + Padding.Bottom);
+        }
+    }
+
+    private void UpdateExtentHeight()
+    {
+        var Count = ItemsValue.Count;
+        ExtentHeight = Count == 0
+            ? Padding.Vertical
+            : Count * ItemHeightValue + Math.Max(0, Count - 1) * GapValue + Padding.Vertical;
+    }
+
     private void ForceInvalidateWindow()
     {
+        UpdateExtentHeight();
         MaterializedFirst = -1;
         MaterializedLast = -2;
         MaterializedCount = -1;
@@ -2592,10 +2691,17 @@ public sealed class ListViewWidget : UiWidget, IUiCommandWidget
     {
         var Count = ItemsValue.Count;
         var Stride = MathF.Max(1.0f, ItemHeightValue + GapValue);
-        ExtentHeight = Count == 0
-            ? Padding.Vertical
-            : Count * ItemHeightValue + Math.Max(0, Count - 1) * GapValue + Padding.Vertical;
-        ScrollOffsetValue = Math.Clamp(ScrollOffsetValue, 0.0f, MathF.Max(0.0f, ExtentHeight - Bounds.Height));
+        UpdateExtentHeight();
+        var MaxScroll = MathF.Max(0.0f, ExtentHeight - Bounds.Height);
+        if (PendingScrollToEnd)
+        {
+            ScrollOffsetValue = MaxScroll;
+            PendingScrollToEnd = false;
+        }
+        else
+        {
+            ScrollOffsetValue = Math.Clamp(ScrollOffsetValue, 0.0f, MaxScroll);
+        }
 
         var HasVScroll = ExtentHeight > Bounds.Height + 0.5f;
         var Content = Bounds.Deflate(Padding);
@@ -2692,9 +2798,25 @@ public sealed class ListViewWidget : UiWidget, IUiCommandWidget
         {
             var RowY = Content.Y + Index * Stride - ScrollOffsetValue;
             var RowRect = new UiRect(Content.X, RowY, RowWidth, ItemHeightValue);
-            var Fill = Index == SelectedIndexValue
-                ? Theme.Colors["accent.pressed"].MultiplyAlpha(0.7f)
-                : ((Index & 1) == 1 ? Theme.Colors["bg.elevated"].MultiplyAlpha(0.35f) : UiColor.Transparent);
+            UiColor Fill;
+            if (Index == SelectedIndexValue)
+            {
+                Fill = Theme.Colors["accent.pressed"].MultiplyAlpha(0.7f);
+            }
+            else if (Index == HoveredItemIndex)
+            {
+                Fill = Theme.Colors.TryGetValue("bg.hover", out var HoverColor)
+                    ? HoverColor.MultiplyAlpha(0.55f)
+                    : Theme.Colors["bg.elevated"].MultiplyAlpha(0.6f);
+            }
+            else if ((Index & 1) == 1)
+            {
+                Fill = Theme.Colors["bg.elevated"].MultiplyAlpha(0.35f);
+            }
+            else
+            {
+                Fill = UiColor.Transparent;
+            }
             if (Fill.A > 0)
             {
                 DrawList.AddRoundedRectFilled(RowRect, Fill, UiCornerRadius.All(4.0f));
@@ -2727,8 +2849,18 @@ public sealed class ListViewWidget : UiWidget, IUiCommandWidget
         {
             return false;
         }
+        PendingScrollToEnd = false;
         ScrollOffset = ScrollOffsetValue + WheelY * WheelStep;
         return true;
+    }
+
+    internal protected override void OnHoverChanged(bool IsHovered)
+    {
+        if (!IsHovered && HoveredItemIndex != -1)
+        {
+            HoveredItemIndex = -1;
+            InvalidatePaint();
+        }
     }
 
     internal protected override bool OnPointerDown(float X, float Y, uint Button, uint Modifiers)
@@ -2746,6 +2878,17 @@ public sealed class ListViewWidget : UiWidget, IUiCommandWidget
                 ArrangedBounds.Height - 4.0f);
             if (TrackRect.Contains(X, Y))
             {
+                PendingScrollToEnd = false;
+                var ThumbRect = ComputeThumbRect(TrackRect);
+                if (!ThumbRect.Contains(X, Y))
+                {
+                    var Step = MathF.Max(ItemHeightValue, ArrangedBounds.Height - ItemHeightValue);
+                    ScrollOffset = Y < ThumbRect.Y
+                        ? ScrollOffsetValue - Step
+                        : ScrollOffsetValue + Step;
+                    InvalidatePaint();
+                    return true;
+                }
                 DraggingThumb = true;
                 DragStartY = Y;
                 DragStartScrollY = ScrollOffsetValue;
@@ -2761,9 +2904,18 @@ public sealed class ListViewWidget : UiWidget, IUiCommandWidget
         {
             return false;
         }
+        var NowMs = Environment.TickCount64;
+        var IsDoubleClick = Index == LastClickIndex && (NowMs - LastClickTicks) <= 350;
+        LastClickIndex = Index;
+        LastClickTicks = NowMs;
+
         SelectedIndex = Index;
         var Item = ItemsValue[Index];
         ItemInvoked?.Invoke(Index, Item);
+        if (IsDoubleClick)
+        {
+            ItemDoubleClicked?.Invoke(Index, Item);
+        }
         CommandTriggered?.Invoke(Item);
         if (!string.IsNullOrEmpty(ActionName))
         {
@@ -2776,14 +2928,103 @@ public sealed class ListViewWidget : UiWidget, IUiCommandWidget
     {
         if (!DraggingThumb)
         {
+            var NextHover = -1;
+            if (ArrangedBounds.Contains(X, Y) && ItemsValue.Count > 0)
+            {
+                var OverScrollbar = ExtentHeight > ArrangedBounds.Height + 0.5f &&
+                    X >= ArrangedBounds.Right - ScrollbarWidth - 4.0f;
+                if (!OverScrollbar)
+                {
+                    var Stride = MathF.Max(1.0f, ItemHeightValue + GapValue);
+                    var LocalY = Y - (ArrangedBounds.Y + Padding.Top) + ScrollOffsetValue;
+                    var Candidate = (int)MathF.Floor(LocalY / Stride);
+                    if (Candidate >= 0 && Candidate < ItemsValue.Count)
+                    {
+                        NextHover = Candidate;
+                    }
+                }
+            }
+            if (NextHover != HoveredItemIndex)
+            {
+                HoveredItemIndex = NextHover;
+                InvalidatePaint();
+            }
             return false;
         }
+        PendingScrollToEnd = false;
         var TrackHeight = MathF.Max(1.0f, ArrangedBounds.Height - 4.0f);
         var MaxScroll = MathF.Max(0.0f, ExtentHeight - ArrangedBounds.Height);
         var ThumbHeight = MathF.Max(20.0f, TrackHeight * (ArrangedBounds.Height / MathF.Max(1.0f, ExtentHeight)));
         var UsableTrack = MathF.Max(1.0f, TrackHeight - ThumbHeight);
         var DeltaY = Y - DragStartY;
         ScrollOffset = DragStartScrollY + (DeltaY / UsableTrack) * MaxScroll;
+        return true;
+    }
+
+    internal protected override bool OnKeyDown(uint KeyCode, uint Modifiers)
+    {
+        if (!Enabled || ItemsValue.Count == 0)
+        {
+            return false;
+        }
+        var Ctrl = (Modifiers & 1) != 0;
+        if (Ctrl && KeyCode == 0x43)
+        {
+            if (SelectedIndexValue >= 0 && SelectedIndexValue < ItemsValue.Count)
+            {
+                var Item = ItemsValue[SelectedIndexValue];
+                var Text = CopyTextSelector is not null
+                    ? CopyTextSelector(Item)
+                    : Convert.ToString(Item, CultureInfo.InvariantCulture) ?? string.Empty;
+                if (!string.IsNullOrEmpty(Text))
+                {
+                    UiClipboard.SetText(Text);
+                }
+            }
+            return true;
+        }
+        if (KeyCode == 0x0D)
+        {
+            if (SelectedIndexValue >= 0 && SelectedIndexValue < ItemsValue.Count)
+            {
+                var Item = ItemsValue[SelectedIndexValue];
+                ItemInvoked?.Invoke(SelectedIndexValue, Item);
+                ItemDoubleClicked?.Invoke(SelectedIndexValue, Item);
+                CommandTriggered?.Invoke(Item);
+                return true;
+            }
+            return false;
+        }
+
+        var Stride = MathF.Max(1.0f, ItemHeightValue + GapValue);
+        var PageRows = Math.Max(1, (int)(ArrangedBounds.Height / Stride) - 1);
+        var NextIndex = SelectedIndexValue;
+        switch (KeyCode)
+        {
+            case 0x26:
+                NextIndex = SelectedIndexValue <= 0 ? 0 : SelectedIndexValue - 1;
+                break;
+            case 0x28:
+                NextIndex = SelectedIndexValue < 0 ? 0 : Math.Min(ItemsValue.Count - 1, SelectedIndexValue + 1);
+                break;
+            case 0x21:
+                NextIndex = SelectedIndexValue < 0 ? 0 : Math.Max(0, SelectedIndexValue - PageRows);
+                break;
+            case 0x22:
+                NextIndex = SelectedIndexValue < 0 ? 0 : Math.Min(ItemsValue.Count - 1, SelectedIndexValue + PageRows);
+                break;
+            case 0x24:
+                NextIndex = 0;
+                break;
+            case 0x23:
+                NextIndex = ItemsValue.Count - 1;
+                break;
+            default:
+                return false;
+        }
+
+        SelectedIndex = NextIndex;
+        ScrollIntoView(NextIndex);
         return true;
     }
 

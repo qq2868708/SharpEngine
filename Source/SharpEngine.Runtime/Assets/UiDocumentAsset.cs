@@ -288,6 +288,26 @@ public sealed record UiWidgetPropsData
         get;
         init;
     }
+    public string? Orientation
+    {
+        get;
+        init;
+    }
+    public float? SplitRatio
+    {
+        get;
+        init;
+    }
+    public float? MinFirstSize
+    {
+        get;
+        init;
+    }
+    public float? MinSecondSize
+    {
+        get;
+        init;
+    }
     public double? Min
     {
         get;
@@ -453,7 +473,7 @@ public sealed class UiDocumentAsset
 
     public static readonly IReadOnlySet<string> AllowedNodeTypes = new HashSet<string>(StringComparer.Ordinal)
     {
-        "Canvas", "HorizontalStack", "VerticalStack", "WrapStack", "UniformGrid", "Overlay", "ScrollView",
+        "Canvas", "HorizontalStack", "VerticalStack", "WrapStack", "UniformGrid", "Overlay", "ScrollView", "SplitPanel",
         "Panel", "Text", "Image", "Button", "TextInput", "NumberInput",
         "CheckBox", "Select", "Slider", "ProgressBar", "ColorPicker", "TreeView", "ListView",
         "WidgetUse", "Slot", "If", "Repeat", "CustomWidget",
@@ -1100,6 +1120,10 @@ public sealed class UiDocumentAsset
             Padding = Obj["padding"] is null ? null : UiStyleAsset.ParseThickness(Obj["padding"], Source),
             AllowVertical = (Obj["allowVertical"] as JsonValue)?.GetValue<bool?>(),
             AllowHorizontal = (Obj["allowHorizontal"] as JsonValue)?.GetValue<bool?>(),
+            Orientation = (Obj["orientation"] as JsonValue)?.GetValue<string?>(),
+            SplitRatio = (Obj["splitRatio"] as JsonValue)?.GetValue<float?>(),
+            MinFirstSize = (Obj["minFirstSize"] as JsonValue)?.GetValue<float?>(),
+            MinSecondSize = (Obj["minSecondSize"] as JsonValue)?.GetValue<float?>(),
             Min = Min,
             Max = Max,
             Step = Step,
@@ -1400,6 +1424,22 @@ public sealed class UiDocumentAsset
         if (Props.AllowHorizontal.HasValue)
         {
             Obj["allowHorizontal"] = Props.AllowHorizontal.Value;
+        }
+        if (!string.IsNullOrWhiteSpace(Props.Orientation))
+        {
+            Obj["orientation"] = Props.Orientation;
+        }
+        if (Props.SplitRatio.HasValue)
+        {
+            Obj["splitRatio"] = Props.SplitRatio.Value;
+        }
+        if (Props.MinFirstSize.HasValue)
+        {
+            Obj["minFirstSize"] = Props.MinFirstSize.Value;
+        }
+        if (Props.MinSecondSize.HasValue)
+        {
+            Obj["minSecondSize"] = Props.MinSecondSize.Value;
         }
         if (Props.Min.HasValue)
         {

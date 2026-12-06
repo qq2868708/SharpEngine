@@ -799,3 +799,396 @@ public sealed class UniformGridWidget : UiWidget
         PaintStyledBox(DrawList, ArrangedBounds, Appearance, Host?.TextureResolver);
     }
 }
+
+public sealed class SplitPanelWidget : UiWidget
+{
+    private const float DefaultSplitterThickness = 6.0f;
+    private float SplitRatioValue = 0.5f;
+    private float MinFirstSizeValue = 80.0f;
+    private float MinSecondSizeValue = 80.0f;
+    private float SplitterThicknessValue = DefaultSplitterThickness;
+    private bool VerticalValue;
+    private UiRect SplitterRectValue;
+    private bool HasActiveSplitter;
+    private bool SplitterHovered;
+    private bool DraggingSplitter;
+    private float DragStartAxis;
+    private float DragStartRatio;
+    private float DragUsableAxis;
+
+    public SplitPanelWidget() : base("SplitPanel", "group")
+    {
+        Interactive = true;
+    }
+
+    public bool Vertical
+    {
+        get
+        {
+            return VerticalValue;
+        }
+        set
+        {
+            if (VerticalValue != value)
+            {
+                VerticalValue = value;
+                InvalidateLayout();
+            }
+        }
+    }
+
+    public float SplitRatio
+    {
+        get
+        {
+            return SplitRatioValue;
+        }
+        set
+        {
+            var Clamped = Math.Clamp(value, 0.05f, 0.95f);
+            if (MathF.Abs(SplitRatioValue - Clamped) > 0.0005f)
+            {
+                SplitRatioValue = Clamped;
+                InvalidateLayout();
+            }
+        }
+    }
+
+    public float MinFirstSize
+    {
+        get
+        {
+            return MinFirstSizeValue;
+        }
+        set
+        {
+            var Clamped = MathF.Max(0.0f, value);
+            if (MathF.Abs(MinFirstSizeValue - Clamped) > 0.01f)
+            {
+                MinFirstSizeValue = Clamped;
+                InvalidateLayout();
+            }
+        }
+    }
+
+    public float MinSecondSize
+    {
+        get
+        {
+            return MinSecondSizeValue;
+        }
+        set
+        {
+            var Clamped = MathF.Max(0.0f, value);
+            if (MathF.Abs(MinSecondSizeValue - Clamped) > 0.01f)
+            {
+                MinSecondSizeValue = Clamped;
+                InvalidateLayout();
+            }
+        }
+    }
+
+    public float SplitterThickness
+    {
+        get
+        {
+            return SplitterThicknessValue;
+        }
+        set
+        {
+            var Clamped = Math.Clamp(value, 2.0f, 24.0f);
+            if (MathF.Abs(SplitterThicknessValue - Clamped) > 0.01f)
+            {
+                SplitterThicknessValue = Clamped;
+                InvalidateLayout();
+            }
+        }
+    }
+
+    public UiThickness Padding
+    {
+        get;
+        set;
+    } = UiThickness.Zero;
+
+    public override UiWidget? HitTest(float X, float Y)
+    {
+        if (!Visible || !ClipBounds.Contains(X, Y))
+        {
+            return null;
+        }
+        for (var I = Children.Count - 1; I >= 0; I--)
+        {
+            var Hit = Children[I].HitTest(X, Y);
+            if (Hit is not null)
+            {
+                return Hit;
+            }
+        }
+        if (HasActiveSplitter)
+        {
+            var HitRect = SplitterRectValue.Inflate(2.0f);
+            if (HitRect.Contains(X, Y))
+            {
+                return this;
+            }
+        }
+        return null;
+    }
+
+    protected override UiSize MeasureCore(UiSize Available)
+    {
+        var ContentAvailable = new UiSize(
+            MathF.Max(0.0f, Available.Width - Padding.Horizontal),
+            MathF.Max(0.0f, Available.Height - Padding.Vertical));
+
+        var VisiblePair = FindFirstTwoVisibleChildren();
+        if (VisiblePair.First is null)
+        {
+            return new UiSize(Padding.Horizontal, Padding.Vertical);
+        }
+        if (VisiblePair.Second is null)
+        {
+            var SingleSize = VisiblePair.First.Measure(ContentAvailable);
+            return new UiSize(SingleSize.Width + Padding.Horizontal, SingleSize.Height + Padding.Vertical);
+        }
+
+        var FiniteAxis = VerticalValue ? float.IsFinite(ContentAvailable.Height) : float.IsFinite(ContentAvailable.Width);
+        if (!FiniteAxis)
+        {
+            var FirstMeasured = VisiblePair.First.Measure(ContentAvailable);
+            var SecondMeasured = VisiblePair.Second.Measure(ContentAvailable);
+            return CombineMeasuredSizes(FirstMeasured, SecondMeasured);
+        }
+
+        var TotalAxis = VerticalValue ? ContentAvailable.Height : ContentAvailable.Width;
+        var PaneSizes = ComputePaneSizes(TotalAxis);
+        var FirstAvail = VerticalValue
+            ? new UiSize(ContentAvailable.Width, PaneSizes.First)
+            : new UiSize(PaneSizes.First, ContentAvailable.Height);
+        var SecondAvail = VerticalValue
+            ? new UiSize(ContentAvailable.Width, PaneSizes.Second)
+            : new UiSize(PaneSizes.Second, ContentAvailable.Height);
+        var FirstSize = VisiblePair.First.Measure(FirstAvail);
+        var SecondSize = VisiblePair.Second.Measure(SecondAvail);
+        return CombineMeasuredSizes(FirstSize, SecondSize);
+    }
+
+    protected override void ArrangeCore(UiRect Bounds, UiRect ChildClip)
+    {
+        var Content = Bounds.Deflate(Padding);
+        var InnerClip = Bounds.Intersect(ChildClip);
+        var VisiblePair = FindFirstTwoVisibleChildren();
+        HasActiveSplitter = false;
+        SplitterRectValue = default;
+
+        for (var I = 0; I < Children.Count; I++)
+        {
+            var Child = Children[I];
+            if (!ReferenceEquals(Child, VisiblePair.First) && !ReferenceEquals(Child, VisiblePair.Second))
+            {
+                Child.Arrange(new UiRect(Content.X, Content.Y, 0.0f, 0.0f), InnerClip);
+            }
+        }
+
+        if (VisiblePair.First is null)
+        {
+            return;
+        }
+        if (VisiblePair.Second is null)
+        {
+            VisiblePair.First.Arrange(Content, Content.Intersect(InnerClip));
+            return;
+        }
+
+        var AxisTotal = VerticalValue ? Content.Height : Content.Width;
+        var PaneSizes = ComputePaneSizes(AxisTotal);
+        HasActiveSplitter = true;
+
+        UiRect FirstRect;
+        UiRect SecondRect;
+        if (VerticalValue)
+        {
+            FirstRect = new UiRect(Content.X, Content.Y, Content.Width, PaneSizes.First);
+            SplitterRectValue = new UiRect(Content.X, Content.Y + PaneSizes.First, Content.Width, SplitterThicknessValue);
+            SecondRect = new UiRect(Content.X, SplitterRectValue.Bottom, Content.Width, PaneSizes.Second);
+        }
+        else
+        {
+            FirstRect = new UiRect(Content.X, Content.Y, PaneSizes.First, Content.Height);
+            SplitterRectValue = new UiRect(Content.X + PaneSizes.First, Content.Y, SplitterThicknessValue, Content.Height);
+            SecondRect = new UiRect(SplitterRectValue.Right, Content.Y, PaneSizes.Second, Content.Height);
+        }
+
+        VisiblePair.First.Arrange(FirstRect, FirstRect.Intersect(InnerClip));
+        VisiblePair.Second.Arrange(SecondRect, SecondRect.Intersect(InnerClip));
+    }
+
+    protected override void Paint(UiCanvasDrawList DrawList)
+    {
+        var Appearance = ResolveAppearance();
+        PaintStyledBox(DrawList, ArrangedBounds, Appearance, Host?.TextureResolver);
+        if (!HasActiveSplitter || SplitterRectValue.Width <= 0.0f || SplitterRectValue.Height <= 0.0f)
+        {
+            return;
+        }
+        var Theme = Host?.Theme ?? UiThemeTokens.DefaultDark;
+        UiColor BarColor;
+        if (DraggingSplitter || SplitterHovered)
+        {
+            BarColor = Theme.Colors.TryGetValue("accent.primary", out var AccentColor)
+                ? AccentColor.MultiplyAlpha(0.75f)
+                : new UiColor(58, 167, 143, 190);
+        }
+        else
+        {
+            BarColor = Theme.Colors.TryGetValue("border.subtle", out var SubtleColor)
+                ? SubtleColor.MultiplyAlpha(0.7f)
+                : new UiColor(55, 69, 86, 180);
+        }
+        DrawList.AddRectFilled(SplitterRectValue, BarColor);
+
+        UiColor GripColor = Theme.Colors.TryGetValue("text.muted", out var MutedColor)
+            ? MutedColor
+            : new UiColor(132, 148, 166, 220);
+        if (VerticalValue && SplitterRectValue.Width > 32.0f)
+        {
+            var GripW = MathF.Min(42.0f, SplitterRectValue.Width * 0.25f);
+            var GripRect = new UiRect(
+                SplitterRectValue.X + (SplitterRectValue.Width - GripW) * 0.5f,
+                SplitterRectValue.Y + (SplitterRectValue.Height - 2.0f) * 0.5f,
+                GripW,
+                2.0f);
+            DrawList.AddRoundedRectFilled(GripRect, GripColor, UiCornerRadius.All(1.0f));
+        }
+        else if (!VerticalValue && SplitterRectValue.Height > 32.0f)
+        {
+            var GripH = MathF.Min(42.0f, SplitterRectValue.Height * 0.25f);
+            var GripRect = new UiRect(
+                SplitterRectValue.X + (SplitterRectValue.Width - 2.0f) * 0.5f,
+                SplitterRectValue.Y + (SplitterRectValue.Height - GripH) * 0.5f,
+                2.0f,
+                GripH);
+            DrawList.AddRoundedRectFilled(GripRect, GripColor, UiCornerRadius.All(1.0f));
+        }
+    }
+
+    internal protected override void OnHoverChanged(bool IsHovered)
+    {
+        if (SplitterHovered != IsHovered)
+        {
+            SplitterHovered = IsHovered;
+            InvalidatePaint();
+        }
+    }
+
+    internal protected override bool OnPointerDown(float X, float Y, uint Button, uint Modifiers)
+    {
+        if (!Enabled || Button != 1 || !HasActiveSplitter)
+        {
+            return false;
+        }
+        var HitRect = SplitterRectValue.Inflate(2.0f);
+        if (!HitRect.Contains(X, Y))
+        {
+            return false;
+        }
+        var Content = ArrangedBounds.Deflate(Padding);
+        var AxisTotal = VerticalValue ? Content.Height : Content.Width;
+        DragUsableAxis = MathF.Max(1.0f, AxisTotal - SplitterThicknessValue);
+        DragStartAxis = VerticalValue ? Y : X;
+        DragStartRatio = SplitRatioValue;
+        DraggingSplitter = true;
+        Host?.CapturePointer(this);
+        InvalidatePaint();
+        return true;
+    }
+
+    internal protected override bool OnPointerMove(float X, float Y, uint Buttons, uint Modifiers)
+    {
+        if (!DraggingSplitter)
+        {
+            return false;
+        }
+        var CurrentAxis = VerticalValue ? Y : X;
+        var Delta = CurrentAxis - DragStartAxis;
+        var Content = ArrangedBounds.Deflate(Padding);
+        var AxisTotal = VerticalValue ? Content.Height : Content.Width;
+        var Usable = MathF.Max(1.0f, AxisTotal - SplitterThicknessValue);
+        var MinFirst = MathF.Min(MinFirstSizeValue, Usable);
+        var MaxFirst = MathF.Max(MinFirst, Usable - MathF.Min(MinSecondSizeValue, Usable));
+        var TargetFirst = Math.Clamp(DragStartRatio * Usable + Delta, MinFirst, MaxFirst);
+        SplitRatio = TargetFirst / Usable;
+        return true;
+    }
+
+    internal protected override bool OnPointerUp(float X, float Y, uint Button, uint Modifiers)
+    {
+        if (!DraggingSplitter)
+        {
+            return false;
+        }
+        DraggingSplitter = false;
+        Host?.ReleasePointerCapture(this);
+        InvalidatePaint();
+        return true;
+    }
+
+    internal protected override bool OnPointerCancel()
+    {
+        DraggingSplitter = false;
+        SplitterHovered = false;
+        InvalidatePaint();
+        return true;
+    }
+
+    private (UiWidget? First, UiWidget? Second) FindFirstTwoVisibleChildren()
+    {
+        UiWidget? First = null;
+        UiWidget? Second = null;
+        for (var I = 0; I < Children.Count; I++)
+        {
+            var Child = Children[I];
+            if (!Child.Visible)
+            {
+                continue;
+            }
+            if (First is null)
+            {
+                First = Child;
+            }
+            else
+            {
+                Second = Child;
+                break;
+            }
+        }
+        return (First, Second);
+    }
+
+    private (float First, float Second) ComputePaneSizes(float AxisTotal)
+    {
+        var Usable = MathF.Max(0.0f, AxisTotal - SplitterThicknessValue);
+        var MinFirst = MathF.Min(MinFirstSizeValue, Usable);
+        var MaxFirst = MathF.Max(MinFirst, Usable - MathF.Min(MinSecondSizeValue, Usable));
+        var First = Math.Clamp(Usable * SplitRatioValue, MinFirst, MaxFirst);
+        var Second = MathF.Max(0.0f, Usable - First);
+        return (First, Second);
+    }
+
+    private UiSize CombineMeasuredSizes(UiSize FirstSize, UiSize SecondSize)
+    {
+        if (VerticalValue)
+        {
+            var Width = MathF.Max(FirstSize.Width, SecondSize.Width) + Padding.Horizontal;
+            var Height = FirstSize.Height + SecondSize.Height + SplitterThicknessValue + Padding.Vertical;
+            return new UiSize(Width, Height);
+        }
+        else
+        {
+            var Width = FirstSize.Width + SecondSize.Width + SplitterThicknessValue + Padding.Horizontal;
+            var Height = MathF.Max(FirstSize.Height, SecondSize.Height) + Padding.Vertical;
+            return new UiSize(Width, Height);
+        }
+    }
+}

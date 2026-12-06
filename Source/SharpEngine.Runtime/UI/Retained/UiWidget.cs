@@ -190,6 +190,11 @@ public abstract class UiWidget
         get;
         internal set;
     }
+    public Func<float, float, IReadOnlyList<UiPopupMenuItem>?>? ContextMenuRequested
+    {
+        get;
+        set;
+    }
     public UiSize DesiredSize
     {
         get;
@@ -656,6 +661,15 @@ public abstract class UiWidget
 
     internal protected virtual void OnFocusLost()
     {
+    }
+
+    internal protected virtual void OnHoverChanged(bool IsHovered)
+    {
+    }
+
+    internal protected virtual IReadOnlyList<UiPopupMenuItem>? OnContextMenu(float X, float Y)
+    {
+        return ContextMenuRequested?.Invoke(X, Y);
     }
 
     internal virtual string? DescribeText()

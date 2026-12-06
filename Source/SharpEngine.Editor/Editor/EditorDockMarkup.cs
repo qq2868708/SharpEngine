@@ -203,14 +203,10 @@ internal static class EditorDockMarkup
                 markup.Append("<div id=\"inspectorContent\" class=\"pane-content\"><div id=\"selectedObject\">Main Scene</div><div class=\"object-kind\" id=\"selectedKind\">World</div><div id=\"componentInspector\"></div><div class=\"legacy-inspector-details\"><div class=\"component-title\">Details</div><div class=\"field\"><label>Parent</label><span id=\"parent\">None</span></div><div class=\"field\"><label>Position</label><span id=\"position\">0 / 0 / 0</span></div><div class=\"field\"><label>Rotation</label><span id=\"rotation\">0 / 0 / 0</span></div><div class=\"field\"><label>Scale</label><span id=\"scale\">1 / 1 / 1</span></div></div><div class=\"component\"><div class=\"component-title\">Properties</div><div class=\"field\"><label>State</label><span id=\"status\">Ready</span></div><div class=\"field\"><label>Source</label><span id=\"assetSource\">Engine</span></div></div></div>");
                 break;
             case EditorPaneIds.Console:
-                markup.Append("<div class=\"console-header\"><span class=\"good\">Editor status</span></div><div class=\"console-line\"><span class=\"log-time\">[Editor]</span><span id=\"detailsText\">Engine initialized.</span></div><div class=\"console-line muted\"><span class=\"log-time\">[UI]</span><span>RmlUi 6.1</span></div>");
+                markup.Append("<div class=\"extension-dock-pane\" style=\"width:100%;height:100%;display:flex;\"><viewport id=\"builtinPaneCanvas-console\" data-native-ui-canvas=\"builtin.pane.console\" style=\"flex-grow:1;width:100%;height:100%;min-width:0px;min-height:0px;\" tabindex=\"0\" /></div>");
                 break;
             case EditorPaneIds.Logs:
-                markup.Append("<div class=\"logs-pane\"><div class=\"logs-header\"><span class=\"logs-title\">Unified Log</span><span class=\"logs-hint\">time 路 level 路 source 路 category 路 message</span></div><div id=\"")
-                    .Append(Escape(LogEntriesId(hostId)))
-                    .Append("\" class=\"log-entries\">")
-                    .Append(BuildLogEntriesMarkup([]))
-                    .Append("</div></div>");
+                markup.Append("<div class=\"extension-dock-pane\" style=\"width:100%;height:100%;display:flex;\"><viewport id=\"builtinPaneCanvas-logs\" data-native-ui-canvas=\"builtin.pane.logs\" style=\"flex-grow:1;width:100%;height:100%;min-width:0px;min-height:0px;\" tabindex=\"0\" /></div>");
                 break;
             case EditorPaneIds.Viewport:
                 markup.Append("<div class=\"viewport-pane\"><viewport id=\"viewportCanvas\" tabindex=\"0\" /><div id=\"viewportOverlay\"><div id=\"viewportCustomBar\" class=\"viewport-custom-bar\" /><button id=\"viewportProjection\" class=\"viewport-projection\">Perspective</button></div><div id=\"viewportPlayUi\" class=\"viewport-play-ui\" /><div id=\"viewportExtensionOverlays\" class=\"viewport-extension-overlays\" /><div class=\"viewport-footer\"><span id=\"viewportStats\">Scene ready</span><div class=\"grow\" /><span id=\"viewportHelp\">WASD/QE Move - RMB Orbit - MMB Pan - Wheel Zoom</span></div></div>");

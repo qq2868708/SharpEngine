@@ -26,6 +26,7 @@ internal sealed class UiStyleAssetEditorInstance : IAssetEditorInstance
         "ListView",
         "WrapStack",
         "UniformGrid",
+        "SplitPanel",
     ];
 
     private static readonly string[] StateTabs =

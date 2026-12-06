@@ -338,6 +338,7 @@ public sealed partial class EditorRuntime
             }
             Entry.WasVisible = false;
         }
+        Entry.CanvasHost.ClearNativeSubmission();
         _layout?.UnregisterDynamicPane(Entry.PaneId);
         NativeCanvases.Unregister(Entry.SlotId);
         Entry.MenuRegistration?.Dispose();
@@ -390,6 +391,7 @@ public sealed partial class EditorRuntime
                 {
                     SharpLog.Error("EditorExtension", $"Pane '{Entry.PaneId}' OnClosed failed", Exception);
                 }
+                Entry.CanvasHost.ClearNativeSubmission();
             }
             Entry.WasVisible = Visible;
         }
@@ -457,6 +459,7 @@ public sealed partial class EditorRuntime
                     {
                         SharpLog.Error("EditorExtension", $"Pane '{Entry.PaneId}' OnClosed failed", Exception);
                     }
+                    Entry.CanvasHost.ClearNativeSubmission();
                 }
                 Entry.WasVisible = Visible;
                 if (!Visible)

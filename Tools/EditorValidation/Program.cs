@@ -268,9 +268,11 @@ try
         "Content Manager markup must expose instance-scoped search and Tile/List controls");
     Require(dockMarkup.Contains("data-pane-id=\"console\"", StringComparison.Ordinal) &&
         dockMarkup.Contains("data-pane-id=\"logs\"", StringComparison.Ordinal) &&
-        dockMarkup.Contains("id=\"logs-main\"", StringComparison.Ordinal) &&
-        dockMarkup.Contains("Unified Log", StringComparison.Ordinal),
-        "Console and Logs must be separate dock panes with distinct markup");
+        dockMarkup.Contains("id=\"builtinPaneCanvas-console\"", StringComparison.Ordinal) &&
+        dockMarkup.Contains("data-native-ui-canvas=\"builtin.pane.console\"", StringComparison.Ordinal) &&
+        dockMarkup.Contains("id=\"builtinPaneCanvas-logs\"", StringComparison.Ordinal) &&
+        dockMarkup.Contains("data-native-ui-canvas=\"builtin.pane.logs\"", StringComparison.Ordinal),
+        "Console and Logs must be separate dock panes backed by distinct built-in retained UI canvas slots");
     Require(runtime.CustomBars.RegisteredSurfaces.Any(surface =>
             surface.Id == EditorCustomBarRegistry.ViewportSurfaceId) &&
         runtime.CustomBars.BuildMarkup(EditorCustomBarRegistry.ViewportSurfaceId)
@@ -893,6 +895,7 @@ try
     ContentCreationValidation.Run(runtime, temporary.FullName, Require);
     ContentManagerMenuValidation.Run(Require);
     EditorExtensionValidation.Run(Require);
+    SharpEngine.EditorValidation.UiEditorToolsConsolidationValidation.Run(root, temporary.FullName, runtime, Require);
     runtime.Shutdown();
 
     var untitledRoot = Directory.CreateDirectory(Path.Combine(temporary.FullName, "UntitledProject"));

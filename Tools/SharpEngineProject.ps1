@@ -197,7 +197,6 @@ function Invoke-NewProject {
         @{ Source = 'Source\Runtime\GameDevelopmentSettings.cs'; Target = "Source\$namespace\GameDevelopmentSettings.cs" },
         @{ Source = 'Source\Editor\Editor.csproj.template'; Target = "Source\$namespace.Editor\$namespace.Editor.csproj" },
         @{ Source = 'Source\Editor\EditorModule.cs'; Target = "Source\$namespace.Editor\${namespace}EditorModule.cs" },
-        @{ Source = 'Source\Editor\ProjectEditorExtension.cs'; Target = "Source\$namespace.Editor\ProjectEditorExtension.cs" },
         @{ Source = 'Content\UI\Main.sui'; Target = 'Content\UI\Main.sui' },
         @{ Source = 'Content\UI\Main.suistyle'; Target = 'Content\UI\Main.suistyle' },
         @{ Source = 'Content\Assets\assets.json'; Target = 'Content\Assets\assets.json' },

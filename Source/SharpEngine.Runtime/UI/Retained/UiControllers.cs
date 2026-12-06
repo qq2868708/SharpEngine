@@ -659,6 +659,10 @@ public static class UiControllerRegistry
         {
             NodeType = "UniformGrid";
         }
+        else if (ExpectedWidgetType == typeof(SplitPanelWidget))
+        {
+            NodeType = "SplitPanel";
+        }
         else if (ExpectedWidgetType == typeof(ListViewWidget))
         {
             NodeType = "ListView";
@@ -758,6 +762,10 @@ public static class UiControllerRegistry
         if (Expected == typeof(UniformGridWidget))
         {
             return string.Equals(Node.Type, "UniformGrid", StringComparison.Ordinal);
+        }
+        if (Expected == typeof(SplitPanelWidget))
+        {
+            return string.Equals(Node.Type, "SplitPanel", StringComparison.Ordinal);
         }
         if (Expected == typeof(ListViewWidget))
         {

@@ -333,6 +333,15 @@ public static class UiRectExtensions
             MathF.Max(0.0f, Rect.Height - Padding.Vertical));
     }
 
+    public static UiRect Inflate(this UiRect Rect, float Amount)
+    {
+        return new UiRect(
+            Rect.X - Amount,
+            Rect.Y - Amount,
+            MathF.Max(0.0f, Rect.Width + Amount * 2.0f),
+            MathF.Max(0.0f, Rect.Height + Amount * 2.0f));
+    }
+
     public static UiRect Intersect(this UiRect A, UiRect B)
     {
         var Left = MathF.Max(A.X, B.X);

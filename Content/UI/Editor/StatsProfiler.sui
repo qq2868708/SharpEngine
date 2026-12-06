@@ -1,0 +1,612 @@
+{
+  "$schema": "https://sharpengine.dev/schemas/ui-document-v2.json",
+  "schemaVersion": 2,
+  "name": "Statistics and Profiler",
+  "referenceSize": {
+    "width": 520,
+    "height": 420
+  },
+  "controller": "editor.ui.stats-profiler",
+  "animations": [
+    {
+      "name": "tabSwitch",
+      "duration": 0.14,
+      "tracks": [
+        {
+          "targetId": "stats-body",
+          "property": "Opacity",
+          "keyframes": [
+            {
+              "time": 0.0,
+              "value": 0.65,
+              "easing": "EaseOut"
+            },
+            {
+              "time": 0.14,
+              "value": 1.0,
+              "easing": "EaseOut"
+            }
+          ]
+        }
+      ]
+    }
+  ],
+  "root": {
+    "id": "stats-root",
+    "type": "Panel",
+    "name": "StatsProfilerRoot",
+    "slot": {
+      "widthMode": "Fill",
+      "width": 1,
+      "heightMode": "Fill",
+      "height": 1
+    },
+    "localStyle": {
+      "backgroundColor": "#11161D",
+      "borderThickness": 0,
+      "cornerRadius": 0,
+      "padding": [8, 8, 8, 8]
+    },
+    "children": [
+      {
+        "id": "stats-layout",
+        "type": "VerticalStack",
+        "name": "Layout",
+        "slot": {
+          "widthMode": "Fill",
+          "width": 1,
+          "heightMode": "Fill",
+          "height": 1
+        },
+        "props": {
+          "gap": 8
+        },
+        "children": [
+          {
+            "id": "stats-toolbar",
+            "type": "HorizontalStack",
+            "name": "Toolbar",
+            "slot": {
+              "widthMode": "Fill",
+              "width": 1,
+              "heightMode": "Fixed",
+              "height": 28
+            },
+            "props": {
+              "gap": 6
+            },
+            "children": [
+              {
+                "id": "stats-tab-overview",
+                "type": "Button",
+                "name": "TabOverview",
+                "slot": {
+                  "widthMode": "Fixed",
+                  "width": 84,
+                  "heightMode": "Fill",
+                  "height": 1
+                },
+                "props": {
+                  "text": "Overview"
+                }
+              },
+              {
+                "id": "stats-tab-gpu",
+                "type": "Button",
+                "name": "TabGpu",
+                "slot": {
+                  "widthMode": "Fixed",
+                  "width": 98,
+                  "heightMode": "Fill",
+                  "height": 1
+                },
+                "props": {
+                  "text": "GPU & Cache"
+                }
+              },
+              {
+                "id": "stats-tab-world",
+                "type": "Button",
+                "name": "TabWorld",
+                "slot": {
+                  "widthMode": "Fixed",
+                  "width": 92,
+                  "heightMode": "Fill",
+                  "height": 1
+                },
+                "props": {
+                  "text": "World & UI"
+                }
+              },
+              {
+                "id": "stats-backend-text",
+                "type": "Text",
+                "name": "BackendText",
+                "slot": {
+                  "widthMode": "Fill",
+                  "width": 1,
+                  "heightMode": "Fill",
+                  "height": 1
+                },
+                "props": {
+                  "text": "Backend: -"
+                },
+                "localStyle": {
+                  "fontRole": "Mono",
+                  "fontSize": "xs",
+                  "textColor": "#9CADC2",
+                  "textAlignment": "Right",
+                  "verticalAlignment": "Center",
+                  "textOverflow": "Ellipsis"
+                }
+              },
+              {
+                "id": "stats-pause-check",
+                "type": "CheckBox",
+                "name": "PauseCheck",
+                "slot": {
+                  "widthMode": "Auto",
+                  "heightMode": "Fill",
+                  "height": 1
+                },
+                "props": {
+                  "text": "Pause",
+                  "checked": false
+                }
+              },
+              {
+                "id": "stats-refresh-button",
+                "type": "Button",
+                "name": "RefreshButton",
+                "slot": {
+                  "widthMode": "Fixed",
+                  "width": 68,
+                  "heightMode": "Fill",
+                  "height": 1
+                },
+                "props": {
+                  "text": "Refresh"
+                }
+              }
+            ]
+          },
+          {
+            "id": "stats-body",
+            "type": "VerticalStack",
+            "name": "Body",
+            "slot": {
+              "widthMode": "Fill",
+              "width": 1,
+              "heightMode": "Fill",
+              "height": 1
+            },
+            "props": {
+              "gap": 8
+            },
+            "children": [
+              {
+                "id": "stats-kpi-grid",
+                "type": "UniformGrid",
+                "name": "KpiGrid",
+                "slot": {
+                  "widthMode": "Fill",
+                  "width": 1,
+                  "heightMode": "Auto"
+                },
+                "props": {
+                  "columns": 3,
+                  "gap": 6
+                },
+                "children": [
+                  {
+                    "id": "stats-card-fps",
+                    "type": "Panel",
+                    "name": "CardFps",
+                    "slot": {
+                      "widthMode": "Fill",
+                      "width": 1,
+                      "heightMode": "Fixed",
+                      "height": 54
+                    },
+                    "localStyle": {
+                      "backgroundColor": "#171F2A",
+                      "borderColor": "#283342",
+                      "borderThickness": 1,
+                      "cornerRadius": 5,
+                      "padding": [8, 6, 8, 6]
+                    },
+                    "children": [
+                      {
+                        "id": "stats-card-fps-stack",
+                        "type": "VerticalStack",
+                        "name": "CardFpsStack",
+                        "props": {
+                          "gap": 2
+                        },
+                        "children": [
+                          {
+                            "id": "stats-fps-label",
+                            "type": "Text",
+                            "name": "FpsLabel",
+                            "props": {
+                              "text": "FRAME RATE"
+                            },
+                            "localStyle": {
+                              "fontSize": "xs",
+                              "textColor": "#8B949E"
+                            }
+                          },
+                          {
+                            "id": "stats-fps-value",
+                            "type": "Text",
+                            "name": "FpsValue",
+                            "props": {
+                              "text": "-- FPS"
+                            },
+                            "localStyle": {
+                              "fontRole": "Mono",
+                              "fontSize": "md",
+                              "textColor": "#3FB950"
+                            }
+                          }
+                        ]
+                      }
+                    ]
+                  },
+                  {
+                    "id": "stats-card-frame",
+                    "type": "Panel",
+                    "name": "CardFrame",
+                    "slot": {
+                      "widthMode": "Fill",
+                      "width": 1,
+                      "heightMode": "Fixed",
+                      "height": 54
+                    },
+                    "localStyle": {
+                      "backgroundColor": "#171F2A",
+                      "borderColor": "#283342",
+                      "borderThickness": 1,
+                      "cornerRadius": 5,
+                      "padding": [8, 6, 8, 6]
+                    },
+                    "children": [
+                      {
+                        "id": "stats-card-frame-stack",
+                        "type": "VerticalStack",
+                        "name": "CardFrameStack",
+                        "props": {
+                          "gap": 2
+                        },
+                        "children": [
+                          {
+                            "id": "stats-frame-label",
+                            "type": "Text",
+                            "name": "FrameLabel",
+                            "props": {
+                              "text": "FRAME TIME"
+                            },
+                            "localStyle": {
+                              "fontSize": "xs",
+                              "textColor": "#8B949E"
+                            }
+                          },
+                          {
+                            "id": "stats-frame-value",
+                            "type": "Text",
+                            "name": "FrameValue",
+                            "props": {
+                              "text": "-- ms"
+                            },
+                            "localStyle": {
+                              "fontRole": "Mono",
+                              "fontSize": "md",
+                              "textColor": "#E4ECF5"
+                            }
+                          }
+                        ]
+                      }
+                    ]
+                  },
+                  {
+                    "id": "stats-card-scene",
+                    "type": "Panel",
+                    "name": "CardScene",
+                    "slot": {
+                      "widthMode": "Fill",
+                      "width": 1,
+                      "heightMode": "Fixed",
+                      "height": 54
+                    },
+                    "localStyle": {
+                      "backgroundColor": "#171F2A",
+                      "borderColor": "#283342",
+                      "borderThickness": 1,
+                      "cornerRadius": 5,
+                      "padding": [8, 6, 8, 6]
+                    },
+                    "children": [
+                      {
+                        "id": "stats-card-scene-stack",
+                        "type": "VerticalStack",
+                        "name": "CardSceneStack",
+                        "props": {
+                          "gap": 2
+                        },
+                        "children": [
+                          {
+                            "id": "stats-scene-label",
+                            "type": "Text",
+                            "name": "SceneLabel",
+                            "props": {
+                              "text": "SCENE BUILD"
+                            },
+                            "localStyle": {
+                              "fontSize": "xs",
+                              "textColor": "#8B949E"
+                            }
+                          },
+                          {
+                            "id": "stats-scene-value",
+                            "type": "Text",
+                            "name": "SceneValue",
+                            "props": {
+                              "text": "-- ms"
+                            },
+                            "localStyle": {
+                              "fontRole": "Mono",
+                              "fontSize": "md",
+                              "textColor": "#E4ECF5"
+                            }
+                          }
+                        ]
+                      }
+                    ]
+                  },
+                  {
+                    "id": "stats-card-draws",
+                    "type": "Panel",
+                    "name": "CardDraws",
+                    "slot": {
+                      "widthMode": "Fill",
+                      "width": 1,
+                      "heightMode": "Fixed",
+                      "height": 54
+                    },
+                    "localStyle": {
+                      "backgroundColor": "#171F2A",
+                      "borderColor": "#283342",
+                      "borderThickness": 1,
+                      "cornerRadius": 5,
+                      "padding": [8, 6, 8, 6]
+                    },
+                    "children": [
+                      {
+                        "id": "stats-card-draws-stack",
+                        "type": "VerticalStack",
+                        "name": "CardDrawsStack",
+                        "props": {
+                          "gap": 2
+                        },
+                        "children": [
+                          {
+                            "id": "stats-tris-label",
+                            "type": "Text",
+                            "name": "TrisLabel",
+                            "props": {
+                              "text": "GEOMETRY"
+                            },
+                            "localStyle": {
+                              "fontSize": "xs",
+                              "textColor": "#8B949E"
+                            }
+                          },
+                          {
+                            "id": "stats-tris-value",
+                            "type": "Text",
+                            "name": "TrisValue",
+                            "props": {
+                              "text": "0 tris"
+                            },
+                            "localStyle": {
+                              "fontRole": "Mono",
+                              "fontSize": "md",
+                              "textColor": "#58A6FF"
+                            }
+                          }
+                        ]
+                      }
+                    ]
+                  },
+                  {
+                    "id": "stats-card-cache",
+                    "type": "Panel",
+                    "name": "CardCache",
+                    "slot": {
+                      "widthMode": "Fill",
+                      "width": 1,
+                      "heightMode": "Fixed",
+                      "height": 54
+                    },
+                    "localStyle": {
+                      "backgroundColor": "#171F2A",
+                      "borderColor": "#283342",
+                      "borderThickness": 1,
+                      "cornerRadius": 5,
+                      "padding": [8, 6, 8, 6]
+                    },
+                    "children": [
+                      {
+                        "id": "stats-card-cache-stack",
+                        "type": "VerticalStack",
+                        "name": "CardCacheStack",
+                        "props": {
+                          "gap": 2
+                        },
+                        "children": [
+                          {
+                            "id": "stats-cache-label",
+                            "type": "Text",
+                            "name": "CacheLabel",
+                            "props": {
+                              "text": "GPU CACHE"
+                            },
+                            "localStyle": {
+                              "fontSize": "xs",
+                              "textColor": "#8B949E"
+                            }
+                          },
+                          {
+                            "id": "stats-cache-value",
+                            "type": "Text",
+                            "name": "CacheValue",
+                            "props": {
+                              "text": "0 hits"
+                            },
+                            "localStyle": {
+                              "fontRole": "Mono",
+                              "fontSize": "md",
+                              "textColor": "#E4ECF5"
+                            }
+                          }
+                        ]
+                      }
+                    ]
+                  },
+                  {
+                    "id": "stats-card-memory",
+                    "type": "Panel",
+                    "name": "CardMemory",
+                    "slot": {
+                      "widthMode": "Fill",
+                      "width": 1,
+                      "heightMode": "Fixed",
+                      "height": 54
+                    },
+                    "localStyle": {
+                      "backgroundColor": "#171F2A",
+                      "borderColor": "#283342",
+                      "borderThickness": 1,
+                      "cornerRadius": 5,
+                      "padding": [8, 6, 8, 6]
+                    },
+                    "children": [
+                      {
+                        "id": "stats-card-memory-stack",
+                        "type": "VerticalStack",
+                        "name": "CardMemoryStack",
+                        "props": {
+                          "gap": 2
+                        },
+                        "children": [
+                          {
+                            "id": "stats-mem-label",
+                            "type": "Text",
+                            "name": "MemLabel",
+                            "props": {
+                              "text": "MANAGED HEAP"
+                            },
+                            "localStyle": {
+                              "fontSize": "xs",
+                              "textColor": "#8B949E"
+                            }
+                          },
+                          {
+                            "id": "stats-mem-value",
+                            "type": "Text",
+                            "name": "MemValue",
+                            "props": {
+                              "text": "-- MB"
+                            },
+                            "localStyle": {
+                              "fontRole": "Mono",
+                              "fontSize": "md",
+                              "textColor": "#E4ECF5"
+                            }
+                          }
+                        ]
+                      }
+                    ]
+                  }
+                ]
+              },
+              {
+                "id": "stats-budget-row",
+                "type": "HorizontalStack",
+                "name": "BudgetRow",
+                "slot": {
+                  "widthMode": "Fill",
+                  "width": 1,
+                  "heightMode": "Fixed",
+                  "height": 22
+                },
+                "props": {
+                  "gap": 8
+                },
+                "children": [
+                  {
+                    "id": "stats-budget-label",
+                    "type": "Text",
+                    "name": "BudgetLabel",
+                    "slot": {
+                      "widthMode": "Auto",
+                      "heightMode": "Fill",
+                      "height": 1
+                    },
+                    "props": {
+                      "text": "30 FPS Budget (33.3 ms)"
+                    },
+                    "localStyle": {
+                      "fontSize": "xs",
+                      "textColor": "#9CADC2",
+                      "verticalAlignment": "Center"
+                    }
+                  },
+                  {
+                    "id": "stats-budget-bar",
+                    "type": "ProgressBar",
+                    "name": "BudgetBar",
+                    "slot": {
+                      "widthMode": "Fill",
+                      "width": 1,
+                      "heightMode": "Fixed",
+                      "height": 18
+                    },
+                    "props": {
+                      "min": 0,
+                      "max": 33.33,
+                      "value": 0,
+                      "showPercentage": false
+                    }
+                  }
+                ]
+              },
+              {
+                "id": "stats-breakdown-list",
+                "type": "ListView",
+                "name": "BreakdownList",
+                "slot": {
+                  "widthMode": "Fill",
+                  "width": 1,
+                  "heightMode": "Fill",
+                  "height": 1
+                },
+                "props": {
+                  "itemHeight": 24,
+                  "gap": 2,
+                  "padding": [4, 4, 4, 4]
+                },
+                "localStyle": {
+                  "backgroundColor": "#0D1117",
+                  "borderColor": "#263140",
+                  "borderThickness": 1,
+                  "cornerRadius": 4
+                }
+              }
+            ]
+          }
+        ]
+      }
+    ]
+  }
+}

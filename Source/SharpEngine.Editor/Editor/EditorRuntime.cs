@@ -46,7 +46,7 @@ public sealed partial class EditorRuntime
     private readonly Queue<SharpLogEvent> _logHistory = new();
     private readonly ConcurrentQueue<SharpLogEvent> _pendingLogs = new();
     private readonly ConcurrentDictionary<string, byte> _knownLogEntries = new(StringComparer.Ordinal);
-    private const int LogHistoryLimit = 200;
+    private const int LogHistoryLimit = 2000;
     private readonly IDisposable _logSubscription;
     private long _logFilePosition;
     private string _logFileRemainder = string.Empty;
@@ -152,6 +152,7 @@ public sealed partial class EditorRuntime
             });
         PropertyInspector = new StructuredPropertyInspector(NotifyPropertyInspectorChanged);
         Services = new EditorServiceHub(this);
+        BuiltInRetainedTools = new EditorBuiltInRetainedTools(this);
         System.Runtime.CompilerServices.RuntimeHelpers.RunModuleConstructor(typeof(EditorRuntime).Assembly.ManifestModule.ModuleHandle);
         SharpEngine.UI.UiCustomWidgetRegistry.RegisterAssembly(typeof(EditorRuntime).Assembly);
         SharpEngine.UI.UiControllerRegistry.RegisterAssembly(typeof(EditorRuntime).Assembly);
@@ -171,6 +172,7 @@ public sealed partial class EditorRuntime
     public WorldDocument? World => _world;
     public AssetRegistry? Assets => _assets;
     internal EditorNativeCanvasRegistry NativeCanvases { get; }
+    internal EditorBuiltInRetainedTools BuiltInRetainedTools { get; }
     internal EditorServiceHub Services { get; }
     internal string? ProjectRoot
     {
@@ -328,9 +330,7 @@ public sealed partial class EditorRuntime
 
     internal void AttachInputRuntime(IInputRuntime? inputRuntime)
     {
-        CloseInputDemo();
         _inputRuntime = inputRuntime;
-        if (inputRuntime is not null) RegisterInputDemoCommand();
     }
     private static object DescribeTransformGizmo(string tool)
     {
@@ -370,7 +370,7 @@ public sealed partial class EditorRuntime
             minimumLevel = SharpLog.MinimumLevel.ToString(),
             recent = _messages.ToArray(),
             consoleRecent = _consoleMessages.ToArray(),
-            recentEvents = _logHistory.Select(entry => new
+            recentEvents = _logHistory.TakeLast(200).Select(entry => new
             {
                 timestamp = entry.Timestamp,
                 level = entry.LevelName,
@@ -381,9 +381,6 @@ public sealed partial class EditorRuntime
                 properties = entry.Properties,
             }).ToArray(),
         },
-        inputDemo = new { open = _inputDemoOpen, uiConsumes = _inputDemoConsume,
-            uiCount = _inputDemoUiCount, gameplayCount = _inputDemoGameCount,
-            x = _inputDemoX, y = _inputDemoY },
         playInputCapture = new
         {
             requested = PlayInputRequested,
@@ -680,7 +677,6 @@ public sealed partial class EditorRuntime
         ApplyEngineShortcuts();
         PollMcpConfiguration();
         TickProjectPlugins();
-        UpdateInputDemo();
         foreach (var Extension in _extensions.Keys.OfType<IEditorExtensionUpdate>().ToArray())
         {
             try
@@ -693,6 +689,7 @@ public sealed partial class EditorRuntime
             }
         }
         TickDynamicUiExtensions(DeltaSeconds);
+        BuiltInRetainedTools.Tick(DeltaSeconds);
         // Conditions can depend on project C# state. Compare the resulting markup
         // before publishing, so an unchanged state preserves RmlUi focus/hover.
         RefreshExtensionUi();
@@ -1073,7 +1070,6 @@ public sealed partial class EditorRuntime
             return;
         }
         if (HandleDevelopmentSettingsAction(actionHostId, action)) return;
-        if (HandleInputDemoAction(actionHostId, action)) return;
         if (HandleProjectPluginsAction(actionHostId, action))
         {
             return;
@@ -1427,6 +1423,7 @@ public sealed partial class EditorRuntime
         _menus.Clear();
         CustomBarRegistry.Clear();
         PieUiScreenHost.Dispose();
+        BuiltInRetainedTools.Dispose();
         NativeCanvases.Clear();
         AssetOpeners.Clear();
         _commands.Clear();
@@ -2028,6 +2025,7 @@ public sealed partial class EditorRuntime
         }
         _liveDockHosts.Clear();
         foreach (var hostId in desired) _liveDockHosts.Add(hostId);
+        BuiltInRetainedTools.SyncDockSurfaces();
     }
 
     private void PublishDockHost(
@@ -2642,7 +2640,6 @@ public sealed partial class EditorRuntime
     private void DrainLogs()
     {
         DrainLogFile();
-        var consoleChanged = false;
         var logsChanged = false;
         var pending = new List<SharpLogEvent>();
         while (_pendingLogs.TryDequeue(out var entry)) pending.Add(entry);
@@ -2654,34 +2651,18 @@ public sealed partial class EditorRuntime
             var value = $"[{entry.LevelName}][{entry.Category}] {entry.Message}";
             _messages.Enqueue(value);
             while (_messages.Count > 6) _messages.Dequeue();
-            if (!IsConsoleEntry(entry)) continue;
+            var isConsole = IsConsoleEntry(entry);
+            BuiltInRetainedTools.NotifyLogAppended(in entry, isConsole);
+            if (!isConsole) continue;
             _consoleMessages.Enqueue(value);
             while (_consoleMessages.Count > 6) _consoleMessages.Dequeue();
-            consoleChanged = true;
         }
-        if (consoleChanged && _nativeApi.HasDocumentUi)
-            SetText("detailsText", string.Join('\n', _consoleMessages));
         if (logsChanged) RefreshLogUi();
     }
 
     private void RefreshLogUi()
     {
-        if (_layout is null) return;
-        var markup = EditorDockMarkup.BuildLogEntriesMarkup(_logHistory);
-        PublishLogEntries(_layout.Document.MainHost, markup);
-        foreach (var floating in _layout.FloatingHosts)
-            PublishLogEntries(new DockHostState
-            {
-                HostId = floating.HostId,
-                Root = floating.Root,
-            }, markup);
-    }
-
-    private void PublishLogEntries(DockHostState host, string markup)
-    {
-        if (!EditorLayoutValidator.EnumeratePanes(host.Root)
-                .Contains(EditorPaneIds.Logs, StringComparer.Ordinal)) return;
-        _nativeApi.SetHostMarkup(host.HostId, EditorDockMarkup.LogEntriesId(host.HostId), markup);
+        BuiltInRetainedTools.SyncLogsIfVisible();
     }
 
     private static bool IsConsoleEntry(SharpLogEvent entry) =>

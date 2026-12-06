@@ -20,6 +20,7 @@ internal sealed partial class UiAssetEditorInstance : IAssetEditorInstance
         "UniformGrid",
         "Overlay",
         "ScrollView",
+        "SplitPanel",
     ];
 
     private static readonly string[] BuiltinControlTypes =

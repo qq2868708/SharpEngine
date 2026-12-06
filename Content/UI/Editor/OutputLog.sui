@@ -1,0 +1,350 @@
+{
+  "$schema": "https://sharpengine.dev/schemas/ui-document-v2.json",
+  "schemaVersion": 2,
+  "name": "Editor Output Log",
+  "referenceSize": {
+    "width": 760,
+    "height": 320
+  },
+  "controller": "editor.ui.output-log",
+  "root": {
+    "id": "log-root",
+    "type": "Panel",
+    "name": "OutputLogRoot",
+    "slot": {
+      "widthMode": "Fill",
+      "width": 1,
+      "heightMode": "Fill",
+      "height": 1
+    },
+    "localStyle": {
+      "backgroundColor": "#11161D",
+      "borderThickness": 0,
+      "cornerRadius": 0,
+      "padding": [8, 8, 8, 8]
+    },
+    "children": [
+      {
+        "id": "log-layout",
+        "type": "VerticalStack",
+        "name": "Layout",
+        "slot": {
+          "widthMode": "Fill",
+          "width": 1,
+          "heightMode": "Fill",
+          "height": 1
+        },
+        "props": {
+          "gap": 6
+        },
+        "children": [
+          {
+            "id": "log-toolbar",
+            "type": "HorizontalStack",
+            "name": "Toolbar",
+            "slot": {
+              "widthMode": "Fill",
+              "width": 1,
+              "heightMode": "Fixed",
+              "height": 28
+            },
+            "props": {
+              "gap": 6
+            },
+            "children": [
+              {
+                "id": "log-search-input",
+                "type": "TextInput",
+                "name": "SearchInput",
+                "slot": {
+                  "widthMode": "Fill",
+                  "width": 1,
+                  "heightMode": "Fill",
+                  "height": 1
+                },
+                "props": {
+                  "placeholder": "Filter message, category, or source..."
+                },
+                "localStyle": {
+                  "fontSize": "sm"
+                }
+              },
+              {
+                "id": "log-toggle-info",
+                "type": "Button",
+                "name": "ToggleInfo",
+                "slot": {
+                  "widthMode": "Fixed",
+                  "width": 54,
+                  "heightMode": "Fill",
+                  "height": 1
+                },
+                "props": {
+                  "text": "Info"
+                }
+              },
+              {
+                "id": "log-toggle-warn",
+                "type": "Button",
+                "name": "ToggleWarn",
+                "slot": {
+                  "widthMode": "Fixed",
+                  "width": 58,
+                  "heightMode": "Fill",
+                  "height": 1
+                },
+                "props": {
+                  "text": "Warn"
+                }
+              },
+              {
+                "id": "log-toggle-error",
+                "type": "Button",
+                "name": "ToggleError",
+                "slot": {
+                  "widthMode": "Fixed",
+                  "width": 58,
+                  "heightMode": "Fill",
+                  "height": 1
+                },
+                "props": {
+                  "text": "Error"
+                }
+              },
+              {
+                "id": "log-toggle-debug",
+                "type": "Button",
+                "name": "ToggleDebug",
+                "slot": {
+                  "widthMode": "Fixed",
+                  "width": 60,
+                  "heightMode": "Fill",
+                  "height": 1
+                },
+                "props": {
+                  "text": "Debug"
+                }
+              },
+              {
+                "id": "log-autoscroll-check",
+                "type": "CheckBox",
+                "name": "AutoScroll",
+                "slot": {
+                  "widthMode": "Auto",
+                  "heightMode": "Fill",
+                  "height": 1
+                },
+                "props": {
+                  "text": "Auto-Scroll",
+                  "checked": true
+                }
+              },
+              {
+                "id": "log-copy-button",
+                "type": "Button",
+                "name": "CopyButton",
+                "slot": {
+                  "widthMode": "Fixed",
+                  "width": 52,
+                  "heightMode": "Fill",
+                  "height": 1
+                },
+                "props": {
+                  "text": "Copy"
+                }
+              },
+              {
+                "id": "log-clear-button",
+                "type": "Button",
+                "name": "ClearButton",
+                "slot": {
+                  "widthMode": "Fixed",
+                  "width": 54,
+                  "heightMode": "Fill",
+                  "height": 1
+                },
+                "props": {
+                  "text": "Clear"
+                }
+              },
+              {
+                "id": "log-count-text",
+                "type": "Text",
+                "name": "CountText",
+                "slot": {
+                  "widthMode": "Auto",
+                  "heightMode": "Fill",
+                  "height": 1
+                },
+                "props": {
+                  "text": "0 / 0"
+                },
+                "localStyle": {
+                  "fontRole": "Mono",
+                  "fontSize": "xs",
+                  "textColor": "#9CADC2",
+                  "verticalAlignment": "Center"
+                }
+              }
+            ]
+          },
+          {
+            "id": "log-split",
+            "type": "SplitPanel",
+            "name": "LogSplit",
+            "slot": {
+              "widthMode": "Fill",
+              "width": 1,
+              "heightMode": "Fill",
+              "height": 1
+            },
+            "props": {
+              "orientation": "horizontal",
+              "splitRatio": 0.22,
+              "minFirstSize": 110,
+              "minSecondSize": 220
+            },
+            "children": [
+              {
+                "id": "log-category-pane",
+                "type": "VerticalStack",
+                "name": "CategoryPane",
+                "slot": {
+                  "widthMode": "Fill",
+                  "width": 1,
+                  "heightMode": "Fill",
+                  "height": 1
+                },
+                "props": {
+                  "gap": 4
+                },
+                "children": [
+                  {
+                    "id": "log-categories-header",
+                    "type": "Text",
+                    "name": "CategoriesHeader",
+                    "slot": {
+                      "widthMode": "Fill",
+                      "width": 1,
+                      "heightMode": "Fixed",
+                      "height": 18
+                    },
+                    "props": {
+                      "text": "Categories"
+                    },
+                    "localStyle": {
+                      "fontSize": "xs",
+                      "textColor": "#9CADC2",
+                      "verticalAlignment": "Center"
+                    }
+                  },
+                  {
+                    "id": "log-category-list",
+                    "type": "ListView",
+                    "name": "CategoryList",
+                    "slot": {
+                      "widthMode": "Fill",
+                      "width": 1,
+                      "heightMode": "Fill",
+                      "height": 1
+                    },
+                    "props": {
+                      "itemHeight": 24,
+                      "gap": 2,
+                      "padding": [4, 4, 4, 4]
+                    },
+                    "localStyle": {
+                      "backgroundColor": "#0D1117",
+                      "borderColor": "#263140",
+                      "borderThickness": 1,
+                      "cornerRadius": 4
+                    }
+                  }
+                ]
+              },
+              {
+                "id": "log-stream-pane",
+                "type": "VerticalStack",
+                "name": "StreamPane",
+                "slot": {
+                  "widthMode": "Fill",
+                  "width": 1,
+                  "heightMode": "Fill",
+                  "height": 1
+                },
+                "props": {
+                  "gap": 6
+                },
+                "children": [
+                  {
+                    "id": "log-entries-list",
+                    "type": "ListView",
+                    "name": "EntriesList",
+                    "slot": {
+                      "widthMode": "Fill",
+                      "width": 1,
+                      "heightMode": "Fill",
+                      "height": 1
+                    },
+                    "props": {
+                      "itemHeight": 24,
+                      "gap": 1,
+                      "padding": [4, 4, 4, 4]
+                    },
+                    "localStyle": {
+                      "backgroundColor": "#0D1117",
+                      "borderColor": "#263140",
+                      "borderThickness": 1,
+                      "cornerRadius": 4
+                    }
+                  },
+                  {
+                    "id": "log-detail-panel",
+                    "type": "Panel",
+                    "name": "DetailPanel",
+                    "slot": {
+                      "widthMode": "Fill",
+                      "width": 1,
+                      "heightMode": "Fixed",
+                      "height": 64
+                    },
+                    "localStyle": {
+                      "backgroundColor": "#141A23",
+                      "borderColor": "#263140",
+                      "borderThickness": 1,
+                      "cornerRadius": 4,
+                      "padding": [8, 6, 8, 6]
+                    },
+                    "children": [
+                      {
+                        "id": "log-detail-text",
+                        "type": "Text",
+                        "name": "DetailText",
+                        "slot": {
+                          "widthMode": "Fill",
+                          "width": 1,
+                          "heightMode": "Fill",
+                          "height": 1
+                        },
+                        "props": {
+                          "text": "Select a log record to inspect full details (Right-click for actions, Ctrl+C to copy)."
+                        },
+                        "localStyle": {
+                          "fontRole": "Mono",
+                          "fontSize": "xs",
+                          "textColor": "#B7C5D6",
+                          "textOverflow": "Wrap",
+                          "verticalAlignment": "Top"
+                        }
+                      }
+                    ]
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      }
+    ]
+  }
+}

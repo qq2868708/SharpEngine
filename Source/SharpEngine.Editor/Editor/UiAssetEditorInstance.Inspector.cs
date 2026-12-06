@@ -242,7 +242,7 @@ internal sealed partial class UiAssetEditorInstance
     {
         return TypeName switch
         {
-            "Canvas" or "Overlay" or "ScrollView" or "Panel" or "WrapStack" or "UniformGrid" => "control-container",
+            "Canvas" or "Overlay" or "ScrollView" or "SplitPanel" or "Panel" or "WrapStack" or "UniformGrid" => "control-container",
             "HorizontalStack" => "control-horizontal",
             "VerticalStack" => "control-vertical",
             "Slot" => "control-slot",
@@ -274,7 +274,7 @@ internal sealed partial class UiAssetEditorInstance
 
     private static readonly (string Key, string Label, string Badge, string[] Types)[] BuiltinPaletteCategories =
     [
-        ("Panel", "Panel", "Panel", ["Canvas", "Overlay", "HorizontalStack", "VerticalStack", "WrapStack", "UniformGrid", "ScrollView"]),
+        ("Panel", "Panel", "Panel", ["Canvas", "Overlay", "HorizontalStack", "VerticalStack", "WrapStack", "UniformGrid", "ScrollView", "SplitPanel"]),
         ("Common", "Common", "Common", ["Panel", "Text", "Image", "Button", "CheckBox", "ProgressBar", "Slider"]),
         ("Input", "Input", "Input", ["TextInput", "NumberInput", "Select", "ColorPicker", "TreeView", "ListView"]),
         ("Primitives", "Primitives", "Template", ["Slot", "WidgetUse", "If", "Repeat"]),
@@ -943,6 +943,22 @@ internal sealed partial class UiAssetEditorInstance
                     Markup.Append(AssetEditorInstanceUtilities.Field("Items Path", Props.ItemsPath ?? string.Empty, "editor.ui-prop:itemsPath:", IsReadOnly, Id: "uiPropItemsPath"));
                 }
                 break;
+            case "SplitPanel":
+            {
+                var OrientationValue = string.Equals(Props.Orientation, "vertical", StringComparison.OrdinalIgnoreCase)
+                    ? "vertical"
+                    : "horizontal";
+                var OrientationOptions = new[]
+                {
+                    ("horizontal", "Horizontal (Left / Right)"),
+                    ("vertical", "Vertical (Top / Bottom)"),
+                };
+                Markup.Append(UiValueEditors.Choice("Orientation", "uiPropOrientation", OrientationValue, OrientationOptions, "editor.ui-prop:orientation:", IsReadOnly));
+                Markup.Append(UiValueEditors.Number("Split Ratio", new UiValueInput("uiPropSplitRatio", (Props.SplitRatio ?? 0.5f).ToString("0.###", CultureInfo.InvariantCulture), "editor.ui-prop:splitRatio:", IsReadOnly, "number")));
+                Markup.Append(UiValueEditors.Number("Min First", new UiValueInput("uiPropMinFirstSize", (Props.MinFirstSize ?? 80.0f).ToString("0.##", CultureInfo.InvariantCulture), "editor.ui-prop:minFirstSize:", IsReadOnly, "number")));
+                Markup.Append(UiValueEditors.Number("Min Second", new UiValueInput("uiPropMinSecondSize", (Props.MinSecondSize ?? 80.0f).ToString("0.##", CultureInfo.InvariantCulture), "editor.ui-prop:minSecondSize:", IsReadOnly, "number")));
+                break;
+            }
             case "ListView":
                 Markup.Append(AssetEditorInstanceUtilities.Field("Items Path", Props.ItemsPath ?? string.Empty, "editor.ui-prop:itemsPath:", IsReadOnly, Id: "uiPropItemsPath"));
                 Markup.Append(UiValueEditors.Number("Item Height", new UiValueInput("uiPropItemHeight", (Props.ItemHeight ?? 32.0f).ToString("0.##", CultureInfo.InvariantCulture), "editor.ui-prop:itemHeight:", IsReadOnly, "number")));
@@ -2475,6 +2491,7 @@ internal sealed partial class UiAssetEditorInstance
             "UniformGrid" => "UniformGridWidget",
             "Overlay" => "OverlayWidget",
             "ScrollView" => "ScrollViewWidget",
+            "SplitPanel" => "SplitPanelWidget",
             "Panel" => "PanelWidget",
             "Text" => "TextWidget",
             "Image" => "ImageWidget",
@@ -3047,6 +3064,56 @@ internal sealed partial class UiAssetEditorInstance
                     });
                 }
                 return true;
+            case "orientation":
+            {
+                var NextOrientation = string.Equals(Val, "vertical", StringComparison.OrdinalIgnoreCase)
+                    ? "vertical"
+                    : "horizontal";
+                EditSelectedNode(N => N with
+                {
+                    Props = N.Props with
+                    {
+                        Orientation = NextOrientation,
+                    },
+                });
+                return true;
+            }
+            case "splitRatio":
+                if (float.TryParse(Val, NumberStyles.Float, CultureInfo.InvariantCulture, out ParsedF))
+                {
+                    EditSelectedNode(N => N with
+                    {
+                        Props = N.Props with
+                        {
+                            SplitRatio = Math.Clamp(ParsedF, 0.05f, 0.95f),
+                        },
+                    });
+                }
+                return true;
+            case "minFirstSize":
+                if (float.TryParse(Val, NumberStyles.Float, CultureInfo.InvariantCulture, out ParsedF))
+                {
+                    EditSelectedNode(N => N with
+                    {
+                        Props = N.Props with
+                        {
+                            MinFirstSize = MathF.Max(0.0f, ParsedF),
+                        },
+                    });
+                }
+                return true;
+            case "minSecondSize":
+                if (float.TryParse(Val, NumberStyles.Float, CultureInfo.InvariantCulture, out ParsedF))
+                {
+                    EditSelectedNode(N => N with
+                    {
+                        Props = N.Props with
+                        {
+                            MinSecondSize = MathF.Max(0.0f, ParsedF),
+                        },
+                    });
+                }
+                return true;
             case "min":
                 if (double.TryParse(Val, NumberStyles.Float, CultureInfo.InvariantCulture, out ParsedD))
                 {
@@ -3390,7 +3457,7 @@ internal sealed partial class UiAssetEditorInstance
     private static bool CanAcceptChildren(string TypeName)
     {
         return TypeName is "Canvas" or "HorizontalStack" or "VerticalStack" or "WrapStack" or "UniformGrid" or
-            "Overlay" or "ScrollView" or "Panel" or "Button" or "If" or "Repeat" or "ListView" or "Slot";
+            "Overlay" or "ScrollView" or "SplitPanel" or "Panel" or "Button" or "If" or "Repeat" or "ListView" or "Slot";
     }
 
     private static string NextUniqueId(HashSet<string> Used, string Prefix)

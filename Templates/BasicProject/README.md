@@ -22,22 +22,11 @@ The project contains two C# Modules:
 - `Source/__PROJECT_NAMESPACE__`: Runtime Module, referencing only
   `SharpEngine.Runtime.dll`.
 - `Source/__PROJECT_NAMESPACE__.Editor`: Editor Module, depending on the Runtime
-  Module and extending the engine-created File menu, main Toolbar, viewport
-  CustomBar and context commands.
+  Module and initialized through `EditorModuleContext` when the project is open
+  in the SharpEngine Editor.
 
-The generated Editor includes project-owned extension examples:
-
-- **Project Preview** CustomBar inside the Viewport: frame selection, show World
-  statistics, toggle grid snapping and show the project preview status.
-- **Project** Toolbar dropdown: save/export the current World, show World and
-  asset statistics, or describe the current selection.
-- **Reset Transform**, **Snap To Grid** and **Main Camera** Toolbar tools.
-- Matching commands under the engine-created **File** menu and scene/object/asset/
-  folder context menus. The generated Editor also exposes the Animation Timeline
-  pane with Play, Pause, Stop and Add Notify controls.
-
-These are registered by `Source/__PROJECT_NAMESPACE__.Editor/ProjectEditorExtension.cs`;
-remove or replace that extension when the project needs a different editor workflow.
+Add project-specific Editor extensions via `EditorModuleContext.RegisterEditorExtension(...)`
+when the project needs custom menu, toolbar, dock pane, or inspector workflows.
 
 `__DISPLAY_NAME__.sln` is generated when the project is created. It shows the
 associated source Engine and the project Modules even when they are in unrelated

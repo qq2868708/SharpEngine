@@ -1008,6 +1008,17 @@ public sealed class UiScreenInstantiator
                     AllowHorizontal = Node.Props.AllowHorizontal ?? false,
                 };
             }
+            case "SplitPanel":
+            {
+                return new SplitPanelWidget
+                {
+                    Vertical = string.Equals(Node.Props.Orientation, "vertical", StringComparison.OrdinalIgnoreCase),
+                    SplitRatio = Node.Props.SplitRatio ?? 0.5f,
+                    MinFirstSize = Node.Props.MinFirstSize ?? 80.0f,
+                    MinSecondSize = Node.Props.MinSecondSize ?? 80.0f,
+                    Padding = Node.Props.Padding ?? UiThickness.Zero,
+                };
+            }
             case "Panel":
             {
                 return new PanelWidget();
@@ -1171,6 +1182,13 @@ public sealed class UiScreenInstantiator
         Widget.Enabled = Node.Enabled;
         Widget.Tooltip = Node.Tooltip ?? string.Empty;
         Widget.Slot = Node.Slot.ToRuntimeSlot();
+        if (Widget is ScrollViewWidget or ListViewWidget)
+        {
+            Widget.Slot = Widget.Slot with
+            {
+                ClipContent = true,
+            };
+        }
 
         if (!string.IsNullOrWhiteSpace(Node.StyleId))
         {

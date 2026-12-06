@@ -20,6 +20,11 @@
   </PropertyGroup>
   <ItemGroup>
     <ProjectReference Include="..\SharpEngine.Runtime\SharpEngine.Runtime.csproj" />
+    <ProjectReference Include="..\SharpEngine.ComponentGenerator\SharpEngine.ComponentGenerator.csproj"
+                      OutputItemType="Analyzer"
+                      ReferenceOutputAssembly="false" />
+    <EmbeddedResource Include="..\..\Content\UI\Editor\*.sui"
+                      LogicalName="SharpEngine.Editor.UI.%(Filename)%(Extension)" />
   </ItemGroup>
   <Import Project="Sdk.targets" Sdk="Microsoft.NET.Sdk" />
 </Project>

@@ -79,6 +79,17 @@ internal sealed class EditorNativeCanvasRegistry
     private readonly Dictionary<string, EditorNativeCanvasSlotRegistration> Slots =
         new(StringComparer.Ordinal);
 
+    internal int Count
+    {
+        get
+        {
+            lock (Sync)
+            {
+                return Slots.Count;
+            }
+        }
+    }
+
     internal void InstallHandlers()
     {
         NativeUiBridge.SetInputHandlers(HandlePointer, HandleKey);

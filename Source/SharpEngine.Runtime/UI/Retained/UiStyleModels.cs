@@ -494,7 +494,7 @@ internal static class UiBuiltInStyles
             "Slider" => Slider,
             "ProgressBar" => ProgressBar,
             "Text" => Text,
-            "Canvas" or "Overlay" or "HorizontalStack" or "VerticalStack" or "ScrollView" or "WrapStack" or "UniformGrid" or "Slot" or "Image" => Container,
+            "Canvas" or "Overlay" or "HorizontalStack" or "VerticalStack" or "ScrollView" or "WrapStack" or "UniformGrid" or "SplitPanel" or "Slot" or "Image" => Container,
             _ => Panel,
         };
     }

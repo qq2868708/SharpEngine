@@ -1,0 +1,319 @@
+{
+  "$schema": "https://sharpengine.dev/schemas/ui-document-v2.json",
+  "schemaVersion": 2,
+  "name": "Editor Command Console",
+  "referenceSize": {
+    "width": 720,
+    "height": 280
+  },
+  "controller": "editor.ui.command-console",
+  "root": {
+    "id": "console-root",
+    "type": "Panel",
+    "name": "CommandConsoleRoot",
+    "slot": {
+      "widthMode": "Fill",
+      "width": 1,
+      "heightMode": "Fill",
+      "height": 1
+    },
+    "localStyle": {
+      "backgroundColor": "#11161D",
+      "borderThickness": 0,
+      "cornerRadius": 0,
+      "padding": [8, 8, 8, 8]
+    },
+    "children": [
+      {
+        "id": "console-layout",
+        "type": "VerticalStack",
+        "name": "Layout",
+        "slot": {
+          "widthMode": "Fill",
+          "width": 1,
+          "heightMode": "Fill",
+          "height": 1
+        },
+        "props": {
+          "gap": 6
+        },
+        "children": [
+          {
+            "id": "console-header",
+            "type": "HorizontalStack",
+            "name": "Header",
+            "slot": {
+              "widthMode": "Fill",
+              "width": 1,
+              "heightMode": "Fixed",
+              "height": 26
+            },
+            "props": {
+              "gap": 8
+            },
+            "children": [
+              {
+                "id": "console-title-text",
+                "type": "Text",
+                "name": "Title",
+                "slot": {
+                  "widthMode": "Auto",
+                  "heightMode": "Fill",
+                  "height": 1
+                },
+                "props": {
+                  "text": "Command Console"
+                },
+                "localStyle": {
+                  "fontRole": "Heading",
+                  "fontSize": "md",
+                  "textColor": "#E4ECF5",
+                  "verticalAlignment": "Center"
+                }
+              },
+              {
+                "id": "console-status-text",
+                "type": "Text",
+                "name": "StatusText",
+                "slot": {
+                  "widthMode": "Fill",
+                  "width": 1,
+                  "heightMode": "Fill",
+                  "height": 1
+                },
+                "props": {
+                  "text": "Type help, stat, clear, or any editor command"
+                },
+                "localStyle": {
+                  "fontSize": "sm",
+                  "textColor": "#9CADC2",
+                  "verticalAlignment": "Center",
+                  "textOverflow": "Ellipsis"
+                }
+              },
+              {
+                "id": "console-count-text",
+                "type": "Text",
+                "name": "CommandCount",
+                "slot": {
+                  "widthMode": "Auto",
+                  "heightMode": "Fill",
+                  "height": 1
+                },
+                "props": {
+                  "text": "0 commands"
+                },
+                "localStyle": {
+                  "fontRole": "Mono",
+                  "fontSize": "xs",
+                  "textColor": "#8B949E",
+                  "verticalAlignment": "Center"
+                }
+              },
+              {
+                "id": "console-clear-button",
+                "type": "Button",
+                "name": "ClearButton",
+                "slot": {
+                  "widthMode": "Fixed",
+                  "width": 60,
+                  "heightMode": "Fill",
+                  "height": 1
+                },
+                "props": {
+                  "text": "Clear"
+                }
+              }
+            ]
+          },
+          {
+            "id": "console-split",
+            "type": "SplitPanel",
+            "name": "ConsoleSplit",
+            "slot": {
+              "widthMode": "Fill",
+              "width": 1,
+              "heightMode": "Fill",
+              "height": 1
+            },
+            "props": {
+              "orientation": "horizontal",
+              "splitRatio": 0.64,
+              "minFirstSize": 180,
+              "minSecondSize": 150
+            },
+            "children": [
+              {
+                "id": "console-transcript-pane",
+                "type": "VerticalStack",
+                "name": "TranscriptPane",
+                "slot": {
+                  "widthMode": "Fill",
+                  "width": 1,
+                  "heightMode": "Fill",
+                  "height": 1
+                },
+                "children": [
+                  {
+                    "id": "console-transcript-list",
+                    "type": "ListView",
+                    "name": "TranscriptList",
+                    "slot": {
+                      "widthMode": "Fill",
+                      "width": 1,
+                      "heightMode": "Fill",
+                      "height": 1
+                    },
+                    "props": {
+                      "itemHeight": 24,
+                      "gap": 2,
+                      "padding": [4, 4, 4, 4]
+                    },
+                    "localStyle": {
+                      "backgroundColor": "#0D1117",
+                      "borderColor": "#263140",
+                      "borderThickness": 1,
+                      "cornerRadius": 4
+                    }
+                  }
+                ]
+              },
+              {
+                "id": "console-suggestions-pane",
+                "type": "VerticalStack",
+                "name": "SuggestionsPane",
+                "slot": {
+                  "widthMode": "Fill",
+                  "width": 1,
+                  "heightMode": "Fill",
+                  "height": 1
+                },
+                "props": {
+                  "gap": 4
+                },
+                "children": [
+                  {
+                    "id": "console-suggestions-title",
+                    "type": "Text",
+                    "name": "SuggestionsTitle",
+                    "slot": {
+                      "widthMode": "Fill",
+                      "width": 1,
+                      "heightMode": "Fixed",
+                      "height": 18
+                    },
+                    "props": {
+                      "text": "Command Suggestions (Tab / DblClick)"
+                    },
+                    "localStyle": {
+                      "fontSize": "xs",
+                      "textColor": "#9CADC2",
+                      "verticalAlignment": "Center",
+                      "textOverflow": "Ellipsis"
+                    }
+                  },
+                  {
+                    "id": "console-suggestions-list",
+                    "type": "ListView",
+                    "name": "SuggestionsList",
+                    "slot": {
+                      "widthMode": "Fill",
+                      "width": 1,
+                      "heightMode": "Fill",
+                      "height": 1
+                    },
+                    "props": {
+                      "itemHeight": 26,
+                      "gap": 2,
+                      "padding": [4, 4, 4, 4]
+                    },
+                    "localStyle": {
+                      "backgroundColor": "#0D1117",
+                      "borderColor": "#263140",
+                      "borderThickness": 1,
+                      "cornerRadius": 4
+                    }
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "id": "console-prompt-bar",
+            "type": "HorizontalStack",
+            "name": "PromptBar",
+            "slot": {
+              "widthMode": "Fill",
+              "width": 1,
+              "heightMode": "Fixed",
+              "height": 30
+            },
+            "props": {
+              "gap": 6
+            },
+            "children": [
+              {
+                "id": "console-prompt-glyph",
+                "type": "Text",
+                "name": "PromptGlyph",
+                "slot": {
+                  "widthMode": "Fixed",
+                  "width": 14,
+                  "heightMode": "Fill",
+                  "height": 1
+                },
+                "props": {
+                  "text": ">"
+                },
+                "localStyle": {
+                  "fontRole": "Mono",
+                  "fontSize": "md",
+                  "textColor": "#3AA78F",
+                  "textAlignment": "Center",
+                  "verticalAlignment": "Center"
+                }
+              },
+              {
+                "id": "console-input",
+                "type": "TextInput",
+                "name": "CommandInput",
+                "slot": {
+                  "widthMode": "Fill",
+                  "width": 1,
+                  "heightMode": "Fill",
+                  "height": 1
+                },
+                "props": {
+                  "placeholder": "Type help, clear, stat, select <entity>, open <asset>, or command id..."
+                },
+                "localStyle": {
+                  "fontRole": "Mono",
+                  "fontSize": "sm"
+                }
+              },
+              {
+                "id": "console-run-button",
+                "type": "Button",
+                "name": "RunButton",
+                "slot": {
+                  "widthMode": "Fixed",
+                  "width": 60,
+                  "heightMode": "Fill",
+                  "height": 1
+                },
+                "props": {
+                  "text": "Run"
+                },
+                "localStyle": {
+                  "backgroundColor": "#1E5248",
+                  "borderColor": "#3AA78F",
+                  "textColor": "#E4ECF5"
+                }
+              }
+            ]
+          }
+        ]
+      }
+    ]
+  }
+}

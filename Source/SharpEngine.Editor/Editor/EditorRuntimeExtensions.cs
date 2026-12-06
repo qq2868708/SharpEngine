@@ -223,6 +223,7 @@ public sealed partial class EditorRuntime
             ["core.mcp-settings"], 100, "Configure the MCP port and restart the server",
             getLabel: _ => McpToolbarLabel()));
         CustomBarRegistry.Register(new ViewportTransformCustomBar());
+        BuiltInRetainedTools.Initialize();
     }
 
     private void RegisterPaneVisibilityCommand(string commandId, string label, string paneId)
