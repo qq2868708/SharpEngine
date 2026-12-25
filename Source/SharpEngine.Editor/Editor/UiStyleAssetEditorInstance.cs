@@ -18,6 +18,7 @@ internal sealed class UiStyleAssetEditorInstance : IAssetEditorInstance
     private string ActiveStateTab = "Normal";
     private string ActivePartName = string.Empty;
     private string ActiveKindFilter = "All";
+    private string PresetSearch = string.Empty;
     private string PreviewMode = "Selected";
     private string PreviewBackdrop = "Theme";
     private string LastPreviewSignature = string.Empty;
@@ -230,6 +231,11 @@ internal sealed class UiStyleAssetEditorInstance : IAssetEditorInstance
 
     public bool TryHandleAction(string Action)
     {
+        if (Action.StartsWith("editor.uistyle-search-presets:", StringComparison.Ordinal))
+        {
+            PresetSearch = Action["editor.uistyle-search-presets:".Length..].Trim();
+            return true;
+        }
         if (Action.StartsWith("editor.uistyle-filter-kind:", StringComparison.Ordinal))
         {
             var NextFilter = Uri.UnescapeDataString(Action["editor.uistyle-filter-kind:".Length..]).Trim();
@@ -555,7 +561,7 @@ internal sealed class UiStyleAssetEditorInstance : IAssetEditorInstance
         var Signature = PaneId switch
         {
             "preview" => $"{SlotId}|{Document.Revision}|{SelectedPresetId}|{ActiveKindFilter}|{PreviewMode}|{PreviewBackdrop}",
-            "presets" => $"{Document.Revision}|{SelectedPresetId}|{ActiveKindFilter}|{CollapsedSig}|{IsReadOnly}|{Asset.Id}|{Context.Runtime.Assets?.Assets.Count ?? 0}",
+            "presets" => $"{Document.Revision}|{SelectedPresetId}|{ActiveKindFilter}|{PresetSearch}|{CollapsedSig}|{IsReadOnly}|{Asset.Id}|{Context.Runtime.Assets?.Assets.Count ?? 0}",
             "inspector" => $"{Document.Revision}|{SelectedPresetId}|{ActiveStateTab}|{ActivePartName}|{IsReadOnly}",
             "diagnostics" => $"{Document.Revision}|{Document.Diagnostics.Count}",
             "source" => Document.Revision.ToString(CultureInfo.InvariantCulture),
@@ -738,40 +744,56 @@ internal sealed class UiStyleAssetEditorInstance : IAssetEditorInstance
             ActiveKindFilter = "All";
         }
 
-        if (KindGroups.Length > 1)
+        if (KindGroups.Length > 0)
         {
-            Markup.Append("<div class=\"ui-card-subbar\"><div class=\"ui-segmented-bar\">");
-            Markup.Append(UiEditorHostBridge.BuildButton(
-                "uiStyleFilterKind-All",
-                $"All ({CurrentStyle.Styles.Count})",
-                "editor.uistyle-filter-kind:All",
-                true,
-                string.Equals(ActiveKindFilter, "All", StringComparison.Ordinal) ? "asset-button selected" : "asset-button"));
+            var FilterOptions = new List<(string Value, string Label)>
+            {
+                ("All", $"All ({CurrentStyle.Styles.Count})"),
+            };
             foreach (var Group in KindGroups)
             {
-                var EncKind = Uri.EscapeDataString(Group.Key);
-                var SelectedClass = string.Equals(ActiveKindFilter, Group.Key, StringComparison.Ordinal)
-                    ? "asset-button selected"
-                    : "asset-button";
-                Markup.Append(UiEditorHostBridge.BuildButton(
-                    "uiStyleFilterKind-" + EncKind,
-                    $"{Group.Key} ({Group.Count()})",
-                    "editor.uistyle-filter-kind:" + EncKind,
-                    true,
-                    SelectedClass));
+                FilterOptions.Add((Group.Key, $"{Group.Key} ({Group.Count()})"));
             }
+            Markup.Append("<div class=\"ui-card-subbar\"><div class=\"ui-filter-bar\">");
+            Markup.Append(UiValueEditors.Input(new UiValueInput(
+                "uiStylePresetSearch",
+                PresetSearch,
+                "editor.uistyle-search-presets:",
+                false,
+                "text",
+                new Dictionary<string, string>(StringComparer.Ordinal)
+                {
+                    ["placeholder"] = "Search...",
+                })));
+            Markup.Append(UiValueEditors.ChoiceInput(
+                "uiStyleFilterKindSelect",
+                ActiveKindFilter,
+                FilterOptions,
+                "editor.uistyle-filter-kind:",
+                false));
             Markup.Append("</div></div>");
         }
 
         Markup.Append("<div class=\"ui-section-body\">");
+        var HasSearch = !string.IsNullOrWhiteSpace(PresetSearch);
         var PresetRows = new List<UiTreeRow>();
         if (string.Equals(ActiveKindFilter, "All", StringComparison.Ordinal))
         {
             foreach (var Group in KindGroups)
             {
+                var MatchingEntries = Group
+                    .Where(Entry => !HasSearch ||
+                        Entry.Key.Contains(PresetSearch, StringComparison.OrdinalIgnoreCase) ||
+                        Entry.Value.TargetKind.Contains(PresetSearch, StringComparison.OrdinalIgnoreCase))
+                    .OrderBy(Entry => Entry.Key, StringComparer.Ordinal)
+                    .ToArray();
+                if (MatchingEntries.Length == 0)
+                {
+                    continue;
+                }
                 var EncKind = Uri.EscapeDataString(Group.Key);
-                var GroupCount = Group.Count();
-                var Expanded = !CollapsedPresetGroups.Contains(Group.Key);
+                var GroupCount = MatchingEntries.Length;
+                var Expanded = HasSearch || !CollapsedPresetGroups.Contains(Group.Key);
                 PresetRows.Add(new UiTreeRow(
                     "group:" + Group.Key,
                     Group.Key,
@@ -789,7 +811,7 @@ internal sealed class UiStyleAssetEditorInstance : IAssetEditorInstance
                 {
                     continue;
                 }
-                foreach (var Pair in Group.OrderBy(Entry => Entry.Key, StringComparer.Ordinal))
+                foreach (var Pair in MatchingEntries)
                 {
                     var Enc = Uri.EscapeDataString(Pair.Key);
                     PresetRows.Add(new UiTreeRow(
@@ -811,7 +833,8 @@ internal sealed class UiStyleAssetEditorInstance : IAssetEditorInstance
         else
         {
             foreach (var Pair in CurrentStyle.Styles
-                .Where(Entry => string.Equals(Entry.Value.TargetKind, ActiveKindFilter, StringComparison.Ordinal))
+                .Where(Entry => string.Equals(Entry.Value.TargetKind, ActiveKindFilter, StringComparison.Ordinal) &&
+                    (!HasSearch || Entry.Key.Contains(PresetSearch, StringComparison.OrdinalIgnoreCase)))
                 .OrderBy(Entry => Entry.Key, StringComparer.Ordinal))
             {
                 var Enc = Uri.EscapeDataString(Pair.Key);
@@ -911,13 +934,37 @@ internal sealed class UiStyleAssetEditorInstance : IAssetEditorInstance
         AssetEditorInstanceUtilities.AppendSectionCardEnd(Markup);
 
         AssetEditorInstanceUtilities.AppendSectionCardStart(Markup, "State Overrides", ActiveStateTab);
-        Markup.Append("<div class=\"ui-card-subbar\"><div class=\"ui-segmented-bar\">");
-        foreach (var Tab in Capability.SupportedStates)
+        Markup.Append("<div class=\"ui-card-subbar\">");
+        if (Capability.SupportedStates.Count <= 5)
         {
-            var TabClass = string.Equals(Tab, ActiveStateTab, StringComparison.Ordinal) ? "asset-button selected" : "asset-button";
-            Markup.Append(UiEditorHostBridge.BuildButton("uiStyleTab-" + Tab, Tab, "editor.uistyle-state-tab:" + Tab, true, TabClass));
+            Markup.Append("<div class=\"ui-segmented-bar\">");
+            foreach (var Tab in Capability.SupportedStates)
+            {
+                var TabClass = string.Equals(Tab, ActiveStateTab, StringComparison.Ordinal) ? "asset-button selected" : "asset-button";
+                Markup.Append(UiEditorHostBridge.BuildButton("uiStyleTab-" + Tab, Tab, "editor.uistyle-state-tab:" + Tab, true, TabClass));
+            }
+            Markup.Append("</div>");
         }
-        Markup.Append("</div></div><div class=\"ui-section-body\">");
+        else
+        {
+            var Half = (Capability.SupportedStates.Count + 1) / 2;
+            Markup.Append("<div class=\"ui-segmented-grid\"><div class=\"ui-segmented-bar\">");
+            for (var Index = 0; Index < Half; Index++)
+            {
+                var Tab = Capability.SupportedStates[Index];
+                var TabClass = string.Equals(Tab, ActiveStateTab, StringComparison.Ordinal) ? "asset-button selected" : "asset-button";
+                Markup.Append(UiEditorHostBridge.BuildButton("uiStyleTab-" + Tab, Tab, "editor.uistyle-state-tab:" + Tab, true, TabClass));
+            }
+            Markup.Append("</div><div class=\"ui-segmented-bar\">");
+            for (var Index = Half; Index < Capability.SupportedStates.Count; Index++)
+            {
+                var Tab = Capability.SupportedStates[Index];
+                var TabClass = string.Equals(Tab, ActiveStateTab, StringComparison.Ordinal) ? "asset-button selected" : "asset-button";
+                Markup.Append(UiEditorHostBridge.BuildButton("uiStyleTab-" + Tab, Tab, "editor.uistyle-state-tab:" + Tab, true, TabClass));
+            }
+            Markup.Append("</div></div>");
+        }
+        Markup.Append("</div><div class=\"ui-section-body\">");
 
         var StateData = ReadStateForTab(Preset, ActiveStateTab) ?? new UiStyleStateData();
         var ColorTokenNames = string.Join(", ", Tokens.Colors.Keys.OrderBy(K => K, StringComparer.Ordinal).Take(4));

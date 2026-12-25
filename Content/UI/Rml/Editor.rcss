@@ -548,9 +548,14 @@ viewport { display: block; }
 .ui-section-card .ui-checklist-body .se-property-name, .ui-checklist-body .se-property-name { flex: 1 1 0px; width: 0px; }
 .ui-section-card .ui-checklist-body .se-value-editor, .ui-checklist-body .se-value-editor { flex: 0 0 38px; width: 38px; align-items: center; }
 .ui-card-footer-actions { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 6px; padding: 7px 8px; background-color: #1c222b; border-top: 1px #2d3644; }
-.ui-segmented-bar { display: flex; flex-wrap: wrap; align-items: center; width: 100%; gap: 3px; }
-.ui-segmented-bar .asset-button { height: 23px; padding: 2px 8px; font-size: 10px; border-radius: 3px; }
+.ui-segmented-bar { display: flex; flex-direction: row; align-items: center; width: 100%; gap: 2px; padding: 2px; background-color: #141920; border: 1px #2d3644; border-radius: 4px; }
+.ui-segmented-bar .asset-button { flex: 1 1 0px; width: 0px; min-width: 0px; height: 22px; padding: 2px 3px; font-size: 10px; text-align: center; background-color: transparent; border: 1px transparent; border-radius: 3px; color: #9eb0c6; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.ui-segmented-bar .asset-button:hover { background-color: #242d3a; color: #e2eaf4; }
 .ui-segmented-bar .asset-button.selected { background-color: #265448; border-color: #5bb09a; color: #ffffff; }
+.ui-segmented-grid { display: flex; flex-direction: column; width: 100%; gap: 3px; }
+.ui-filter-bar { display: flex; flex-direction: row; align-items: center; width: 100%; gap: 6px; }
+.ui-filter-bar > input { flex: 1 1 0px; width: 0px; min-width: 0px; height: 26px; margin: 0px; }
+.ui-filter-bar > select { flex: 0 0 108px; width: 108px; height: 26px; margin: 0px; }
 .ui-btn-compact { height: 22px; padding: 1px 7px; font-size: 10px; line-height: 18px; }
 .ui-btn-danger { color: #ebb0b6; background-color: #38242a; border-color: #6b3d47; }
 .ui-btn-danger:hover { color: #ffe3e7; background-color: #592e39; border-color: #a35667; }

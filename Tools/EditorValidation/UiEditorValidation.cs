@@ -482,8 +482,9 @@ internal static class UiEditorValidation
                 "UiStyleAssetEditorInstance defaults activeKindFilter to All");
             var GroupedPresetsMarkup = Editor.BuildPaneMarkup("presets");
             Check(GroupedPresetsMarkup.Contains("uiStyleGroup-Slider", StringComparison.Ordinal) &&
-                GroupedPresetsMarkup.Contains("uiStyleFilterKind-Slider", StringComparison.Ordinal),
-                "Style Presets pane groups presets by TargetKind and renders kind filter pills");
+                GroupedPresetsMarkup.Contains("uiStyleFilterKindSelect", StringComparison.Ordinal) &&
+                GroupedPresetsMarkup.Contains("uiStylePresetSearch", StringComparison.Ordinal),
+                "Style Presets pane groups presets by TargetKind with a compact single-row search and kind dropdown");
             Editor.TryHandleAction("editor.uistyle-toggle-group:Slider");
             var CollapsedPresetsMarkup = Editor.BuildPaneMarkup("presets");
             Check(!CollapsedPresetsMarkup.Contains("uiStylePreset-preset.slider", StringComparison.Ordinal),
