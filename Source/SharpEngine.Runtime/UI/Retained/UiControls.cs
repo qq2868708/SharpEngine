@@ -2,6 +2,8 @@ using System.Diagnostics;
 using System.Globalization;
 using System.Numerics;
 using System.Runtime.InteropServices;
+using System.Text;
+using System.Text.Json;
 
 namespace SharpEngine.UI;
 
@@ -473,9 +475,18 @@ public sealed class ButtonWidget : UiWidget
     {
         var Appearance = ResolveAppearance();
         var TextSize = UiFontEngine.Shared.MeasureText(TextValue, Appearance.FontRole, Appearance.FontSize);
-        var IconW = string.IsNullOrWhiteSpace(ImageAssetValue) ? 0.0f : Appearance.FontSize + 6.0f;
+        var TextWidth = TextSize.Width > 0.0f ? MathF.Ceiling(TextSize.Width) + 1.0f : 0.0f;
+        var IconW = 0.0f;
+        if (!string.IsNullOrWhiteSpace(ImageAssetValue))
+        {
+            var AvailableInnerH = float.IsFinite(Available.Height) && Available.Height > Appearance.Padding.Vertical
+                ? Available.Height - Appearance.Padding.Vertical
+                : Appearance.FontSize + 4.0f;
+            var IconSize = MathF.Min(AvailableInnerH, Appearance.FontSize + 4.0f);
+            IconW = string.IsNullOrEmpty(TextValue) ? IconSize : IconSize + 6.0f;
+        }
         var ChildSize = base.MeasureCore(Available);
-        var Width = MathF.Max(TextSize.Width + IconW + Appearance.Padding.Horizontal, ChildSize.Width + Appearance.Padding.Horizontal);
+        var Width = MathF.Max(TextWidth + IconW + Appearance.Padding.Horizontal, ChildSize.Width + Appearance.Padding.Horizontal);
         var Height = MathF.Max(TextSize.Height + Appearance.Padding.Vertical, ChildSize.Height + Appearance.Padding.Vertical);
         return new UiSize(Width, MathF.Max(26.0f, Height));
     }
@@ -2515,11 +2526,30 @@ public sealed class ColorPickerWidget : UiWidget
     }
 }
 
-public sealed class TreeViewWidget : UiWidget
+public sealed class TreeViewWidget : UiWidget, IUiDragSource, IUiDropTarget
 {
     private const float RowHeight = 24.0f;
+    private const float DefaultScrollbarWidth = 8.0f;
+    private const float BaseIndent = 4.0f;
+    private const float IndentStep = 16.0f;
+    private const float ToggleWidth = 16.0f;
+    private const float IconSize = 14.0f;
+
     private readonly List<UiTreeRow> RowList = new();
     private float ScrollYValue;
+    private string EmptyTextValue = string.Empty;
+    private int HoveredRowIndex = -1;
+    private bool HoveredOnToggle;
+    private bool DraggingThumb;
+    private float ThumbDragStartY;
+    private float ThumbDragStartScrollY;
+    private bool WasRowPointerDown;
+    private int PointerDownRowIndex = -1;
+    private string PointerDownRowKey = string.Empty;
+    private UiDragPayload? DropHoverPayload;
+    private bool DropHoverCanAccept;
+    private int DropHoverRowIndex = -1;
+    private string DropHoverPlacement = "root";
 
     public TreeViewWidget() : base("TreeView", "tree")
     {
@@ -2533,6 +2563,60 @@ public sealed class TreeViewWidget : UiWidget
 
     public event Action<UiTreeRow>? RowSelected;
     public event Action<UiTreeRow>? RowToggled;
+    public event Action<UiTreeRow?, float, float>? RowRightClicked;
+
+    public Func<UiTreeRow, UiDragPayload?>? RowDragFactory
+    {
+        get;
+        set;
+    }
+
+    public Func<UiDragPayload, UiTreeRow?, string, bool>? CanAcceptRowDrop
+    {
+        get;
+        set;
+    }
+
+    public Func<UiDragPayload, UiTreeRow?, string, bool>? RowDropped
+    {
+        get;
+        set;
+    }
+
+    public string EmptyText
+    {
+        get
+        {
+            return EmptyTextValue;
+        }
+        set
+        {
+            var Next = value ?? string.Empty;
+            if (!string.Equals(EmptyTextValue, Next, StringComparison.Ordinal))
+            {
+                EmptyTextValue = Next;
+                InvalidatePaint();
+            }
+        }
+    }
+
+    public float ScrollOffset
+    {
+        get
+        {
+            return ScrollYValue;
+        }
+        set
+        {
+            var MaxScroll = MathF.Max(0.0f, RowList.Count * RowHeight - ArrangedBounds.Height);
+            var Clamped = Math.Clamp(value, 0.0f, MaxScroll);
+            if (MathF.Abs(ScrollYValue - Clamped) > 0.01f)
+            {
+                ScrollYValue = Clamped;
+                InvalidatePaint();
+            }
+        }
+    }
 
     public IReadOnlyList<UiTreeRow> Rows
     {
@@ -2542,29 +2626,210 @@ public sealed class TreeViewWidget : UiWidget
         }
     }
 
+    internal override bool HasRightClickHandler
+    {
+        get
+        {
+            return base.HasRightClickHandler || RowRightClicked is not null;
+        }
+    }
+
     public void SetRows(IReadOnlyList<UiTreeRow> NextRows)
     {
         RowList.Clear();
-        RowList.AddRange(NextRows);
+        if (NextRows is not null)
+        {
+            RowList.AddRange(NextRows);
+        }
         var MaxScroll = MathF.Max(0.0f, RowList.Count * RowHeight - ArrangedBounds.Height);
         ScrollYValue = Math.Clamp(ScrollYValue, 0.0f, MaxScroll);
+        if (HoveredRowIndex >= RowList.Count)
+        {
+            HoveredRowIndex = -1;
+            HoveredOnToggle = false;
+        }
+        if (PointerDownRowIndex >= RowList.Count)
+        {
+            PointerDownRowIndex = -1;
+        }
+        if (DropHoverRowIndex >= RowList.Count)
+        {
+            DropHoverRowIndex = -1;
+            DropHoverPlacement = "root";
+        }
         InvalidateLayout();
+    }
+
+    public bool TryGetRowBounds(string KeyOrElementId, out UiRect Bounds)
+    {
+        Bounds = default;
+        if (string.IsNullOrEmpty(KeyOrElementId))
+        {
+            return false;
+        }
+        var RowAreaWidth = ComputeRowAreaWidth();
+        for (var Index = 0; Index < RowList.Count; Index++)
+        {
+            var Row = RowList[Index];
+            if (string.Equals(Row.Key, KeyOrElementId, StringComparison.Ordinal) ||
+                string.Equals(Row.ElementId, KeyOrElementId, StringComparison.Ordinal))
+            {
+                Bounds = ComputeRowSelectRect(Index, Row, RowAreaWidth);
+                return true;
+            }
+        }
+        return false;
+    }
+
+    public bool TryGetToggleBounds(string KeyOrToggleId, out UiRect Bounds)
+    {
+        Bounds = default;
+        if (string.IsNullOrEmpty(KeyOrToggleId))
+        {
+            return false;
+        }
+        for (var Index = 0; Index < RowList.Count; Index++)
+        {
+            var Row = RowList[Index];
+            if (Row.HasChildren &&
+                (string.Equals(Row.Key, KeyOrToggleId, StringComparison.Ordinal) ||
+                 string.Equals(Row.ToggleId, KeyOrToggleId, StringComparison.Ordinal)))
+            {
+                Bounds = ComputeRowToggleRect(Index, Row);
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private float ResolveScrollbarWidth()
+    {
+        var TrackPart = ResolvePartStyle("scrollbarTrack");
+        var ThumbPart = ResolvePartStyle("scrollbarThumb");
+        var Size = TrackPart?.Size ?? ThumbPart?.Size ?? DefaultScrollbarWidth;
+        return Math.Clamp(Size, 4.0f, 24.0f);
+    }
+
+    private bool HasVerticalScrollbar()
+    {
+        return RowList.Count * RowHeight > ArrangedBounds.Height + 0.5f && ArrangedBounds.Height > 16.0f;
+    }
+
+    private float ComputeRowAreaWidth()
+    {
+        var BarSpace = HasVerticalScrollbar() ? ResolveScrollbarWidth() + 4.0f : 0.0f;
+        return MathF.Max(0.0f, ArrangedBounds.Width - BarSpace);
+    }
+
+    private UiRect ComputeScrollbarTrackRect()
+    {
+        var BarWidth = ResolveScrollbarWidth();
+        return new UiRect(
+            ArrangedBounds.Right - BarWidth - 1.0f,
+            ArrangedBounds.Y + 2.0f,
+            BarWidth,
+            MathF.Max(0.0f, ArrangedBounds.Height - 4.0f));
+    }
+
+    private UiRect ComputeScrollbarThumbRect(UiRect TrackRect)
+    {
+        var ExtentHeight = MathF.Max(1.0f, RowList.Count * RowHeight);
+        var Ratio = ArrangedBounds.Height / ExtentHeight;
+        var ThumbHeight = Math.Clamp(TrackRect.Height * Ratio, 20.0f, TrackRect.Height);
+        var MaxScroll = MathF.Max(1.0f, ExtentHeight - ArrangedBounds.Height);
+        var Travel = TrackRect.Height - ThumbHeight;
+        var Offset = (ScrollYValue / MaxScroll) * Travel;
+        return new UiRect(TrackRect.X, TrackRect.Y + Offset, TrackRect.Width, ThumbHeight);
+    }
+
+    private UiRect ComputeRowToggleRect(int Index, UiTreeRow Row)
+    {
+        var Y = ArrangedBounds.Y + Index * RowHeight - ScrollYValue;
+        var ToggleLeft = ArrangedBounds.X + BaseIndent + Math.Max(0, Row.Depth) * IndentStep;
+        return new UiRect(ToggleLeft, Y, ToggleWidth, RowHeight);
+    }
+
+    private UiRect ComputeRowSelectRect(int Index, UiTreeRow Row, float RowAreaWidth)
+    {
+        var Y = ArrangedBounds.Y + Index * RowHeight - ScrollYValue;
+        var SelectLeft = ArrangedBounds.X;
+        if (Row.HasChildren && !string.IsNullOrEmpty(Row.ToggleId))
+        {
+            SelectLeft = ArrangedBounds.X + BaseIndent + Math.Max(0, Row.Depth) * IndentStep + ToggleWidth;
+        }
+        var SelectWidth = MathF.Max(0.0f, ArrangedBounds.X + RowAreaWidth - SelectLeft);
+        return new UiRect(SelectLeft, Y, SelectWidth, RowHeight);
+    }
+
+    private UiTreeRow? HitTestRow(float LogicalY, out int RowIndex)
+    {
+        var Index = (int)MathF.Floor((LogicalY - ArrangedBounds.Y + ScrollYValue) / RowHeight);
+        if (Index >= 0 && Index < RowList.Count)
+        {
+            RowIndex = Index;
+            return RowList[Index];
+        }
+        RowIndex = -1;
+        return null;
+    }
+
+    private void ResolveDropLocation(
+        float LogicalY,
+        out UiTreeRow? TargetRow,
+        out string Placement,
+        out int RowIndex)
+    {
+        var ContentY = LogicalY - ArrangedBounds.Y + ScrollYValue;
+        var Index = (int)MathF.Floor(ContentY / RowHeight);
+        if (Index >= 0 && Index < RowList.Count)
+        {
+            TargetRow = RowList[Index];
+            RowIndex = Index;
+            var LocalRatio = (ContentY - Index * RowHeight) / RowHeight;
+            if (LocalRatio < 0.25f)
+            {
+                Placement = "before";
+            }
+            else if (LocalRatio > 0.75f)
+            {
+                Placement = "after";
+            }
+            else
+            {
+                Placement = "inside";
+            }
+            return;
+        }
+        TargetRow = null;
+        RowIndex = -1;
+        Placement = "root";
     }
 
     protected override UiSize MeasureCore(UiSize Available)
     {
         var MaxDepth = RowList.Count == 0 ? 0 : RowList.Max(Row => Row.Depth);
-        return new UiSize(MathF.Max(180.0f, 160.0f + MaxDepth * 16.0f), RowList.Count * RowHeight);
+        var Height = RowList.Count > 0
+            ? RowList.Count * RowHeight
+            : (string.IsNullOrEmpty(EmptyTextValue) ? 0.0f : RowHeight + 8.0f);
+        return new UiSize(MathF.Max(180.0f, 160.0f + MaxDepth * IndentStep), Height);
+    }
+
+    protected override void ArrangeCore(UiRect Bounds, UiRect ChildClip)
+    {
+        var MaxScroll = MathF.Max(0.0f, RowList.Count * RowHeight - Bounds.Height);
+        ScrollYValue = Math.Clamp(ScrollYValue, 0.0f, MaxScroll);
+        base.ArrangeCore(Bounds, ChildClip);
     }
 
     protected override void Paint(UiCanvasDrawList DrawList)
     {
         var Appearance = ResolveAppearance();
         PaintStyledBox(DrawList, ArrangedBounds, Appearance, Host?.TextureResolver);
-        if (RowList.Count == 0 || ArrangedBounds.Height <= 0.0f)
+        if (ArrangedBounds.Width <= 0.0f || ArrangedBounds.Height <= 0.0f)
         {
             return;
         }
+
         var Theme = Host?.Theme ?? UiThemeTokens.DefaultDark;
         var Fallback = UiThemeTokens.DefaultDark.Colors;
         var BaseStyle = ResolveInteractiveStyle();
@@ -2578,11 +2843,47 @@ public sealed class TreeViewWidget : UiWidget
             DrawList.PushClip(ArrangedBounds);
         }
 
+        var HasVScroll = HasVerticalScrollbar();
+        var RowAreaWidth = ComputeRowAreaWidth();
+        var FontSize = Appearance.FontSize > 0.0f ? Appearance.FontSize : 12.5f;
+
+        if (RowList.Count == 0)
+        {
+            if (!string.IsNullOrEmpty(EmptyTextValue))
+            {
+                var EmptyColor = Theme.ResolveColor("text.muted", Fallback["text.muted"]).MultiplyAlpha(Appearance.Opacity);
+                var EmptyRect = ArrangedBounds.Deflate(UiThickness.Symmetric(10.0f, 8.0f));
+                DrawList.AddText(
+                    EmptyRect,
+                    EmptyTextValue,
+                    Appearance.FontRole,
+                    FontSize,
+                    EmptyColor,
+                    UiTextAlignment.Left,
+                    UiVerticalAlignment.Top,
+                    UiTextOverflow.Ellipsis);
+            }
+            PaintDropIndicator(DrawList, Appearance, Theme, Fallback, RowAreaWidth);
+            if (NeedClip)
+            {
+                DrawList.PopClip();
+            }
+            return;
+        }
+
         var DefaultSelectedBg = BaseStyle.Selected?.Background
             ?? UiBrush.Solid(Theme.ResolveColor("accent.pressed", Fallback["accent.pressed"]).MultiplyAlpha(0.75f));
-        var DefaultSelectedBorder = BaseStyle.Selected?.BorderColor ?? UiColor.Transparent;
-        var ChevronColor = (ChevronPart?.TextColor ?? ChevronPart?.BorderColor ?? Theme.ResolveColor("text.secondary", Fallback["text.secondary"]))
+        var DefaultSelectedBorder = BaseStyle.Selected?.BorderColor
+            ?? Theme.ResolveColor("border.focus", Fallback["border.focus"]).MultiplyAlpha(0.75f);
+        var DefaultSelectedBorderThickness = BaseStyle.Selected?.BorderColor.HasValue == true || SelectedRowPart is null
+            ? 1.0f
+            : 0.0f;
+        var DefaultHoverBg = BaseStyle.Hovered?.Background
+            ?? UiBrush.Solid(Theme.ResolveColor("bg.hover", Fallback["bg.hover"]).MultiplyAlpha(0.55f));
+        var GuideColor = Theme.ResolveColor("border.subtle", Fallback["border.subtle"]).MultiplyAlpha(0.38f * Appearance.Opacity);
+        var ChevronBaseColor = (ChevronPart?.TextColor ?? ChevronPart?.BorderColor ?? Theme.ResolveColor("text.secondary", Fallback["text.secondary"]))
             .MultiplyAlpha(Appearance.Opacity * (ChevronPart?.Opacity ?? 1.0f));
+        var ChevronHoverColor = Theme.ResolveColor("text.primary", Fallback["text.primary"]).MultiplyAlpha(Appearance.Opacity);
         var ChevronThickness = Math.Clamp(ChevronPart?.Size ?? 1.5f, 1.0f, 4.0f);
 
         var FirstIndex = Math.Max(0, (int)MathF.Floor(ScrollYValue / RowHeight));
@@ -2591,7 +2892,12 @@ public sealed class TreeViewWidget : UiWidget
         {
             var Row = RowList[Index];
             var Y = ArrangedBounds.Y + Index * RowHeight - ScrollYValue;
-            var RowRect = new UiRect(ArrangedBounds.X, Y, ArrangedBounds.Width, RowHeight);
+            var RowRect = new UiRect(
+                ArrangedBounds.X + 2.0f,
+                Y + 1.0f,
+                MathF.Max(0.0f, RowAreaWidth - 4.0f),
+                RowHeight - 2.0f);
+
             if (Row.Selected)
             {
                 PaintPartBox(
@@ -2600,9 +2906,18 @@ public sealed class TreeViewWidget : UiWidget
                     SelectedRowPart,
                     DefaultSelectedBg,
                     DefaultSelectedBorder,
-                    0.0f,
-                    0.0f,
+                    DefaultSelectedBorderThickness,
+                    2.0f,
                     Appearance.Opacity,
+                    Host?.TextureResolver);
+            }
+            else if (Index == HoveredRowIndex && Row.Enabled)
+            {
+                var HoverRadius = RowPart?.CornerRadius ?? 2.0f;
+                DrawList.AddBrushFilled(
+                    RowRect,
+                    MultiplyBrushAlpha(DefaultHoverBg, Appearance.Opacity),
+                    UiCornerRadius.All(HoverRadius),
                     Host?.TextureResolver);
             }
             else if (RowPart is not null)
@@ -2614,16 +2929,33 @@ public sealed class TreeViewWidget : UiWidget
                     UiBrush.None,
                     UiColor.Transparent,
                     0.0f,
-                    0.0f,
+                    2.0f,
                     Appearance.Opacity,
                     Host?.TextureResolver);
             }
 
-            var Indent = 6.0f + Math.Max(0, Row.Depth) * 16.0f;
+            var Depth = Math.Max(0, Row.Depth);
+            for (var Level = 0; Level < Depth; Level++)
+            {
+                var GuideX = ArrangedBounds.X + BaseIndent + Level * IndentStep + ToggleWidth * 0.5f;
+                DrawList.AddLine(new Vector2(GuideX, Y), new Vector2(GuideX, Y + RowHeight), GuideColor, 1.0f);
+            }
+
+            var ToggleLeft = ArrangedBounds.X + BaseIndent + Depth * IndentStep;
             if (Row.HasChildren)
             {
-                var Cx = ArrangedBounds.X + Indent + 6.0f;
+                var IsChevronHovered = Index == HoveredRowIndex && HoveredOnToggle && Row.ToggleEnabled;
+                var Cx = ToggleLeft + ToggleWidth * 0.5f;
                 var Cy = Y + RowHeight * 0.5f;
+                var ChevronColor = IsChevronHovered ? ChevronHoverColor : ChevronBaseColor;
+                if (IsChevronHovered)
+                {
+                    var ChevronBg = new UiRect(ToggleLeft + 1.0f, Y + 3.0f, ToggleWidth - 2.0f, RowHeight - 6.0f);
+                    DrawList.AddRoundedRectFilled(
+                        ChevronBg,
+                        Theme.ResolveColor("bg.hover", Fallback["bg.hover"]).MultiplyAlpha(0.65f * Appearance.Opacity),
+                        UiCornerRadius.All(2.0f));
+                }
                 if (Row.Expanded)
                 {
                     Span<Vector2> Down =
@@ -2646,7 +2978,21 @@ public sealed class TreeViewWidget : UiWidget
                 }
             }
 
-            var NameRect = new UiRect(ArrangedBounds.X + Indent + 18.0f, Y, MathF.Max(0.0f, ArrangedBounds.Width - Indent - 24.0f), RowHeight);
+            var ContentX = ToggleLeft + ToggleWidth + 2.0f;
+            if (!string.IsNullOrWhiteSpace(Row.Icon) && Host is not null)
+            {
+                var Tex = Host.TextureResolver(Row.Icon);
+                if (Tex.TextureId > 0)
+                {
+                    var IconRect = new UiRect(ContentX, Y + (RowHeight - IconSize) * 0.5f, IconSize, IconSize);
+                    var IconAlpha = Row.Enabled ? Appearance.Opacity : Appearance.Opacity * 0.5f;
+                    DrawList.AddImage(IconRect, Tex.TextureId, UiColor.White.MultiplyAlpha(IconAlpha));
+                    ContentX += IconSize + 5.0f;
+                }
+            }
+
+            var NameRight = ArrangedBounds.X + RowAreaWidth - 6.0f;
+            var NameRect = new UiRect(ContentX, Y, MathF.Max(0.0f, NameRight - ContentX), RowHeight);
             UiColor TextColor;
             if (!Row.Enabled)
             {
@@ -2658,6 +3004,10 @@ public sealed class TreeViewWidget : UiWidget
                     ?? BaseStyle.Selected?.TextColor
                     ?? Theme.ResolveColor("text.primary", Fallback["text.primary"]);
             }
+            else if (Index == HoveredRowIndex && BaseStyle.Hovered?.TextColor.HasValue == true)
+            {
+                TextColor = BaseStyle.Hovered.TextColor.Value;
+            }
             else
             {
                 TextColor = RowPart?.TextColor ?? Appearance.TextColor;
@@ -2666,16 +3016,184 @@ public sealed class TreeViewWidget : UiWidget
                 NameRect,
                 Row.Name,
                 Appearance.FontRole,
-                Appearance.FontSize > 0.0f ? Appearance.FontSize : 13.0f,
+                FontSize,
                 TextColor.MultiplyAlpha(Appearance.Opacity),
                 UiTextAlignment.Left,
                 UiVerticalAlignment.Center,
                 UiTextOverflow.Ellipsis);
         }
+
+        PaintDropIndicator(DrawList, Appearance, Theme, Fallback, RowAreaWidth);
+
+        if (HasVScroll)
+        {
+            PaintScrollbar(DrawList, Appearance, Theme, Fallback);
+        }
+
         if (NeedClip)
         {
             DrawList.PopClip();
         }
+    }
+
+    private void PaintDropIndicator(
+        UiCanvasDrawList DrawList,
+        UiResolvedAppearance Appearance,
+        UiThemeTokens Theme,
+        IReadOnlyDictionary<string, UiColor> Fallback,
+        float RowAreaWidth)
+    {
+        if (DropHoverPayload is null || !DropHoverCanAccept)
+        {
+            return;
+        }
+        var Accent = (DropHoverPayload.AccentColor ?? Theme.ResolveColor("border.focus", Fallback["border.focus"]))
+            .MultiplyAlpha(Appearance.Opacity);
+
+        if (DropHoverRowIndex >= 0 && DropHoverRowIndex < RowList.Count)
+        {
+            var DropY = ArrangedBounds.Y + DropHoverRowIndex * RowHeight - ScrollYValue;
+            var DropRowRect = new UiRect(
+                ArrangedBounds.X + 2.0f,
+                DropY + 1.0f,
+                MathF.Max(0.0f, RowAreaWidth - 4.0f),
+                RowHeight - 2.0f);
+            if (string.Equals(DropHoverPlacement, "before", StringComparison.Ordinal))
+            {
+                var BarRect = new UiRect(DropRowRect.X + 2.0f, DropY, MathF.Max(0.0f, DropRowRect.Width - 4.0f), 2.0f);
+                DrawList.AddRectFilled(BarRect, Accent);
+                DrawList.AddCircleFilled(new Vector2(BarRect.X + 2.0f, BarRect.Y + 1.0f), 3.0f, Accent);
+                return;
+            }
+            if (string.Equals(DropHoverPlacement, "after", StringComparison.Ordinal))
+            {
+                var BarRect = new UiRect(DropRowRect.X + 2.0f, DropY + RowHeight - 2.0f, MathF.Max(0.0f, DropRowRect.Width - 4.0f), 2.0f);
+                DrawList.AddRectFilled(BarRect, Accent);
+                DrawList.AddCircleFilled(new Vector2(BarRect.X + 2.0f, BarRect.Y + 1.0f), 3.0f, Accent);
+                return;
+            }
+            DrawList.AddRoundedRectFilled(DropRowRect, Accent.MultiplyAlpha(0.22f), UiCornerRadius.All(2.0f));
+            DrawList.AddRoundedRectBorder(DropRowRect, new UiBorderSpec(1.5f, Accent), UiCornerRadius.All(2.0f));
+            return;
+        }
+
+        var OuterRadius = UiCornerRadius.All(Appearance.CornerRadius);
+        DrawList.AddRoundedRectFilled(ArrangedBounds, Accent.MultiplyAlpha(0.08f), OuterRadius);
+        DrawList.AddRoundedRectBorder(ArrangedBounds, new UiBorderSpec(2.0f, Accent), OuterRadius);
+    }
+
+    private void PaintScrollbar(
+        UiCanvasDrawList DrawList,
+        UiResolvedAppearance Appearance,
+        UiThemeTokens Theme,
+        IReadOnlyDictionary<string, UiColor> Fallback)
+    {
+        var TrackPart = ResolvePartStyle("scrollbarTrack");
+        var ThumbPart = ResolvePartStyle("scrollbarThumb");
+        var BarWidth = ResolveScrollbarWidth();
+        var TrackRect = ComputeScrollbarTrackRect();
+        var DefaultTrackColor = Theme.ResolveColor("bg.input", Fallback["bg.input"]).MultiplyAlpha(0.75f);
+        PaintPartBox(
+            DrawList,
+            TrackRect,
+            TrackPart,
+            UiBrush.Solid(DefaultTrackColor),
+            UiColor.Transparent,
+            0.0f,
+            BarWidth * 0.5f,
+            Appearance.Opacity,
+            Host?.TextureResolver);
+
+        var ThumbRect = ComputeScrollbarThumbRect(TrackRect);
+        var DefaultThumbColor = DraggingThumb
+            ? Theme.ResolveColor("accent.primary", Fallback["accent.primary"]).MultiplyAlpha(0.92f)
+            : Theme.ResolveColor("border.subtle", Fallback["border.subtle"]).MultiplyAlpha(0.88f);
+        if (ThumbPart is not null && DraggingThumb && ThumbPart.Background.HasValue)
+        {
+            var AccentColor = Theme.ResolveColor("accent.primary", Fallback["accent.primary"]);
+            var ActiveThumb = ThumbPart with
+            {
+                Background = ThumbPart.Background.Value with
+                {
+                    Color = UiColorUtilities.Lerp(ThumbPart.Background.Value.Color, AccentColor, 0.35f),
+                    EndColor = UiColorUtilities.Lerp(ThumbPart.Background.Value.EndColor, AccentColor, 0.35f),
+                },
+            };
+            PaintPartBox(
+                DrawList,
+                ThumbRect,
+                ActiveThumb,
+                UiBrush.Solid(DefaultThumbColor),
+                UiColor.Transparent,
+                0.0f,
+                BarWidth * 0.5f,
+                Appearance.Opacity,
+                Host?.TextureResolver);
+            return;
+        }
+        PaintPartBox(
+            DrawList,
+            ThumbRect,
+            ThumbPart,
+            UiBrush.Solid(DefaultThumbColor),
+            UiColor.Transparent,
+            0.0f,
+            BarWidth * 0.5f,
+            Appearance.Opacity,
+            Host?.TextureResolver);
+    }
+
+    internal protected override void OnHoverChanged(bool IsHovered)
+    {
+        if (!IsHovered && (HoveredRowIndex != -1 || HoveredOnToggle))
+        {
+            HoveredRowIndex = -1;
+            HoveredOnToggle = false;
+            InvalidatePaint();
+        }
+    }
+
+    internal protected override bool OnPointerMove(float X, float Y, uint Buttons, uint Modifiers)
+    {
+        if (DraggingThumb)
+        {
+            var ExtentHeight = RowList.Count * RowHeight;
+            var TrackHeight = MathF.Max(1.0f, ArrangedBounds.Height - 4.0f);
+            var MaxScroll = MathF.Max(0.0f, ExtentHeight - ArrangedBounds.Height);
+            var ThumbHeight = Math.Clamp(TrackHeight * (ArrangedBounds.Height / MathF.Max(1.0f, ExtentHeight)), 20.0f, TrackHeight);
+            var UsableTrack = MathF.Max(1.0f, TrackHeight - ThumbHeight);
+            var DeltaY = Y - ThumbDragStartY;
+            ScrollOffset = ThumbDragStartScrollY + (DeltaY / UsableTrack) * MaxScroll;
+            return true;
+        }
+
+        var NextHoverIndex = -1;
+        var NextHoverToggle = false;
+        if (ArrangedBounds.Contains(X, Y) && RowList.Count > 0)
+        {
+            var OverScrollbar = HasVerticalScrollbar() && X >= ArrangedBounds.Right - ResolveScrollbarWidth() - 4.0f;
+            if (!OverScrollbar)
+            {
+                int CandidateIndex;
+                var CandidateRow = HitTestRow(Y, out CandidateIndex);
+                if (CandidateRow is not null)
+                {
+                    NextHoverIndex = CandidateIndex;
+                    if (CandidateRow.HasChildren)
+                    {
+                        var ToggleLeft = ArrangedBounds.X + BaseIndent + Math.Max(0, CandidateRow.Depth) * IndentStep;
+                        NextHoverToggle = X >= ToggleLeft && X <= ToggleLeft + ToggleWidth;
+                    }
+                }
+            }
+        }
+        if (NextHoverIndex != HoveredRowIndex || NextHoverToggle != HoveredOnToggle)
+        {
+            HoveredRowIndex = NextHoverIndex;
+            HoveredOnToggle = NextHoverToggle;
+            InvalidatePaint();
+        }
+        return false;
     }
 
     internal protected override bool OnPointerDown(float X, float Y, uint Button, uint Modifiers)
@@ -2684,15 +3202,48 @@ public sealed class TreeViewWidget : UiWidget
         {
             return false;
         }
-        var Index = (int)MathF.Floor((Y - ArrangedBounds.Y + ScrollYValue) / RowHeight);
-        if (Index < 0 || Index >= RowList.Count)
+
+        WasRowPointerDown = false;
+        PointerDownRowIndex = -1;
+        PointerDownRowKey = string.Empty;
+
+        if (HasVerticalScrollbar())
+        {
+            var TrackRect = ComputeScrollbarTrackRect();
+            if (TrackRect.Contains(X, Y))
+            {
+                var ThumbRect = ComputeScrollbarThumbRect(TrackRect);
+                if (!ThumbRect.Contains(X, Y))
+                {
+                    var PageStep = MathF.Max(RowHeight, ArrangedBounds.Height - RowHeight);
+                    ScrollOffset = Y < ThumbRect.Y
+                        ? ScrollYValue - PageStep
+                        : ScrollYValue + PageStep;
+                    return true;
+                }
+                DraggingThumb = true;
+                ThumbDragStartY = Y;
+                ThumbDragStartScrollY = ScrollYValue;
+                Host?.CapturePointer(this);
+                InvalidatePaint();
+                return true;
+            }
+        }
+
+        int Index;
+        var Row = HitTestRow(Y, out Index);
+        if (Row is null)
         {
             return false;
         }
-        var Row = RowList[Index];
-        var ToggleLeft = ArrangedBounds.X + 4.0f + Math.Max(0, Row.Depth) * 16.0f;
-        if (Row.HasChildren && X >= ToggleLeft && X <= ToggleLeft + 16.0f)
+        var ToggleLeft = ArrangedBounds.X + BaseIndent + Math.Max(0, Row.Depth) * IndentStep;
+        if (Row.HasChildren && X >= ToggleLeft && X <= ToggleLeft + ToggleWidth)
         {
+            if (!Row.ToggleEnabled)
+            {
+                return false;
+            }
+            WasRowPointerDown = true;
             RowToggled?.Invoke(Row);
             if (!string.IsNullOrEmpty(Row.ToggleAction))
             {
@@ -2700,6 +3251,13 @@ public sealed class TreeViewWidget : UiWidget
             }
             return true;
         }
+        if (!Row.Enabled)
+        {
+            return false;
+        }
+        WasRowPointerDown = true;
+        PointerDownRowIndex = Index;
+        PointerDownRowKey = Row.Key;
         RowSelected?.Invoke(Row);
         if (!string.IsNullOrEmpty(Row.SelectAction))
         {
@@ -2708,16 +3266,372 @@ public sealed class TreeViewWidget : UiWidget
         return true;
     }
 
+    internal protected override bool OnPointerUp(float X, float Y, uint Button, uint Modifiers)
+    {
+        if (DraggingThumb && Button == 1)
+        {
+            DraggingThumb = false;
+            Host?.ReleasePointerCapture(this);
+            InvalidatePaint();
+            return true;
+        }
+        if (Button == 1 && WasRowPointerDown)
+        {
+            WasRowPointerDown = false;
+            PointerDownRowIndex = -1;
+            PointerDownRowKey = string.Empty;
+            return true;
+        }
+        return false;
+    }
+
+    internal protected override bool OnPointerCancel()
+    {
+        DraggingThumb = false;
+        WasRowPointerDown = false;
+        PointerDownRowIndex = -1;
+        PointerDownRowKey = string.Empty;
+        return true;
+    }
+
+    internal protected override bool OnRightClick(float X, float Y)
+    {
+        var Handler = RowRightClicked;
+        if (Handler is not null)
+        {
+            int Index;
+            var Row = HitTestRow(Y, out Index);
+            Handler.Invoke(Row, X, Y);
+            return true;
+        }
+        return base.OnRightClick(X, Y);
+    }
+
     internal protected override bool OnWheel(float X, float Y, float WheelX, float WheelY, uint Modifiers)
     {
         var MaxScroll = MathF.Max(0.0f, RowList.Count * RowHeight - ArrangedBounds.Height);
-        if (MaxScroll <= 0.0f)
+        if (MaxScroll <= 0.0f || MathF.Abs(WheelY) <= 0.001f)
         {
             return false;
         }
-        ScrollYValue = Math.Clamp(ScrollYValue + WheelY * RowHeight * 2.0f, 0.0f, MaxScroll);
-        InvalidatePaint();
+        ScrollOffset = ScrollYValue + WheelY * RowHeight * 2.0f;
         return true;
+    }
+
+    public UiDragPayload? TryBeginDrag(float X, float Y)
+    {
+        if (DraggingThumb || RowDragFactory is null)
+        {
+            return null;
+        }
+        UiTreeRow? SourceRow = null;
+        if (!string.IsNullOrEmpty(PointerDownRowKey))
+        {
+            if (PointerDownRowIndex >= 0 &&
+                PointerDownRowIndex < RowList.Count &&
+                string.Equals(RowList[PointerDownRowIndex].Key, PointerDownRowKey, StringComparison.Ordinal))
+            {
+                SourceRow = RowList[PointerDownRowIndex];
+            }
+            else
+            {
+                for (var Index = 0; Index < RowList.Count; Index++)
+                {
+                    if (string.Equals(RowList[Index].Key, PointerDownRowKey, StringComparison.Ordinal))
+                    {
+                        SourceRow = RowList[Index];
+                        break;
+                    }
+                }
+            }
+        }
+        else
+        {
+            int HitIndex;
+            SourceRow = HitTestRow(Y, out HitIndex);
+        }
+        if (SourceRow is null)
+        {
+            return null;
+        }
+        return RowDragFactory.Invoke(SourceRow);
+    }
+
+    public void OnDragCompleted(UiDragPayload Payload, bool Accepted)
+    {
+        WasRowPointerDown = false;
+        PointerDownRowIndex = -1;
+        PointerDownRowKey = string.Empty;
+    }
+
+    public bool CanAcceptDrop(UiDragPayload Payload)
+    {
+        if (CanAcceptRowDrop is null)
+        {
+            return false;
+        }
+        UiTreeRow? TargetRow = DropHoverRowIndex >= 0 && DropHoverRowIndex < RowList.Count
+            ? RowList[DropHoverRowIndex]
+            : null;
+        return CanAcceptRowDrop.Invoke(Payload, TargetRow, DropHoverPlacement);
+    }
+
+    internal override bool CanAcceptDropAt(UiDragPayload Payload, float LogicalX, float LogicalY)
+    {
+        if (CanAcceptRowDrop is null)
+        {
+            return false;
+        }
+        UiTreeRow? TargetRow;
+        string Placement;
+        int RowIndex;
+        ResolveDropLocation(LogicalY, out TargetRow, out Placement, out RowIndex);
+        return CanAcceptRowDrop.Invoke(Payload, TargetRow, Placement);
+    }
+
+    public void OnDragHoverChanged(UiDragPayload? Payload, bool IsHovered)
+    {
+        if (Payload is null)
+        {
+            if (DropHoverPayload is not null || DropHoverCanAccept || DropHoverRowIndex != -1)
+            {
+                DropHoverPayload = null;
+                DropHoverCanAccept = false;
+                DropHoverRowIndex = -1;
+                DropHoverPlacement = "root";
+                InvalidatePaint();
+            }
+            return;
+        }
+        DropHoverPayload = Payload;
+        DropHoverCanAccept = IsHovered;
+        InvalidatePaint();
+    }
+
+    internal override void OnDragHoverMove(UiDragPayload? Payload, float LogicalX, float LogicalY, bool CanAccept)
+    {
+        if (Payload is null)
+        {
+            if (DropHoverPayload is not null || DropHoverCanAccept || DropHoverRowIndex != -1)
+            {
+                DropHoverPayload = null;
+                DropHoverCanAccept = false;
+                DropHoverRowIndex = -1;
+                DropHoverPlacement = "root";
+                InvalidatePaint();
+            }
+            return;
+        }
+        UiTreeRow? TargetRow;
+        string Placement;
+        int RowIndex;
+        ResolveDropLocation(LogicalY, out TargetRow, out Placement, out RowIndex);
+        var Changed = !ReferenceEquals(DropHoverPayload, Payload) ||
+            DropHoverCanAccept != CanAccept ||
+            DropHoverRowIndex != RowIndex ||
+            !string.Equals(DropHoverPlacement, Placement, StringComparison.Ordinal);
+        DropHoverPayload = Payload;
+        DropHoverCanAccept = CanAccept;
+        DropHoverRowIndex = RowIndex;
+        DropHoverPlacement = Placement;
+        if (Changed)
+        {
+            InvalidatePaint();
+        }
+    }
+
+    public bool OnDrop(UiDragPayload Payload, float X, float Y)
+    {
+        UiTreeRow? TargetRow;
+        string Placement;
+        int RowIndex;
+        ResolveDropLocation(Y, out TargetRow, out Placement, out RowIndex);
+
+        DropHoverPayload = null;
+        DropHoverCanAccept = false;
+        DropHoverRowIndex = -1;
+        DropHoverPlacement = "root";
+        InvalidatePaint();
+
+        if (RowDropped is null)
+        {
+            return false;
+        }
+        return RowDropped.Invoke(Payload, TargetRow, Placement);
+    }
+
+    internal override void AppendSemanticChildren(StringBuilder Builder, string HostId, float Scale, ref bool NeedComma)
+    {
+        if (!Visible || ArrangedBounds.Width <= 0.0f || ArrangedBounds.Height <= 0.0f ||
+            ClipBounds.Width <= 0.0f || ClipBounds.Height <= 0.0f || RowList.Count == 0)
+        {
+            return;
+        }
+
+        var RowAreaWidth = ComputeRowAreaWidth();
+        var FirstIndex = Math.Max(0, (int)MathF.Floor(ScrollYValue / RowHeight));
+        var LastIndex = Math.Min(RowList.Count - 1, (int)MathF.Ceiling((ScrollYValue + ArrangedBounds.Height) / RowHeight));
+        var ParentSnapshotId = string.IsNullOrEmpty(AssignedSnapshotId) ? null : AssignedSnapshotId;
+
+        for (var Index = FirstIndex; Index <= LastIndex; Index++)
+        {
+            var Row = RowList[Index];
+            if (Row.HasChildren && !string.IsNullOrEmpty(Row.ToggleId))
+            {
+                var ToggleRect = ComputeRowToggleRect(Index, Row);
+                var ToggleClip = ToggleRect.Intersect(ClipBounds);
+                if (ToggleClip.Width > 0.0f && ToggleClip.Height > 0.0f)
+                {
+                    AppendSemanticRowElement(
+                        Builder,
+                        ref NeedComma,
+                        HostId,
+                        ParentSnapshotId,
+                        Row.ToggleId,
+                        Row.ToggleAction,
+                        null,
+                        ToggleRect,
+                        ToggleClip,
+                        Scale,
+                        Enabled && Row.ToggleEnabled,
+                        false,
+                        HoveredRowIndex == Index && HoveredOnToggle,
+                        false,
+                        Row.Expanded);
+                }
+            }
+
+            var SelectId = !string.IsNullOrEmpty(Row.ElementId)
+                ? Row.ElementId
+                : (!string.IsNullOrEmpty(Row.Key) ? Row.Key : string.Empty);
+            if (!string.IsNullOrEmpty(SelectId))
+            {
+                var SelectRect = ComputeRowSelectRect(Index, Row, RowAreaWidth);
+                var SelectClip = SelectRect.Intersect(ClipBounds);
+                if (SelectClip.Width > 0.0f && SelectClip.Height > 0.0f)
+                {
+                    AppendSemanticRowElement(
+                        Builder,
+                        ref NeedComma,
+                        HostId,
+                        ParentSnapshotId,
+                        SelectId,
+                        Row.SelectAction,
+                        Row.Name,
+                        SelectRect,
+                        SelectClip,
+                        Scale,
+                        Enabled && Row.Enabled,
+                        IsFocused && Row.Selected,
+                        HoveredRowIndex == Index && !HoveredOnToggle,
+                        Row.Selected,
+                        Row.Expanded);
+                }
+            }
+        }
+    }
+
+    private void AppendSemanticRowElement(
+        StringBuilder Builder,
+        ref bool NeedComma,
+        string HostId,
+        string? ParentSnapshotId,
+        string SemanticIdValue,
+        string ActionValue,
+        string? TextValue,
+        UiRect LogicalBounds,
+        UiRect LogicalClip,
+        float Scale,
+        bool RowEnabled,
+        bool RowFocused,
+        bool RowHovered,
+        bool RowSelected,
+        bool RowExpanded)
+    {
+        if (NeedComma)
+        {
+            Builder.Append(',');
+        }
+        var ElementIdValue = $"host/{HostId}/id/{SemanticIdValue}";
+        var ScaledBounds = new UiRect(
+            LogicalBounds.X * Scale,
+            LogicalBounds.Y * Scale,
+            LogicalBounds.Width * Scale,
+            LogicalBounds.Height * Scale);
+        var ScaledClip = new UiRect(
+            LogicalClip.X * Scale,
+            LogicalClip.Y * Scale,
+            LogicalClip.Width * Scale,
+            LogicalClip.Height * Scale);
+        var VisibleNow = Visible && LogicalBounds.Width > 0.0f && LogicalBounds.Height > 0.0f &&
+            LogicalClip.Width > 0.0f && LogicalClip.Height > 0.0f;
+        var HitOk = VisibleNow && RowEnabled;
+
+        Builder.Append("{\"elementId\":").Append(JsonSerializer.Serialize(ElementIdValue));
+        Builder.Append(",\"parentId\":").Append(ParentSnapshotId is null ? "null" : JsonSerializer.Serialize(ParentSnapshotId));
+        Builder.Append(",\"role\":\"button\"");
+        Builder.Append(",\"semanticId\":").Append(JsonSerializer.Serialize(SemanticIdValue));
+        Builder.Append(",\"bounds\":{\"x\":").Append(UiColorUtilities.FormatFloat(ScaledBounds.X))
+               .Append(",\"y\":").Append(UiColorUtilities.FormatFloat(ScaledBounds.Y))
+               .Append(",\"width\":").Append(UiColorUtilities.FormatFloat(ScaledBounds.Width))
+               .Append(",\"height\":").Append(UiColorUtilities.FormatFloat(ScaledBounds.Height)).Append('}');
+        Builder.Append(",\"clip\":{\"x\":").Append(UiColorUtilities.FormatFloat(ScaledClip.X))
+               .Append(",\"y\":").Append(UiColorUtilities.FormatFloat(ScaledClip.Y))
+               .Append(",\"width\":").Append(UiColorUtilities.FormatFloat(ScaledClip.Width))
+               .Append(",\"height\":").Append(UiColorUtilities.FormatFloat(ScaledClip.Height)).Append('}');
+        Builder.Append(",\"visible\":").Append(VisibleNow ? "true" : "false");
+        Builder.Append(",\"enabled\":").Append(RowEnabled ? "true" : "false");
+        Builder.Append(",\"focusable\":true");
+        Builder.Append(",\"focused\":").Append(RowFocused ? "true" : "false");
+        Builder.Append(",\"hovered\":").Append(RowHovered ? "true" : "false");
+        Builder.Append(",\"selected\":").Append(RowSelected ? "true" : "false");
+        Builder.Append(",\"checked\":false");
+        Builder.Append(",\"expanded\":").Append(RowExpanded ? "true" : "false");
+        Builder.Append(",\"zOrder\":").Append(Slot.ZOrder);
+        Builder.Append(",\"hitTarget\":").Append(HitOk ? "true" : "false");
+        Builder.Append(",\"text\":").Append(string.IsNullOrEmpty(TextValue) ? "null" : JsonSerializer.Serialize(TextValue));
+        Builder.Append(",\"value\":null");
+        Builder.Append(",\"actions\":[");
+        if (!string.IsNullOrEmpty(ActionValue))
+        {
+            Builder.Append(JsonSerializer.Serialize(ActionValue));
+        }
+        Builder.Append("],\"children\":[]}");
+        NeedComma = true;
+    }
+
+    internal override string? ResolveSemanticTargetId(string HostId, float LogicalX, float LogicalY)
+    {
+        if (!Visible || !ClipBounds.Contains(LogicalX, LogicalY) || RowList.Count == 0)
+        {
+            return null;
+        }
+        if (HasVerticalScrollbar() && LogicalX >= ArrangedBounds.Right - ResolveScrollbarWidth() - 4.0f)
+        {
+            return null;
+        }
+        int Index;
+        var Row = HitTestRow(LogicalY, out Index);
+        if (Row is null)
+        {
+            return null;
+        }
+        var ToggleLeft = ArrangedBounds.X + BaseIndent + Math.Max(0, Row.Depth) * IndentStep;
+        if (Row.HasChildren &&
+            !string.IsNullOrEmpty(Row.ToggleId) &&
+            LogicalX >= ToggleLeft &&
+            LogicalX <= ToggleLeft + ToggleWidth)
+        {
+            return $"host/{HostId}/id/{Row.ToggleId}";
+        }
+        var SelectId = !string.IsNullOrEmpty(Row.ElementId)
+            ? Row.ElementId
+            : (!string.IsNullOrEmpty(Row.Key) ? Row.Key : string.Empty);
+        if (!string.IsNullOrEmpty(SelectId))
+        {
+            return $"host/{HostId}/id/{SelectId}";
+        }
+        return null;
     }
 }
 

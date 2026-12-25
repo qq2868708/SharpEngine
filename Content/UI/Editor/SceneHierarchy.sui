@@ -103,7 +103,7 @@
           },
           {
             "id": "hierarchyItems",
-            "type": "ScrollView",
+            "type": "TreeView",
             "name": "HierarchyItems",
             "slot": {
               "widthMode": "Fill",
@@ -112,32 +112,14 @@
               "height": 1,
               "clipContent": true
             },
-            "props": {
-              "allowVertical": true,
-              "allowHorizontal": false
-            },
             "localStyle": {
               "backgroundColor": "#1B1F26",
               "borderColor": "#2D3440",
               "borderThickness": 1,
-              "cornerRadius": 3
-            },
-            "children": [
-              {
-                "id": "hierarchyRows",
-                "type": "VerticalStack",
-                "name": "HierarchyRows",
-                "slot": {
-                  "widthMode": "Fill",
-                  "width": 1,
-                  "heightMode": "Auto"
-                },
-                "props": {
-                  "gap": 1,
-                  "padding": [4, 4, 4, 4]
-                }
-              }
-            ]
+              "cornerRadius": 3,
+              "textColor": "#D2DBE8",
+              "fontSize": "sm"
+            }
           }
         ]
       }

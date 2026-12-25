@@ -408,13 +408,16 @@ internal static class UiEditorToolsConsolidationValidation
 
                 var Search = HierarchyHost.FindById("hierarchySearch") as TextInputWidget;
                 var AddBtn = HierarchyHost.FindById("hierarchyAddEntity") as ButtonWidget;
-                var PlayerBtn = HierarchyHost.FindById("entity-player") as ButtonWidget;
-                var CrateBtn = HierarchyHost.FindById("entity-crate") as ButtonWidget;
+                var HierarchyTree = HierarchyHost.FindById("hierarchyItems") as TreeViewWidget;
+                var InitialSnapshot = JsonNode.Parse(HierarchyHost.DescribeCanvasSnapshotJson())?.AsObject();
+                var PlayerNode = FindSnapshotElement(InitialSnapshot, "entity-player");
+                var CrateNode = FindSnapshotElement(InitialSnapshot, "entity-crate");
                 AssertCheck(Search is not null && string.Equals(Search.Role, "input", StringComparison.Ordinal) &&
                       AddBtn is not null && string.Equals(AddBtn.ActionName, "editor.component-create-entity", StringComparison.Ordinal) &&
-                      PlayerBtn is not null && string.Equals(PlayerBtn.ActionName, "editor.select-entity:player", StringComparison.Ordinal) &&
-                      CrateBtn is not null && string.Equals(CrateBtn.ActionName, "editor.select-entity:crate", StringComparison.Ordinal),
-                    "Consolidation: SceneHierarchy exposes mandatory MCP IDs and ActionNames");
+                      HierarchyTree is not null &&
+                      HasSnapshotAction(PlayerNode, "editor.select-entity:player") &&
+                      HasSnapshotAction(CrateNode, "editor.select-entity:crate"),
+                    "Consolidation: SceneHierarchy uses TreeViewWidget and exposes mandatory MCP IDs and ActionNames");
 
                 var InitialRowCount = HierarchyController.VisibleRowCount;
                 Runtime.SetHierarchySearchFromRetained("player");
@@ -426,31 +429,75 @@ internal static class UiEditorToolsConsolidationValidation
                 AssertCheck(HierarchyController.VisibleRowCount == InitialRowCount,
                     "Consolidation: Clearing SceneHierarchy search restores all entity rows");
 
-                PlayerBtn = HierarchyHost.FindById("entity-player") as ButtonWidget;
-                CrateBtn = HierarchyHost.FindById("entity-crate") as ButtonWidget;
-                if (PlayerBtn is not null && CrateBtn is not null)
+                var PlayerBounds = default(UiRect);
+                var CrateBounds = default(UiRect);
+                var HasRowBounds = HierarchyTree is not null &&
+                    HierarchyTree.TryGetRowBounds("player", out PlayerBounds) &&
+                    HierarchyTree.TryGetRowBounds("crate", out CrateBounds);
+                if (HasRowBounds && HierarchyTree is not null)
                 {
-                    var PlayerX = (int)(PlayerBtn.ArrangedBounds.X + PlayerBtn.ArrangedBounds.Width * 0.5f);
-                    var PlayerY = (int)(PlayerBtn.ArrangedBounds.Y + PlayerBtn.ArrangedBounds.Height * 0.5f);
-                    var CrateX = (int)(CrateBtn.ArrangedBounds.X + CrateBtn.ArrangedBounds.Width * 0.5f);
-                    var CrateY = (int)(CrateBtn.ArrangedBounds.Y + CrateBtn.ArrangedBounds.Height * 0.5f);
+                    var PlayerX = (int)(PlayerBounds.X + PlayerBounds.Width * 0.5f);
+                    var PlayerY = (int)(PlayerBounds.Y + PlayerBounds.Height * 0.5f);
+                    var CrateX = (int)(CrateBounds.X + CrateBounds.Width * 0.5f);
+                    var CrateY = (int)(CrateBounds.Y + CrateBounds.Height * 0.5f);
 
                     bool Handled;
                     string Fragment;
-                    HierarchyHost.DispatchPointer(1, PlayerX, PlayerY, 1, 1, 0, 0.0f, 0.0f, string.Empty, out Handled, out Fragment);
+                    var DownOk = HierarchyHost.DispatchPointer(
+                        1,
+                        PlayerX,
+                        PlayerY,
+                        1,
+                        1,
+                        0,
+                        0.0f,
+                        0.0f,
+                        $"host/{HierarchyHost.HostId}/id/entity-player",
+                        out Handled,
+                        out Fragment);
+                    AssertCheck(DownOk && Handled && Fragment.Contains($"host/{HierarchyHost.HostId}/id/entity-player", StringComparison.Ordinal),
+                        "Consolidation: SceneHierarchy TreeView resolves semantic row target for expectedElementId");
+
                     HierarchyHost.DispatchPointer(0, PlayerX + 10, PlayerY, 0, 1, 0, 0.0f, 0.0f, string.Empty, out Handled, out Fragment);
                     HierarchyHost.DispatchPointer(0, CrateX, CrateY, 0, 1, 0, 0.0f, 0.0f, string.Empty, out Handled, out Fragment);
                     HierarchyHost.DispatchPointer(2, CrateX, CrateY, 1, 0, 0, 0.0f, 0.0f, string.Empty, out Handled, out Fragment);
+                    HierarchyController.SyncIfNeeded(true);
                     HierarchyHost.Update(0.016f, 280.0f, 420.0f);
 
                     var PlayerEntity = Runtime.World!.Entities.First(E => E.Id == "player");
-                    var ToggleBtn = HierarchyHost.FindById("entityToggle-crate") as ButtonWidget;
+                    var AfterReparentSnapshot = JsonNode.Parse(HierarchyHost.DescribeCanvasSnapshotJson())?.AsObject();
+                    var ToggleNode = FindSnapshotElement(AfterReparentSnapshot, "entityToggle-crate");
                     AssertCheck(string.Equals(PlayerEntity.ParentId, "crate", StringComparison.Ordinal) &&
-                          ToggleBtn is not null &&
-                          string.Equals(ToggleBtn.ActionName, "editor.hierarchy-toggle:crate", StringComparison.Ordinal),
+                          HasSnapshotAction(ToggleNode, "editor.hierarchy-toggle:crate"),
                         "Consolidation: SceneHierarchy drag-reparent updates entity parent and exposes entityToggle-{Id}");
 
+                    UiRect ToggleBounds;
+                    if (HierarchyTree.TryGetToggleBounds("crate", out ToggleBounds))
+                    {
+                        var ToggleX = (int)(ToggleBounds.X + ToggleBounds.Width * 0.5f);
+                        var ToggleY = (int)(ToggleBounds.Y + ToggleBounds.Height * 0.5f);
+                        var RowsBeforeCollapse = HierarchyController.VisibleRowCount;
+                        var ToggleDownOk = HierarchyHost.DispatchPointer(
+                            1,
+                            ToggleX,
+                            ToggleY,
+                            1,
+                            1,
+                            0,
+                            0.0f,
+                            0.0f,
+                            $"host/{HierarchyHost.HostId}/id/entityToggle-crate",
+                            out Handled,
+                            out Fragment);
+                        HierarchyHost.DispatchPointer(2, ToggleX, ToggleY, 1, 0, 0, 0.0f, 0.0f, string.Empty, out Handled, out Fragment);
+                        HierarchyController.SyncIfNeeded(true);
+                        HierarchyHost.Update(0.016f, 280.0f, 420.0f);
+                        AssertCheck(ToggleDownOk && HierarchyController.VisibleRowCount < RowsBeforeCollapse,
+                            "Consolidation: Clicking TreeView semantic entityToggle-{Id} collapses child branch");
+                    }
+
                     Runtime.InvokeUiAction("editor.undo");
+                    HierarchyController.SyncIfNeeded(true);
                     HierarchyHost.Update(0.016f, 280.0f, 420.0f);
                     AssertCheck(string.IsNullOrEmpty(PlayerEntity.ParentId),
                         "Consolidation: Undo restores entity hierarchy after retained drag-reparent");
@@ -563,9 +610,12 @@ internal static class UiEditorToolsConsolidationValidation
                     var PrefabBtn = PrefabAsset is null
                         ? null
                         : FindByAction(ContentHost.Root, "editor.content.select:content:" + PrefabAsset.Id) as ButtonWidget;
-                    var PlayerTargetBtn = HierarchyHost.FindById("entity-player") as ButtonWidget;
+                    var HierarchyTreeForDrop = HierarchyHost.FindById("hierarchyItems") as TreeViewWidget;
+                    var PlayerTargetBounds = default(UiRect);
+                    var HasPlayerTarget = HierarchyTreeForDrop is not null &&
+                        HierarchyTreeForDrop.TryGetRowBounds("player", out PlayerTargetBounds);
 
-                    if (PrefabBtn is not null && PlayerTargetBtn is not null)
+                    if (PrefabBtn is not null && HasPlayerTarget)
                     {
                         var PreviousResolver = Runtime.NativeCanvases.SlotBoundsResolver;
                         var ContentSlotRect = new UiRect(0.0f, 440.0f, 640.0f, 260.0f);
@@ -587,8 +637,8 @@ internal static class UiEditorToolsConsolidationValidation
                             var BeforeEntityCount = Runtime.World!.Entities.Count;
                             var StartLocalX = (int)(PrefabBtn.ArrangedBounds.X + PrefabBtn.ArrangedBounds.Width * 0.5f);
                             var StartLocalY = (int)(PrefabBtn.ArrangedBounds.Y + PrefabBtn.ArrangedBounds.Height * 0.5f);
-                            var TargetHostX = HierarchySlotRect.X + PlayerTargetBtn.ArrangedBounds.X + PlayerTargetBtn.ArrangedBounds.Width * 0.5f;
-                            var TargetHostY = HierarchySlotRect.Y + PlayerTargetBtn.ArrangedBounds.Y + PlayerTargetBtn.ArrangedBounds.Height * 0.5f;
+                            var TargetHostX = HierarchySlotRect.X + PlayerTargetBounds.X + PlayerTargetBounds.Width * 0.5f;
+                            var TargetHostY = HierarchySlotRect.Y + PlayerTargetBounds.Y + PlayerTargetBounds.Height * 0.5f;
                             var DropLocalToSourceX = (int)(TargetHostX - ContentSlotRect.X);
                             var DropLocalToSourceY = (int)(TargetHostY - ContentSlotRect.Y);
                             var ContentSlotId = EditorBuiltInRetainedTools.ContentSlotId(EditorPaneIds.Content);
@@ -638,6 +688,42 @@ internal static class UiEditorToolsConsolidationValidation
                 }
             }
             return null;
+        }
+
+        static JsonObject? FindSnapshotElement(JsonObject? Snapshot, string SemanticId)
+        {
+            var Elements = Snapshot?["elements"]?.AsArray();
+            if (Elements is null)
+            {
+                return null;
+            }
+            for (var Index = 0; Index < Elements.Count; Index++)
+            {
+                var Node = Elements[Index]?.AsObject();
+                if (Node is not null &&
+                    string.Equals(Node["semanticId"]?.GetValue<string>(), SemanticId, StringComparison.Ordinal))
+                {
+                    return Node;
+                }
+            }
+            return null;
+        }
+
+        static bool HasSnapshotAction(JsonObject? Element, string ExpectedAction)
+        {
+            var Actions = Element?["actions"]?.AsArray();
+            if (Actions is null)
+            {
+                return false;
+            }
+            for (var Index = 0; Index < Actions.Count; Index++)
+            {
+                if (string.Equals(Actions[Index]?.GetValue<string>(), ExpectedAction, StringComparison.Ordinal))
+                {
+                    return true;
+                }
+            }
+            return false;
         }
     }
 }

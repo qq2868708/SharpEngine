@@ -1,3 +1,4 @@
+using System.Text;
 using SharpEngine.Assets;
 
 namespace SharpEngine.UI;
@@ -303,7 +304,7 @@ public abstract class UiWidget
     }
     public event Action<float, float>? RightClicked;
 
-    internal bool HasRightClickHandler
+    internal virtual bool HasRightClickHandler
     {
         get
         {
@@ -826,6 +827,25 @@ public abstract class UiWidget
     internal virtual string? DescribeAction()
     {
         return ActionName;
+    }
+
+    internal virtual void AppendSemanticChildren(StringBuilder Builder, string HostId, float Scale, ref bool NeedComma)
+    {
+    }
+
+    internal virtual string? ResolveSemanticTargetId(string HostId, float LogicalX, float LogicalY)
+    {
+        return null;
+    }
+
+    internal virtual bool CanAcceptDropAt(UiDragPayload Payload, float LogicalX, float LogicalY)
+    {
+        var DropTarget = this as IUiDropTarget;
+        return DropTarget is not null && DropTarget.CanAcceptDrop(Payload);
+    }
+
+    internal virtual void OnDragHoverMove(UiDragPayload? Payload, float LogicalX, float LogicalY, bool CanAccept)
+    {
     }
 
     internal virtual void AdvanceAnimation(float DeltaSeconds, ref bool KeepAnimating)

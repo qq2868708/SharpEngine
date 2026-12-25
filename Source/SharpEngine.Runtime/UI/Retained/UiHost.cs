@@ -592,10 +592,18 @@ public sealed class UiHost
         var InteractiveTarget = FindInteractiveAncestor(RawTarget);
         var TargetId = RawTarget is null ? string.Empty : ResolveElementId(RawTarget);
         var InteractiveTargetId = InteractiveTarget is null ? string.Empty : ResolveElementId(InteractiveTarget);
+        var SemanticTargetId = RawTarget?.ResolveSemanticTargetId(HostId, Fx, Fy)
+            ?? InteractiveTarget?.ResolveSemanticTargetId(HostId, Fx, Fy);
         var MatchedInteractive = false;
+        var MatchedSemantic = false;
         if (!string.IsNullOrEmpty(ExpectedElementId))
         {
-            if (string.Equals(TargetId, ExpectedElementId, StringComparison.Ordinal))
+            if (!string.IsNullOrEmpty(SemanticTargetId) &&
+                string.Equals(SemanticTargetId, ExpectedElementId, StringComparison.Ordinal))
+            {
+                MatchedSemantic = true;
+            }
+            else if (string.Equals(TargetId, ExpectedElementId, StringComparison.Ordinal))
             {
                 MatchedInteractive = false;
             }
@@ -606,7 +614,9 @@ public sealed class UiHost
             }
             else
             {
-                var ActualId = !string.IsNullOrEmpty(InteractiveTargetId) ? InteractiveTargetId : TargetId;
+                var ActualId = !string.IsNullOrEmpty(SemanticTargetId)
+                    ? SemanticTargetId
+                    : (!string.IsNullOrEmpty(InteractiveTargetId) ? InteractiveTargetId : TargetId);
                 ResultFragment = $"UI_TARGET_CHANGED|expectedElementId|{ExpectedElementId}|{ActualId}|1";
                 return false;
             }
@@ -631,7 +641,7 @@ public sealed class UiHost
             {
                 DragCursorX = Fx;
                 DragCursorY = Fy;
-                UpdateDragHoverTarget(RawTarget);
+                UpdateDragHoverTarget(RawTarget, Fx, Fy);
                 Handled = true;
                 MarkPaintDirty();
             }
@@ -641,7 +651,7 @@ public sealed class UiHost
                 var Dy = Fy - DragStartY;
                 if (Dx * Dx + Dy * Dy >= 36.0f)
                 {
-                    var Payload = TryInvokeBeginDrag(DragCandidateWidget, DragCandidateBehavior, Fx, Fy);
+                    var Payload = TryInvokeBeginDrag(DragCandidateWidget, DragCandidateBehavior, DragStartX, DragStartY);
                     if (Payload is not null)
                     {
                         if (CapturedWidget is not null)
@@ -656,7 +666,7 @@ public sealed class UiHost
                         DragCandidateBehavior = null;
                         DragCursorX = Fx;
                         DragCursorY = Fy;
-                        UpdateDragHoverTarget(RawTarget);
+                        UpdateDragHoverTarget(RawTarget, Fx, Fy);
                         Handled = true;
                         MarkPaintDirty();
                     }
@@ -721,7 +731,7 @@ public sealed class UiHost
             DragCandidateBehavior = null;
             if (ActiveDragPayload is not null && Button == 1)
             {
-                UpdateDragHoverTarget(RawTarget);
+                UpdateDragHoverTarget(RawTarget, Fx, Fy);
                 CompleteActiveDrag(Fx, Fy);
                 Handled = true;
                 MarkPaintDirty();
@@ -770,13 +780,21 @@ public sealed class UiHost
         var FragmentTarget = InteractiveTarget ?? RawTarget;
         if (!string.IsNullOrEmpty(ExpectedElementId) &&
             !MatchedInteractive &&
+            !MatchedSemantic &&
             RawTarget is not null &&
             string.Equals(TargetId, ExpectedElementId, StringComparison.Ordinal))
         {
             FragmentTarget = RawTarget;
         }
         var Path = BuildEventPath(FragmentTarget);
-        ResultFragment = BuildPointerFragment(FragmentTarget, Path);
+        if (!string.IsNullOrEmpty(SemanticTargetId))
+        {
+            var FullPath = new string[Path.Length + 1];
+            FullPath[0] = SemanticTargetId;
+            Array.Copy(Path, 0, FullPath, 1, Path.Length);
+            Path = FullPath;
+        }
+        ResultFragment = BuildPointerFragment(FragmentTarget, Path, SemanticTargetId);
         return true;
     }
 
@@ -1017,9 +1035,10 @@ public sealed class UiHost
 
     private void AppendElementsJson(StringBuilder Builder)
     {
+        var NeedComma = false;
         for (var I = 0; I < FlatElements.Count; I++)
         {
-            if (I > 0)
+            if (NeedComma)
             {
                 Builder.Append(',');
             }
@@ -1082,6 +1101,8 @@ public sealed class UiHost
                 Builder.Append(JsonQuote(W.Children[C].AssignedSnapshotId));
             }
             Builder.Append("]}");
+            NeedComma = true;
+            W.AppendSemanticChildren(Builder, HostId, CurrentScale, ref NeedComma);
         }
     }
 
@@ -1240,9 +1261,11 @@ public sealed class UiHost
         return Items.ToArray();
     }
 
-    private string BuildPointerFragment(UiWidget? Target, string[] EventPath)
+    private string BuildPointerFragment(UiWidget? Target, string[] EventPath, string? OverrideTargetId = null)
     {
-        var TargetId = Target is null ? null : ResolveElementId(Target);
+        var TargetId = !string.IsNullOrEmpty(OverrideTargetId)
+            ? OverrideTargetId
+            : (Target is null ? null : ResolveElementId(Target));
         var CaptureId = CapturedWidget is null ? null : ResolveElementId(CapturedWidget);
 
         var Builder = new StringBuilder(256);
@@ -1438,7 +1461,7 @@ public sealed class UiHost
         DragCursorX = Fx;
         DragCursorY = Fy;
         var RawTarget = RootValue?.HitTest(Fx, Fy);
-        UpdateDragHoverTargetForPayload(RawTarget, Payload);
+        UpdateDragHoverTargetForPayload(RawTarget, Payload, Fx, Fy);
         MarkPaintDirty();
         FlushPendingLayoutAndPaint();
         return CurrentDropTargetCanAccept;
@@ -1462,7 +1485,7 @@ public sealed class UiHost
         DragCursorX = Fx;
         DragCursorY = Fy;
         var RawTarget = RootValue?.HitTest(Fx, Fy);
-        UpdateDragHoverTargetForPayload(RawTarget, Payload);
+        UpdateDragHoverTargetForPayload(RawTarget, Payload, Fx, Fy);
 
         var Accepted = false;
         if (CurrentDropTargetCanAccept)
@@ -1612,16 +1635,20 @@ public sealed class UiHost
         return null;
     }
 
-    private void UpdateDragHoverTarget(UiWidget? RawTarget)
+    private void UpdateDragHoverTarget(UiWidget? RawTarget, float LogicalX, float LogicalY)
     {
         if (ActiveDragPayload is null)
         {
             return;
         }
-        UpdateDragHoverTargetForPayload(RawTarget, ActiveDragPayload);
+        UpdateDragHoverTargetForPayload(RawTarget, ActiveDragPayload, LogicalX, LogicalY);
     }
 
-    private void UpdateDragHoverTargetForPayload(UiWidget? RawTarget, UiDragPayload Payload)
+    private void UpdateDragHoverTargetForPayload(
+        UiWidget? RawTarget,
+        UiDragPayload Payload,
+        float LogicalX,
+        float LogicalY)
     {
         UiWidget? NextWidget = null;
         UiBehaviorBase? NextBehavior = null;
@@ -1637,7 +1664,7 @@ public sealed class UiHost
             if (DirectDrop is not null)
             {
                 NextWidget = Cursor;
-                CanAccept = DirectDrop.CanAcceptDrop(Payload);
+                CanAccept = Cursor.CanAcceptDropAt(Payload, LogicalX, LogicalY);
                 break;
             }
             for (var Index = 0; Index < Cursor.Behaviors.Count; Index++)
@@ -1677,6 +1704,7 @@ public sealed class UiHost
             {
                 NewWidgetDrop.OnDragHoverChanged(Payload, CanAccept);
             }
+            CurrentDropTargetWidget?.OnDragHoverMove(Payload, LogicalX, LogicalY, CanAccept);
             var NewBehDrop = CurrentDropTargetBehavior as IUiDropTarget;
             if (NewBehDrop is not null)
             {
@@ -1690,6 +1718,7 @@ public sealed class UiHost
         else
         {
             CurrentDropTargetCanAccept = CanAccept;
+            CurrentDropTargetWidget?.OnDragHoverMove(Payload, LogicalX, LogicalY, CanAccept);
         }
     }
 
@@ -1700,6 +1729,7 @@ public sealed class UiHost
         {
             OldWidgetDrop.OnDragHoverChanged(null, false);
         }
+        CurrentDropTargetWidget?.OnDragHoverMove(null, 0.0f, 0.0f, false);
         var OldBehDrop = CurrentDropTargetBehavior as IUiDropTarget;
         if (OldBehDrop is not null)
         {
@@ -1751,6 +1781,7 @@ public sealed class UiHost
         {
             EndWidgetDrop.OnDragHoverChanged(null, false);
         }
+        CurrentDropTargetWidget?.OnDragHoverMove(null, 0.0f, 0.0f, false);
         if (CurrentDropTargetBehavior is IUiDropTarget EndBehDrop)
         {
             EndBehDrop.OnDragHoverChanged(null, false);
@@ -1789,6 +1820,7 @@ public sealed class UiHost
         {
             EndWidgetDrop.OnDragHoverChanged(null, false);
         }
+        CurrentDropTargetWidget?.OnDragHoverMove(null, 0.0f, 0.0f, false);
         if (CurrentDropTargetBehavior is IUiDropTarget EndBehDrop)
         {
             EndBehDrop.OnDragHoverChanged(null, false);
