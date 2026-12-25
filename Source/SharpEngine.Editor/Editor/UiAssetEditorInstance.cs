@@ -1,4 +1,5 @@
 using System.Globalization;
+using System.Text;
 using System.Text.Json.Nodes;
 using SharpEngine.Assets;
 using SharpEngine.Editor.Layout;
@@ -52,6 +53,7 @@ internal sealed partial class UiAssetEditorInstance : IAssetEditorInstance
     private readonly TextAssetAuthoringDocument Document;
     private readonly string SlotId;
     private readonly UiHost CanvasHost;
+    private readonly AssetEditorRetainedPaneSet RetainedPanes;
     private UiDocumentAsset? CurrentDocument;
     private UiScreenInstance? ActiveScreenInstance;
     private string SelectedNodeId = string.Empty;
@@ -68,12 +70,10 @@ internal sealed partial class UiAssetEditorInstance : IAssetEditorInstance
     private float PanOffsetY;
     private string TreeSearch = string.Empty;
     private readonly HashSet<string> CollapsedTreeNodes = new(StringComparer.Ordinal);
-    private readonly UiTreeView WidgetTreeView = new([]);
     private int TreeStateRevision = 1;
     private string PaletteSearch = string.Empty;
     private readonly HashSet<string> CollapsedPaletteCategories = new(StringComparer.Ordinal);
     private int PaletteStateRevision = 1;
-    private readonly Dictionary<string, (string Signature, string Markup)> PaneMarkupCache = new(StringComparer.Ordinal);
     private string LastCanvasSignature = string.Empty;
     private readonly List<AssetDocumentDiagnostic> LiveDiagnostics = new();
 
@@ -84,6 +84,12 @@ internal sealed partial class UiAssetEditorInstance : IAssetEditorInstance
         SlotId = "ui-editor:" + Context.EditorRootId;
         CanvasHost = new UiHost(Context.EditorRootId, SlotId);
         CanvasHost.TexturePathResolver = UriOrPath => UiEditorHostBridge.ResolveTexturePath(Context.Runtime.Assets, UriOrPath);
+        RetainedPanes = new AssetEditorRetainedPaneSet(Context, "ui-editor", HandleAfterRetainedInput);
+        RetainedPanes.RegisterPane("elements", GetElementsSignature, RebuildElementsPane, 300.0f, 420.0f);
+        RetainedPanes.RegisterPane("controls", GetControlsSignature, RebuildControlsPane, 300.0f, 360.0f);
+        RetainedPanes.RegisterPane("inspector", GetInspectorSignature, RebuildInspectorPane, 360.0f, 640.0f);
+        RetainedPanes.RegisterPane("diagnostics", GetDiagnosticsSignature, RebuildDiagnosticsPane, 600.0f, 220.0f);
+        RetainedPanes.RegisterPane("source", GetSourceSignature, RebuildSourcePane, 600.0f, 260.0f);
         Context.Runtime.NativeCanvases.Register(
             SlotId,
             CanvasHost,
@@ -95,10 +101,22 @@ internal sealed partial class UiAssetEditorInstance : IAssetEditorInstance
                 {
                     ActiveScreenInstance.Session.FlushDirty();
                 }
+                SyncDesignChromeIfNeeded(false);
+                RetainedPanes.SyncAll();
                 UpdateCanvas(0.0f);
             });
         SyncFromDocument();
         Commands = BuildCommandDefinitions();
+    }
+
+    internal UiHost? GetPaneUiHost(string PaneId)
+    {
+        if (string.Equals(PaneId, "design", StringComparison.Ordinal))
+        {
+            SyncDesignChromeIfNeeded(false);
+            return CanvasHost;
+        }
+        return RetainedPanes.GetHost(PaneId);
     }
 
     public AssetDescriptor Asset
@@ -262,6 +280,8 @@ internal sealed partial class UiAssetEditorInstance : IAssetEditorInstance
         {
             Mode = string.Equals(Mode, "Design", StringComparison.Ordinal) ? "Preview" : "Design";
             RebuildCanvas(Force: true);
+            SyncDesignChromeIfNeeded(false);
+            RetainedPanes.SyncAll();
             return;
         }
         if (CommandId == "zoom-reset")
@@ -272,6 +292,8 @@ internal sealed partial class UiAssetEditorInstance : IAssetEditorInstance
             PanOffsetX = 0.0f;
             PanOffsetY = 0.0f;
             SyncArtboardParameters();
+            SyncDesignChromeIfNeeded(false);
+            RetainedPanes.SyncAll();
             return;
         }
         if (IsReadOnly || CurrentDocument is null)
@@ -310,6 +332,8 @@ internal sealed partial class UiAssetEditorInstance : IAssetEditorInstance
             {
                 Mode = NextMode;
                 RebuildCanvas(Force: true);
+                SyncDesignChromeIfNeeded(false);
+                RetainedPanes.SyncAll();
             }
             return true;
         }
@@ -317,6 +341,8 @@ internal sealed partial class UiAssetEditorInstance : IAssetEditorInstance
         {
             ActiveSampleName = Uri.UnescapeDataString(Action["editor.ui-sample:".Length..]);
             RebuildCanvas(Force: true);
+            SyncDesignChromeIfNeeded(false);
+            RetainedPanes.SyncAll();
             return true;
         }
         if (Action.StartsWith("editor.ui-zoom:", StringComparison.Ordinal))
@@ -339,6 +365,8 @@ internal sealed partial class UiAssetEditorInstance : IAssetEditorInstance
                 PanOffsetY = 0.0f;
             }
             SyncArtboardParameters();
+            SyncDesignChromeIfNeeded(false);
+            RetainedPanes.SyncAll();
             return true;
         }
         if (Action == "editor.ui-fit")
@@ -348,6 +376,8 @@ internal sealed partial class UiAssetEditorInstance : IAssetEditorInstance
             PanOffsetX = 0.0f;
             PanOffsetY = 0.0f;
             SyncArtboardParameters();
+            SyncDesignChromeIfNeeded(false);
+            RetainedPanes.SyncAll();
             return true;
         }
         if (Action == "editor.ui-actual-size")
@@ -357,6 +387,8 @@ internal sealed partial class UiAssetEditorInstance : IAssetEditorInstance
             PanX = 24.0f;
             PanY = 24.0f;
             SyncArtboardParameters();
+            SyncDesignChromeIfNeeded(false);
+            RetainedPanes.SyncAll();
             return true;
         }
         if (Action.StartsWith("editor.ui-preview-size:", StringComparison.Ordinal))
@@ -373,6 +405,8 @@ internal sealed partial class UiAssetEditorInstance : IAssetEditorInstance
                 PreviewHeight = Math.Clamp(MathF.Round(NextH), 100.0f, 8192.0f);
                 PreviewSizeInitialized = true;
                 SyncArtboardParameters();
+                SyncDesignChromeIfNeeded(false);
+                RetainedPanes.SyncAll();
             }
             return true;
         }
@@ -396,6 +430,8 @@ internal sealed partial class UiAssetEditorInstance : IAssetEditorInstance
                     PreviewSizeInitialized = true;
                 }
                 SyncArtboardParameters();
+                SyncDesignChromeIfNeeded(false);
+                RetainedPanes.SyncAll();
             }
             return true;
         }
@@ -403,6 +439,8 @@ internal sealed partial class UiAssetEditorInstance : IAssetEditorInstance
         {
             TreeSearch = Action["editor.ui-tree-search:".Length..].Trim();
             TreeStateRevision++;
+            SyncDesignChromeIfNeeded(false);
+            RetainedPanes.SyncAll();
             return true;
         }
         if (Action.StartsWith("editor.ui-tree-toggle:", StringComparison.Ordinal))
@@ -413,12 +451,16 @@ internal sealed partial class UiAssetEditorInstance : IAssetEditorInstance
                 CollapsedTreeNodes.Add(TargetId);
             }
             TreeStateRevision++;
+            SyncDesignChromeIfNeeded(false);
+            RetainedPanes.SyncAll();
             return true;
         }
         if (Action == "editor.ui-tree-expand")
         {
             CollapsedTreeNodes.Clear();
             TreeStateRevision++;
+            SyncDesignChromeIfNeeded(false);
+            RetainedPanes.SyncAll();
             return true;
         }
         if (Action == "editor.ui-tree-collapse")
@@ -435,28 +477,40 @@ internal sealed partial class UiAssetEditorInstance : IAssetEditorInstance
                 }
             }
             TreeStateRevision++;
+            SyncDesignChromeIfNeeded(false);
+            RetainedPanes.SyncAll();
             return true;
         }
         if (Action.StartsWith("editor.ui-select:", StringComparison.Ordinal))
         {
             SelectedNodeId = Uri.UnescapeDataString(Action["editor.ui-select:".Length..]);
             SyncArtboardParameters();
+            SyncDesignChromeIfNeeded(false);
+            RetainedPanes.SyncAll();
             return true;
         }
         if (Action.StartsWith("editor.ui-palette-search:", StringComparison.Ordinal))
         {
             PaletteSearch = Action["editor.ui-palette-search:".Length..].Trim();
             PaletteStateRevision++;
+            SyncDesignChromeIfNeeded(false);
+            RetainedPanes.SyncAll();
             return true;
         }
-        if (Action.StartsWith("editor.ui-palette-toggle:", StringComparison.Ordinal))
+        if (Action.StartsWith("editor.ui-palette-toggle:", StringComparison.Ordinal) ||
+            Action.StartsWith("editor.ui-palette-cat:", StringComparison.Ordinal))
         {
-            var CategoryKey = Uri.UnescapeDataString(Action["editor.ui-palette-toggle:".Length..]);
+            var PrefixLen = Action.StartsWith("editor.ui-palette-toggle:", StringComparison.Ordinal)
+                ? "editor.ui-palette-toggle:".Length
+                : "editor.ui-palette-cat:".Length;
+            var CategoryKey = Uri.UnescapeDataString(Action[PrefixLen..]);
             if (!CollapsedPaletteCategories.Remove(CategoryKey))
             {
                 CollapsedPaletteCategories.Add(CategoryKey);
             }
             PaletteStateRevision++;
+            SyncDesignChromeIfNeeded(false);
+            RetainedPanes.SyncAll();
             return true;
         }
         if (Action.StartsWith("editor.ui-open-ref:", StringComparison.Ordinal))
@@ -469,6 +523,19 @@ internal sealed partial class UiAssetEditorInstance : IAssetEditorInstance
             return true;
         }
 
+        if (CurrentDocument is not null &&
+            (string.Equals(Action, "editor.ui-anim:stopAll", StringComparison.Ordinal) ||
+             Action.StartsWith("editor.ui-anim:play:", StringComparison.Ordinal)))
+        {
+            var HandledAnim = HandleInspectorAction(Action);
+            if (HandledAnim)
+            {
+                SyncDesignChromeIfNeeded(false);
+                RetainedPanes.SyncAll();
+            }
+            return HandledAnim;
+        }
+
         if (IsReadOnly || CurrentDocument is null)
         {
             return false;
@@ -478,6 +545,8 @@ internal sealed partial class UiAssetEditorInstance : IAssetEditorInstance
         {
             var TargetAssetId = Uri.UnescapeDataString(Action["editor.ui-add-ref:".Length..]);
             AddWidgetUseNode(TargetAssetId);
+            SyncDesignChromeIfNeeded(false);
+            RetainedPanes.SyncAll();
             return true;
         }
 
@@ -493,11 +562,15 @@ internal sealed partial class UiAssetEditorInstance : IAssetEditorInstance
             {
                 AddWidgetNode(Payload, null);
             }
+            SyncDesignChromeIfNeeded(false);
+            RetainedPanes.SyncAll();
             return true;
         }
 
         if (HandleInspectorAction(Action))
         {
+            SyncDesignChromeIfNeeded(false);
+            RetainedPanes.SyncAll();
             return true;
         }
 
@@ -506,38 +579,46 @@ internal sealed partial class UiAssetEditorInstance : IAssetEditorInstance
 
     public string BuildPaneMarkup(string PaneId)
     {
-        var Signature = BuildPaneCacheSignature(PaneId);
-        (string Signature, string Markup) Cached;
-        if (PaneMarkupCache.TryGetValue(PaneId, out Cached) && string.Equals(Cached.Signature, Signature, StringComparison.Ordinal))
+        if (string.Equals(PaneId, "design", StringComparison.Ordinal))
         {
-            return Cached.Markup;
+            return BuildDesignViewportMarkup();
         }
-        var Markup = PaneId switch
-        {
-            "design" => BuildDesignPaneMarkup(),
-            "elements" => BuildHierarchyPaneMarkup(),
-            "controls" => BuildPalettePaneMarkup(),
-            "inspector" => BuildInspectorPaneMarkup(),
-            "diagnostics" => BuildDiagnosticsPaneMarkup(),
-            "source" => AssetEditorInstanceUtilities.Source(Document.Source),
-            _ => string.Empty,
-        };
-        PaneMarkupCache[PaneId] = (Signature, Markup);
-        return Markup;
+        return RetainedPanes.BuildViewportMarkup(PaneId);
     }
 
-    private string BuildPaneCacheSignature(string PaneId)
+    private void HandleAfterRetainedInput()
     {
-        return PaneId switch
+        SyncDesignChromeIfNeeded(false);
+        SyncArtboardParameters();
+        RebuildCanvas();
+    }
+
+    private string GetDiagnosticsSignature()
+    {
+        var AllDiags = GetCombinedDiagnostics();
+        var Builder = new StringBuilder();
+        Builder.Append(Document.Revision).Append('|').Append(AllDiags.Count);
+        for (var Index = 0; Index < AllDiags.Count; Index++)
         {
-            "design" => $"{Document.Revision}|{Mode}|{ActiveSampleName}|{PreviewWidth:0.##}|{PreviewHeight:0.##}|{Zoom:0.###}|{AutoFit}",
-            "elements" => $"{Document.Revision}|{SelectedNodeId}|{IsReadOnly}|{TreeSearch}|{TreeStateRevision}|{CurrentDocument?.Controller}|{UiControllerRegistry.AllMetadata().Count}|{UiBehaviorRegistry.AllMetadata().Count}",
-            "controls" => $"{IsReadOnly}|{PaletteSearch}|{PaletteStateRevision}|{Context.Runtime.Assets?.Assets.Count ?? 0}|{UiCustomWidgetRegistry.AllMetadata().Count}",
-            "inspector" => $"{Document.Revision}|{SelectedNodeId}|{IsReadOnly}|{Context.Runtime.Assets?.Assets.Count ?? 0}|{Context.Runtime.UiRuntime.ViewModelContracts.Count}|{UiControllerRegistry.AllMetadata().Count}|{UiBehaviorRegistry.AllMetadata().Count}",
-            "diagnostics" => $"{Document.Revision}|{Document.Diagnostics.Count}|{LiveDiagnostics.Count}",
-            "source" => Document.Revision.ToString(CultureInfo.InvariantCulture),
-            _ => string.Empty,
-        };
+            var Item = AllDiags[Index];
+            Builder.Append('|').Append(Item.Severity).Append(':').Append(Item.Code).Append(':').Append(Item.Message);
+        }
+        return Builder.ToString();
+    }
+
+    private void RebuildDiagnosticsPane(UiHost Host)
+    {
+        Host.Root = AssetEditorRetainedUi.BuildDiagnosticsViewRoot(GetCombinedDiagnostics());
+    }
+
+    private string GetSourceSignature()
+    {
+        return Document.Revision.ToString(CultureInfo.InvariantCulture);
+    }
+
+    private void RebuildSourcePane(UiHost Host)
+    {
+        Host.Root = AssetEditorRetainedUi.BuildSourceViewRoot(Document.Source);
     }
 
     public void Save()
@@ -549,6 +630,7 @@ internal sealed partial class UiAssetEditorInstance : IAssetEditorInstance
     public void Update(float DeltaSeconds)
     {
         UpdateCanvas(DeltaSeconds);
+        RetainedPanes.UpdateAll(DeltaSeconds);
     }
 
     public JsonObject Describe()
@@ -585,8 +667,10 @@ internal sealed partial class UiAssetEditorInstance : IAssetEditorInstance
 
     public void Dispose()
     {
+        RetainedPanes.Dispose();
         ActiveScreenInstance?.Dispose();
         ActiveScreenInstance = null;
+        CanvasHost.ClearNativeSubmission();
         Context.Runtime.NativeCanvases.Unregister(SlotId);
     }
 
@@ -641,6 +725,8 @@ internal sealed partial class UiAssetEditorInstance : IAssetEditorInstance
             CurrentDocument = null;
         }
         RebuildCanvas(Force: true);
+        SyncDesignChromeIfNeeded(Force: true);
+        RetainedPanes.SyncAll();
     }
 
     private void CommitDocument(UiDocumentAsset NextDoc, string? NextSelectionId = null)

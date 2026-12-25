@@ -1,4 +1,5 @@
 using System.Globalization;
+using System.Text;
 using System.Text.Json.Nodes;
 using SharpEngine.Assets;
 using SharpEngine.UI;
@@ -7,12 +8,172 @@ namespace SharpEngine.Editor;
 
 internal sealed partial class UiAssetEditorInstance
 {
+    private const string DesignViewportElementId = "ui-editorCanvas-design";
+
+    private static readonly UiInteractiveStyle DesignToolbarButtonStyle = new()
+    {
+        StyleId = "ui-editor.toolbar-button",
+        TargetKind = "Button",
+        Normal = new UiVisualStateStyle
+        {
+            Background = UiBrush.Solid(new UiColor(46, 52, 62, 255)),
+            BorderColor = new UiColor(64, 73, 86, 255),
+            TextColor = AssetEditorRetainedUi.TextPrimaryColor,
+        },
+        Hovered = new UiVisualStateStyle
+        {
+            Background = UiBrush.Solid(new UiColor(58, 66, 80, 255)),
+            BorderColor = new UiColor(92, 110, 134, 255),
+            TextColor = new UiColor(246, 250, 255, 255),
+        },
+        Pressed = new UiVisualStateStyle
+        {
+            Background = UiBrush.Solid(new UiColor(39, 46, 56, 255)),
+            BorderColor = new UiColor(92, 110, 134, 255),
+            TextColor = new UiColor(246, 250, 255, 255),
+        },
+        Disabled = new UiVisualStateStyle
+        {
+            Background = UiBrush.Solid(new UiColor(31, 35, 43, 255)),
+            BorderColor = AssetEditorRetainedUi.BorderColor,
+            TextColor = AssetEditorRetainedUi.TextMutedColor,
+        },
+        BorderThickness = 1.0f,
+        CornerRadius = 3.0f,
+        FontSize = 11.0f,
+        Padding = UiThickness.Symmetric(7.0f, 2.0f),
+        TransitionSeconds = 0.05f,
+    };
+
+    private static readonly UiInteractiveStyle DesignToolbarSelectedButtonStyle = new()
+    {
+        StyleId = "ui-editor.toolbar-button-selected",
+        TargetKind = "Button",
+        Normal = new UiVisualStateStyle
+        {
+            Background = UiBrush.Solid(new UiColor(48, 86, 126, 255)),
+            BorderColor = AssetEditorRetainedUi.AccentColor,
+            TextColor = new UiColor(242, 248, 255, 255),
+        },
+        Hovered = new UiVisualStateStyle
+        {
+            Background = UiBrush.Solid(new UiColor(58, 104, 152, 255)),
+            BorderColor = new UiColor(102, 168, 255, 255),
+            TextColor = new UiColor(246, 250, 255, 255),
+        },
+        Pressed = new UiVisualStateStyle
+        {
+            Background = UiBrush.Solid(new UiColor(38, 70, 104, 255)),
+            BorderColor = new UiColor(102, 168, 255, 255),
+            TextColor = new UiColor(246, 250, 255, 255),
+        },
+        Disabled = new UiVisualStateStyle
+        {
+            Background = UiBrush.Solid(new UiColor(31, 35, 43, 255)),
+            BorderColor = AssetEditorRetainedUi.BorderColor,
+            TextColor = AssetEditorRetainedUi.TextMutedColor,
+        },
+        BorderThickness = 1.0f,
+        CornerRadius = 3.0f,
+        FontSize = 11.0f,
+        Padding = UiThickness.Symmetric(7.0f, 2.0f),
+        TransitionSeconds = 0.05f,
+    };
+
+    private static readonly UiInteractiveStyle DesignCompactInputStyle = new()
+    {
+        StyleId = "ui-editor.toolbar-input",
+        TargetKind = "TextInput",
+        Normal = new UiVisualStateStyle
+        {
+            Background = UiBrush.Solid(AssetEditorRetainedUi.InputBackgroundColor),
+            BorderColor = AssetEditorRetainedUi.InputBorderColor,
+            TextColor = AssetEditorRetainedUi.TextPrimaryColor,
+        },
+        Hovered = new UiVisualStateStyle
+        {
+            Background = UiBrush.Solid(new UiColor(28, 33, 41, 255)),
+            BorderColor = new UiColor(78, 92, 112, 255),
+            TextColor = AssetEditorRetainedUi.TextPrimaryColor,
+        },
+        Focused = new UiVisualStateStyle
+        {
+            Background = UiBrush.Solid(new UiColor(22, 26, 33, 255)),
+            BorderColor = AssetEditorRetainedUi.AccentColor,
+            TextColor = AssetEditorRetainedUi.TextPrimaryColor,
+        },
+        Disabled = new UiVisualStateStyle
+        {
+            Background = UiBrush.Solid(AssetEditorRetainedUi.DisabledInputBackgroundColor),
+            BorderColor = AssetEditorRetainedUi.BorderColor,
+            TextColor = AssetEditorRetainedUi.TextSecondaryColor,
+        },
+        BorderThickness = 1.0f,
+        CornerRadius = 3.0f,
+        FontSize = 11.0f,
+        Padding = UiThickness.Symmetric(5.0f, 2.0f),
+        TransitionSeconds = 0.05f,
+    };
+
     private enum DragOperationKind
     {
         None,
         Pan,
         Move,
         ResizeSE,
+    }
+
+    private sealed class UiDesignPaneRootWidget : UiWidget
+    {
+        private readonly VerticalStackWidget LayoutStack;
+
+        public UiDesignPaneRootWidget() : base("VerticalStack", "group")
+        {
+            LayoutStack = new VerticalStackWidget
+            {
+                Gap = 0.0f,
+                Padding = UiThickness.Zero,
+                Slot = new UiLayoutSlot
+                {
+                    Width = UiAxisSize.Fill(),
+                    Height = UiAxisSize.Fill(),
+                },
+                LocalStyle = new UiLocalStyleOverrides
+                {
+                    BackgroundColor = AssetEditorRetainedUi.RecessedWellColor,
+                },
+            };
+            AddChild(LayoutStack);
+        }
+
+        public VerticalStackWidget ContentStack
+        {
+            get
+            {
+                return LayoutStack;
+            }
+        }
+
+        public UiArtboardViewportWidget? Artboard
+        {
+            get;
+            set;
+        }
+
+        public bool RouteHitTestToArtboardOnly
+        {
+            get;
+            set;
+        }
+
+        public override UiWidget? HitTest(float X, float Y)
+        {
+            if (RouteHitTestToArtboardOnly)
+            {
+                return Artboard?.HitTestScreenLogical(X, Y);
+            }
+            return base.HitTest(X, Y);
+        }
     }
 
     private sealed class UiArtboardViewportWidget : UiWidget
@@ -165,6 +326,23 @@ internal sealed partial class UiAssetEditorInstance
             return ((ScreenX - ArtboardRect.X) / Scale, (ScreenY - ArtboardRect.Y) / Scale);
         }
 
+        internal UiWidget? HitTestScreenLogical(float LogicalX, float LogicalY)
+        {
+            if (!Visible)
+            {
+                return null;
+            }
+            if (ScreenRootValue is not null)
+            {
+                var Hit = ScreenRootValue.HitTest(LogicalX, LogicalY);
+                if (Hit is not null)
+                {
+                    return Hit;
+                }
+            }
+            return this;
+        }
+
         private void ComputeLogicalMetrics()
         {
             var SafePrevW = MathF.Max(100.0f, PreviewWidth);
@@ -255,17 +433,9 @@ internal sealed partial class UiAssetEditorInstance
 
         public override UiWidget? HitTest(float X, float Y)
         {
-            if (!Visible)
+            if (!Visible || !HitTestVisible || !ClipBounds.Contains(X, Y))
             {
                 return null;
-            }
-            if (ScreenRootValue is not null)
-            {
-                var Hit = ScreenRootValue.HitTest(X, Y);
-                if (Hit is not null)
-                {
-                    return Hit;
-                }
             }
             return this;
         }
@@ -281,10 +451,525 @@ internal sealed partial class UiAssetEditorInstance
     private float DragInitialWidth;
     private float DragInitialHeight;
     private string DragBaselineSource = string.Empty;
+    private UiDesignPaneRootWidget? DesignPaneRoot;
+    private HorizontalStackWidget? TopToolbarRow;
+    private HorizontalStackWidget? PreviewBarRow;
     private UiArtboardViewportWidget? ArtboardViewport;
+    private TextWidget? FooterTextWidget;
+    private string LastDesignChromeSignature = string.Empty;
+    private bool PointerCapturedByChrome;
+
+    private string BuildDesignViewportMarkup()
+    {
+        SyncDesignChromeIfNeeded(false);
+        return "<div class=\"viewport3d\"><viewport id=\"" +
+            DesignViewportElementId +
+            "\" data-native-ui-canvas=\"" +
+            AssetEditorInstanceUtilities.EscapeAttribute(SlotId) +
+            "\" tabindex=\"0\" /></div>";
+    }
+
+    private void EnsureDesignChromeInitialized()
+    {
+        if (DesignPaneRoot is not null && ArtboardViewport is not null)
+        {
+            if (!ReferenceEquals(CanvasHost.Root, DesignPaneRoot))
+            {
+                CanvasHost.Root = DesignPaneRoot;
+            }
+            return;
+        }
+
+        var Root = new UiDesignPaneRootWidget
+        {
+            Id = "uiDesignPaneRoot",
+            Slot = new UiLayoutSlot
+            {
+                Width = UiAxisSize.Fill(),
+                Height = UiAxisSize.Fill(),
+            },
+        };
+
+        var ToolbarPanel = new PanelWidget
+        {
+            Slot = new UiLayoutSlot
+            {
+                Width = UiAxisSize.Fill(),
+                Height = UiAxisSize.Fixed(34.0f),
+                ClipContent = true,
+            },
+            LocalStyle = new UiLocalStyleOverrides
+            {
+                BackgroundColor = AssetEditorRetainedUi.SurfaceColor,
+                BorderColor = AssetEditorRetainedUi.BorderColor,
+                BorderThickness = 1.0f,
+                Padding = UiThickness.Symmetric(6.0f, 4.0f),
+            },
+        };
+        var ToolbarRow = new HorizontalStackWidget
+        {
+            Gap = 3.0f,
+            Slot = new UiLayoutSlot
+            {
+                Width = UiAxisSize.Fill(),
+                Height = UiAxisSize.Fill(),
+            },
+        };
+        ToolbarPanel.AddChild(ToolbarRow);
+
+        var PreviewPanel = new PanelWidget
+        {
+            Slot = new UiLayoutSlot
+            {
+                Width = UiAxisSize.Fill(),
+                Height = UiAxisSize.Fixed(32.0f),
+                ClipContent = true,
+            },
+            LocalStyle = new UiLocalStyleOverrides
+            {
+                BackgroundColor = AssetEditorRetainedUi.SurfaceElevatedColor,
+                BorderColor = AssetEditorRetainedUi.BorderColor,
+                BorderThickness = 1.0f,
+                Padding = UiThickness.Symmetric(6.0f, 3.0f),
+            },
+        };
+        var PreviewRow = new HorizontalStackWidget
+        {
+            Gap = 3.0f,
+            Slot = new UiLayoutSlot
+            {
+                Width = UiAxisSize.Fill(),
+                Height = UiAxisSize.Fill(),
+            },
+        };
+        PreviewPanel.AddChild(PreviewRow);
+
+        var Viewport = new UiArtboardViewportWidget
+        {
+            Id = "uiEditorDesignCanvas",
+            Slot = new UiLayoutSlot
+            {
+                Width = UiAxisSize.Fill(),
+                Height = UiAxisSize.Fill(),
+                ClipContent = true,
+            },
+        };
+
+        var FooterPanel = new PanelWidget
+        {
+            Slot = new UiLayoutSlot
+            {
+                Width = UiAxisSize.Fill(),
+                Height = UiAxisSize.Fixed(24.0f),
+                ClipContent = true,
+            },
+            LocalStyle = new UiLocalStyleOverrides
+            {
+                BackgroundColor = AssetEditorRetainedUi.SurfaceColor,
+                BorderColor = AssetEditorRetainedUi.BorderColor,
+                BorderThickness = 1.0f,
+                Padding = UiThickness.Symmetric(8.0f, 2.0f),
+            },
+        };
+        var FooterText = new TextWidget
+        {
+            Id = "uiDesignFooterText",
+            Text = string.Empty,
+            HitTestVisible = false,
+            Slot = new UiLayoutSlot
+            {
+                Width = UiAxisSize.Fill(),
+                Height = UiAxisSize.Fill(),
+            },
+            LocalStyle = new UiLocalStyleOverrides
+            {
+                FontSize = 11.0f,
+                TextColor = AssetEditorRetainedUi.TextSecondaryColor,
+                VerticalAlignment = UiVerticalAlignment.Center,
+                TextOverflow = UiTextOverflow.Ellipsis,
+            },
+        };
+        FooterPanel.AddChild(FooterText);
+
+        Root.ContentStack.AddChild(ToolbarPanel);
+        Root.ContentStack.AddChild(PreviewPanel);
+        Root.ContentStack.AddChild(Viewport);
+        Root.ContentStack.AddChild(FooterPanel);
+        Root.Artboard = Viewport;
+
+        DesignPaneRoot = Root;
+        TopToolbarRow = ToolbarRow;
+        PreviewBarRow = PreviewRow;
+        ArtboardViewport = Viewport;
+        FooterTextWidget = FooterText;
+        CanvasHost.Root = Root;
+        LastDesignChromeSignature = string.Empty;
+    }
+
+    private void SyncDesignChromeIfNeeded(bool Force)
+    {
+        EnsureDesignChromeInitialized();
+        var Signature = BuildDesignChromeSignature();
+        if (!Force && string.Equals(LastDesignChromeSignature, Signature, StringComparison.Ordinal))
+        {
+            return;
+        }
+        LastDesignChromeSignature = Signature;
+
+        var PreviousChromeFocusedId = string.Empty;
+        if (CanvasHost.Focused is not null && !IsWidgetInsideScreenRoot(CanvasHost.Focused))
+        {
+            PreviousChromeFocusedId = CanvasHost.Focused.Id;
+            CanvasHost.Focus(null);
+        }
+
+        RebuildTopToolbarControls();
+        RebuildPreviewBarControls();
+        UpdateFooterText();
+
+        if (!string.IsNullOrEmpty(PreviousChromeFocusedId))
+        {
+            var NextFocused = FindWidgetRecursive(TopToolbarRow, PreviousChromeFocusedId)
+                ?? FindWidgetRecursive(PreviewBarRow, PreviousChromeFocusedId);
+            if (NextFocused is not null && NextFocused.Focusable && NextFocused.Enabled && NextFocused.Visible)
+            {
+                CanvasHost.Focus(NextFocused);
+            }
+        }
+    }
+
+    private string BuildDesignChromeSignature()
+    {
+        var Doc = CurrentDocument;
+        var RefW = Doc is null ? 1280 : (int)MathF.Round(Doc.ReferenceSize.Width);
+        var RefH = Doc is null ? 720 : (int)MathF.Round(Doc.ReferenceSize.Height);
+        var PrevW = (int)MathF.Round(PreviewWidth);
+        var PrevH = (int)MathF.Round(PreviewHeight);
+        var ZoomPct = (int)MathF.Round(Zoom * 100.0f);
+
+        var Builder = new StringBuilder();
+        Builder.Append(Mode)
+            .Append('|').Append(ActiveSampleName)
+            .Append('|').Append(RefW).Append('x').Append(RefH)
+            .Append('|').Append(PrevW).Append('x').Append(PrevH)
+            .Append('|').Append(ZoomPct)
+            .Append('|').Append(AutoFit ? '1' : '0');
+        if (Doc is not null && Doc.DesignSamples.Count > 0)
+        {
+            var SortedKeys = Doc.DesignSamples.Keys.OrderBy(K => K, StringComparer.Ordinal).ToArray();
+            for (var Index = 0; Index < SortedKeys.Length; Index++)
+            {
+                Builder.Append('|').Append(SortedKeys[Index]);
+            }
+        }
+        return Builder.ToString();
+    }
+
+    private void RebuildTopToolbarControls()
+    {
+        var Row = TopToolbarRow;
+        if (Row is null)
+        {
+            return;
+        }
+        Row.ClearChildren();
+
+        var IsDesign = string.Equals(Mode, "Design", StringComparison.Ordinal);
+        var IsPreview = string.Equals(Mode, "Preview", StringComparison.Ordinal);
+        Row.AddChild(CreateDesignToolbarButton(
+            "uiEditorModeDesign",
+            "Design",
+            "editor.ui-mode:Design",
+            IsDesign));
+        Row.AddChild(CreateDesignToolbarButton(
+            "uiEditorModePreview",
+            "Preview",
+            "editor.ui-mode:Preview",
+            IsPreview));
+        Row.AddChild(CreateDesignToolbarDivider());
+
+        Row.AddChild(CreateDesignToolbarButton(
+            "uiEditorZoomOut",
+            "-",
+            "editor.ui-zoom:out",
+            false));
+        Row.AddChild(CreateDesignToolbarButton(
+            "uiEditorZoomReset",
+            $"{MathF.Round(Zoom * 100.0f):0}%",
+            "editor.ui-zoom:reset",
+            false));
+        Row.AddChild(CreateDesignToolbarButton(
+            "uiEditorZoomIn",
+            "+",
+            "editor.ui-zoom:in",
+            false));
+        Row.AddChild(CreateDesignToolbarDivider());
+
+        Row.AddChild(CreateDesignToolbarButton(
+            "uiEditorFit",
+            "Fit",
+            "editor.ui-fit",
+            AutoFit));
+        Row.AddChild(CreateDesignToolbarButton(
+            "uiEditorActualSize",
+            "1:1",
+            "editor.ui-actual-size",
+            !AutoFit));
+
+        var Doc = CurrentDocument;
+        if (Doc is not null && Doc.DesignSamples.Count > 0)
+        {
+            Row.AddChild(CreateDesignToolbarDivider());
+            Row.AddChild(CreateDesignToolbarLabel("Sample", AssetEditorRetainedUi.TextSecondaryColor));
+
+            var SortedSamples = Doc.DesignSamples.Keys
+                .OrderBy(Key => Key, StringComparer.Ordinal)
+                .ToArray();
+            var SampleSelect = new SelectWidget
+            {
+                Id = "uiEditorSampleSelect",
+                SelectedValue = ActiveSampleName,
+                Enabled = true,
+                Focusable = true,
+                ActionName = "editor.ui-sample:",
+                Style = AssetEditorRetainedUi.SelectControlStyle,
+                Slot = new UiLayoutSlot
+                {
+                    Width = UiAxisSize.Fixed(116.0f),
+                    Height = UiAxisSize.Fixed(24.0f),
+                    VerticalAlignment = UiAlignment.Center,
+                },
+            };
+            var Options = new UiSelectOption[SortedSamples.Length];
+            for (var Index = 0; Index < SortedSamples.Length; Index++)
+            {
+                Options[Index] = new UiSelectOption(SortedSamples[Index], SortedSamples[Index]);
+            }
+            SampleSelect.SetOptions(Options);
+            SampleSelect.SelectionChanged += NextSample =>
+            {
+                TryHandleAction("editor.ui-sample:" + Uri.EscapeDataString(NextSample));
+            };
+            Row.AddChild(SampleSelect);
+        }
+    }
+
+    private void RebuildPreviewBarControls()
+    {
+        var Row = PreviewBarRow;
+        if (Row is null)
+        {
+            return;
+        }
+        Row.ClearChildren();
+
+        var PrevW = (int)MathF.Round(PreviewWidth);
+        var PrevH = (int)MathF.Round(PreviewHeight);
+
+        Row.AddChild(CreateDesignToolbarLabel("Preview", AssetEditorRetainedUi.TextSecondaryColor));
+        Row.AddChild(CreateDesignDimensionInput(
+            "uiPreviewWidth",
+            PrevW.ToString(CultureInfo.InvariantCulture),
+            "editor.ui-preview:width:"));
+        Row.AddChild(CreateDesignToolbarLabel("x", AssetEditorRetainedUi.TextMutedColor));
+        Row.AddChild(CreateDesignDimensionInput(
+            "uiPreviewHeight",
+            PrevH.ToString(CultureInfo.InvariantCulture),
+            "editor.ui-preview:height:"));
+        Row.AddChild(CreateDesignToolbarDivider());
+
+        Row.AddChild(CreateDesignToolbarButton(
+            "uiPreviewSize720p",
+            "720p",
+            "editor.ui-preview-size:1280:720",
+            PrevW == 1280 && PrevH == 720));
+        Row.AddChild(CreateDesignToolbarButton(
+            "uiPreviewSize1080p",
+            "1080p",
+            "editor.ui-preview-size:1920:1080",
+            PrevW == 1920 && PrevH == 1080));
+        Row.AddChild(CreateDesignToolbarButton(
+            "uiPreviewSize1440p",
+            "1440p",
+            "editor.ui-preview-size:2560:1440",
+            PrevW == 2560 && PrevH == 1440));
+        Row.AddChild(CreateDesignToolbarButton(
+            "uiPreviewSizeWide",
+            "Wide",
+            "editor.ui-preview-size:2560:1080",
+            PrevW == 2560 && PrevH == 1080));
+        Row.AddChild(CreateDesignToolbarButton(
+            "uiPreviewSizePortrait",
+            "Portrait",
+            "editor.ui-preview-size:720:1280",
+            PrevW == 720 && PrevH == 1280));
+    }
+
+    private void UpdateFooterText()
+    {
+        var Footer = FooterTextWidget;
+        if (Footer is null)
+        {
+            return;
+        }
+        var Doc = CurrentDocument;
+        var RefW = Doc is null ? 1280 : (int)MathF.Round(Doc.ReferenceSize.Width);
+        var RefH = Doc is null ? 720 : (int)MathF.Round(Doc.ReferenceSize.Height);
+        var PrevW = (int)MathF.Round(PreviewWidth);
+        var PrevH = (int)MathF.Round(PreviewHeight);
+        var DpiScale = Math.Clamp(MathF.Min(PrevW / (float)Math.Max(1, RefW), PrevH / (float)Math.Max(1, RefH)), 0.05f, 16.0f);
+        var ZoomTag = AutoFit ? $"Fit {MathF.Round(Zoom * 100.0f):0}%" : $"{MathF.Round(Zoom * 100.0f):0}%";
+        Footer.Text = $"{Mode} | Ref {RefW}x{RefH} | Preview {PrevW}x{PrevH} | DPI {DpiScale:0.##}x | {ZoomTag}";
+    }
+
+    private ButtonWidget CreateDesignToolbarButton(
+        string Id,
+        string Label,
+        string Action,
+        bool Selected)
+    {
+        var Button = new ButtonWidget
+        {
+            Id = Id,
+            Text = Label,
+            Enabled = true,
+            Focusable = true,
+            IsSelected = Selected,
+            ActionName = Action,
+            Style = Selected ? DesignToolbarSelectedButtonStyle : DesignToolbarButtonStyle,
+            Slot = new UiLayoutSlot
+            {
+                Width = UiAxisSize.Auto,
+                Height = UiAxisSize.Fixed(24.0f),
+                VerticalAlignment = UiAlignment.Center,
+            },
+        };
+        Button.Clicked += () =>
+        {
+            TryHandleAction(Action);
+        };
+        return Button;
+    }
+
+    private TextInputWidget CreateDesignDimensionInput(
+        string Id,
+        string Value,
+        string ActionPrefix)
+    {
+        var Input = new TextInputWidget
+        {
+            Id = Id,
+            Value = Value,
+            ReadOnly = false,
+            Enabled = true,
+            Focusable = true,
+            ActionName = ActionPrefix,
+            KeepFocusOnSubmit = true,
+            Style = DesignCompactInputStyle,
+            Slot = new UiLayoutSlot
+            {
+                Width = UiAxisSize.Fixed(54.0f),
+                Height = UiAxisSize.Fixed(22.0f),
+                VerticalAlignment = UiAlignment.Center,
+            },
+        };
+        Input.TextCommitted += Committed =>
+        {
+            TryHandleAction(ActionPrefix + Committed.Trim());
+        };
+        return Input;
+    }
+
+    private static TextWidget CreateDesignToolbarLabel(string Text, UiColor Color)
+    {
+        return new TextWidget
+        {
+            Text = Text,
+            HitTestVisible = false,
+            Slot = new UiLayoutSlot
+            {
+                Width = UiAxisSize.Auto,
+                Height = UiAxisSize.Fixed(22.0f),
+                VerticalAlignment = UiAlignment.Center,
+            },
+            LocalStyle = new UiLocalStyleOverrides
+            {
+                FontSize = 11.0f,
+                TextColor = Color,
+                VerticalAlignment = UiVerticalAlignment.Center,
+            },
+        };
+    }
+
+    private static PanelWidget CreateDesignToolbarDivider()
+    {
+        return new PanelWidget
+        {
+            HitTestVisible = false,
+            Slot = new UiLayoutSlot
+            {
+                Width = UiAxisSize.Fixed(1.0f),
+                Height = UiAxisSize.Fixed(18.0f),
+                VerticalAlignment = UiAlignment.Center,
+                Margin = UiThickness.Symmetric(2.0f, 0.0f),
+            },
+            LocalStyle = new UiLocalStyleOverrides
+            {
+                BackgroundColor = AssetEditorRetainedUi.BorderColor,
+            },
+        };
+    }
+
+    private UiWidget? FindScreenWidgetById(string NodeId)
+    {
+        if (string.IsNullOrEmpty(NodeId))
+        {
+            return null;
+        }
+        return FindWidgetRecursive(ArtboardViewport?.ScreenRoot, NodeId);
+    }
+
+    private static UiWidget? FindWidgetRecursive(UiWidget? Current, string Id)
+    {
+        if (Current is null)
+        {
+            return null;
+        }
+        if (string.Equals(Current.Id, Id, StringComparison.Ordinal))
+        {
+            return Current;
+        }
+        for (var Index = 0; Index < Current.Children.Count; Index++)
+        {
+            var Found = FindWidgetRecursive(Current.Children[Index], Id);
+            if (Found is not null)
+            {
+                return Found;
+            }
+        }
+        return null;
+    }
+
+    private bool IsWidgetInsideScreenRoot(UiWidget? Candidate)
+    {
+        var ScreenRoot = ArtboardViewport?.ScreenRoot;
+        if (Candidate is null || ScreenRoot is null)
+        {
+            return false;
+        }
+        for (var Cursor = Candidate; Cursor is not null; Cursor = Cursor.Parent)
+        {
+            if (ReferenceEquals(Cursor, ScreenRoot))
+            {
+                return true;
+            }
+        }
+        return false;
+    }
 
     private void UpdateCanvas(float DeltaSeconds)
     {
+        EnsureDesignChromeInitialized();
         if (DeltaSeconds > 0.0f && ActiveScreenInstance is not null)
         {
             if (string.Equals(Mode, "Preview", StringComparison.Ordinal))
@@ -299,14 +984,15 @@ internal sealed partial class UiAssetEditorInstance
         UiEditorHostBridge.UpdateCanvasHost(
             Context,
             CanvasHost,
-            "uiEditorDesignCanvas",
+            DesignViewportElementId,
             DeltaSeconds,
-            CurrentDocument?.ReferenceSize.Width ?? 1280.0f,
-            CurrentDocument?.ReferenceSize.Height ?? 720.0f);
+            MathF.Max(800.0f, CurrentDocument?.ReferenceSize.Width ?? 1280.0f),
+            MathF.Max(520.0f, CurrentDocument?.ReferenceSize.Height ?? 720.0f));
     }
 
     private void SyncArtboardParameters()
     {
+        EnsureDesignChromeInitialized();
         var Viewport = ArtboardViewport;
         if (Viewport is null || CurrentDocument is null)
         {
@@ -325,11 +1011,13 @@ internal sealed partial class UiAssetEditorInstance
         Viewport.PanOffsetX = PanOffsetX;
         Viewport.PanOffsetY = PanOffsetY;
         Viewport.InvalidateLayout();
+        SyncDesignChromeIfNeeded(false);
         UpdateCanvas(0.0f);
     }
 
     private void RebuildCanvas(bool Force = false)
     {
+        EnsureDesignChromeInitialized();
         var Sig = $"{Document.Revision}|{Mode}|{ActiveSampleName}";
         if (!Force && string.Equals(LastCanvasSignature, Sig, StringComparison.Ordinal))
         {
@@ -342,10 +1030,12 @@ internal sealed partial class UiAssetEditorInstance
         ActiveScreenInstance = null;
         LiveDiagnostics.Clear();
 
+        var Viewport = ArtboardViewport!;
         if (CurrentDocument is null)
         {
-            ArtboardViewport = null;
-            CanvasHost.Root = null;
+            Viewport.PaintOverlay = null;
+            Viewport.SetScreenRoot(null);
+            SyncDesignChromeIfNeeded(false);
             UpdateCanvas(0.0f);
             return;
         }
@@ -395,29 +1085,19 @@ internal sealed partial class UiAssetEditorInstance
 
         CanvasHost.Theme = ActiveScreenInstance.Theme;
 
-        var Viewport = new UiArtboardViewportWidget
-        {
-            Id = "ui-editor-artboard",
-            Slot = new UiLayoutSlot
-            {
-                Width = UiAxisSize.Fill(),
-                Height = UiAxisSize.Fill(),
-            },
-            PreviewWidth = PreviewWidth,
-            PreviewHeight = PreviewHeight,
-            ReferenceWidth = MathF.Max(1.0f, CurrentDocument.ReferenceSize.Width),
-            ReferenceHeight = MathF.Max(1.0f, CurrentDocument.ReferenceSize.Height),
-            AutoFit = AutoFit,
-            Zoom = Zoom,
-            PanX = PanX,
-            PanY = PanY,
-            PanOffsetX = PanOffsetX,
-            PanOffsetY = PanOffsetY,
-            PaintOverlay = IsPreviewMode ? null : PaintDesignSelection,
-        };
+        Viewport.PreviewWidth = PreviewWidth;
+        Viewport.PreviewHeight = PreviewHeight;
+        Viewport.ReferenceWidth = MathF.Max(1.0f, CurrentDocument.ReferenceSize.Width);
+        Viewport.ReferenceHeight = MathF.Max(1.0f, CurrentDocument.ReferenceSize.Height);
+        Viewport.AutoFit = AutoFit;
+        Viewport.Zoom = Zoom;
+        Viewport.PanX = PanX;
+        Viewport.PanY = PanY;
+        Viewport.PanOffsetX = PanOffsetX;
+        Viewport.PanOffsetY = PanOffsetY;
+        Viewport.PaintOverlay = IsPreviewMode ? null : PaintDesignSelection;
         Viewport.SetScreenRoot(ActiveScreenInstance.Root);
-        ArtboardViewport = Viewport;
-        CanvasHost.Root = Viewport;
+        SyncDesignChromeIfNeeded(false);
         UpdateCanvas(0.0f);
     }
 
@@ -449,21 +1129,40 @@ internal sealed partial class UiAssetEditorInstance
         out bool Handled,
         out string ResultFragment)
     {
-        if (string.Equals(Mode, "Preview", StringComparison.Ordinal))
+        EnsureDesignChromeInitialized();
+        var Viewport = ArtboardViewport;
+        var Fx = (float)X;
+        var Fy = (float)Y;
+
+        if (ActiveDrag != DragOperationKind.None)
         {
-            var DispatchX = X;
-            var DispatchY = Y;
-            var ViewportRef = ArtboardViewport;
-            if (ViewportRef is not null)
+            Handled = true;
+            if (EventKind == 0)
             {
-                var (MappedX, MappedY) = ViewportRef.ScreenToLogical(X, Y);
-                DispatchX = (int)MathF.Round(MappedX);
-                DispatchY = (int)MathF.Round(MappedY);
+                ApplyActiveDrag(Fx - DragStartX, Fy - DragStartY);
+                ResultFragment = BuildDesignPointerFragment(SelectedNodeId);
+                return true;
             }
-            var PreviewOk = CanvasHost.DispatchPointer(
+            if (EventKind == 2 || EventKind == 3 || EventKind == 5)
+            {
+                FinishActiveDrag(EventKind == 3 || EventKind == 5);
+                SyncDesignChromeIfNeeded(false);
+                RetainedPanes.SyncAll();
+                Context.FlushRetainedPaneInput();
+                ResultFragment = BuildDesignPointerFragment(SelectedNodeId);
+                return true;
+            }
+            ResultFragment = BuildDesignPointerFragment(SelectedNodeId);
+            return true;
+        }
+
+        var InsideArtboard = Viewport is not null && Viewport.ArrangedBounds.Contains(Fx, Fy);
+        if (CanvasHost.ActivePopup is not null || PointerCapturedByChrome || EventKind == 5 || !InsideArtboard)
+        {
+            var ChromeOk = CanvasHost.DispatchPointer(
                 EventKind,
-                DispatchX,
-                DispatchY,
+                X,
+                Y,
                 Button,
                 Buttons,
                 Modifiers,
@@ -472,24 +1171,90 @@ internal sealed partial class UiAssetEditorInstance
                 ExpectedElementId,
                 out Handled,
                 out ResultFragment);
+            if (ChromeOk)
+            {
+                if (EventKind == 1 && Handled)
+                {
+                    PointerCapturedByChrome = true;
+                }
+                else if (EventKind == 2 || EventKind == 3 || EventKind == 5)
+                {
+                    PointerCapturedByChrome = false;
+                }
+                if (ActiveScreenInstance is not null)
+                {
+                    ActiveScreenInstance.Session.FlushDirty();
+                }
+                SyncDesignChromeIfNeeded(false);
+                RetainedPanes.SyncAll();
+                UpdateCanvas(0.0f);
+                Context.FlushRetainedPaneInput();
+            }
+            else if (EventKind == 2 || EventKind == 3 || EventKind == 5)
+            {
+                PointerCapturedByChrome = false;
+            }
+            return ChromeOk;
+        }
+
+        if (EventKind == 1 && CanvasHost.Focused is not null && !IsWidgetInsideScreenRoot(CanvasHost.Focused))
+        {
+            CanvasHost.Focus(null);
+        }
+
+        if (string.Equals(Mode, "Preview", StringComparison.Ordinal))
+        {
+            var (MappedX, MappedY) = Viewport!.ScreenToLogical(Fx, Fy);
+            var DispatchX = (int)MathF.Round(MappedX);
+            var DispatchY = (int)MathF.Round(MappedY);
+            var PreviewOk = false;
+            var Root = DesignPaneRoot;
+            if (Root is not null)
+            {
+                Root.RouteHitTestToArtboardOnly = true;
+            }
+            try
+            {
+                PreviewOk = CanvasHost.DispatchPointer(
+                    EventKind,
+                    DispatchX,
+                    DispatchY,
+                    Button,
+                    Buttons,
+                    Modifiers,
+                    WheelX,
+                    WheelY,
+                    ExpectedElementId,
+                    out Handled,
+                    out ResultFragment);
+            }
+            finally
+            {
+                if (Root is not null)
+                {
+                    Root.RouteHitTestToArtboardOnly = false;
+                }
+            }
             if (PreviewOk && Handled && ActiveScreenInstance is not null)
             {
                 ActiveScreenInstance.Session.FlushDirty();
+                SyncDesignChromeIfNeeded(false);
+                RetainedPanes.SyncAll();
                 UpdateCanvas(0.0f);
+                Context.FlushRetainedPaneInput();
             }
             return PreviewOk;
         }
 
         Handled = true;
-        var Fx = (float)X;
-        var Fy = (float)Y;
-        var Viewport = ArtboardViewport;
-
         if (EventKind == 4)
         {
             var Factor = WheelY > 0.0f ? 1.1f : 0.9f;
             Zoom = Math.Clamp(Zoom * Factor, 0.25f, 4.0f);
             SyncArtboardParameters();
+            SyncDesignChromeIfNeeded(false);
+            RetainedPanes.SyncAll();
+            Context.FlushRetainedPaneInput();
             ResultFragment = BuildDesignPointerFragment(SelectedNodeId);
             return true;
         }
@@ -509,7 +1274,7 @@ internal sealed partial class UiAssetEditorInstance
 
             if (Button == 1 && CurrentDocument is not null && Viewport is not null)
             {
-                var SelectedWidget = CanvasHost.FindById(SelectedNodeId);
+                var SelectedWidget = FindScreenWidgetById(SelectedNodeId);
                 if (SelectedWidget is not null && !string.Equals(SelectedNodeId, CurrentDocument.Root.Id, StringComparison.Ordinal))
                 {
                     var SelectedScreenBox = Viewport.LogicalToScreen(SelectedWidget.ArrangedBounds);
@@ -528,7 +1293,10 @@ internal sealed partial class UiAssetEditorInstance
                 {
                     SelectedNodeId = Hit.Id;
                     SyncArtboardParameters();
-                    var TargetWidget = CanvasHost.FindById(Hit.Id);
+                    SyncDesignChromeIfNeeded(false);
+                    RetainedPanes.SyncAll();
+                    Context.FlushRetainedPaneInput();
+                    var TargetWidget = FindScreenWidgetById(Hit.Id);
                     if (!IsReadOnly && TargetWidget is not null && !string.Equals(Hit.Id, CurrentDocument.Root.Id, StringComparison.Ordinal))
                     {
                         StartGeometryDrag(DragOperationKind.Move, Fx, Fy, TargetWidget);
@@ -536,20 +1304,6 @@ internal sealed partial class UiAssetEditorInstance
                 }
             }
 
-            ResultFragment = BuildDesignPointerFragment(SelectedNodeId);
-            return true;
-        }
-
-        if (EventKind == 0 && ActiveDrag != DragOperationKind.None)
-        {
-            ApplyActiveDrag(Fx - DragStartX, Fy - DragStartY);
-            ResultFragment = BuildDesignPointerFragment(SelectedNodeId);
-            return true;
-        }
-
-        if ((EventKind == 2 || EventKind == 3) && ActiveDrag != DragOperationKind.None)
-        {
-            FinishActiveDrag(EventKind == 3);
             ResultFragment = BuildDesignPointerFragment(SelectedNodeId);
             return true;
         }
@@ -568,6 +1322,33 @@ internal sealed partial class UiAssetEditorInstance
         out bool Handled,
         out string ResultFragment)
     {
+        EnsureDesignChromeInitialized();
+        var Focused = CanvasHost.Focused;
+        var ChromeHasFocus = Focused is not null && !IsWidgetInsideScreenRoot(Focused);
+        var ChromeHasPopup = CanvasHost.ActivePopup is not null && !IsWidgetInsideScreenRoot(CanvasHost.ActivePopup);
+        if (ChromeHasFocus || ChromeHasPopup)
+        {
+            var ChromeKeyOk = CanvasHost.DispatchKey(
+                EventKind,
+                KeyCode,
+                Modifiers,
+                TextUtf8,
+                out Handled,
+                out ResultFragment);
+            if (ChromeKeyOk)
+            {
+                if (ActiveScreenInstance is not null)
+                {
+                    ActiveScreenInstance.Session.FlushDirty();
+                }
+                SyncDesignChromeIfNeeded(false);
+                RetainedPanes.SyncAll();
+                UpdateCanvas(0.0f);
+                Context.FlushRetainedPaneInput();
+            }
+            return ChromeKeyOk;
+        }
+
         if (string.Equals(Mode, "Preview", StringComparison.Ordinal))
         {
             var PreviewOk = CanvasHost.DispatchKey(
@@ -580,7 +1361,10 @@ internal sealed partial class UiAssetEditorInstance
             if (PreviewOk && Handled && ActiveScreenInstance is not null)
             {
                 ActiveScreenInstance.Session.FlushDirty();
+                SyncDesignChromeIfNeeded(false);
+                RetainedPanes.SyncAll();
                 UpdateCanvas(0.0f);
+                Context.FlushRetainedPaneInput();
             }
             return PreviewOk;
         }
@@ -611,6 +1395,13 @@ internal sealed partial class UiAssetEditorInstance
             }
         }
 
+        if (Handled)
+        {
+            SyncDesignChromeIfNeeded(false);
+            RetainedPanes.SyncAll();
+            Context.FlushRetainedPaneInput();
+        }
+
         ResultFragment = "\"focusBefore\":null,\"focusAfter\":null,\"eventPath\":[]";
         return true;
     }
@@ -627,7 +1418,7 @@ internal sealed partial class UiAssetEditorInstance
 
         void Visit(UiWidgetNode Node)
         {
-            var Widget = CanvasHost.FindById(Node.Id);
+            var Widget = FindScreenWidgetById(Node.Id);
             if (Widget is not null && Widget.Visible && Widget.ArrangedBounds.Contains(LogicalX, LogicalY))
             {
                 Best = Node;
@@ -725,7 +1516,7 @@ internal sealed partial class UiAssetEditorInstance
         });
         CurrentDocument = CurrentDocument.WithRoot(Replaced);
 
-        var LiveWidget = CanvasHost.FindById(SelectedNodeId);
+        var LiveWidget = FindScreenWidgetById(SelectedNodeId);
         if (LiveWidget is not null)
         {
             LiveWidget.Slot = NextSlot.ToRuntimeSlot();
@@ -775,7 +1566,7 @@ internal sealed partial class UiAssetEditorInstance
             return;
         }
         var Viewport = ArtboardViewport;
-        var Target = CanvasHost.FindById(SelectedNodeId);
+        var Target = FindScreenWidgetById(SelectedNodeId);
         if (Viewport is null || Target is null || !Target.Visible)
         {
             return;

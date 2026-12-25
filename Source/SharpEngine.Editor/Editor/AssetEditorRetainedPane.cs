@@ -261,12 +261,14 @@ internal sealed class AssetEditorRetainedPaneSet : IDisposable
             return;
         }
 
-        var PreviousScroll = Entry.Host.Root as ScrollViewWidget;
+        var PreviousFocusedId = Entry.Host.Focused?.Id;
+
+        var PreviousScroll = FindFirstDescendant<ScrollViewWidget>(Entry.Host.Root);
         var PreviousScrollId = PreviousScroll?.Id ?? string.Empty;
         var SavedScrollX = PreviousScroll?.ScrollX ?? 0.0f;
         var SavedScrollY = PreviousScroll?.ScrollY ?? 0.0f;
 
-        var PreviousTree = Entry.Host.Root as TreeViewWidget;
+        var PreviousTree = FindFirstDescendant<TreeViewWidget>(Entry.Host.Root);
         var PreviousTreeId = PreviousTree?.Id ?? string.Empty;
         var SavedTreeScroll = PreviousTree?.ScrollOffset ?? 0.0f;
 
@@ -274,7 +276,16 @@ internal sealed class AssetEditorRetainedPaneSet : IDisposable
         Entry.LastSignature = Signature;
         Entry.HasSyncedOnce = true;
 
-        var NextScroll = Entry.Host.Root as ScrollViewWidget;
+        if (!string.IsNullOrEmpty(PreviousFocusedId))
+        {
+            var NextFocused = Entry.Host.FindById(PreviousFocusedId);
+            if (NextFocused is not null && NextFocused.Focusable && NextFocused.Enabled && NextFocused.Visible)
+            {
+                Entry.Host.Focus(NextFocused);
+            }
+        }
+
+        var NextScroll = FindFirstDescendant<ScrollViewWidget>(Entry.Host.Root);
         if (PreviousScroll is not null &&
             NextScroll is not null &&
             !string.IsNullOrEmpty(PreviousScrollId) &&
@@ -290,7 +301,7 @@ internal sealed class AssetEditorRetainedPaneSet : IDisposable
             Entry.HasPendingScroll = false;
         }
 
-        var NextTree = Entry.Host.Root as TreeViewWidget;
+        var NextTree = FindFirstDescendant<TreeViewWidget>(Entry.Host.Root);
         if (PreviousTree is not null &&
             NextTree is not null &&
             !string.IsNullOrEmpty(PreviousTreeId) &&
@@ -352,7 +363,7 @@ internal sealed class AssetEditorRetainedPaneSet : IDisposable
         if (Entry.HasPendingScroll)
         {
             Entry.HasPendingScroll = false;
-            var Scroll = Entry.Host.Root as ScrollViewWidget;
+            var Scroll = FindFirstDescendant<ScrollViewWidget>(Entry.Host.Root);
             if (Scroll is not null)
             {
                 Scroll.ScrollX = Entry.PendingScrollX;
@@ -363,7 +374,7 @@ internal sealed class AssetEditorRetainedPaneSet : IDisposable
         if (Entry.HasPendingTreeScroll)
         {
             Entry.HasPendingTreeScroll = false;
-            var Tree = Entry.Host.Root as TreeViewWidget;
+            var Tree = FindFirstDescendant<TreeViewWidget>(Entry.Host.Root);
             if (Tree is not null)
             {
                 Tree.ScrollOffset = Entry.PendingTreeScrollOffset;
@@ -374,6 +385,28 @@ internal sealed class AssetEditorRetainedPaneSet : IDisposable
         {
             Entry.Host.Update(0.0f, Width, Height);
         }
+    }
+
+    private static TWidget? FindFirstDescendant<TWidget>(UiWidget? Root) where TWidget : UiWidget
+    {
+        if (Root is null)
+        {
+            return null;
+        }
+        var DirectMatch = Root as TWidget;
+        if (DirectMatch is not null)
+        {
+            return DirectMatch;
+        }
+        for (var Index = 0; Index < Root.Children.Count; Index++)
+        {
+            var ChildMatch = FindFirstDescendant<TWidget>(Root.Children[Index]);
+            if (ChildMatch is not null)
+            {
+                return ChildMatch;
+            }
+        }
+        return null;
     }
 }
 
@@ -471,7 +504,7 @@ internal static class AssetEditorRetainedUi
         TransitionSeconds = 0.05f,
     };
 
-    private static readonly UiInteractiveStyle SelectControlStyle = new()
+    public static readonly UiInteractiveStyle SelectControlStyle = new()
     {
         StyleId = "asset-editor.select",
         TargetKind = "Select",
@@ -504,6 +537,16 @@ internal static class AssetEditorRetainedUi
         FontSize = 11.5f,
         Padding = UiThickness.Symmetric(6.0f, 3.0f),
         TransitionSeconds = 0.05f,
+        Parts = new Dictionary<string, UiPartStyle>(StringComparer.Ordinal)
+        {
+            ["dropdown"] = new UiPartStyle(
+                Background: UiBrush.Solid(SurfaceElevatedColor),
+                BorderColor: AccentColor,
+                CornerRadius: 4.0f,
+                BorderThickness: 1.0f),
+            ["arrow"] = new UiPartStyle(
+                TextColor: TextSecondaryColor),
+        },
     };
 
     private static readonly UiInteractiveStyle CheckBoxControlStyle = new()
@@ -799,7 +842,7 @@ internal static class AssetEditorRetainedUi
             Enabled = !ReadOnly,
             Focusable = !ReadOnly,
             ActionName = ReadOnly ? string.Empty : (ActionName ?? string.Empty),
-            KeepFocusOnSubmit = false,
+            KeepFocusOnSubmit = true,
             Style = EditableInputStyle,
             Slot = new UiLayoutSlot
             {
@@ -927,7 +970,7 @@ internal static class AssetEditorRetainedUi
                 Enabled = !ReadOnly,
                 Focusable = !ReadOnly,
                 ActionName = ReadOnly ? string.Empty : (Axis.ActionName ?? string.Empty),
-                KeepFocusOnSubmit = false,
+                KeepFocusOnSubmit = true,
                 Style = CompactVectorInputStyle,
                 Slot = new UiLayoutSlot
                 {

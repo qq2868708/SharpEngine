@@ -381,6 +381,7 @@ internal static class UiEditorToolsConsolidationValidation
             ValidateSceneHierarchyAndContentManagerTools(Runtime, AssertCheck);
             ValidateInspectorTool(Runtime, AssertCheck);
             ValidateMilestoneFAssetEditorsRetainedUi(EngineRootPath, ProjectRootPath, Runtime, AssertCheck);
+            ValidateMilestoneGUiDocumentEditorRetainedUi(ProjectRootPath, Runtime, AssertCheck);
         }
 
         void ValidateMilestoneFAssetEditorsRetainedUi(
@@ -750,6 +751,184 @@ internal static class UiEditorToolsConsolidationValidation
                 AssertCheck(PreviewHost is not null && DetailsHost is not null && DetailsHost.Root is not null &&
                       Waveform is not null && Waveform.Children.Count > 0,
                     "MilestoneF: MediaAssetEditorInstance (Audio) registers Retained UI preview/details panes and renders audioWaveform bars");
+            }
+        }
+
+        void ValidateMilestoneGUiDocumentEditorRetainedUi(
+            string TempRootDir,
+            EditorRuntime LiveEditorRuntime,
+            Action<bool, string> AssertCheck)
+        {
+            var MilestoneGDir = Path.Combine(TempRootDir, "MilestoneGRetainedUiDocEditor");
+            Directory.CreateDirectory(MilestoneGDir);
+            var Registry = LiveEditorRuntime.Assets;
+            AssertCheck(Registry is not null,
+                "MilestoneG: EditorRuntime exposes AssetRegistry for UI Document editor verification");
+            if (Registry is null)
+            {
+                return;
+            }
+
+            // 1. Read-only Engine .sui document: all 6 Retained UI hosts, narrow layout safety, and read-only guards
+            var EngineUiDoc = Registry.Assets.FirstOrDefault(Asset =>
+                Asset.Exists &&
+                Asset.Source == AssetSource.Engine &&
+                string.Equals(Asset.Type, UiDocumentAsset.AssetType, StringComparison.OrdinalIgnoreCase));
+            AssertCheck(EngineUiDoc is not null,
+                "MilestoneG: Engine AssetRegistry contains a read-only Engine UiDocument asset");
+            if (EngineUiDoc is not null)
+            {
+                var EngineUiDocPath = Registry.ResolvePath(EngineUiDoc);
+                AssertCheck(!string.IsNullOrEmpty(EngineUiDocPath),
+                    "MilestoneG: Engine UiDocument asset resolves to a file path");
+                if (!string.IsNullOrEmpty(EngineUiDocPath))
+                {
+                    var ReadOnlyContext = new EditorAssetOpenContext(
+                        LiveEditorRuntime,
+                        EngineUiDoc,
+                        EngineUiDocPath,
+                        "ui-editor",
+                        "val-mg-ui-ro");
+                    using var ReadOnlyUiEditor = new UiAssetEditorInstance(ReadOnlyContext);
+                    ReadOnlyUiEditor.Update(0.016f);
+
+                    var DesignHost = ReadOnlyUiEditor.GetPaneUiHost("design");
+                    var ElementsHost = ReadOnlyUiEditor.GetPaneUiHost("elements");
+                    var ControlsHost = ReadOnlyUiEditor.GetPaneUiHost("controls");
+                    var InspectorHost = ReadOnlyUiEditor.GetPaneUiHost("inspector");
+                    var DiagnosticsHost = ReadOnlyUiEditor.GetPaneUiHost("diagnostics");
+                    var SourceHost = ReadOnlyUiEditor.GetPaneUiHost("source");
+
+                    var DesignMarkup = ReadOnlyUiEditor.BuildPaneMarkup("design");
+                    var InspectorMarkup = ReadOnlyUiEditor.BuildPaneMarkup("inspector");
+                    AssertCheck(
+                        DesignHost is not null && DesignHost.Root is not null &&
+                        ElementsHost is not null && ElementsHost.Root is not null &&
+                        ControlsHost is not null && ControlsHost.Root is not null &&
+                        InspectorHost is not null && InspectorHost.Root is not null &&
+                        DiagnosticsHost is not null && DiagnosticsHost.Root is not null &&
+                        SourceHost is not null && SourceHost.Root is not null &&
+                        DesignMarkup.Contains("data-native-ui-canvas=\"ui-editor:val-mg-ui-ro\"", StringComparison.Ordinal) &&
+                        InspectorMarkup.Contains("data-native-ui-canvas=\"ui-editor:val-mg-ui-ro:inspector\"", StringComparison.Ordinal),
+                        "MilestoneG: UiAssetEditorInstance exposes all 6 Retained UI hosts (design/elements/controls/inspector/diagnostics/source) and viewport slots");
+
+                    if (DesignHost is not null && ElementsHost is not null && ControlsHost is not null && InspectorHost is not null)
+                    {
+                        DesignHost.Update(0.016f, 520.0f, 420.0f);
+                        ElementsHost.Update(0.016f, 240.0f, 480.0f);
+                        ControlsHost.Update(0.016f, 240.0f, 480.0f);
+                        InspectorHost.Update(0.016f, 260.0f, 540.0f);
+
+                        var DocNameInput = InspectorHost.FindById("uiDocName") as TextInputWidget;
+                        var NodeNameInput = InspectorHost.FindById("uiNodeName") as TextInputWidget;
+                        var AnimStopAllBtn = InspectorHost.FindById("uiAnimStopAll") as ButtonWidget;
+                        var AnimFadeInBtn = InspectorHost.FindById("uiAnimPresetFadeIn") as ButtonWidget;
+                        var TreeDeleteBtn = ElementsHost.FindById("uiTreeDelete") as ButtonWidget;
+                        var PaletteButtonBtn = ControlsHost.FindById("uiPalette-Button") as ButtonWidget;
+                        var TreeSearchInput = ElementsHost.FindById("uiTreeSearch") as TextInputWidget;
+                        var PaletteSearchInput = ControlsHost.FindById("uiPaletteSearch") as TextInputWidget;
+
+                        AssertCheck(
+                            DocNameInput is not null && !DocNameInput.Enabled && !DocNameInput.Focusable && string.IsNullOrEmpty(DocNameInput.ActionName) &&
+                            NodeNameInput is not null && !NodeNameInput.Enabled && !NodeNameInput.Focusable && string.IsNullOrEmpty(NodeNameInput.ActionName) &&
+                            AnimFadeInBtn is not null && !AnimFadeInBtn.Enabled && !AnimFadeInBtn.Focusable && string.IsNullOrEmpty(AnimFadeInBtn.ActionName) &&
+                            TreeDeleteBtn is not null && !TreeDeleteBtn.Enabled && !TreeDeleteBtn.Focusable && string.IsNullOrEmpty(TreeDeleteBtn.ActionName) &&
+                            PaletteButtonBtn is not null && !PaletteButtonBtn.Enabled && !PaletteButtonBtn.Focusable && string.IsNullOrEmpty(PaletteButtonBtn.ActionName) &&
+                            AnimStopAllBtn is not null && AnimStopAllBtn.Enabled && string.Equals(AnimStopAllBtn.ActionName, "editor.ui-anim:stopAll", StringComparison.Ordinal),
+                            "MilestoneG: Read-only Engine .sui enforces Enabled=false, Focusable=false, ActionName=\"\" on mutating controls while keeping uiAnimStopAll enabled");
+
+                        AssertCheck(
+                            DocNameInput is not null && DocNameInput.ArrangedBounds.Width > 10.0f && DocNameInput.ArrangedBounds.Right <= 260.5f &&
+                            TreeSearchInput is not null && TreeSearchInput.ArrangedBounds.Width > 10.0f && TreeSearchInput.ArrangedBounds.Right <= 240.5f &&
+                            PaletteSearchInput is not null && PaletteSearchInput.ArrangedBounds.Width > 10.0f && PaletteSearchInput.ArrangedBounds.Right <= 240.5f,
+                            "MilestoneG: Narrow Retained UI panes (240px elements/controls, 260px inspector) arrange cleanly without horizontal clipping");
+                    }
+                }
+            }
+
+            // 2. Writable Project .sui document: TreeViewWidget, palette/inspector scrolls, design chrome & cross-pane sync
+            var WritableUiPath = Path.Combine(MilestoneGDir, "ProbeScreen.sui");
+            File.WriteAllText(
+                WritableUiPath,
+                """
+                {
+                  "$schema": "https://sharpengine.dev/schemas/ui-document-v2.json",
+                  "schemaVersion": 2,
+                  "name": "MilestoneGProbe",
+                  "referenceSize": { "width": 1280, "height": 720 },
+                  "root": {
+                    "id": "mg-root",
+                    "type": "VerticalStack",
+                    "slot": { "widthMode": "Fill", "width": 1, "heightMode": "Fill", "height": 1 },
+                    "props": { "gap": 8 },
+                    "children": [
+                      {
+                        "id": "mg-title",
+                        "type": "Text",
+                        "slot": { "widthMode": "Fill", "width": 1, "heightMode": "Auto", "height": 0 },
+                        "props": { "text": "Hello Milestone G" }
+                      },
+                      {
+                        "id": "mg-action",
+                        "type": "Button",
+                        "slot": { "widthMode": "Fixed", "width": 160, "heightMode": "Fixed", "height": 32 },
+                        "props": { "text": "Click Me" }
+                      }
+                    ]
+                  }
+                }
+                """);
+            var WritableUiDescriptor = new AssetDescriptor
+            {
+                Id = "project://ui/mg-probe-screen",
+                Type = UiDocumentAsset.AssetType,
+                Name = "MilestoneGProbe",
+                RelativePath = "UI/ProbeScreen.sui",
+                Source = AssetSource.Project,
+            };
+            using (var WritableUiEditor = new UiAssetEditorInstance(
+                new EditorAssetOpenContext(LiveEditorRuntime, WritableUiDescriptor, WritableUiPath, "ui-editor", "val-mg-ui-rw")))
+            {
+                WritableUiEditor.Update(0.016f);
+
+                var DesignHost = WritableUiEditor.GetPaneUiHost("design");
+                var ElementsHost = WritableUiEditor.GetPaneUiHost("elements");
+                var ControlsHost = WritableUiEditor.GetPaneUiHost("controls");
+                var InspectorHost = WritableUiEditor.GetPaneUiHost("inspector");
+
+                var WidgetTree = ElementsHost?.FindById("uiWidgetTree") as TreeViewWidget;
+                var PaletteScroll = ControlsHost?.FindById("uiEditorPalette") as ScrollViewWidget;
+                var InspectorScroll = InspectorHost?.FindById("uiEditorInspector") as ScrollViewWidget;
+                var DesignCanvas = DesignHost?.FindById("uiEditorDesignCanvas");
+                var ModeDesignBtn = DesignHost?.FindById("uiEditorModeDesign") as ButtonWidget;
+                var ModePreviewBtn = DesignHost?.FindById("uiEditorModePreview") as ButtonWidget;
+                var FooterText = DesignHost?.FindById("uiDesignFooterText") as TextWidget;
+                var PaletteAddBtn = ControlsHost?.FindById("uiPalette-Button") as ButtonWidget;
+
+                var InitialRows = WidgetTree?.Rows.Count ?? 0;
+                AssertCheck(
+                    WidgetTree is not null && InitialRows == 3 &&
+                    PaletteScroll is not null && PaletteScroll.Slot.ClipContent &&
+                    InspectorScroll is not null && InspectorScroll.Slot.ClipContent &&
+                    DesignCanvas is not null && ModeDesignBtn is not null && ModePreviewBtn is not null && FooterText is not null &&
+                    PaletteAddBtn is not null && PaletteAddBtn.Enabled && PaletteAddBtn.Focusable,
+                    "MilestoneG: Writable UiAssetEditorInstance mounts uiWidgetTree, uiEditorPalette scroll, uiEditorInspector scroll, and Design chrome + uiEditorDesignCanvas");
+
+                WritableUiEditor.TryHandleAction("editor.ui-add:Text");
+                WritableUiEditor.TryHandleAction("editor.ui-doc:name:Synced Milestone G");
+                WritableUiEditor.TryHandleAction("editor.ui-mode:Preview");
+                WritableUiEditor.Update(0.016f);
+
+                var WidgetTreeAfter = ElementsHost?.FindById("uiWidgetTree") as TreeViewWidget;
+                var DocNameAfter = InspectorHost?.FindById("uiDocName") as TextInputWidget;
+                var FooterTextAfter = DesignHost?.FindById("uiDesignFooterText") as TextWidget;
+                AssertCheck(
+                    WritableUiEditor.IsDirty &&
+                    WidgetTreeAfter is not null && WidgetTreeAfter.Rows.Count == InitialRows + 1 &&
+                    DocNameAfter is not null && string.Equals(DocNameAfter.Value, "Synced Milestone G", StringComparison.Ordinal) &&
+                    string.Equals(WritableUiEditor.Describe()["mode"]?.GetValue<string>(), "Preview", StringComparison.Ordinal) &&
+                    FooterTextAfter is not null && FooterTextAfter.Text.Contains("Preview", StringComparison.Ordinal),
+                    "MilestoneG: Adding widget, editing document name, and toggling Preview mode sync across elements/inspector/design Retained UI hosts");
             }
         }
 

@@ -701,25 +701,34 @@ internal static class UiCompositionAuthoringValidation
 
         Check(Editor.TryHandleAction("editor.ui-doc:controller:val.slot-ctrl"),
             "UI Editor assigns a UI Controller to the open .sui document");
-        var InspectorMarkup = Editor.BuildPaneMarkup("inspector");
-        Check(InspectorMarkup.Contains("uiDocSyncControllerSlots", StringComparison.Ordinal),
+        var InspectorHost = Editor.GetPaneUiHost("inspector");
+        Check(InspectorHost?.FindById("uiDocSyncControllerSlots") is not null,
             "UI Editor Inspector exposes Create Missing Bound Widgets action when required slots are absent");
         Check(Editor.TryHandleAction("editor.ui-doc:syncControllerSlots"),
             "Create Missing Bound Widgets action creates missing [UiBindWidget] nodes automatically");
 
-        var SourceMarkup = Editor.BuildPaneMarkup("source");
-        var TreeMarkup = Editor.BuildPaneMarkup("elements");
-        Check(SourceMarkup.Contains("slot-btn", StringComparison.Ordinal) &&
-            TreeMarkup.Contains("[C# Bound]", StringComparison.Ordinal) &&
-            TreeMarkup.Contains("#slot-btn", StringComparison.Ordinal) &&
-            TreeMarkup.Contains("#slot-label", StringComparison.Ordinal),
+        var SourceHost = Editor.GetPaneUiHost("source");
+        var SourceHasSlotBtn = SourceHost?.Root is not null &&
+            CollectTexts(SourceHost.Root).Any(Text => Text.Contains("slot-btn", StringComparison.Ordinal));
+        var ElementsHost = Editor.GetPaneUiHost("elements");
+        var WidgetTree = ElementsHost?.FindById("uiWidgetTree") as TreeViewWidget;
+        Check(SourceHasSlotBtn &&
+            WidgetTree is not null &&
+            WidgetTree.Rows.Any(Row =>
+                Row.Detail.Contains("[C# Bound]", StringComparison.Ordinal) &&
+                Row.Detail.Contains("#slot-btn", StringComparison.Ordinal)) &&
+            WidgetTree.Rows.Any(Row =>
+                Row.Detail.Contains("[C# Bound]", StringComparison.Ordinal) &&
+                Row.Detail.Contains("#slot-label", StringComparison.Ordinal)),
             "Widget Tree annotates nodes referenced by UiController [UiBindWidget] with [C# Bound]");
 
         Check(Editor.TryHandleAction("editor.ui-behavior:add:val.pulse-behavior") &&
             Editor.TryHandleAction("editor.ui-behavior:prop:val.pulse-behavior:rate:3.25"),
             "UI Editor Inspector adds UiBehavior components and edits their [UiProperty] parameters");
-        var AfterBehaviorTree = Editor.BuildPaneMarkup("elements");
-        Check(AfterBehaviorTree.Contains("[1 Behavior]", StringComparison.Ordinal),
+        var AfterElementsHost = Editor.GetPaneUiHost("elements");
+        var AfterWidgetTree = AfterElementsHost?.FindById("uiWidgetTree") as TreeViewWidget;
+        Check(AfterWidgetTree is not null &&
+            AfterWidgetTree.Rows.Any(Row => Row.Detail.Contains("[1 Behavior]", StringComparison.Ordinal)),
             "Widget Tree reflects attached behavior count after adding a UiBehavior");
         Check(Editor.TryHandleAction("editor.ui-behavior:remove:val.pulse-behavior"),
             "UI Editor Inspector removes attached UiBehavior cleanly");

@@ -14,465 +14,6 @@ internal sealed partial class UiAssetEditorInstance
         string TypeName,
         bool Writable);
 
-    private string BuildDesignPaneMarkup()
-    {
-        var Doc = CurrentDocument;
-        var RefW = Doc is null ? 1280 : (int)MathF.Round(Doc.ReferenceSize.Width);
-        var RefH = Doc is null ? 720 : (int)MathF.Round(Doc.ReferenceSize.Height);
-        var PrevW = (int)MathF.Round(PreviewWidth);
-        var PrevH = (int)MathF.Round(PreviewHeight);
-        var DpiScale = Math.Clamp(MathF.Min(PrevW / (float)Math.Max(1, RefW), PrevH / (float)Math.Max(1, RefH)), 0.05f, 16.0f);
-
-        var Markup = new StringBuilder();
-        Markup.Append("<div class=\"viewport3d\">");
-        Markup.Append("<div class=\"ui-editor-toolbar\">");
-        Markup.Append("<div class=\"ui-toolbar-group\">");
-        Markup.Append(UiEditorHostBridge.BuildButton(
-            "uiEditorModeDesign",
-            "Design",
-            "editor.ui-mode:Design",
-            true,
-            Mode == "Design" ? "asset-button selected" : "asset-button"));
-        Markup.Append(UiEditorHostBridge.BuildButton(
-            "uiEditorModePreview",
-            "Preview",
-            "editor.ui-mode:Preview",
-            true,
-            Mode == "Preview" ? "asset-button selected" : "asset-button"));
-        Markup.Append("</div>");
-        Markup.Append("<div class=\"ui-toolbar-divider\"></div>");
-        Markup.Append("<div class=\"ui-toolbar-group\">");
-        Markup.Append(UiEditorHostBridge.BuildButton("uiEditorZoomOut", "-", "editor.ui-zoom:out"));
-        Markup.Append(UiEditorHostBridge.BuildButton("uiEditorZoomReset", $"{MathF.Round(Zoom * 100.0f):0}%", "editor.ui-zoom:reset"));
-        Markup.Append(UiEditorHostBridge.BuildButton("uiEditorZoomIn", "+", "editor.ui-zoom:in"));
-        Markup.Append("</div>");
-        Markup.Append("<div class=\"ui-toolbar-divider\"></div>");
-        Markup.Append("<div class=\"ui-toolbar-group\">");
-        Markup.Append(UiEditorHostBridge.BuildButton(
-            "uiEditorFit",
-            "Fit",
-            "editor.ui-fit",
-            true,
-            AutoFit ? "asset-button selected" : "asset-button"));
-        Markup.Append(UiEditorHostBridge.BuildButton(
-            "uiEditorActualSize",
-            "1:1",
-            "editor.ui-actual-size",
-            true,
-            !AutoFit ? "asset-button selected" : "asset-button"));
-        Markup.Append("</div>");
-        if (Doc is not null && Doc.DesignSamples.Count > 0)
-        {
-            var SampleOptions = Doc.DesignSamples.Keys
-                .OrderBy(K => K, StringComparer.Ordinal)
-                .Select(K => (Uri.EscapeDataString(K), K));
-            Markup.Append("<div class=\"ui-toolbar-divider\"></div>");
-            Markup.Append("<div class=\"ui-toolbar-group\">");
-            Markup.Append("<span class=\"ui-toolbar-label\">Sample</span>");
-            Markup.Append(UiValueEditors.ChoiceInput(
-                "uiEditorSampleSelect",
-                Uri.EscapeDataString(ActiveSampleName),
-                SampleOptions,
-                "editor.ui-sample:",
-                false));
-            Markup.Append("</div>");
-        }
-        Markup.Append("</div>");
-        Markup.Append("<div class=\"ui-preview-controls\">")
-            .Append("<div class=\"ui-toolbar-group\">")
-            .Append("<span class=\"ui-toolbar-label\">Preview</span>")
-            .Append(UiValueEditors.Input(new UiValueInput("uiPreviewWidth", PrevW.ToString(CultureInfo.InvariantCulture), "editor.ui-preview:width:", Kind: "integer")))
-            .Append("<span class=\"ui-toolbar-label\">x</span>")
-            .Append(UiValueEditors.Input(new UiValueInput("uiPreviewHeight", PrevH.ToString(CultureInfo.InvariantCulture), "editor.ui-preview:height:", Kind: "integer")))
-            .Append("</div>")
-            .Append("<div class=\"ui-toolbar-divider\"></div>")
-            .Append("<div class=\"ui-toolbar-group\">")
-            .Append(UiEditorHostBridge.BuildButton("uiPreviewSize720p", "720p", "editor.ui-preview-size:1280:720", true, PrevW == 1280 && PrevH == 720 ? "asset-button selected" : "asset-button"))
-            .Append(UiEditorHostBridge.BuildButton("uiPreviewSize1080p", "1080p", "editor.ui-preview-size:1920:1080", true, PrevW == 1920 && PrevH == 1080 ? "asset-button selected" : "asset-button"))
-            .Append(UiEditorHostBridge.BuildButton("uiPreviewSize1440p", "1440p", "editor.ui-preview-size:2560:1440", true, PrevW == 2560 && PrevH == 1440 ? "asset-button selected" : "asset-button"))
-            .Append(UiEditorHostBridge.BuildButton("uiPreviewSizeWide", "Wide", "editor.ui-preview-size:2560:1080", true, PrevW == 2560 && PrevH == 1080 ? "asset-button selected" : "asset-button"))
-            .Append(UiEditorHostBridge.BuildButton("uiPreviewSizePortrait", "Portrait", "editor.ui-preview-size:720:1280", true, PrevW == 720 && PrevH == 1280 ? "asset-button selected" : "asset-button"))
-            .Append("</div>")
-            .Append("</div>");
-        Markup.Append("<viewport id=\"uiEditorDesignCanvas\" data-native-ui-canvas=\"")
-            .Append(AssetEditorInstanceUtilities.EscapeAttribute(SlotId))
-            .Append("\" tabindex=\"0\" />");
-        var ZoomTag = AutoFit ? $"Fit {MathF.Round(Zoom * 100.0f):0}%" : $"{MathF.Round(Zoom * 100.0f):0}%";
-        Markup.Append("<div class=\"viewport3d-footer\"><span>")
-            .Append(AssetEditorInstanceUtilities.Escape($"{Mode} | Ref {RefW}x{RefH} | Preview {PrevW}x{PrevH} | DPI {DpiScale:0.##}x | {ZoomTag}"))
-            .Append("</span></div></div>");
-        return Markup.ToString();
-    }
-
-    private string BuildHierarchyPaneMarkup()
-    {
-        if (CurrentDocument is null)
-        {
-            return "<div class=\"ui-editor-empty\">Parse error in .sui document.</div>";
-        }
-
-        var BoundNodeIds = new HashSet<string>(StringComparer.Ordinal);
-        if (!string.IsNullOrWhiteSpace(CurrentDocument.Controller))
-        {
-            UiControllerMetadata? CtrlMeta = null;
-            if (UiControllerRegistry.TryGetMetadata(CurrentDocument.Controller, out CtrlMeta) && CtrlMeta is not null)
-            {
-                for (var Index = 0; Index < CtrlMeta.WidgetSlots.Count; Index++)
-                {
-                    BoundNodeIds.Add(CtrlMeta.WidgetSlots[Index].WidgetId);
-                }
-                for (var Index = 0; Index < CtrlMeta.ControllerSlots.Count; Index++)
-                {
-                    BoundNodeIds.Add(CtrlMeta.ControllerSlots[Index].NodeId);
-                }
-            }
-        }
-
-        var TreeNodes = new List<UiTreeNode>();
-        var ByKey = new Dictionary<string, UiWidgetNode>(StringComparer.Ordinal);
-        CollectTreeNodes(CurrentDocument.Root, null, TreeNodes, ByKey);
-
-        var Included = string.IsNullOrEmpty(TreeSearch) ? null : ComputeIncludedTreeKeys(CurrentDocument.Root);
-        var Visible = UiTreeProjection.Visible(TreeNodes, CollapsedTreeNodes, Included);
-        var Rows = Visible.Select(Entry =>
-        {
-            var Node = ByKey[Entry.Key];
-            var IsRef = string.Equals(Node.Type, "WidgetUse", StringComparison.Ordinal);
-            var Display = string.IsNullOrWhiteSpace(Node.Name) ? Node.Id : Node.Name;
-            var Detail = IsRef
-                ? $"REF / {Node.Props.ComponentAsset} / #{Node.Id}"
-                : $"{Node.Type} / #{Node.Id}";
-            if (BoundNodeIds.Contains(Node.Id))
-            {
-                Detail += " · [C# Bound]";
-            }
-            if (Node.Behaviors.Count == 1)
-            {
-                Detail += " · [1 Behavior]";
-            }
-            else if (Node.Behaviors.Count > 1)
-            {
-                Detail += $" · [{Node.Behaviors.Count} Behaviors]";
-            }
-            return new UiTreeRow(
-                Node.Id,
-                Display,
-                Detail,
-                EditorResourceUris.IconSource(ResolveWidgetIcon(Node.Type)),
-                Entry.Depth,
-                string.Equals(Node.Id, SelectedNodeId, StringComparison.Ordinal),
-                Entry.HasChildren,
-                Entry.Expanded,
-                "editor.ui-select:" + Uri.EscapeDataString(Node.Id),
-                "editor.ui-tree-toggle:" + Uri.EscapeDataString(Node.Id),
-                "uiTreeNode-" + Node.Id,
-                "uiTreeToggle-" + Node.Id,
-                ToggleEnabled: string.IsNullOrEmpty(TreeSearch),
-                RowClass: IsRef ? "reference" : string.Empty);
-        }).ToArray();
-
-        WidgetTreeView.SetRows(Rows);
-
-        var Selected = FindSelectedNode();
-        var IsSelectedRef = Selected is not null &&
-            string.Equals(Selected.Type, "WidgetUse", StringComparison.Ordinal) &&
-            !string.IsNullOrWhiteSpace(Selected.Props.ComponentAsset);
-
-        var Markup = new StringBuilder("<div class=\"ui-tree-panel\">");
-        Markup.Append("<div class=\"ui-tree-search-bar\"><input id=\"uiTreeSearch\" type=\"text\" class=\"ui-tree-search\" value=\"")
-            .Append(AssetEditorInstanceUtilities.EscapeAttribute(TreeSearch))
-            .Append("\" placeholder=\"Search name, type or id\" data-change-action=\"editor.ui-tree-search:\" />")
-            .Append(UiEditorHostBridge.BuildButton("uiTreeClear", "Clear", "editor.ui-tree-search:", true, "ui-tool-button"))
-            .Append("</div>");
-        Markup.Append("<div class=\"ui-element-tools ui-tree-tools\">")
-            .Append(UiEditorHostBridge.BuildButton("uiTreeExpand", "Expand", "editor.ui-tree-expand", true, "ui-tool-button"))
-            .Append(UiEditorHostBridge.BuildButton("uiTreeCollapse", "Collapse", "editor.ui-tree-collapse", true, "ui-tool-button"))
-            .Append(UiEditorHostBridge.BuildButton("uiTreeMoveUp", "Up", "editor.asset-command:move-up", CanExecuteCommand("move-up"), "ui-tool-button"))
-            .Append(UiEditorHostBridge.BuildButton("uiTreeMoveDown", "Down", "editor.asset-command:move-down", CanExecuteCommand("move-down"), "ui-tool-button"))
-            .Append(UiEditorHostBridge.BuildButton("uiTreeDuplicate", "Dup", "editor.asset-command:duplicate", CanExecuteCommand("duplicate"), "ui-tool-button"))
-            .Append(UiEditorHostBridge.BuildButton("uiTreeDelete", "Del", "editor.asset-command:delete", CanExecuteCommand("delete"), "ui-tool-button"));
-        if (IsSelectedRef)
-        {
-            Markup.Append(UiEditorHostBridge.BuildButton(
-                "uiTreeOpenRef-" + Selected!.Id,
-                "Open Ref",
-                "editor.ui-open-ref:" + Uri.EscapeDataString(Selected.Props.ComponentAsset!),
-                true,
-                "ui-tool-button"));
-        }
-        Markup.Append("</div>");
-        Markup.Append("<div class=\"ui-tree-scroll-slot\"><div id=\"uiWidgetTree\" class=\"ui-element-hierarchy\">")
-            .Append(WidgetTreeView.BuildLayout(default))
-            .Append("</div></div></div>");
-        return Markup.ToString();
-    }
-
-    private static void CollectTreeNodes(
-        UiWidgetNode Node,
-        string? ParentId,
-        List<UiTreeNode> Output,
-        Dictionary<string, UiWidgetNode> ByKey)
-    {
-        Output.Add(new UiTreeNode(Node.Id, ParentId));
-        ByKey[Node.Id] = Node;
-        if (string.Equals(Node.Type, "WidgetUse", StringComparison.Ordinal))
-        {
-            return;
-        }
-        for (var Index = 0; Index < Node.Children.Count; Index++)
-        {
-            CollectTreeNodes(Node.Children[Index], Node.Id, Output, ByKey);
-        }
-    }
-
-    private HashSet<string> ComputeIncludedTreeKeys(UiWidgetNode Root)
-    {
-        var Included = new HashSet<string>(StringComparer.Ordinal);
-        Visit(Root, []);
-        return Included;
-
-        void Visit(UiWidgetNode Node, List<string> Ancestors)
-        {
-            var MatchText = $"{Node.Name} {Node.Type} {Node.Id} {Node.StyleId} {Node.Props.ComponentAsset}";
-            var Matches = MatchText.Contains(TreeSearch, StringComparison.OrdinalIgnoreCase);
-            if (Matches)
-            {
-                Included.Add(Node.Id);
-                for (var I = 0; I < Ancestors.Count; I++)
-                {
-                    Included.Add(Ancestors[I]);
-                }
-            }
-            if (string.Equals(Node.Type, "WidgetUse", StringComparison.Ordinal))
-            {
-                return;
-            }
-            Ancestors.Add(Node.Id);
-            for (var I = 0; I < Node.Children.Count; I++)
-            {
-                Visit(Node.Children[I], Ancestors);
-            }
-            Ancestors.RemoveAt(Ancestors.Count - 1);
-        }
-    }
-
-    private static string ResolveWidgetIcon(string TypeName)
-    {
-        return TypeName switch
-        {
-            "Canvas" or "Overlay" or "ScrollView" or "SplitPanel" or "Panel" or "WrapStack" or "UniformGrid" => "control-container",
-            "HorizontalStack" => "control-horizontal",
-            "VerticalStack" => "control-vertical",
-            "Slot" => "control-slot",
-            "WidgetUse" => "control-reference",
-            "If" => "filter",
-            "Repeat" => "reset",
-            "Text" => "control-text",
-            "Image" => "texture",
-            "Button" => "control-button",
-            "TextInput" or "NumberInput" => "control-input",
-            "CheckBox" => "control-checkbox",
-            "Select" => "list",
-            "Slider" => "control-slider",
-            "ProgressBar" => "control-progress",
-            "ColorPicker" => "style",
-            "TreeView" or "ListView" => "list",
-            _ => "ui",
-        };
-    }
-
-    private sealed record PaletteEntry(
-        string Id,
-        string Label,
-        string Badge,
-        string Action,
-        string IconUri,
-        string SearchKey,
-        bool Enabled);
-
-    private static readonly (string Key, string Label, string Badge, string[] Types)[] BuiltinPaletteCategories =
-    [
-        ("Panel", "Panel", "Panel", ["Canvas", "Overlay", "HorizontalStack", "VerticalStack", "WrapStack", "UniformGrid", "ScrollView", "SplitPanel"]),
-        ("Common", "Common", "Common", ["Panel", "Text", "Image", "Button", "CheckBox", "ProgressBar", "Slider"]),
-        ("Input", "Input", "Input", ["TextInput", "NumberInput", "Select", "ColorPicker", "TreeView", "ListView"]),
-        ("Primitives", "Primitives", "Template", ["Slot", "WidgetUse", "If", "Repeat"]),
-    ];
-
-    private string BuildPalettePaneMarkup()
-    {
-        var HasQuery = !string.IsNullOrWhiteSpace(PaletteSearch);
-        var Query = PaletteSearch.Trim();
-        var Markup = new StringBuilder("<div id=\"uiEditorPalette\" class=\"ui-control-palette\">");
-        Markup.Append("<div class=\"ui-palette-search-bar\"><img class=\"ui-palette-search-icon\" src=\"")
-            .Append(AssetEditorInstanceUtilities.EscapeAttribute(EditorResourceUris.IconSource("search")))
-            .Append("\" /><input id=\"uiPaletteSearch\" type=\"text\" class=\"ui-palette-search\" value=\"")
-            .Append(AssetEditorInstanceUtilities.EscapeAttribute(PaletteSearch))
-            .Append("\" placeholder=\"Search Palette\" data-change-action=\"editor.ui-palette-search:\" />");
-        if (HasQuery)
-        {
-            Markup.Append(UiEditorHostBridge.BuildButton("uiPaletteClear", "Clear", "editor.ui-palette-search:", true, "ui-tool-button"));
-        }
-        Markup.Append("</div><div class=\"ui-palette-scroll\">");
-
-        foreach (var Category in BuiltinPaletteCategories)
-        {
-            var Entries = new List<PaletteEntry>(Category.Types.Length);
-            for (var Index = 0; Index < Category.Types.Length; Index++)
-            {
-                var TypeName = Category.Types[Index];
-                Entries.Add(new PaletteEntry(
-                    "uiPalette-" + TypeName,
-                    TypeName,
-                    Category.Badge,
-                    "editor.ui-add:" + TypeName,
-                    EditorResourceUris.IconSource(ResolveWidgetIcon(TypeName)),
-                    $"{TypeName} {Category.Label}",
-                    !IsReadOnly));
-            }
-            AppendPaletteCategory(Markup, Category.Key, Category.Label, Entries, HasQuery, Query, ShowEmptyNote: false);
-        }
-
-        var Customs = UiCustomWidgetRegistry.AllMetadata();
-        var CustomGroups = new Dictionary<string, List<PaletteEntry>>(StringComparer.OrdinalIgnoreCase);
-        var UserCreatedEntries = new List<PaletteEntry>();
-
-        var Assets = Context.Runtime.Assets?.Assets;
-        if (Assets is not null)
-        {
-            var ReusableDocs = Assets
-                .Where(Item => Item.Exists &&
-                    string.Equals(Item.Type, "UiDocument", StringComparison.OrdinalIgnoreCase) &&
-                    !string.Equals(Item.Id, Asset.Id, StringComparison.OrdinalIgnoreCase) &&
-                    !string.Equals(Item.Id, "engine://ui/main", StringComparison.OrdinalIgnoreCase))
-                .OrderBy(Item => Item.Name, StringComparer.OrdinalIgnoreCase)
-                .ThenBy(Item => Item.Id, StringComparer.OrdinalIgnoreCase);
-            foreach (var DocDesc in ReusableDocs)
-            {
-                var Cyclic = WouldReferenceCreateCycle(DocDesc.Id);
-                UserCreatedEntries.Add(new PaletteEntry(
-                    "uiPaletteAsset-" + SanitizeDomId(DocDesc.Id),
-                    DocDesc.Name,
-                    Cyclic ? "Cycle" : "Sub-UI",
-                    "editor.ui-add-ref:" + Uri.EscapeDataString(DocDesc.Id),
-                    EditorResourceUris.IconSource("control-reference"),
-                    $"{DocDesc.Name} {DocDesc.Id} User Created Sub-UI",
-                    !IsReadOnly && !Cyclic));
-            }
-        }
-
-        for (var Index = 0; Index < Customs.Count; Index++)
-        {
-            var Meta = Customs[Index];
-            var Payload = "CustomWidget:" + Uri.EscapeDataString(Meta.TypeId);
-            var Entry = new PaletteEntry(
-                "uiPaletteCustom-" + SanitizeDomId(Meta.TypeId),
-                Meta.DisplayName,
-                "C#",
-                "editor.ui-add:" + Payload,
-                EditorResourceUris.IconSource("ui"),
-                $"{Meta.DisplayName} {Meta.TypeId} {Meta.Category}",
-                !IsReadOnly);
-            if (string.IsNullOrWhiteSpace(Meta.Category) ||
-                string.Equals(Meta.Category, "Custom", StringComparison.OrdinalIgnoreCase) ||
-                string.Equals(Meta.Category, "User Created", StringComparison.OrdinalIgnoreCase))
-            {
-                UserCreatedEntries.Add(Entry);
-            }
-            else
-            {
-                List<PaletteEntry>? Bucket;
-                if (!CustomGroups.TryGetValue(Meta.Category, out Bucket))
-                {
-                    Bucket = new List<PaletteEntry>();
-                    CustomGroups[Meta.Category] = Bucket;
-                }
-                Bucket.Add(Entry);
-            }
-        }
-
-        foreach (var Group in CustomGroups.OrderBy(Pair => Pair.Key, StringComparer.OrdinalIgnoreCase))
-        {
-            AppendPaletteCategory(Markup, "Custom-" + Group.Key, Group.Key, Group.Value, HasQuery, Query, ShowEmptyNote: false);
-        }
-
-        AppendPaletteCategory(Markup, "UserCreated", "User Created", UserCreatedEntries, HasQuery, Query, ShowEmptyNote: true);
-
-        Markup.Append("</div></div>");
-        return Markup.ToString();
-    }
-
-    private void AppendPaletteCategory(
-        StringBuilder Markup,
-        string CategoryKey,
-        string CategoryLabel,
-        IReadOnlyList<PaletteEntry> Entries,
-        bool HasQuery,
-        string Query,
-        bool ShowEmptyNote)
-    {
-        var Filtered = new List<PaletteEntry>(Entries.Count);
-        for (var Index = 0; Index < Entries.Count; Index++)
-        {
-            var Entry = Entries[Index];
-            if (!HasQuery ||
-                Entry.Label.Contains(Query, StringComparison.OrdinalIgnoreCase) ||
-                Entry.SearchKey.Contains(Query, StringComparison.OrdinalIgnoreCase) ||
-                CategoryLabel.Contains(Query, StringComparison.OrdinalIgnoreCase))
-            {
-                Filtered.Add(Entry);
-            }
-        }
-
-        if (HasQuery && Filtered.Count == 0)
-        {
-            return;
-        }
-
-        var Expanded = HasQuery || !CollapsedPaletteCategories.Contains(CategoryKey);
-        var ChevronUri = EditorResourceUris.IconSource(Expanded ? "chevron-down" : "chevron-right");
-        var HeaderId = "uiPaletteCat-" + SanitizeDomId(CategoryKey);
-        Markup.Append("<button id=\"")
-            .Append(AssetEditorInstanceUtilities.EscapeAttribute(HeaderId))
-            .Append("\" class=\"ui-palette-header")
-            .Append(Expanded ? " expanded" : string.Empty)
-            .Append("\" data-action=\"")
-            .Append(AssetEditorInstanceUtilities.EscapeAttribute("editor.ui-palette-toggle:" + Uri.EscapeDataString(CategoryKey)))
-            .Append("\"><img class=\"ui-palette-chevron\" src=\"")
-            .Append(AssetEditorInstanceUtilities.EscapeAttribute(ChevronUri))
-            .Append("\" /><span class=\"ui-palette-title\">")
-            .Append(AssetEditorInstanceUtilities.Escape(CategoryLabel))
-            .Append("</span><span class=\"ui-palette-count\">")
-            .Append(Filtered.Count.ToString(CultureInfo.InvariantCulture))
-            .Append("</span></button>");
-
-        if (!Expanded)
-        {
-            return;
-        }
-
-        Markup.Append("<div class=\"ui-palette-group\">");
-        if (Filtered.Count == 0 && ShowEmptyNote)
-        {
-            Markup.Append("<div class=\"ui-palette-empty\">Create a sub .sui asset or [UiWidget] class to quick-add here.</div>");
-        }
-        else
-        {
-            for (var Index = 0; Index < Filtered.Count; Index++)
-            {
-                var Entry = Filtered[Index];
-                AppendPaletteButton(
-                    Markup,
-                    Entry.Id,
-                    Entry.Label,
-                    Entry.Badge,
-                    Entry.Action,
-                    Entry.IconUri,
-                    Entry.Enabled);
-            }
-        }
-        Markup.Append("</div>");
-    }
-
     private static string SanitizeDomId(string Raw)
     {
         if (string.IsNullOrEmpty(Raw))
@@ -550,106 +91,184 @@ internal sealed partial class UiAssetEditorInstance
         return false;
     }
 
-    private static void AppendPaletteButton(
-        StringBuilder Markup,
-        string Id,
-        string Label,
-        string Badge,
-        string Action,
-        string IconUri,
-        bool Enabled)
+    private static readonly (string Id, string Label)[] SizeModeOptions =
+    [
+        ("Auto", "Auto"),
+        ("Fixed", "Fixed"),
+        ("Fill", "Fill"),
+        ("Percent", "Percent"),
+    ];
+
+    private static readonly (string Id, string Label)[] AlignmentOptions =
+    [
+        ("Start", "Start"),
+        ("Center", "Center"),
+        ("End", "End"),
+        ("Stretch", "Stretch"),
+    ];
+
+    private static readonly (string Id, string Label)[] OrientationOptions =
+    [
+        ("horizontal", "Horizontal (Left / Right)"),
+        ("vertical", "Vertical (Top / Bottom)"),
+    ];
+
+    private static readonly (string Id, string Label)[] BooleanChoiceOptions =
+    [
+        ("true", "True"),
+        ("false", "False"),
+    ];
+
+    private static readonly (string Id, string Label)[] AnimationPropertyOptions =
+    [
+        ("Opacity", "Opacity"),
+        ("OffsetX", "OffsetX"),
+        ("OffsetY", "OffsetY"),
+        ("Scale", "Scale"),
+        ("BackgroundColor", "BackgroundColor"),
+        ("TextColor", "TextColor"),
+        ("BorderColor", "BorderColor"),
+    ];
+
+    private static readonly (string Id, string Label)[] AnimationEasingOptions =
+    [
+        ("SmoothStep", "SmoothStep"),
+        ("Linear", "Linear"),
+        ("EaseIn", "EaseIn"),
+        ("EaseOut", "EaseOut"),
+        ("EaseInOut", "EaseInOut"),
+        ("BackOut", "BackOut"),
+    ];
+
+    private static readonly (string Id, string Label)[] TwoWayBindingModeOptions =
+    [
+        ("OneWay", "OneWay"),
+        ("TwoWay", "TwoWay"),
+    ];
+
+    private static readonly (string Id, string Label)[] ReadOnlyBindingModeOptions =
+    [
+        ("OneWay", "OneWay (Read-Only)"),
+    ];
+
+    private static readonly UiInteractiveStyle InspectorColorInputStyle = new()
     {
-        Markup.Append("<button id=\"").Append(AssetEditorInstanceUtilities.EscapeAttribute(Id))
-            .Append("\" class=\"ui-palette-item");
-        if (!Enabled)
+        StyleId = "ui-editor.inspector-color-input",
+        TargetKind = "TextInput",
+        Normal = new UiVisualStateStyle
         {
-            Markup.Append(" disabled\" disabled=\"disabled\" aria-disabled=\"true\" tabindex=\"-1\"");
-        }
-        else
+            Background = UiBrush.Solid(AssetEditorRetainedUi.InputBackgroundColor),
+            BorderColor = AssetEditorRetainedUi.InputBorderColor,
+            TextColor = AssetEditorRetainedUi.TextPrimaryColor,
+        },
+        Hovered = new UiVisualStateStyle
         {
-            Markup.Append("\" data-action=\"").Append(AssetEditorInstanceUtilities.EscapeAttribute(Action)).Append('"');
-        }
-        Markup.Append("><img class=\"ui-palette-icon\" src=\"").Append(AssetEditorInstanceUtilities.EscapeAttribute(IconUri))
-            .Append("\" /><span class=\"ui-palette-name\">").Append(AssetEditorInstanceUtilities.Escape(Label))
-            .Append("</span><span class=\"ui-palette-badge\">").Append(AssetEditorInstanceUtilities.Escape(Badge))
-            .Append("</span></button>");
+            Background = UiBrush.Solid(new UiColor(28, 33, 41, 255)),
+            BorderColor = new UiColor(78, 92, 112, 255),
+            TextColor = AssetEditorRetainedUi.TextPrimaryColor,
+        },
+        Focused = new UiVisualStateStyle
+        {
+            Background = UiBrush.Solid(new UiColor(22, 26, 33, 255)),
+            BorderColor = AssetEditorRetainedUi.AccentColor,
+            TextColor = AssetEditorRetainedUi.TextPrimaryColor,
+        },
+        Disabled = new UiVisualStateStyle
+        {
+            Background = UiBrush.Solid(AssetEditorRetainedUi.DisabledInputBackgroundColor),
+            BorderColor = AssetEditorRetainedUi.BorderColor,
+            TextColor = AssetEditorRetainedUi.TextSecondaryColor,
+        },
+        BorderThickness = 1.0f,
+        CornerRadius = 3.0f,
+        FontSize = 11.5f,
+        Padding = UiThickness.Symmetric(6.0f, 3.0f),
+        TransitionSeconds = 0.05f,
+    };
+
+    private string GetInspectorSignature()
+    {
+        return $"{Document.Revision}|{SelectedNodeId}|{IsReadOnly}|{Context.Runtime.Assets?.Assets.Count ?? 0}|{Context.Runtime.UiRuntime.ViewModelContracts.Count}|{UiControllerRegistry.AllMetadata().Count}|{UiBehaviorRegistry.AllMetadata().Count}|{UiCustomWidgetRegistry.AllMetadata().Count}";
     }
 
-    private string BuildDiagnosticsPaneMarkup()
+    private void RebuildInspectorPane(UiHost Host)
     {
-        var Items = GetCombinedDiagnostics();
-        return AssetEditorInstanceUtilities.Diagnostics(Items);
-    }
+        var ScrollRoot = AssetEditorRetainedUi.CreateScrollRoot("uiEditorInspector");
+        var Scroll = ScrollRoot.Scroll;
+        var Content = ScrollRoot.Content;
 
-    private string BuildInspectorPaneMarkup()
-    {
         if (CurrentDocument is null)
         {
-            return "<div class=\"ui-editor-empty\">Document could not be parsed.</div>";
+            Content.AddChild(CreateInspectorEmptyText("Document could not be parsed."));
+            Host.Root = Scroll;
+            return;
         }
 
-        var Markup = new StringBuilder("<div id=\"uiEditorInspector\" class=\"asset-inspector data-asset-properties\">");
-        AppendDocumentInspectorSection(Markup, CurrentDocument);
+        AppendDocumentInspectorSections(Content, CurrentDocument);
 
         var Node = FindSelectedNode();
         if (Node is not null)
         {
             var Parent = FindParentNode(CurrentDocument.Root, Node.Id);
-            AppendSelectedNodeSection(Markup, CurrentDocument, Node, Parent);
+            AppendSelectedNodeSections(Content, CurrentDocument, Node, Parent);
         }
 
-        Markup.Append("</div>");
-        return Markup.ToString();
+        Host.Root = Scroll;
     }
 
-    private static void AppendSectionCardHeader(
-        StringBuilder Markup,
-        string Title,
-        string? Badge = null,
-        string? HeaderActionsMarkup = null)
+    private void AppendDocumentInspectorSections(VerticalStackWidget Content, UiDocumentAsset Doc)
     {
-        Markup.Append("<div class=\"ui-section-card\">");
-        Markup.Append("<div class=\"ui-section-header\">");
-        Markup.Append("<span class=\"ui-section-header-title\">")
-            .Append(AssetEditorInstanceUtilities.Escape(Title))
-            .Append("</span>");
-        if (!string.IsNullOrEmpty(Badge))
-        {
-            Markup.Append("<span class=\"ui-section-badge\">")
-                .Append(AssetEditorInstanceUtilities.Escape(Badge))
-                .Append("</span>");
-        }
-        if (!string.IsNullOrEmpty(HeaderActionsMarkup))
-        {
-            Markup.Append("<div class=\"ui-section-header-actions\">")
-                .Append(HeaderActionsMarkup)
-                .Append("</div>");
-        }
-        Markup.Append("</div>");
+        AppendScreenDocumentSection(Content, Doc);
+        AppendControllerAndBindingsSection(Content, Doc);
+        AppendStyleSheetsSection(Content, Doc);
+        AppendAnimationsSection(Content, Doc);
     }
 
-    private void AppendDocumentInspectorSection(StringBuilder Markup, UiDocumentAsset Doc)
+    private void AppendScreenDocumentSection(VerticalStackWidget Content, UiDocumentAsset Doc)
     {
-        AppendSectionCardHeader(Markup, "Screen Document");
-        Markup.Append("<div class=\"ui-section-body\">");
-        Markup.Append(AssetEditorInstanceUtilities.Field("Name", Doc.Name, "editor.ui-doc:name:", IsReadOnly, Id: "uiDocName"));
-        Markup.Append(UiValueEditors.Vector("Reference Size",
-        [
-            new UiValueInput("uiDocRefW", Doc.ReferenceSize.Width.ToString("0", CultureInfo.InvariantCulture), "editor.ui-doc:refWidth:", IsReadOnly, "number"),
-            new UiValueInput("uiDocRefH", Doc.ReferenceSize.Height.ToString("0", CultureInfo.InvariantCulture), "editor.ui-doc:refHeight:", IsReadOnly, "number"),
-        ], "WH"));
-
-        Markup.Append(UiValueEditors.Reference(
+        var Section = AssetEditorRetainedUi.CreateSectionCard("Screen Document");
+        Section.Body.AddChild(AssetEditorRetainedUi.CreateTextFieldRow(
+            "Name",
+            Doc.Name,
+            IsReadOnly,
+            Value => TryHandleAction("editor.ui-doc:name:" + Value),
+            "uiDocName",
+            null,
+            "editor.ui-doc:name:"));
+        Section.Body.AddChild(AssetEditorRetainedUi.CreateVectorFieldRow(
+            "Reference Size",
+            [
+                (
+                    "W",
+                    "uiDocRefW",
+                    Doc.ReferenceSize.Width.ToString("0", CultureInfo.InvariantCulture),
+                    Value => TryHandleAction("editor.ui-doc:refWidth:" + Value),
+                    "editor.ui-doc:refWidth:"
+                ),
+                (
+                    "H",
+                    "uiDocRefH",
+                    Doc.ReferenceSize.Height.ToString("0", CultureInfo.InvariantCulture),
+                    Value => TryHandleAction("editor.ui-doc:refHeight:" + Value),
+                    "editor.ui-doc:refHeight:"
+                ),
+            ],
+            IsReadOnly));
+        Section.Body.AddChild(AssetEditorRetainedUi.CreateSelectFieldRow(
             "Theme",
             "uiDocTheme",
             Doc.Theme ?? string.Empty,
             UiEditorHostBridge.BuildAssetOptions(Context.Runtime.Assets, "UiTheme", "Default Dark"),
-            "editor.ui-doc:theme:",
-            IsReadOnly));
-        Markup.Append("</div></div>");
+            IsReadOnly,
+            Value => TryHandleAction("editor.ui-doc:theme:" + Value),
+            "editor.ui-doc:theme:"));
+        Content.AddChild(Section.Card);
+    }
 
-        AppendSectionCardHeader(Markup, "Controller & Bindings");
-        Markup.Append("<div class=\"ui-section-body\">");
+    private void AppendControllerAndBindingsSection(VerticalStackWidget Content, UiDocumentAsset Doc)
+    {
+        var Section = AssetEditorRetainedUi.CreateSectionCard("Controller & Bindings");
+
         var ContractOptions = new List<(string Id, string Label)>
         {
             (string.Empty, "(None)"),
@@ -658,13 +277,14 @@ internal sealed partial class UiAssetEditorInstance
         {
             ContractOptions.Add((Contract.Key, Contract.Key));
         }
-        Markup.Append(UiValueEditors.Choice(
+        Section.Body.AddChild(AssetEditorRetainedUi.CreateSelectFieldRow(
             "ViewModel Contract",
             "uiDocContract",
             Doc.ViewModelContract ?? string.Empty,
             ContractOptions,
-            "editor.ui-doc:contract:",
-            IsReadOnly));
+            IsReadOnly,
+            Value => TryHandleAction("editor.ui-doc:contract:" + Value),
+            "editor.ui-doc:contract:"));
 
         var ControllerOptions = new List<(string Id, string Label)>
         {
@@ -677,18 +297,22 @@ internal sealed partial class UiAssetEditorInstance
             ControllerOptions.Add((Item.TypeId, $"{Item.DisplayName} ({Item.TypeId})"));
         }
         UiControllerMetadata? ActiveCtrlMeta = null;
-        if (!string.IsNullOrWhiteSpace(Doc.Controller) &&
-            !UiControllerRegistry.TryGetMetadata(Doc.Controller, out ActiveCtrlMeta))
+        if (!string.IsNullOrWhiteSpace(Doc.Controller))
         {
-            ControllerOptions.Add((Doc.Controller, $"{Doc.Controller} (Unregistered)"));
+            var FoundController = UiControllerRegistry.TryGetMetadata(Doc.Controller, out ActiveCtrlMeta);
+            if (!FoundController)
+            {
+                ControllerOptions.Add((Doc.Controller, $"{Doc.Controller} (Unregistered)"));
+            }
         }
-        Markup.Append(UiValueEditors.Choice(
+        Section.Body.AddChild(AssetEditorRetainedUi.CreateSelectFieldRow(
             "UI Controller",
             "uiDocController",
             Doc.Controller ?? string.Empty,
             ControllerOptions,
-            "editor.ui-doc:controller:",
-            IsReadOnly));
+            IsReadOnly,
+            Value => TryHandleAction("editor.ui-doc:controller:" + Value),
+            "editor.ui-doc:controller:"));
 
         var MissingCount = 0;
         if (ActiveCtrlMeta is not null && ActiveCtrlMeta.WidgetSlots.Count > 0)
@@ -705,37 +329,57 @@ internal sealed partial class UiAssetEditorInstance
                     MissingCount++;
                 }
             }
-            Markup.Append(AssetEditorInstanceUtilities.ReadOnlyField(
+            Section.Body.AddChild(AssetEditorRetainedUi.CreateReadOnlyFieldRow(
                 "Bound Widget Slots",
                 $"{BoundCount} / {ActiveCtrlMeta.WidgetSlots.Count} bound"));
         }
-        Markup.Append("</div>");
-        Markup.Append("<div class=\"ui-card-footer-actions\">")
-            .Append(UiEditorHostBridge.BuildButton(
-                "uiDocCreateController",
-                "Create C# Controller",
-                "editor.ui-doc:createController",
-                !IsReadOnly && !string.IsNullOrWhiteSpace(Context.Runtime.ProjectRoot),
-                "asset-button ui-btn-compact"));
+
+        var FooterActions = new WrapStackWidget
+        {
+            Gap = 6.0f,
+            RowGap = 4.0f,
+            Slot = new UiLayoutSlot
+            {
+                Width = UiAxisSize.Fill(),
+                Height = UiAxisSize.Auto,
+            },
+        };
+        FooterActions.AddChild(AssetEditorRetainedUi.CreateButton(
+            "uiDocCreateController",
+            "Create C# Controller",
+            () => TryHandleAction("editor.ui-doc:createController"),
+            !IsReadOnly && !string.IsNullOrWhiteSpace(Context.Runtime.ProjectRoot),
+            false,
+            false,
+            false,
+            "editor.ui-doc:createController",
+            24.0f));
         if (MissingCount > 0)
         {
-            Markup.Append(UiEditorHostBridge.BuildButton(
+            FooterActions.AddChild(AssetEditorRetainedUi.CreateButton(
                 "uiDocSyncControllerSlots",
                 $"Create Missing Bound Widgets ({MissingCount})",
-                "editor.ui-doc:syncControllerSlots",
+                () => TryHandleAction("editor.ui-doc:syncControllerSlots"),
                 !IsReadOnly,
-                "asset-button ui-btn-compact"));
+                true,
+                false,
+                false,
+                "editor.ui-doc:syncControllerSlots",
+                24.0f));
         }
-        Markup.Append("</div></div>");
+        Section.Body.AddChild(FooterActions);
+        Content.AddChild(Section.Card);
+    }
 
-        AppendSectionCardHeader(Markup, "Style Sheets");
-        Markup.Append("<div class=\"ui-section-body ui-checklist-body\">");
+    private void AppendStyleSheetsSection(VerticalStackWidget Content, UiDocumentAsset Doc)
+    {
+        var Section = AssetEditorRetainedUi.CreateSectionCard("Style Sheets");
         var AvailableStyles = UiEditorHostBridge.BuildAssetOptions(Context.Runtime.Assets, "UiStyle", string.Empty)
             .Where(Option => !string.IsNullOrEmpty(Option.Id))
             .ToArray();
         if (AvailableStyles.Length == 0)
         {
-            Markup.Append("<div class=\"ui-section-empty\">No style sheets available.</div>");
+            Section.Body.AddChild(CreateInspectorEmptyText("No style sheets available."));
         }
         else
         {
@@ -743,39 +387,83 @@ internal sealed partial class UiAssetEditorInstance
             {
                 var Option = AvailableStyles[Index];
                 var Attached = Doc.Styles.Contains(Option.Id, StringComparer.OrdinalIgnoreCase);
-                Markup.Append(UiValueEditors.Boolean(
+                var ToggleAction = "editor.ui-doc:toggleStyle:" + Option.Id;
+                Section.Body.AddChild(AssetEditorRetainedUi.CreateCheckBoxRow(
                     Option.Label,
                     "uiDocStyle-" + Uri.EscapeDataString(Option.Id),
                     Attached,
-                    "editor.ui-doc:toggleStyle:" + Option.Id,
-                    IsReadOnly));
+                    IsReadOnly,
+                    _ => TryHandleAction(ToggleAction),
+                    ToggleAction));
             }
         }
-        Markup.Append("</div></div>");
-
-        AppendAnimationsSection(Markup, Doc);
+        Content.AddChild(Section.Card);
     }
 
-    private void AppendAnimationsSection(StringBuilder Markup, UiDocumentAsset Doc)
+    private void AppendAnimationsSection(VerticalStackWidget Content, UiDocumentAsset Doc)
     {
-        var StopButtonMarkup = UiEditorHostBridge.BuildButton(
+        var StopButton = AssetEditorRetainedUi.CreateButton(
             "uiAnimStopAll",
             "Stop",
-            "editor.ui-anim:stopAll",
+            () => TryHandleAction("editor.ui-anim:stopAll"),
             true,
-            "asset-button ui-btn-compact");
-        AppendSectionCardHeader(Markup, "Animations", HeaderActionsMarkup: StopButtonMarkup);
-        Markup.Append("<div class=\"ui-card-subbar\">")
-            .Append(UiEditorHostBridge.BuildButton("uiAnimPresetFadeIn", "+ FadeIn", "editor.ui-anim:preset:FadeIn", !IsReadOnly, "asset-button ui-btn-compact"))
-            .Append(UiEditorHostBridge.BuildButton("uiAnimPresetPopIn", "+ PopIn", "editor.ui-anim:preset:PopIn", !IsReadOnly, "asset-button ui-btn-compact"))
-            .Append(UiEditorHostBridge.BuildButton("uiAnimPresetPulse", "+ Pulse", "editor.ui-anim:preset:Pulse", !IsReadOnly, "asset-button ui-btn-compact"))
-            .Append("</div>");
-        Markup.Append("<div class=\"ui-section-body\">");
+            false,
+            false,
+            false,
+            "editor.ui-anim:stopAll",
+            22.0f);
+        var BadgeText = Doc.Animations.Count > 0
+            ? Doc.Animations.Count.ToString(CultureInfo.InvariantCulture)
+            : null;
+        var Section = AssetEditorRetainedUi.CreateSectionCard("Animations", BadgeText, StopButton);
+
+        var PresetBar = new WrapStackWidget
+        {
+            Gap = 4.0f,
+            RowGap = 4.0f,
+            Slot = new UiLayoutSlot
+            {
+                Width = UiAxisSize.Fill(),
+                Height = UiAxisSize.Auto,
+            },
+        };
+        PresetBar.AddChild(AssetEditorRetainedUi.CreateButton(
+            "uiAnimPresetFadeIn",
+            "+ FadeIn",
+            () => TryHandleAction("editor.ui-anim:preset:FadeIn"),
+            !IsReadOnly,
+            false,
+            false,
+            false,
+            "editor.ui-anim:preset:FadeIn",
+            22.0f));
+        PresetBar.AddChild(AssetEditorRetainedUi.CreateButton(
+            "uiAnimPresetPopIn",
+            "+ PopIn",
+            () => TryHandleAction("editor.ui-anim:preset:PopIn"),
+            !IsReadOnly,
+            false,
+            false,
+            false,
+            "editor.ui-anim:preset:PopIn",
+            22.0f));
+        PresetBar.AddChild(AssetEditorRetainedUi.CreateButton(
+            "uiAnimPresetPulse",
+            "+ Pulse",
+            () => TryHandleAction("editor.ui-anim:preset:Pulse"),
+            !IsReadOnly,
+            false,
+            false,
+            false,
+            "editor.ui-anim:preset:Pulse",
+            22.0f));
+        Section.Body.AddChild(PresetBar);
 
         if (Doc.Animations.Count == 0)
         {
-            Markup.Append("<div class=\"ui-section-empty\">No animations authored. Add a preset or define \"animations\" in .sui.</div>");
-            Markup.Append("</div></div>");
+            Section.Body.AddChild(CreateInspectorEmptyText(
+                "No animations authored. Add a preset or define \"animations\" in .sui."));
+            Content.AddChild(Section.Card);
             return;
         }
 
@@ -783,83 +471,81 @@ internal sealed partial class UiAssetEditorInstance
             .Where(Node => !string.IsNullOrWhiteSpace(Node.Id))
             .Select(Node => (Node.Id, $"{(string.IsNullOrWhiteSpace(Node.Name) ? Node.Id : Node.Name)} (#{Node.Id})"))
             .ToArray();
-        var PropertyOptions = new (string Id, string Label)[]
-        {
-            ("Opacity", "Opacity"),
-            ("OffsetX", "OffsetX"),
-            ("OffsetY", "OffsetY"),
-            ("Scale", "Scale"),
-            ("BackgroundColor", "BackgroundColor"),
-            ("TextColor", "TextColor"),
-            ("BorderColor", "BorderColor"),
-        };
-        var EasingOptions = new (string Id, string Label)[]
-        {
-            ("SmoothStep", "SmoothStep"),
-            ("Linear", "Linear"),
-            ("EaseIn", "EaseIn"),
-            ("EaseOut", "EaseOut"),
-            ("EaseInOut", "EaseInOut"),
-            ("BackOut", "BackOut"),
-        };
+        var ThemeTokens = ActiveScreenInstance?.Theme ?? UiThemeTokens.DefaultDark;
 
         for (var ClipIndex = 0; ClipIndex < Doc.Animations.Count; ClipIndex++)
         {
-            var Clip = Doc.Animations[ClipIndex];
+            var ClipIdx = ClipIndex;
+            var Clip = Doc.Animations[ClipIdx];
             var Tracks = Clip.Tracks ?? Array.Empty<UiAnimationTrackData>();
-            Markup.Append("<div class=\"ui-subcard ui-behavior-card\">");
-            Markup.Append("<div class=\"ui-subcard-header ui-behavior-card-header\">")
-                .Append("<span class=\"ui-subcard-title\">")
-                .Append(AssetEditorInstanceUtilities.Escape($"{Clip.Name} ({Clip.Duration:0.##}s)"))
-                .Append("</span>")
-                .Append("<div class=\"ui-subcard-actions\">")
-                .Append(UiEditorHostBridge.BuildButton(
-                    $"uiAnimPlay-{ClipIndex}",
-                    "Preview",
-                    $"editor.ui-anim:play:{ClipIndex}",
-                    true,
-                    "asset-button ui-btn-compact"))
-                .Append(UiEditorHostBridge.BuildButton(
-                    $"uiAnimRemove-{ClipIndex}",
-                    "Remove",
-                    $"editor.ui-anim:remove:{ClipIndex}",
-                    !IsReadOnly,
-                    "asset-button ui-btn-compact ui-btn-danger"))
-                .Append("</div>")
-                .Append("</div>");
 
-            Markup.Append("<div class=\"ui-subcard-body\">");
-            Markup.Append(AssetEditorInstanceUtilities.Field(
+            var ClipActions = new HorizontalStackWidget
+            {
+                Gap = 4.0f,
+                Slot = new UiLayoutSlot
+                {
+                    Width = UiAxisSize.Auto,
+                    Height = UiAxisSize.Auto,
+                    VerticalAlignment = UiAlignment.Center,
+                },
+            };
+            ClipActions.AddChild(AssetEditorRetainedUi.CreateButton(
+                $"uiAnimPlay-{ClipIdx}",
+                "Preview",
+                () => TryHandleAction($"editor.ui-anim:play:{ClipIdx}"),
+                true,
+                false,
+                false,
+                false,
+                $"editor.ui-anim:play:{ClipIdx}",
+                20.0f));
+            ClipActions.AddChild(AssetEditorRetainedUi.CreateButton(
+                $"uiAnimRemove-{ClipIdx}",
+                "Remove",
+                () => TryHandleAction($"editor.ui-anim:remove:{ClipIdx}"),
+                !IsReadOnly,
+                false,
+                true,
+                false,
+                $"editor.ui-anim:remove:{ClipIdx}",
+                20.0f));
+
+            var SubCard = CreateInspectorSubCard($"{Clip.Name} ({Clip.Duration:0.##}s)", ClipActions);
+            SubCard.Body.AddChild(AssetEditorRetainedUi.CreateTextFieldRow(
                 "Clip Name",
                 Clip.Name,
-                $"editor.ui-anim:name:{ClipIndex}:",
                 IsReadOnly,
-                Id: $"uiAnimName-{ClipIndex}"));
-            Markup.Append(UiValueEditors.Number(
+                Value => TryHandleAction($"editor.ui-anim:name:{ClipIdx}:{Value}"),
+                $"uiAnimName-{ClipIdx}",
+                null,
+                $"editor.ui-anim:name:{ClipIdx}:"));
+            SubCard.Body.AddChild(AssetEditorRetainedUi.CreateTextFieldRow(
                 "Duration (s)",
-                new UiValueInput(
-                    $"uiAnimDur-{ClipIndex}",
-                    Clip.Duration.ToString("0.###", CultureInfo.InvariantCulture),
-                    $"editor.ui-anim:duration:{ClipIndex}:",
-                    IsReadOnly,
-                    "number")));
-            Markup.Append(UiValueEditors.Boolean(
+                Clip.Duration.ToString("0.###", CultureInfo.InvariantCulture),
+                IsReadOnly,
+                Value => TryHandleAction($"editor.ui-anim:duration:{ClipIdx}:{Value}"),
+                $"uiAnimDur-{ClipIdx}",
+                null,
+                $"editor.ui-anim:duration:{ClipIdx}:"));
+            SubCard.Body.AddChild(AssetEditorRetainedUi.CreateCheckBoxRow(
                 "AutoPlay",
-                $"uiAnimAutoPlay-{ClipIndex}",
+                $"uiAnimAutoPlay-{ClipIdx}",
                 Clip.AutoPlay,
-                $"editor.ui-anim:toggleAutoPlay:{ClipIndex}",
-                IsReadOnly));
-            Markup.Append(UiValueEditors.Boolean(
+                IsReadOnly,
+                _ => TryHandleAction($"editor.ui-anim:toggleAutoPlay:{ClipIdx}"),
+                $"editor.ui-anim:toggleAutoPlay:{ClipIdx}"));
+            SubCard.Body.AddChild(AssetEditorRetainedUi.CreateCheckBoxRow(
                 "Loop",
-                $"uiAnimLoop-{ClipIndex}",
+                $"uiAnimLoop-{ClipIdx}",
                 Clip.Loop,
-                $"editor.ui-anim:toggleLoop:{ClipIndex}",
-                IsReadOnly));
-            Markup.Append("</div>");
+                IsReadOnly,
+                _ => TryHandleAction($"editor.ui-anim:toggleLoop:{ClipIdx}"),
+                $"editor.ui-anim:toggleLoop:{ClipIdx}"));
 
             for (var TrackIndex = 0; TrackIndex < Tracks.Count; TrackIndex++)
             {
-                var Track = Tracks[TrackIndex];
+                var TrkIdx = TrackIndex;
+                var Track = Tracks[TrkIdx];
                 var IsColorProp = Track.Property.EndsWith("Color", StringComparison.Ordinal);
                 var StartText = Track.Keyframes.Count > 0
                     ? (IsColorProp
@@ -875,136 +561,282 @@ internal sealed partial class UiAssetEditorInstance
                     ? Track.Keyframes[Track.Keyframes.Count - 1].Easing
                     : "SmoothStep";
 
-                Markup.Append("<div class=\"ui-track-block\">");
-                Markup.Append("<div class=\"ui-track-header\"><span>")
-                    .Append(AssetEditorInstanceUtilities.Escape($"Track {TrackIndex + 1}"))
-                    .Append("</span>")
-                    .Append(UiEditorHostBridge.BuildButton(
-                        $"uiAnimDelTrack-{ClipIndex}-{TrackIndex}",
-                        "Remove",
-                        $"editor.ui-anim:removeTrack:{ClipIndex}:{TrackIndex}",
-                        !IsReadOnly,
-                        "asset-button ui-btn-compact ui-btn-danger"))
-                    .Append("</div>");
-                Markup.Append("<div class=\"ui-subcard-body\">");
-                Markup.Append(UiValueEditors.Choice(
+                var DeleteTrackButton = AssetEditorRetainedUi.CreateButton(
+                    $"uiAnimDelTrack-{ClipIdx}-{TrkIdx}",
+                    "Remove",
+                    () => TryHandleAction($"editor.ui-anim:removeTrack:{ClipIdx}:{TrkIdx}"),
+                    !IsReadOnly,
+                    false,
+                    true,
+                    false,
+                    $"editor.ui-anim:removeTrack:{ClipIdx}:{TrkIdx}",
+                    20.0f);
+                var TrackCard = CreateInspectorNestedCard($"Track {TrkIdx + 1}", DeleteTrackButton);
+                TrackCard.Body.AddChild(AssetEditorRetainedUi.CreateSelectFieldRow(
                     "Target",
-                    $"uiAnimTarget-{ClipIndex}-{TrackIndex}",
+                    $"uiAnimTarget-{ClipIdx}-{TrkIdx}",
                     Track.TargetId,
                     TargetOptions,
-                    $"editor.ui-anim:trackTarget:{ClipIndex}:{TrackIndex}:",
-                    IsReadOnly));
-                Markup.Append(UiValueEditors.Choice(
+                    IsReadOnly,
+                    Value => TryHandleAction($"editor.ui-anim:trackTarget:{ClipIdx}:{TrkIdx}:{Value}"),
+                    $"editor.ui-anim:trackTarget:{ClipIdx}:{TrkIdx}:"));
+                TrackCard.Body.AddChild(AssetEditorRetainedUi.CreateSelectFieldRow(
                     "Property",
-                    $"uiAnimProp-{ClipIndex}-{TrackIndex}",
+                    $"uiAnimProp-{ClipIdx}-{TrkIdx}",
                     Track.Property,
-                    PropertyOptions,
-                    $"editor.ui-anim:trackProp:{ClipIndex}:{TrackIndex}:",
-                    IsReadOnly));
-                Markup.Append(AssetEditorInstanceUtilities.Field(
-                    "Start Value",
-                    StartText,
-                    $"editor.ui-anim:trackStart:{ClipIndex}:{TrackIndex}:",
+                    AnimationPropertyOptions,
                     IsReadOnly,
-                    Id: $"uiAnimStart-{ClipIndex}-{TrackIndex}"));
-                Markup.Append(AssetEditorInstanceUtilities.Field(
-                    "End Value",
-                    EndText,
-                    $"editor.ui-anim:trackEnd:{ClipIndex}:{TrackIndex}:",
-                    IsReadOnly,
-                    Id: $"uiAnimEnd-{ClipIndex}-{TrackIndex}"));
-                Markup.Append(UiValueEditors.Choice(
+                    Value => TryHandleAction($"editor.ui-anim:trackProp:{ClipIdx}:{TrkIdx}:{Value}"),
+                    $"editor.ui-anim:trackProp:{ClipIdx}:{TrkIdx}:"));
+                if (IsColorProp)
+                {
+                    TrackCard.Body.AddChild(CreateColorFieldRow(
+                        "Start Value",
+                        StartText,
+                        ThemeTokens,
+                        Value => TryHandleAction($"editor.ui-anim:trackStart:{ClipIdx}:{TrkIdx}:{Value}"),
+                        $"uiAnimStart-{ClipIdx}-{TrkIdx}",
+                        $"editor.ui-anim:trackStart:{ClipIdx}:{TrkIdx}:"));
+                    TrackCard.Body.AddChild(CreateColorFieldRow(
+                        "End Value",
+                        EndText,
+                        ThemeTokens,
+                        Value => TryHandleAction($"editor.ui-anim:trackEnd:{ClipIdx}:{TrkIdx}:{Value}"),
+                        $"uiAnimEnd-{ClipIdx}-{TrkIdx}",
+                        $"editor.ui-anim:trackEnd:{ClipIdx}:{TrkIdx}:"));
+                }
+                else
+                {
+                    TrackCard.Body.AddChild(AssetEditorRetainedUi.CreateTextFieldRow(
+                        "Start Value",
+                        StartText,
+                        IsReadOnly,
+                        Value => TryHandleAction($"editor.ui-anim:trackStart:{ClipIdx}:{TrkIdx}:{Value}"),
+                        $"uiAnimStart-{ClipIdx}-{TrkIdx}",
+                        null,
+                        $"editor.ui-anim:trackStart:{ClipIdx}:{TrkIdx}:"));
+                    TrackCard.Body.AddChild(AssetEditorRetainedUi.CreateTextFieldRow(
+                        "End Value",
+                        EndText,
+                        IsReadOnly,
+                        Value => TryHandleAction($"editor.ui-anim:trackEnd:{ClipIdx}:{TrkIdx}:{Value}"),
+                        $"uiAnimEnd-{ClipIdx}-{TrkIdx}",
+                        null,
+                        $"editor.ui-anim:trackEnd:{ClipIdx}:{TrkIdx}:"));
+                }
+                TrackCard.Body.AddChild(AssetEditorRetainedUi.CreateSelectFieldRow(
                     "Easing",
-                    $"uiAnimEase-{ClipIndex}-{TrackIndex}",
+                    $"uiAnimEase-{ClipIdx}-{TrkIdx}",
                     EndEasing,
-                    EasingOptions,
-                    $"editor.ui-anim:trackEase:{ClipIndex}:{TrackIndex}:",
-                    IsReadOnly));
-                Markup.Append("</div></div>");
+                    AnimationEasingOptions,
+                    IsReadOnly,
+                    Value => TryHandleAction($"editor.ui-anim:trackEase:{ClipIdx}:{TrkIdx}:{Value}"),
+                    $"editor.ui-anim:trackEase:{ClipIdx}:{TrkIdx}:"));
+                SubCard.Body.AddChild(TrackCard.Card);
             }
 
-            Markup.Append("<div class=\"ui-subcard-footer\">")
-                .Append(UiEditorHostBridge.BuildButton(
-                    $"uiAnimAddTrack-{ClipIndex}",
-                    "+ Add Track",
-                    $"editor.ui-anim:addTrack:{ClipIndex}",
-                    !IsReadOnly,
-                    "asset-button ui-btn-compact"))
-                .Append("</div>");
-            Markup.Append("</div>");
+            SubCard.Body.AddChild(AssetEditorRetainedUi.CreateButton(
+                $"uiAnimAddTrack-{ClipIdx}",
+                "+ Add Track",
+                () => TryHandleAction($"editor.ui-anim:addTrack:{ClipIdx}"),
+                !IsReadOnly,
+                false,
+                false,
+                false,
+                $"editor.ui-anim:addTrack:{ClipIdx}",
+                22.0f));
+            Section.Body.AddChild(SubCard.Card);
         }
-        Markup.Append("</div></div>");
+
+        Content.AddChild(Section.Card);
     }
 
-    private void AppendSelectedNodeSection(
-        StringBuilder Markup,
+    private void AppendSelectedNodeSections(
+        VerticalStackWidget Content,
         UiDocumentAsset Doc,
         UiWidgetNode Node,
         UiWidgetNode? Parent)
     {
-        AppendSectionCardHeader(Markup, $"Widget: {Node.Id}", Badge: Node.Type);
-        Markup.Append("<div class=\"ui-section-body\">");
-        Markup.Append(AssetEditorInstanceUtilities.Field("Id", Node.Id, "editor.ui-node:id:", IsReadOnly, Id: "uiNodeId"));
-        Markup.Append(AssetEditorInstanceUtilities.Field("Name", Node.Name, "editor.ui-node:name:", IsReadOnly, Id: "uiNodeName"));
-        Markup.Append(UiValueEditors.Boolean("Visible", "uiNodeVisible", Node.Visible, "editor.ui-node:toggleVisible", IsReadOnly));
-        Markup.Append(UiValueEditors.Boolean("Enabled", "uiNodeEnabled", Node.Enabled, "editor.ui-node:toggleEnabled", IsReadOnly));
-        Markup.Append(AssetEditorInstanceUtilities.Field("Tooltip", Node.Tooltip ?? string.Empty, "editor.ui-node:tooltip:", IsReadOnly, Id: "uiNodeTooltip"));
+        AppendWidgetSection(Content, Doc, Node);
+        AppendSlotSection(Content, Node.Slot, Parent?.Type);
+        AppendPropsSection(Content, Node);
+        AppendBehaviorsSection(Content, Node);
+        AppendLocalStyleSection(Content, Node);
+        AppendBindingsAndCommandSection(Content, Doc, Node);
+    }
+
+    private void AppendWidgetSection(VerticalStackWidget Content, UiDocumentAsset Doc, UiWidgetNode Node)
+    {
+        var Section = AssetEditorRetainedUi.CreateSectionCard($"Widget: {Node.Id}", Node.Type);
+        Section.Body.AddChild(AssetEditorRetainedUi.CreateTextFieldRow(
+            "Id",
+            Node.Id,
+            IsReadOnly,
+            Value => TryHandleAction("editor.ui-node:id:" + Value),
+            "uiNodeId",
+            null,
+            "editor.ui-node:id:"));
+        Section.Body.AddChild(AssetEditorRetainedUi.CreateTextFieldRow(
+            "Name",
+            Node.Name,
+            IsReadOnly,
+            Value => TryHandleAction("editor.ui-node:name:" + Value),
+            "uiNodeName",
+            null,
+            "editor.ui-node:name:"));
+        Section.Body.AddChild(AssetEditorRetainedUi.CreateCheckBoxRow(
+            "Visible",
+            "uiNodeVisible",
+            Node.Visible,
+            IsReadOnly,
+            _ => TryHandleAction("editor.ui-node:toggleVisible"),
+            "editor.ui-node:toggleVisible"));
+        Section.Body.AddChild(AssetEditorRetainedUi.CreateCheckBoxRow(
+            "Enabled",
+            "uiNodeEnabled",
+            Node.Enabled,
+            IsReadOnly,
+            _ => TryHandleAction("editor.ui-node:toggleEnabled"),
+            "editor.ui-node:toggleEnabled"));
+        Section.Body.AddChild(AssetEditorRetainedUi.CreateTextFieldRow(
+            "Tooltip",
+            Node.Tooltip ?? string.Empty,
+            IsReadOnly,
+            Value => TryHandleAction("editor.ui-node:tooltip:" + Value),
+            "uiNodeTooltip",
+            null,
+            "editor.ui-node:tooltip:"));
 
         var StyleOptions = CollectCompatibleStyleOptions(Doc, Node.Type);
-        Markup.Append(UiValueEditors.Choice(
+        Section.Body.AddChild(AssetEditorRetainedUi.CreateSelectFieldRow(
             "Style Preset",
             "uiNodeStyleId",
             Node.StyleId ?? string.Empty,
             StyleOptions,
-            "editor.ui-node:styleId:",
-            IsReadOnly));
-        Markup.Append("</div></div>");
-
-        AppendSlotSection(Markup, Node.Slot, Parent?.Type);
-        AppendPropsSection(Markup, Doc, Node);
-        AppendBehaviorsSection(Markup, Node);
-        AppendLocalStyleSection(Markup, Node);
-        AppendBindingsAndCommandSection(Markup, Doc, Node);
+            IsReadOnly,
+            Value => TryHandleAction("editor.ui-node:styleId:" + Value),
+            "editor.ui-node:styleId:"));
+        Content.AddChild(Section.Card);
     }
 
-    private void AppendSlotSection(StringBuilder Markup, UiWidgetSlotData Slot, string? ParentType)
+    private void AppendSlotSection(VerticalStackWidget Content, UiWidgetSlotData Slot, string? ParentType)
     {
-        AppendSectionCardHeader(Markup, "Layout Slot");
-        Markup.Append("<div class=\"ui-section-body\">");
-        var SizeModes = new[] { ("Auto", "Auto"), ("Fixed", "Fixed"), ("Fill", "Fill"), ("Percent", "Percent") };
-        Markup.Append(UiValueEditors.Choice("Width Mode", "uiSlotWMode", Slot.WidthMode, SizeModes, "editor.ui-slot:widthMode:", IsReadOnly));
-        Markup.Append(UiValueEditors.Number("Width", new UiValueInput("uiSlotW", Slot.Width.ToString("0.##", CultureInfo.InvariantCulture), "editor.ui-slot:width:", IsReadOnly, "number")));
-        Markup.Append(UiValueEditors.Choice("Height Mode", "uiSlotHMode", Slot.HeightMode, SizeModes, "editor.ui-slot:heightMode:", IsReadOnly));
-        Markup.Append(UiValueEditors.Number("Height", new UiValueInput("uiSlotH", Slot.Height.ToString("0.##", CultureInfo.InvariantCulture), "editor.ui-slot:height:", IsReadOnly, "number")));
-
-        var Alignments = new[] { ("Start", "Start"), ("Center", "Center"), ("End", "End"), ("Stretch", "Stretch") };
-        Markup.Append(UiValueEditors.Choice("Horizontal Align", "uiSlotHAlign", Slot.HorizontalAlignment.ToString(), Alignments, "editor.ui-slot:hAlign:", IsReadOnly));
-        Markup.Append(UiValueEditors.Choice("Vertical Align", "uiSlotVAlign", Slot.VerticalAlignment.ToString(), Alignments, "editor.ui-slot:vAlign:", IsReadOnly));
-        Markup.Append(UiValueEditors.Number("ZOrder", new UiValueInput("uiSlotZ", Slot.ZOrder.ToString(CultureInfo.InvariantCulture), "editor.ui-slot:zOrder:", IsReadOnly, "integer")));
-        Markup.Append(UiValueEditors.Boolean("Clip Content", "uiSlotClip", Slot.ClipContent, "editor.ui-slot:toggleClip", IsReadOnly));
+        var Section = AssetEditorRetainedUi.CreateSectionCard("Layout Slot");
+        Section.Body.AddChild(AssetEditorRetainedUi.CreateSelectFieldRow(
+            "Width Mode",
+            "uiSlotWMode",
+            Slot.WidthMode,
+            SizeModeOptions,
+            IsReadOnly,
+            Value => TryHandleAction("editor.ui-slot:widthMode:" + Value),
+            "editor.ui-slot:widthMode:"));
+        Section.Body.AddChild(AssetEditorRetainedUi.CreateTextFieldRow(
+            "Width",
+            Slot.Width.ToString("0.##", CultureInfo.InvariantCulture),
+            IsReadOnly,
+            Value => TryHandleAction("editor.ui-slot:width:" + Value),
+            "uiSlotW",
+            null,
+            "editor.ui-slot:width:"));
+        Section.Body.AddChild(AssetEditorRetainedUi.CreateSelectFieldRow(
+            "Height Mode",
+            "uiSlotHMode",
+            Slot.HeightMode,
+            SizeModeOptions,
+            IsReadOnly,
+            Value => TryHandleAction("editor.ui-slot:heightMode:" + Value),
+            "editor.ui-slot:heightMode:"));
+        Section.Body.AddChild(AssetEditorRetainedUi.CreateTextFieldRow(
+            "Height",
+            Slot.Height.ToString("0.##", CultureInfo.InvariantCulture),
+            IsReadOnly,
+            Value => TryHandleAction("editor.ui-slot:height:" + Value),
+            "uiSlotH",
+            null,
+            "editor.ui-slot:height:"));
+        Section.Body.AddChild(AssetEditorRetainedUi.CreateSelectFieldRow(
+            "Horizontal Align",
+            "uiSlotHAlign",
+            Slot.HorizontalAlignment.ToString(),
+            AlignmentOptions,
+            IsReadOnly,
+            Value => TryHandleAction("editor.ui-slot:hAlign:" + Value),
+            "editor.ui-slot:hAlign:"));
+        Section.Body.AddChild(AssetEditorRetainedUi.CreateSelectFieldRow(
+            "Vertical Align",
+            "uiSlotVAlign",
+            Slot.VerticalAlignment.ToString(),
+            AlignmentOptions,
+            IsReadOnly,
+            Value => TryHandleAction("editor.ui-slot:vAlign:" + Value),
+            "editor.ui-slot:vAlign:"));
+        Section.Body.AddChild(AssetEditorRetainedUi.CreateTextFieldRow(
+            "ZOrder",
+            Slot.ZOrder.ToString(CultureInfo.InvariantCulture),
+            IsReadOnly,
+            Value => TryHandleAction("editor.ui-slot:zOrder:" + Value),
+            "uiSlotZ",
+            null,
+            "editor.ui-slot:zOrder:"));
+        Section.Body.AddChild(AssetEditorRetainedUi.CreateCheckBoxRow(
+            "Clip Content",
+            "uiSlotClip",
+            Slot.ClipContent,
+            IsReadOnly,
+            _ => TryHandleAction("editor.ui-slot:toggleClip"),
+            "editor.ui-slot:toggleClip"));
 
         if (string.Equals(ParentType, "Canvas", StringComparison.Ordinal))
         {
-            Markup.Append(UiValueEditors.Vector("Canvas Anchor",
-            [
-                new UiValueInput("uiSlotAx", Slot.AnchorX.ToString("0.##", CultureInfo.InvariantCulture), "editor.ui-slot:anchorX:", IsReadOnly, "number"),
-                new UiValueInput("uiSlotAy", Slot.AnchorY.ToString("0.##", CultureInfo.InvariantCulture), "editor.ui-slot:anchorY:", IsReadOnly, "number"),
-            ], "XY"));
-            Markup.Append(UiValueEditors.Vector("Canvas Offset",
-            [
-                new UiValueInput("uiSlotOx", Slot.OffsetX.ToString("0.##", CultureInfo.InvariantCulture), "editor.ui-slot:offsetX:", IsReadOnly, "number"),
-                new UiValueInput("uiSlotOy", Slot.OffsetY.ToString("0.##", CultureInfo.InvariantCulture), "editor.ui-slot:offsetY:", IsReadOnly, "number"),
-            ], "XY"));
+            Section.Body.AddChild(AssetEditorRetainedUi.CreateVectorFieldRow(
+                "Canvas Anchor",
+                [
+                    (
+                        "X",
+                        "uiSlotAx",
+                        Slot.AnchorX.ToString("0.##", CultureInfo.InvariantCulture),
+                        Value => TryHandleAction("editor.ui-slot:anchorX:" + Value),
+                        "editor.ui-slot:anchorX:"
+                    ),
+                    (
+                        "Y",
+                        "uiSlotAy",
+                        Slot.AnchorY.ToString("0.##", CultureInfo.InvariantCulture),
+                        Value => TryHandleAction("editor.ui-slot:anchorY:" + Value),
+                        "editor.ui-slot:anchorY:"
+                    ),
+                ],
+                IsReadOnly));
+            Section.Body.AddChild(AssetEditorRetainedUi.CreateVectorFieldRow(
+                "Canvas Offset",
+                [
+                    (
+                        "X",
+                        "uiSlotOx",
+                        Slot.OffsetX.ToString("0.##", CultureInfo.InvariantCulture),
+                        Value => TryHandleAction("editor.ui-slot:offsetX:" + Value),
+                        "editor.ui-slot:offsetX:"
+                    ),
+                    (
+                        "Y",
+                        "uiSlotOy",
+                        Slot.OffsetY.ToString("0.##", CultureInfo.InvariantCulture),
+                        Value => TryHandleAction("editor.ui-slot:offsetY:" + Value),
+                        "editor.ui-slot:offsetY:"
+                    ),
+                ],
+                IsReadOnly));
         }
-        Markup.Append("</div></div>");
+
+        Content.AddChild(Section.Card);
     }
 
-    private void AppendPropsSection(StringBuilder Markup, UiDocumentAsset Doc, UiWidgetNode Node)
+    private void AppendPropsSection(VerticalStackWidget Content, UiWidgetNode Node)
     {
         var Props = Node.Props;
-        AppendSectionCardHeader(Markup, "Widget Properties");
-        Markup.Append("<div class=\"ui-section-body\">");
-        var BodyStartLength = Markup.Length;
+        var Section = AssetEditorRetainedUi.CreateSectionCard("Widget Properties");
+        var InitialCount = Section.Body.Children.Count;
+
         switch (Node.Type)
         {
             case "HorizontalStack":
@@ -1012,14 +844,35 @@ internal sealed partial class UiAssetEditorInstance
             case "WrapStack":
             case "UniformGrid":
             case "Repeat":
-                Markup.Append(UiValueEditors.Number("Gap", new UiValueInput("uiPropGap", (Props.Gap ?? 4.0f).ToString("0.##", CultureInfo.InvariantCulture), "editor.ui-prop:gap:", IsReadOnly, "number")));
+                Section.Body.AddChild(AssetEditorRetainedUi.CreateTextFieldRow(
+                    "Gap",
+                    (Props.Gap ?? 4.0f).ToString("0.##", CultureInfo.InvariantCulture),
+                    IsReadOnly,
+                    Value => TryHandleAction("editor.ui-prop:gap:" + Value),
+                    "uiPropGap",
+                    null,
+                    "editor.ui-prop:gap:"));
                 if (Node.Type == "UniformGrid")
                 {
-                    Markup.Append(UiValueEditors.Number("Columns", new UiValueInput("uiPropColumns", (Props.Columns ?? 4).ToString(CultureInfo.InvariantCulture), "editor.ui-prop:columns:", IsReadOnly, "integer")));
+                    Section.Body.AddChild(AssetEditorRetainedUi.CreateTextFieldRow(
+                        "Columns",
+                        (Props.Columns ?? 4).ToString(CultureInfo.InvariantCulture),
+                        IsReadOnly,
+                        Value => TryHandleAction("editor.ui-prop:columns:" + Value),
+                        "uiPropColumns",
+                        null,
+                        "editor.ui-prop:columns:"));
                 }
                 if (Node.Type == "Repeat")
                 {
-                    Markup.Append(AssetEditorInstanceUtilities.Field("Items Path", Props.ItemsPath ?? string.Empty, "editor.ui-prop:itemsPath:", IsReadOnly, Id: "uiPropItemsPath"));
+                    Section.Body.AddChild(AssetEditorRetainedUi.CreateTextFieldRow(
+                        "Items Path",
+                        Props.ItemsPath ?? string.Empty,
+                        IsReadOnly,
+                        Value => TryHandleAction("editor.ui-prop:itemsPath:" + Value),
+                        "uiPropItemsPath",
+                        null,
+                        "editor.ui-prop:itemsPath:"));
                 }
                 break;
             case "SplitPanel":
@@ -1027,102 +880,234 @@ internal sealed partial class UiAssetEditorInstance
                 var OrientationValue = string.Equals(Props.Orientation, "vertical", StringComparison.OrdinalIgnoreCase)
                     ? "vertical"
                     : "horizontal";
-                var OrientationOptions = new[]
-                {
-                    ("horizontal", "Horizontal (Left / Right)"),
-                    ("vertical", "Vertical (Top / Bottom)"),
-                };
-                Markup.Append(UiValueEditors.Choice("Orientation", "uiPropOrientation", OrientationValue, OrientationOptions, "editor.ui-prop:orientation:", IsReadOnly));
-                Markup.Append(UiValueEditors.Number("Split Ratio", new UiValueInput("uiPropSplitRatio", (Props.SplitRatio ?? 0.5f).ToString("0.###", CultureInfo.InvariantCulture), "editor.ui-prop:splitRatio:", IsReadOnly, "number")));
-                Markup.Append(UiValueEditors.Number("Min First", new UiValueInput("uiPropMinFirstSize", (Props.MinFirstSize ?? 80.0f).ToString("0.##", CultureInfo.InvariantCulture), "editor.ui-prop:minFirstSize:", IsReadOnly, "number")));
-                Markup.Append(UiValueEditors.Number("Min Second", new UiValueInput("uiPropMinSecondSize", (Props.MinSecondSize ?? 80.0f).ToString("0.##", CultureInfo.InvariantCulture), "editor.ui-prop:minSecondSize:", IsReadOnly, "number")));
+                Section.Body.AddChild(AssetEditorRetainedUi.CreateSelectFieldRow(
+                    "Orientation",
+                    "uiPropOrientation",
+                    OrientationValue,
+                    OrientationOptions,
+                    IsReadOnly,
+                    Value => TryHandleAction("editor.ui-prop:orientation:" + Value),
+                    "editor.ui-prop:orientation:"));
+                Section.Body.AddChild(AssetEditorRetainedUi.CreateTextFieldRow(
+                    "Split Ratio",
+                    (Props.SplitRatio ?? 0.5f).ToString("0.###", CultureInfo.InvariantCulture),
+                    IsReadOnly,
+                    Value => TryHandleAction("editor.ui-prop:splitRatio:" + Value),
+                    "uiPropSplitRatio",
+                    null,
+                    "editor.ui-prop:splitRatio:"));
+                Section.Body.AddChild(AssetEditorRetainedUi.CreateTextFieldRow(
+                    "Min First",
+                    (Props.MinFirstSize ?? 80.0f).ToString("0.##", CultureInfo.InvariantCulture),
+                    IsReadOnly,
+                    Value => TryHandleAction("editor.ui-prop:minFirstSize:" + Value),
+                    "uiPropMinFirstSize",
+                    null,
+                    "editor.ui-prop:minFirstSize:"));
+                Section.Body.AddChild(AssetEditorRetainedUi.CreateTextFieldRow(
+                    "Min Second",
+                    (Props.MinSecondSize ?? 80.0f).ToString("0.##", CultureInfo.InvariantCulture),
+                    IsReadOnly,
+                    Value => TryHandleAction("editor.ui-prop:minSecondSize:" + Value),
+                    "uiPropMinSecondSize",
+                    null,
+                    "editor.ui-prop:minSecondSize:"));
                 break;
             }
             case "ListView":
-                Markup.Append(AssetEditorInstanceUtilities.Field("Items Path", Props.ItemsPath ?? string.Empty, "editor.ui-prop:itemsPath:", IsReadOnly, Id: "uiPropItemsPath"));
-                Markup.Append(UiValueEditors.Number("Item Height", new UiValueInput("uiPropItemHeight", (Props.ItemHeight ?? 32.0f).ToString("0.##", CultureInfo.InvariantCulture), "editor.ui-prop:itemHeight:", IsReadOnly, "number")));
-                Markup.Append(UiValueEditors.Number("Gap", new UiValueInput("uiPropGap", (Props.Gap ?? 2.0f).ToString("0.##", CultureInfo.InvariantCulture), "editor.ui-prop:gap:", IsReadOnly, "number")));
+                Section.Body.AddChild(AssetEditorRetainedUi.CreateTextFieldRow(
+                    "Items Path",
+                    Props.ItemsPath ?? string.Empty,
+                    IsReadOnly,
+                    Value => TryHandleAction("editor.ui-prop:itemsPath:" + Value),
+                    "uiPropItemsPath",
+                    null,
+                    "editor.ui-prop:itemsPath:"));
+                Section.Body.AddChild(AssetEditorRetainedUi.CreateTextFieldRow(
+                    "Item Height",
+                    (Props.ItemHeight ?? 32.0f).ToString("0.##", CultureInfo.InvariantCulture),
+                    IsReadOnly,
+                    Value => TryHandleAction("editor.ui-prop:itemHeight:" + Value),
+                    "uiPropItemHeight",
+                    null,
+                    "editor.ui-prop:itemHeight:"));
+                Section.Body.AddChild(AssetEditorRetainedUi.CreateTextFieldRow(
+                    "Gap",
+                    (Props.Gap ?? 2.0f).ToString("0.##", CultureInfo.InvariantCulture),
+                    IsReadOnly,
+                    Value => TryHandleAction("editor.ui-prop:gap:" + Value),
+                    "uiPropGap",
+                    null,
+                    "editor.ui-prop:gap:"));
                 break;
             case "If":
-                Markup.Append(AssetEditorInstanceUtilities.Field("Condition Path", Props.ConditionPath ?? string.Empty, "editor.ui-prop:conditionPath:", IsReadOnly, Id: "uiPropConditionPath"));
+                Section.Body.AddChild(AssetEditorRetainedUi.CreateTextFieldRow(
+                    "Condition Path",
+                    Props.ConditionPath ?? string.Empty,
+                    IsReadOnly,
+                    Value => TryHandleAction("editor.ui-prop:conditionPath:" + Value),
+                    "uiPropConditionPath",
+                    null,
+                    "editor.ui-prop:conditionPath:"));
                 break;
             case "Text":
             case "Button":
-                Markup.Append(AssetEditorInstanceUtilities.Field("Text", Props.Text ?? string.Empty, "editor.ui-prop:text:", IsReadOnly, Id: "uiPropText"));
+                Section.Body.AddChild(AssetEditorRetainedUi.CreateTextFieldRow(
+                    "Text",
+                    Props.Text ?? string.Empty,
+                    IsReadOnly,
+                    Value => TryHandleAction("editor.ui-prop:text:" + Value),
+                    "uiPropText",
+                    null,
+                    "editor.ui-prop:text:"));
                 break;
             case "TextInput":
-                Markup.Append(AssetEditorInstanceUtilities.Field("Text", Props.Text ?? string.Empty, "editor.ui-prop:text:", IsReadOnly, Id: "uiPropText"));
-                Markup.Append(AssetEditorInstanceUtilities.Field("Placeholder", Props.Placeholder ?? string.Empty, "editor.ui-prop:placeholder:", IsReadOnly, Id: "uiPropPlaceholder"));
+                Section.Body.AddChild(AssetEditorRetainedUi.CreateTextFieldRow(
+                    "Text",
+                    Props.Text ?? string.Empty,
+                    IsReadOnly,
+                    Value => TryHandleAction("editor.ui-prop:text:" + Value),
+                    "uiPropText",
+                    null,
+                    "editor.ui-prop:text:"));
+                Section.Body.AddChild(AssetEditorRetainedUi.CreateTextFieldRow(
+                    "Placeholder",
+                    Props.Placeholder ?? string.Empty,
+                    IsReadOnly,
+                    Value => TryHandleAction("editor.ui-prop:placeholder:" + Value),
+                    "uiPropPlaceholder",
+                    null,
+                    "editor.ui-prop:placeholder:"));
                 break;
             case "CheckBox":
-                Markup.Append(AssetEditorInstanceUtilities.Field("Label", Props.Text ?? string.Empty, "editor.ui-prop:text:", IsReadOnly, Id: "uiPropText"));
-                Markup.Append(UiValueEditors.Boolean("Checked", "uiPropChecked", Props.Checked ?? false, "editor.ui-prop:toggleChecked", IsReadOnly));
+                Section.Body.AddChild(AssetEditorRetainedUi.CreateTextFieldRow(
+                    "Label",
+                    Props.Text ?? string.Empty,
+                    IsReadOnly,
+                    Value => TryHandleAction("editor.ui-prop:text:" + Value),
+                    "uiPropText",
+                    null,
+                    "editor.ui-prop:text:"));
+                Section.Body.AddChild(AssetEditorRetainedUi.CreateCheckBoxRow(
+                    "Checked",
+                    "uiPropChecked",
+                    Props.Checked ?? false,
+                    IsReadOnly,
+                    _ => TryHandleAction("editor.ui-prop:toggleChecked"),
+                    "editor.ui-prop:toggleChecked"));
                 break;
             case "NumberInput":
             case "Slider":
             case "ProgressBar":
-                Markup.Append(UiValueEditors.Number("Min", new UiValueInput("uiPropMin", (Props.Min ?? 0.0).ToString("0.###", CultureInfo.InvariantCulture), "editor.ui-prop:min:", IsReadOnly, "number")));
-                Markup.Append(UiValueEditors.Number("Max", new UiValueInput("uiPropMax", (Props.Max ?? 100.0).ToString("0.###", CultureInfo.InvariantCulture), "editor.ui-prop:max:", IsReadOnly, "number")));
-                Markup.Append(UiValueEditors.Number("Value", new UiValueInput("uiPropVal", (Props.Value ?? 0.0).ToString("0.###", CultureInfo.InvariantCulture), "editor.ui-prop:value:", IsReadOnly, "number")));
+                Section.Body.AddChild(AssetEditorRetainedUi.CreateTextFieldRow(
+                    "Min",
+                    (Props.Min ?? 0.0).ToString("0.###", CultureInfo.InvariantCulture),
+                    IsReadOnly,
+                    Value => TryHandleAction("editor.ui-prop:min:" + Value),
+                    "uiPropMin",
+                    null,
+                    "editor.ui-prop:min:"));
+                Section.Body.AddChild(AssetEditorRetainedUi.CreateTextFieldRow(
+                    "Max",
+                    (Props.Max ?? 100.0).ToString("0.###", CultureInfo.InvariantCulture),
+                    IsReadOnly,
+                    Value => TryHandleAction("editor.ui-prop:max:" + Value),
+                    "uiPropMax",
+                    null,
+                    "editor.ui-prop:max:"));
+                Section.Body.AddChild(AssetEditorRetainedUi.CreateTextFieldRow(
+                    "Value",
+                    (Props.Value ?? 0.0).ToString("0.###", CultureInfo.InvariantCulture),
+                    IsReadOnly,
+                    Value => TryHandleAction("editor.ui-prop:value:" + Value),
+                    "uiPropVal",
+                    null,
+                    "editor.ui-prop:value:"));
                 if (Node.Type == "ProgressBar")
                 {
-                    Markup.Append(UiValueEditors.Boolean("Show %", "uiPropShowPct", Props.ShowPercentage ?? false, "editor.ui-prop:toggleShowPct", IsReadOnly));
+                    Section.Body.AddChild(AssetEditorRetainedUi.CreateCheckBoxRow(
+                        "Show %",
+                        "uiPropShowPct",
+                        Props.ShowPercentage ?? false,
+                        IsReadOnly,
+                        _ => TryHandleAction("editor.ui-prop:toggleShowPct"),
+                        "editor.ui-prop:toggleShowPct"));
                 }
                 break;
             case "Image":
-                Markup.Append(UiValueEditors.Reference(
+                Section.Body.AddChild(AssetEditorRetainedUi.CreateSelectFieldRow(
                     "Image Asset",
                     "uiPropImgAsset",
                     Props.ImageAsset ?? string.Empty,
                     UiEditorHostBridge.BuildAssetOptions(Context.Runtime.Assets, "Texture", "(None)"),
-                    "editor.ui-prop:imageAsset:",
-                    IsReadOnly));
-                Markup.Append(AssetEditorInstanceUtilities.Field(
+                    IsReadOnly,
+                    Value => TryHandleAction("editor.ui-prop:imageAsset:" + Value),
+                    "editor.ui-prop:imageAsset:"));
+                Section.Body.AddChild(AssetEditorRetainedUi.CreateTextFieldRow(
                     "9-Slice Margins",
                     Props.NineSliceMargins.HasValue
                         ? $"{Props.NineSliceMargins.Value.Left:0.##}, {Props.NineSliceMargins.Value.Top:0.##}, {Props.NineSliceMargins.Value.Right:0.##}, {Props.NineSliceMargins.Value.Bottom:0.##}"
                         : string.Empty,
-                    "editor.ui-prop:nineSliceMargins:",
                     IsReadOnly,
-                    Hint: "L, T, R, B",
-                    Id: "uiPropNineSlice"));
-                Markup.Append(UiValueEditors.Boolean("Preserve Aspect", "uiPropAspect", Props.PreserveAspect ?? true, "editor.ui-prop:toggleAspect", IsReadOnly));
+                    Value => TryHandleAction("editor.ui-prop:nineSliceMargins:" + Value),
+                    "uiPropNineSlice",
+                    "L, T, R, B",
+                    "editor.ui-prop:nineSliceMargins:"));
+                Section.Body.AddChild(AssetEditorRetainedUi.CreateCheckBoxRow(
+                    "Preserve Aspect",
+                    "uiPropAspect",
+                    Props.PreserveAspect ?? true,
+                    IsReadOnly,
+                    _ => TryHandleAction("editor.ui-prop:toggleAspect"),
+                    "editor.ui-prop:toggleAspect"));
                 break;
             case "Slot":
-                Markup.Append(AssetEditorInstanceUtilities.Field("Slot Name", Props.SlotName ?? string.Empty, "editor.ui-prop:slotName:", IsReadOnly, Id: "uiPropSlotName"));
+                Section.Body.AddChild(AssetEditorRetainedUi.CreateTextFieldRow(
+                    "Slot Name",
+                    Props.SlotName ?? string.Empty,
+                    IsReadOnly,
+                    Value => TryHandleAction("editor.ui-prop:slotName:" + Value),
+                    "uiPropSlotName",
+                    null,
+                    "editor.ui-prop:slotName:"));
                 break;
             case "WidgetUse":
-                Markup.Append(UiValueEditors.Reference(
+                Section.Body.AddChild(AssetEditorRetainedUi.CreateSelectFieldRow(
                     "Component Asset",
                     "uiPropComponentAsset",
                     Props.ComponentAsset ?? string.Empty,
                     UiEditorHostBridge.BuildAssetOptions(Context.Runtime.Assets, "UiDocument", "(Select Component)"),
-                    "editor.ui-prop:componentAsset:",
-                    IsReadOnly));
-                AppendWidgetUseParameters(Markup, Node);
+                    IsReadOnly,
+                    Value => TryHandleAction("editor.ui-prop:componentAsset:" + Value),
+                    "editor.ui-prop:componentAsset:"));
+                AppendWidgetUseParameters(Section.Body, Node);
                 break;
             case "CustomWidget":
-                Markup.Append(AssetEditorInstanceUtilities.ReadOnlyField("Custom Type", Props.CustomWidgetType ?? string.Empty));
-                AppendCustomWidgetProperties(Markup, Node);
+                Section.Body.AddChild(AssetEditorRetainedUi.CreateReadOnlyFieldRow(
+                    "Custom Type",
+                    Props.CustomWidgetType ?? string.Empty));
+                AppendCustomWidgetProperties(Section.Body, Node);
                 break;
         }
-        if (Markup.Length == BodyStartLength)
+
+        if (Section.Body.Children.Count == InitialCount)
         {
-            Markup.Append("<div class=\"ui-section-empty\">No widget-specific properties</div>");
+            Section.Body.AddChild(CreateInspectorEmptyText("No widget-specific properties"));
         }
-        Markup.Append("</div></div>");
+        Content.AddChild(Section.Card);
     }
 
-    private void AppendCustomWidgetProperties(StringBuilder Markup, UiWidgetNode Node)
+    private void AppendCustomWidgetProperties(VerticalStackWidget Body, UiWidgetNode Node)
     {
         var TypeId = Node.Props.CustomWidgetType ?? string.Empty;
         UiCustomWidgetMetadata? Meta = null;
-        if (!UiCustomWidgetRegistry.TryGetMetadata(TypeId, out Meta) || Meta is null)
+        var FoundMeta = UiCustomWidgetRegistry.TryGetMetadata(TypeId, out Meta);
+        if (!FoundMeta || Meta is null)
         {
             return;
         }
         AppendTypedPropertyEditors(
-            Markup,
+            Body,
             Meta.Properties,
             Node.Props.ParameterOverrides,
             "uiPropCustom-",
@@ -1130,7 +1115,7 @@ internal sealed partial class UiAssetEditorInstance
     }
 
     private void AppendTypedPropertyEditors(
-        StringBuilder Markup,
+        VerticalStackWidget Body,
         IReadOnlyList<UiCustomWidgetProperty> Properties,
         IReadOnlyDictionary<string, string>? Values,
         string IdPrefix,
@@ -1159,14 +1144,17 @@ internal sealed partial class UiAssetEditorInstance
             var ControlId = IdPrefix + SanitizeDomId(PropDesc.Name);
             if (Underlying == typeof(bool))
             {
-                var SelectedBool = string.Equals(Current, "true", StringComparison.OrdinalIgnoreCase) ? "true" : "false";
-                Markup.Append(UiValueEditors.Choice(
+                var SelectedBool = string.Equals(Current, "true", StringComparison.OrdinalIgnoreCase)
+                    ? "true"
+                    : "false";
+                Body.AddChild(AssetEditorRetainedUi.CreateSelectFieldRow(
                     PropDesc.Name,
                     ControlId,
                     SelectedBool,
-                    new[] { ("true", "True"), ("false", "False") },
-                    ItemAction,
-                    IsReadOnly));
+                    BooleanChoiceOptions,
+                    IsReadOnly,
+                    Value => TryHandleAction(ItemAction + Value),
+                    ItemAction));
             }
             else if (Underlying.IsEnum)
             {
@@ -1176,30 +1164,36 @@ internal sealed partial class UiAssetEditorInstance
                 {
                     EnumOptions[EnumIdx] = (EnumNames[EnumIdx], EnumNames[EnumIdx]);
                 }
-                Markup.Append(UiValueEditors.Choice(
+                Body.AddChild(AssetEditorRetainedUi.CreateSelectFieldRow(
                     PropDesc.Name,
                     ControlId,
                     Current ?? EnumNames.FirstOrDefault() ?? string.Empty,
                     EnumOptions,
-                    ItemAction,
-                    IsReadOnly));
+                    IsReadOnly,
+                    Value => TryHandleAction(ItemAction + Value),
+                    ItemAction));
             }
             else
             {
-                Markup.Append(AssetEditorInstanceUtilities.Field(
+                Body.AddChild(AssetEditorRetainedUi.CreateTextFieldRow(
                     PropDesc.Name,
                     Current ?? string.Empty,
-                    ItemAction,
                     IsReadOnly,
-                    Id: ControlId));
+                    Value => TryHandleAction(ItemAction + Value),
+                    ControlId,
+                    null,
+                    ItemAction));
             }
         }
     }
 
-    private void AppendBehaviorsSection(StringBuilder Markup, UiWidgetNode Node)
+    private void AppendBehaviorsSection(VerticalStackWidget Content, UiWidgetNode Node)
     {
-        AppendSectionCardHeader(Markup, "Behaviors");
-        Markup.Append("<div class=\"ui-section-body\">");
+        var BadgeText = Node.Behaviors.Count > 0
+            ? Node.Behaviors.Count.ToString(CultureInfo.InvariantCulture)
+            : null;
+        var Section = AssetEditorRetainedUi.CreateSectionCard("Behaviors", BadgeText);
+
         var AttachedIds = new HashSet<string>(StringComparer.Ordinal);
         for (var Index = 0; Index < Node.Behaviors.Count; Index++)
         {
@@ -1212,32 +1206,29 @@ internal sealed partial class UiAssetEditorInstance
                 : $"{Attachment.TypeId} (Unregistered)";
             var EscType = Uri.EscapeDataString(Attachment.TypeId);
             var SafeType = SanitizeDomId(Attachment.TypeId);
-            Markup.Append("<div class=\"ui-subcard ui-behavior-card\">");
-            Markup.Append("<div class=\"ui-subcard-header ui-behavior-card-header\">")
-                .Append("<span class=\"ui-subcard-title\">")
-                .Append(AssetEditorInstanceUtilities.Escape(Header))
-                .Append("</span>")
-                .Append("<div class=\"ui-subcard-actions\">")
-                .Append(UiEditorHostBridge.BuildButton(
-                    "uiBehaviorRemove-" + SafeType,
-                    "Remove",
-                    "editor.ui-behavior:remove:" + EscType,
-                    !IsReadOnly,
-                    "asset-button ui-btn-compact ui-btn-danger"))
-                .Append("</div>")
-                .Append("</div>");
+            var RemoveAction = "editor.ui-behavior:remove:" + EscType;
+
+            var RemoveButton = AssetEditorRetainedUi.CreateButton(
+                "uiBehaviorRemove-" + SafeType,
+                "Remove",
+                () => TryHandleAction(RemoveAction),
+                !IsReadOnly,
+                false,
+                true,
+                false,
+                RemoveAction,
+                20.0f);
+            var BehaviorCard = CreateInspectorSubCard(Header, RemoveButton);
             if (Registered && Meta is not null && Meta.Properties.Count > 0)
             {
-                Markup.Append("<div class=\"ui-subcard-body\">");
                 AppendTypedPropertyEditors(
-                    Markup,
+                    BehaviorCard.Body,
                     Meta.Properties,
                     Attachment.Properties,
                     "uiBehaviorProp-" + SafeType + "-",
                     "editor.ui-behavior:prop:" + EscType + ":");
-                Markup.Append("</div>");
             }
-            Markup.Append("</div>");
+            Section.Body.AddChild(BehaviorCard.Card);
         }
 
         var AddOptions = new List<(string Id, string Label)>
@@ -1253,17 +1244,18 @@ internal sealed partial class UiAssetEditorInstance
                 AddOptions.Add((Item.TypeId, $"{Item.Category}: {Item.DisplayName} ({Item.TypeId})"));
             }
         }
-        Markup.Append(UiValueEditors.Choice(
+        Section.Body.AddChild(AssetEditorRetainedUi.CreateSelectFieldRow(
             "Add Behavior",
             "uiBehaviorAdd",
             string.Empty,
             AddOptions,
-            "editor.ui-behavior:add:",
-            IsReadOnly || AddOptions.Count <= 1));
-        Markup.Append("</div></div>");
+            IsReadOnly || AddOptions.Count <= 1,
+            Value => TryHandleAction("editor.ui-behavior:add:" + Value),
+            "editor.ui-behavior:add:"));
+        Content.AddChild(Section.Card);
     }
 
-    private void AppendWidgetUseParameters(StringBuilder Markup, UiWidgetNode Node)
+    private void AppendWidgetUseParameters(VerticalStackWidget Body, UiWidgetNode Node)
     {
         if (string.IsNullOrWhiteSpace(Node.Props.ComponentAsset) || Context.Runtime.Assets is null)
         {
@@ -1289,20 +1281,24 @@ internal sealed partial class UiAssetEditorInstance
                 }
                 Current ??= Param.DefaultValue?.ToJsonString().Trim('"') ?? string.Empty;
                 var Enc = Uri.EscapeDataString(Param.Name);
-                Markup.Append(AssetEditorInstanceUtilities.Field(
+                var ParamAction = "editor.ui-prop:paramOverride:" + Enc + ":";
+                Body.AddChild(AssetEditorRetainedUi.CreateTextFieldRow(
                     "Param: " + Param.Name,
                     Current,
-                    "editor.ui-prop:paramOverride:" + Enc + ":",
                     IsReadOnly,
-                    Id: "uiPropParam-" + Enc));
+                    Value => TryHandleAction(ParamAction + Value),
+                    "uiPropParam-" + Enc,
+                    null,
+                    ParamAction));
             }
             if (!string.IsNullOrWhiteSpace(CompDoc.Controller))
             {
                 UiControllerMetadata? CompCtrlMeta = null;
-                if (UiControllerRegistry.TryGetMetadata(CompDoc.Controller, out CompCtrlMeta) && CompCtrlMeta is not null)
+                var HasControllerMeta = UiControllerRegistry.TryGetMetadata(CompDoc.Controller, out CompCtrlMeta);
+                if (HasControllerMeta && CompCtrlMeta is not null)
                 {
                     AppendTypedPropertyEditors(
-                        Markup,
+                        Body,
                         CompCtrlMeta.Properties,
                         Node.Props.ParameterOverrides,
                         "uiPropCtrl-",
@@ -1316,25 +1312,70 @@ internal sealed partial class UiAssetEditorInstance
         }
     }
 
-    private void AppendLocalStyleSection(StringBuilder Markup, UiWidgetNode Node)
+    private void AppendLocalStyleSection(VerticalStackWidget Content, UiWidgetNode Node)
     {
         var Ls = Node.LocalStyle ?? new UiWidgetLocalStyleData();
-        AppendSectionCardHeader(Markup, "Local Style Overrides");
-        Markup.Append("<div class=\"ui-section-body\">");
-        Markup.Append(AssetEditorInstanceUtilities.Field("Background", Ls.BackgroundColor ?? string.Empty, "editor.ui-local:backgroundColor:", IsReadOnly, Id: "uiLocalBg"));
-        Markup.Append(AssetEditorInstanceUtilities.Field("Text Color", Ls.TextColor ?? string.Empty, "editor.ui-local:textColor:", IsReadOnly, Id: "uiLocalText"));
-        Markup.Append(AssetEditorInstanceUtilities.Field("Border Color", Ls.BorderColor ?? string.Empty, "editor.ui-local:borderColor:", IsReadOnly, Id: "uiLocalBorder"));
-        Markup.Append(AssetEditorInstanceUtilities.Field("Border Thickness", Ls.BorderThickness.HasValue ? Ls.BorderThickness.Value.ToString("0.##", CultureInfo.InvariantCulture) : string.Empty, "editor.ui-local:borderThickness:", IsReadOnly, Id: "uiLocalBorderW"));
-        Markup.Append(AssetEditorInstanceUtilities.Field("Corner Radius", Ls.CornerRadius ?? string.Empty, "editor.ui-local:cornerRadius:", IsReadOnly, Id: "uiLocalRadius"));
-        Markup.Append(AssetEditorInstanceUtilities.Field("Font Size", Ls.FontSize ?? string.Empty, "editor.ui-local:fontSize:", IsReadOnly, Id: "uiLocalFontSize"));
-        Markup.Append(AssetEditorInstanceUtilities.Field("Opacity", Ls.Opacity.HasValue ? Ls.Opacity.Value.ToString("0.##", CultureInfo.InvariantCulture) : string.Empty, "editor.ui-local:opacity:", IsReadOnly, Id: "uiLocalOpacity"));
-        Markup.Append("</div></div>");
+        var ThemeTokens = ActiveScreenInstance?.Theme ?? UiThemeTokens.DefaultDark;
+        var Section = AssetEditorRetainedUi.CreateSectionCard("Local Style Overrides");
+        Section.Body.AddChild(CreateColorFieldRow(
+            "Background",
+            Ls.BackgroundColor ?? string.Empty,
+            ThemeTokens,
+            Value => TryHandleAction("editor.ui-local:backgroundColor:" + Value),
+            "uiLocalBg",
+            "editor.ui-local:backgroundColor:"));
+        Section.Body.AddChild(CreateColorFieldRow(
+            "Text Color",
+            Ls.TextColor ?? string.Empty,
+            ThemeTokens,
+            Value => TryHandleAction("editor.ui-local:textColor:" + Value),
+            "uiLocalText",
+            "editor.ui-local:textColor:"));
+        Section.Body.AddChild(CreateColorFieldRow(
+            "Border Color",
+            Ls.BorderColor ?? string.Empty,
+            ThemeTokens,
+            Value => TryHandleAction("editor.ui-local:borderColor:" + Value),
+            "uiLocalBorder",
+            "editor.ui-local:borderColor:"));
+        Section.Body.AddChild(AssetEditorRetainedUi.CreateTextFieldRow(
+            "Border Thickness",
+            Ls.BorderThickness.HasValue ? Ls.BorderThickness.Value.ToString("0.##", CultureInfo.InvariantCulture) : string.Empty,
+            IsReadOnly,
+            Value => TryHandleAction("editor.ui-local:borderThickness:" + Value),
+            "uiLocalBorderW",
+            null,
+            "editor.ui-local:borderThickness:"));
+        Section.Body.AddChild(AssetEditorRetainedUi.CreateTextFieldRow(
+            "Corner Radius",
+            Ls.CornerRadius ?? string.Empty,
+            IsReadOnly,
+            Value => TryHandleAction("editor.ui-local:cornerRadius:" + Value),
+            "uiLocalRadius",
+            null,
+            "editor.ui-local:cornerRadius:"));
+        Section.Body.AddChild(AssetEditorRetainedUi.CreateTextFieldRow(
+            "Font Size",
+            Ls.FontSize ?? string.Empty,
+            IsReadOnly,
+            Value => TryHandleAction("editor.ui-local:fontSize:" + Value),
+            "uiLocalFontSize",
+            null,
+            "editor.ui-local:fontSize:"));
+        Section.Body.AddChild(AssetEditorRetainedUi.CreateTextFieldRow(
+            "Opacity",
+            Ls.Opacity.HasValue ? Ls.Opacity.Value.ToString("0.##", CultureInfo.InvariantCulture) : string.Empty,
+            IsReadOnly,
+            Value => TryHandleAction("editor.ui-local:opacity:" + Value),
+            "uiLocalOpacity",
+            null,
+            "editor.ui-local:opacity:"));
+        Content.AddChild(Section.Card);
     }
 
-    private void AppendBindingsAndCommandSection(StringBuilder Markup, UiDocumentAsset Doc, UiWidgetNode Node)
+    private void AppendBindingsAndCommandSection(VerticalStackWidget Content, UiDocumentAsset Doc, UiWidgetNode Node)
     {
-        AppendSectionCardHeader(Markup, "MVVM Bindings & Commands");
-        Markup.Append("<div class=\"ui-section-body\">");
+        var Section = AssetEditorRetainedUi.CreateSectionCard("MVVM Bindings & Commands");
         var PathOptions = ResolveContractPathsForNode(Doc, Node);
         var PathDropdown = new List<(string Id, string Label)>
         {
@@ -1349,9 +1390,9 @@ internal sealed partial class UiAssetEditorInstance
         var BindableProps = new List<string>();
         if (string.Equals(Node.Type, "CustomWidget", StringComparison.Ordinal))
         {
-            UiCustomWidgetMetadata? CustomMeta;
-            if (UiCustomWidgetRegistry.TryGetMetadata(Node.Props.CustomWidgetType ?? string.Empty, out CustomMeta) &&
-                CustomMeta is not null)
+            UiCustomWidgetMetadata? CustomMeta = null;
+            var HasCustomMeta = UiCustomWidgetRegistry.TryGetMetadata(Node.Props.CustomWidgetType ?? string.Empty, out CustomMeta);
+            if (HasCustomMeta && CustomMeta is not null)
             {
                 for (var Index = 0; Index < CustomMeta.Properties.Count; Index++)
                 {
@@ -1388,7 +1429,8 @@ internal sealed partial class UiAssetEditorInstance
                         if (!string.IsNullOrWhiteSpace(CompDoc.Controller))
                         {
                             UiControllerMetadata? CompCtrlMeta = null;
-                            if (UiControllerRegistry.TryGetMetadata(CompDoc.Controller, out CompCtrlMeta) && CompCtrlMeta is not null)
+                            var HasCompCtrl = UiControllerRegistry.TryGetMetadata(CompDoc.Controller, out CompCtrlMeta);
+                            if (HasCompCtrl && CompCtrlMeta is not null)
                             {
                                 for (var Index = 0; Index < CompCtrlMeta.Properties.Count; Index++)
                                 {
@@ -1418,45 +1460,56 @@ internal sealed partial class UiAssetEditorInstance
         }
         else
         {
-            BindableProps.AddRange(["text", "value", "checked", "visible", "enabled"]);
+            BindableProps.AddRange(
+            [
+                "text",
+                "value",
+                "checked",
+                "visible",
+                "enabled",
+            ]);
         }
 
         foreach (var Prop in BindableProps)
         {
+            var PropName = Prop;
             UiPropertyBindingData? Current = null;
             if (Node.Bindings is not null)
             {
-                Node.Bindings.TryGetValue(Prop, out Current);
+                Node.Bindings.TryGetValue(PropName, out Current);
             }
-            Markup.Append(UiValueEditors.Choice(
-                "Bind " + Prop,
-                "uiBind-" + Prop,
+            var BindAction = "editor.ui-bind:" + PropName + ":";
+            Section.Body.AddChild(AssetEditorRetainedUi.CreateSelectFieldRow(
+                "Bind " + PropName,
+                "uiBind-" + PropName,
                 Current?.Path ?? string.Empty,
                 PathDropdown,
-                "editor.ui-bind:" + Prop + ":",
-                IsReadOnly));
+                IsReadOnly,
+                Value => TryHandleAction(BindAction + Value),
+                BindAction));
             if (Current is not null)
             {
-                var CanWrite = PathOptions.FirstOrDefault(P => string.Equals(P.Path, Current.Path, StringComparison.OrdinalIgnoreCase))?.Writable ?? false;
-                var ModeOptions = CanWrite
-                    ? new[] { ("OneWay", "OneWay"), ("TwoWay", "TwoWay") }
-                    : new[] { ("OneWay", "OneWay (Read-Only)") };
-                Markup.Append(UiValueEditors.Choice(
-                    "  Mode (" + Prop + ")",
-                    "uiBindMode-" + Prop,
+                var CanWrite = PathOptions.FirstOrDefault(
+                    P => string.Equals(P.Path, Current.Path, StringComparison.OrdinalIgnoreCase))?.Writable ?? false;
+                var ModeOptions = CanWrite ? TwoWayBindingModeOptions : ReadOnlyBindingModeOptions;
+                var ModeAction = "editor.ui-bind-mode:" + PropName + ":";
+                Section.Body.AddChild(AssetEditorRetainedUi.CreateSelectFieldRow(
+                    "  Mode (" + PropName + ")",
+                    "uiBindMode-" + PropName,
                     Current.Mode.ToString(),
                     ModeOptions,
-                    "editor.ui-bind-mode:" + Prop + ":",
-                    IsReadOnly || !CanWrite));
+                    IsReadOnly || !CanWrite,
+                    Value => TryHandleAction(ModeAction + Value),
+                    ModeAction));
             }
         }
 
         var SupportsNodeCommand = Node.Type is "Button" or "CheckBox";
         if (!SupportsNodeCommand && string.Equals(Node.Type, "CustomWidget", StringComparison.Ordinal))
         {
-            UiCustomWidgetMetadata? CmdMeta;
-            if (UiCustomWidgetRegistry.TryGetMetadata(Node.Props.CustomWidgetType ?? string.Empty, out CmdMeta) &&
-                CmdMeta is not null)
+            UiCustomWidgetMetadata? CmdMeta = null;
+            var HasCmdMeta = UiCustomWidgetRegistry.TryGetMetadata(Node.Props.CustomWidgetType ?? string.Empty, out CmdMeta);
+            if (HasCmdMeta && CmdMeta is not null)
             {
                 SupportsNodeCommand = CmdMeta.SupportsCommand;
             }
@@ -1472,24 +1525,211 @@ internal sealed partial class UiAssetEditorInstance
             {
                 CmdOptions.Add((CommandsList[Index], CommandsList[Index]));
             }
-            Markup.Append(UiValueEditors.Choice(
+            Section.Body.AddChild(AssetEditorRetainedUi.CreateSelectFieldRow(
                 "Command",
                 "uiNodeCommand",
                 Node.Command?.Name ?? string.Empty,
                 CmdOptions,
-                "editor.ui-node:commandName:",
-                IsReadOnly));
+                IsReadOnly,
+                Value => TryHandleAction("editor.ui-node:commandName:" + Value),
+                "editor.ui-node:commandName:"));
             if (Node.Command is not null)
             {
-                Markup.Append(AssetEditorInstanceUtilities.Field(
+                Section.Body.AddChild(AssetEditorRetainedUi.CreateTextFieldRow(
                     "Command Parameter",
                     Node.Command.Parameter ?? string.Empty,
-                    "editor.ui-node:commandParam:",
                     IsReadOnly,
-                    Id: "uiNodeCommandParam"));
+                    Value => TryHandleAction("editor.ui-node:commandParam:" + Value),
+                    "uiNodeCommandParam",
+                    null,
+                    "editor.ui-node:commandParam:"));
             }
         }
-        Markup.Append("</div></div>");
+
+        Content.AddChild(Section.Card);
+    }
+
+    private UiWidget CreateColorFieldRow(
+        string Label,
+        string Value,
+        UiThemeTokens ThemeTokens,
+        Action<string> OnCommit,
+        string InputId,
+        string ActionName)
+    {
+        var Row = new HorizontalStackWidget
+        {
+            Gap = 6.0f,
+            Slot = new UiLayoutSlot
+            {
+                Width = UiAxisSize.Fill(),
+                Height = UiAxisSize.Auto,
+            },
+        };
+        Row.AddChild(new TextWidget
+        {
+            Text = Label ?? string.Empty,
+            HitTestVisible = false,
+            Slot = new UiLayoutSlot
+            {
+                Width = UiAxisSize.Fixed(84.0f),
+                Height = UiAxisSize.Fixed(24.0f),
+                VerticalAlignment = UiAlignment.Center,
+            },
+            LocalStyle = new UiLocalStyleOverrides
+            {
+                FontSize = 11.0f,
+                TextColor = AssetEditorRetainedUi.TextSecondaryColor,
+                VerticalAlignment = UiVerticalAlignment.Center,
+                TextOverflow = UiTextOverflow.Ellipsis,
+            },
+        });
+
+        var EditorGroup = new HorizontalStackWidget
+        {
+            Gap = 5.0f,
+            Slot = new UiLayoutSlot
+            {
+                Width = UiAxisSize.Fill(),
+                Height = UiAxisSize.Fixed(24.0f),
+                VerticalAlignment = UiAlignment.Center,
+            },
+        };
+        var SwatchColor = string.IsNullOrWhiteSpace(Value)
+            ? UiColor.Transparent
+            : ThemeTokens.ResolveColor(Value, AssetEditorRetainedUi.RecessedWellColor);
+        EditorGroup.AddChild(AssetEditorRetainedUi.CreateColorSwatch(SwatchColor, 18.0f, 18.0f));
+
+        var Input = new TextInputWidget
+        {
+            Id = InputId ?? string.Empty,
+            Value = Value ?? string.Empty,
+            ReadOnly = IsReadOnly,
+            Enabled = !IsReadOnly,
+            Focusable = !IsReadOnly,
+            ActionName = IsReadOnly ? string.Empty : (ActionName ?? string.Empty),
+            KeepFocusOnSubmit = true,
+            Style = InspectorColorInputStyle,
+            Slot = new UiLayoutSlot
+            {
+                Width = UiAxisSize.Fill(),
+                Height = UiAxisSize.Fixed(24.0f),
+            },
+        };
+        if (!IsReadOnly)
+        {
+            Input.TextCommitted += Committed =>
+            {
+                OnCommit(Committed);
+            };
+        }
+        EditorGroup.AddChild(Input);
+        Row.AddChild(EditorGroup);
+        return Row;
+    }
+
+    private static (PanelWidget Card, VerticalStackWidget Body) CreateInspectorSubCard(
+        string Title,
+        UiWidget? HeaderRight = null)
+    {
+        return CreateInspectorCardShell(Title, AssetEditorRetainedUi.RecessedWellColor, 7.0f, HeaderRight);
+    }
+
+    private static (PanelWidget Card, VerticalStackWidget Body) CreateInspectorNestedCard(
+        string Title,
+        UiWidget? HeaderRight = null)
+    {
+        return CreateInspectorCardShell(Title, AssetEditorRetainedUi.SurfaceColor, 6.0f, HeaderRight);
+    }
+
+    private static (PanelWidget Card, VerticalStackWidget Body) CreateInspectorCardShell(
+        string Title,
+        UiColor Background,
+        float Padding,
+        UiWidget? HeaderRight)
+    {
+        var Card = new PanelWidget
+        {
+            Slot = new UiLayoutSlot
+            {
+                Width = UiAxisSize.Fill(),
+                Height = UiAxisSize.Auto,
+            },
+            LocalStyle = new UiLocalStyleOverrides
+            {
+                BackgroundColor = Background,
+                BorderColor = AssetEditorRetainedUi.BorderColor,
+                BorderThickness = 1.0f,
+                CornerRadius = 4.0f,
+                Padding = UiThickness.All(Padding),
+            },
+        };
+
+        var Body = new VerticalStackWidget
+        {
+            Gap = 5.0f,
+            Slot = new UiLayoutSlot
+            {
+                Width = UiAxisSize.Fill(),
+                Height = UiAxisSize.Auto,
+            },
+        };
+
+        var Header = new HorizontalStackWidget
+        {
+            Gap = 6.0f,
+            Slot = new UiLayoutSlot
+            {
+                Width = UiAxisSize.Fill(),
+                Height = UiAxisSize.Auto,
+            },
+        };
+        Header.AddChild(new TextWidget
+        {
+            Text = Title ?? string.Empty,
+            HitTestVisible = false,
+            Slot = new UiLayoutSlot
+            {
+                Width = UiAxisSize.Fill(),
+                Height = UiAxisSize.Fixed(18.0f),
+                VerticalAlignment = UiAlignment.Center,
+            },
+            LocalStyle = new UiLocalStyleOverrides
+            {
+                FontRole = UiFontRole.Bold,
+                FontSize = 11.0f,
+                TextColor = AssetEditorRetainedUi.TextPrimaryColor,
+                VerticalAlignment = UiVerticalAlignment.Center,
+                TextOverflow = UiTextOverflow.Ellipsis,
+            },
+        });
+        if (HeaderRight is not null)
+        {
+            Header.AddChild(HeaderRight);
+        }
+        Body.AddChild(Header);
+        Card.AddChild(Body);
+        return (Card, Body);
+    }
+
+    private static TextWidget CreateInspectorEmptyText(string Message)
+    {
+        return new TextWidget
+        {
+            Text = Message ?? string.Empty,
+            HitTestVisible = false,
+            Slot = new UiLayoutSlot
+            {
+                Width = UiAxisSize.Fill(),
+                Height = UiAxisSize.Auto,
+            },
+            LocalStyle = new UiLocalStyleOverrides
+            {
+                FontSize = 11.5f,
+                TextColor = AssetEditorRetainedUi.TextMutedColor,
+                TextOverflow = UiTextOverflow.Wrap,
+            },
+        };
     }
 
     private IReadOnlyList<(string Id, string Label)> CollectCompatibleStyleOptions(UiDocumentAsset Doc, string NodeType)
