@@ -385,12 +385,15 @@ internal static class UiEditorValidation
             Editor.Update(0.016f);
 
             Editor.TryHandleAction("editor.uistyle-select-preset:preset.panel");
-            var PanelInspector = Editor.BuildPaneMarkup("inspector");
-            Check(PanelInspector.Contains("ScrollView", StringComparison.Ordinal) &&
-                PanelInspector.Contains("uiStyleTab-Normal", StringComparison.Ordinal) &&
-                !PanelInspector.Contains("uiStyleTab-Hovered", StringComparison.Ordinal) &&
-                !PanelInspector.Contains("uiStyleTab-Checked", StringComparison.Ordinal) &&
-                !PanelInspector.Contains("Sub-Parts", StringComparison.Ordinal),
+            var PanelInspectorHost = Editor.GetPaneUiHost("inspector");
+            var TargetKindSelect = PanelInspectorHost?.FindById("uiStyleTargetKind") as SelectWidget;
+            Check(PanelInspectorHost is not null &&
+                TargetKindSelect is not null &&
+                TargetKindSelect.Options.Any(Option => string.Equals(Option.Value, "ScrollView", StringComparison.Ordinal)) &&
+                PanelInspectorHost.FindById("uiStyleTab-Normal") is not null &&
+                PanelInspectorHost.FindById("uiStyleTab-Hovered") is null &&
+                PanelInspectorHost.FindById("uiStyleTab-Checked") is null &&
+                !HasTextWidget(PanelInspectorHost.Root, "Sub-Parts"),
                 "UiStyleAssetEditorInstance renders Normal-only tab and hides Sub-Parts for Panel while listing ScrollView in Target Kind");
 
             Editor.TryHandleAction("editor.uistyle-state-tab:Hovered");
@@ -399,12 +402,13 @@ internal static class UiEditorValidation
                 "UiStyleAssetEditorInstance rejects unsupported state tabs and reports empty activePartName for Panel");
 
             Editor.TryHandleAction("editor.uistyle-select-preset:preset.checkbox");
-            var CheckBoxInspector = Editor.BuildPaneMarkup("inspector");
-            Check(CheckBoxInspector.Contains("uiStyleTab-Checked", StringComparison.Ordinal) &&
-                !CheckBoxInspector.Contains("uiStyleTab-Selected", StringComparison.Ordinal) &&
-                CheckBoxInspector.Contains("Sub-Parts", StringComparison.Ordinal) &&
-                CheckBoxInspector.Contains("uiStylePart-box", StringComparison.Ordinal) &&
-                CheckBoxInspector.Contains("uiStylePart-checkmark", StringComparison.Ordinal),
+            var CheckBoxInspectorHost = Editor.GetPaneUiHost("inspector");
+            Check(CheckBoxInspectorHost is not null &&
+                CheckBoxInspectorHost.FindById("uiStyleTab-Checked") is not null &&
+                CheckBoxInspectorHost.FindById("uiStyleTab-Selected") is null &&
+                HasTextWidget(CheckBoxInspectorHost.Root, "Sub-Parts") &&
+                CheckBoxInspectorHost.FindById("uiStylePart-box") is not null &&
+                CheckBoxInspectorHost.FindById("uiStylePart-checkmark") is not null,
                 "UiStyleAssetEditorInstance renders Checked state tab and Box/Checkmark Sub-Parts for CheckBox");
 
             Editor.TryHandleAction("editor.uistyle-state-tab:Checked");
@@ -417,19 +421,21 @@ internal static class UiEditorValidation
                 "Switching from CheckBox (Checked tab) to Panel automatically clamps ActiveStateTab back to Normal");
 
             Editor.TryHandleAction("editor.uistyle-select-preset:preset.slider");
-            var SliderTrackInspector = Editor.BuildPaneMarkup("inspector");
-            Check(Editor.Describe()["activePartName"]!.GetValue<string>() == "track" &&
-                SliderTrackInspector.Contains("uiStylePart-track", StringComparison.Ordinal) &&
-                SliderTrackInspector.Contains("uiStylePart-fill", StringComparison.Ordinal) &&
-                SliderTrackInspector.Contains("uiStylePart-thumb", StringComparison.Ordinal) &&
-                SliderTrackInspector.Contains("uiStylePartSize", StringComparison.Ordinal) &&
-                !SliderTrackInspector.Contains("uiStylePartText", StringComparison.Ordinal),
+            var SliderTrackInspectorHost = Editor.GetPaneUiHost("inspector");
+            Check(SliderTrackInspectorHost is not null &&
+                Editor.Describe()["activePartName"]!.GetValue<string>() == "track" &&
+                SliderTrackInspectorHost.FindById("uiStylePart-track") is not null &&
+                SliderTrackInspectorHost.FindById("uiStylePart-fill") is not null &&
+                SliderTrackInspectorHost.FindById("uiStylePart-thumb") is not null &&
+                SliderTrackInspectorHost.FindById("uiStylePartSize") is not null &&
+                SliderTrackInspectorHost.FindById("uiStylePartText") is null,
                 "Slider Sub-Parts defaults to track with Size/Thickness field and without TextColor");
 
             Editor.TryHandleAction("editor.uistyle-part-select:fill");
-            var SliderFillInspector = Editor.BuildPaneMarkup("inspector");
-            Check(Editor.Describe()["activePartName"]!.GetValue<string>() == "fill" &&
-                !SliderFillInspector.Contains("uiStylePartSize", StringComparison.Ordinal),
+            var SliderFillInspectorHost = Editor.GetPaneUiHost("inspector");
+            Check(SliderFillInspectorHost is not null &&
+                Editor.Describe()["activePartName"]!.GetValue<string>() == "fill" &&
+                SliderFillInspectorHost.FindById("uiStylePartSize") is null,
                 "Selecting Slider fill sub-part updates activePartName and hides Size/Thickness");
 
             Editor.TryHandleAction("editor.uistyle-part-select:thumb");
@@ -462,9 +468,10 @@ internal static class UiEditorValidation
 
             Editor.TryHandleAction("editor.uistyle-select-preset:preset.progressbar");
             Editor.TryHandleAction("editor.uistyle-part-select:fill");
-            var ProgressFillInspector = Editor.BuildPaneMarkup("inspector");
-            Check(ProgressFillInspector.Contains("uiStylePartText", StringComparison.Ordinal) &&
-                !ProgressFillInspector.Contains("uiStyleTab-Hovered", StringComparison.Ordinal),
+            var ProgressFillInspectorHost = Editor.GetPaneUiHost("inspector");
+            Check(ProgressFillInspectorHost is not null &&
+                ProgressFillInspectorHost.FindById("uiStylePartText") is not null &&
+                ProgressFillInspectorHost.FindById("uiStyleTab-Hovered") is null,
                 "ProgressBar inspector shows Normal/Disabled tabs and TextColor on fill sub-part");
 
             Editor.TryHandleAction("editor.uistyle-select-preset:preset.listview");
@@ -480,26 +487,35 @@ internal static class UiEditorValidation
 
             Check(Editor.Describe()["activeKindFilter"]!.GetValue<string>() == "All",
                 "UiStyleAssetEditorInstance defaults activeKindFilter to All");
-            var GroupedPresetsMarkup = Editor.BuildPaneMarkup("presets");
-            Check(GroupedPresetsMarkup.Contains("uiStyleGroup-Slider", StringComparison.Ordinal) &&
-                GroupedPresetsMarkup.Contains("uiStyleFilterKindSelect", StringComparison.Ordinal) &&
-                GroupedPresetsMarkup.Contains("uiStylePresetSearch", StringComparison.Ordinal),
+            var PresetsHost = Editor.GetPaneUiHost("presets");
+            Check(PresetsHost is not null &&
+                PresetsHost.FindById("uiStyleGroup-Slider") is not null &&
+                PresetsHost.FindById("uiStyleFilterKindSelect") is SelectWidget &&
+                PresetsHost.FindById("uiStylePresetSearch") is TextInputWidget,
                 "Style Presets pane groups presets by TargetKind with a compact single-row search and kind dropdown");
             Editor.TryHandleAction("editor.uistyle-toggle-group:Slider");
-            var CollapsedPresetsMarkup = Editor.BuildPaneMarkup("presets");
-            Check(!CollapsedPresetsMarkup.Contains("uiStylePreset-preset.slider", StringComparison.Ordinal),
+            Check(PresetsHost is not null &&
+                PresetsHost.FindById("uiStylePreset-preset.slider") is null,
                 "Toggling a TargetKind group hides its child presets cleanly");
             Editor.TryHandleAction("editor.uistyle-toggle-group:Slider");
             Editor.TryHandleAction("editor.uistyle-filter-kind:Slider");
-            var FilteredPresetsMarkup = Editor.BuildPaneMarkup("presets");
-            Check(Editor.Describe()["activeKindFilter"]!.GetValue<string>() == "Slider" &&
+            Check(PresetsHost is not null &&
+                Editor.Describe()["activeKindFilter"]!.GetValue<string>() == "Slider" &&
                 Editor.Describe()["selectedPresetId"]!.GetValue<string>() == "preset.slider" &&
-                FilteredPresetsMarkup.Contains("uiStylePreset-preset.slider", StringComparison.Ordinal) &&
-                !FilteredPresetsMarkup.Contains("uiStylePreset-preset.panel", StringComparison.Ordinal),
+                PresetsHost.FindById("uiStylePreset-preset.slider") is not null &&
+                PresetsHost.FindById("uiStylePreset-preset.panel") is null,
                 "Filtering by TargetKind isolates matching presets and auto-selects a matching preset");
             Editor.TryHandleAction("editor.uistyle-filter-kind:All");
 
-            Check(Editor.Describe()["previewMode"]!.GetValue<string>() == "Selected" &&
+            var PreviewHost = Editor.GetPaneUiHost("preview");
+            Check(PreviewHost is not null &&
+                PreviewHost.FindById("uiStylePreviewModeSelected") is ButtonWidget &&
+                PreviewHost.FindById("uiStylePreviewModeAll") is ButtonWidget &&
+                PreviewHost.FindById("uiStyleBackdropTheme") is ButtonWidget &&
+                PreviewHost.FindById("uiStyleBackdropDark") is ButtonWidget &&
+                PreviewHost.FindById("uiStyleBackdropLight") is ButtonWidget &&
+                PreviewHost.FindById("uiStylePreviewCanvas") is PanelWidget &&
+                Editor.Describe()["previewMode"]!.GetValue<string>() == "Selected" &&
                 Editor.Describe()["previewBackdrop"]!.GetValue<string>() == "Theme",
                 "UiStyleAssetEditorInstance defaults to focused Selected preview mode with Theme backdrop");
             Editor.TryHandleAction("editor.uistyle-preview-mode:All");
@@ -517,5 +533,26 @@ internal static class UiEditorValidation
         {
             Runtime.Shutdown();
         }
+    }
+
+    private static bool HasTextWidget(UiWidget? Widget, string ExpectedText)
+    {
+        if (Widget is null)
+        {
+            return false;
+        }
+        var Text = Widget as TextWidget;
+        if (Text is not null && string.Equals(Text.Text, ExpectedText, StringComparison.OrdinalIgnoreCase))
+        {
+            return true;
+        }
+        for (var Index = 0; Index < Widget.Children.Count; Index++)
+        {
+            if (HasTextWidget(Widget.Children[Index], ExpectedText))
+            {
+                return true;
+            }
+        }
+        return false;
     }
 }

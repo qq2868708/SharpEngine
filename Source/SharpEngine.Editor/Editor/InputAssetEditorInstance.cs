@@ -1,16 +1,31 @@
 using System.Globalization;
-using System.Text;
 using System.Text.Json.Nodes;
 using SharpEngine.Assets;
 using SharpEngine.Editor.Layout;
 using SharpEngine.Input;
+using SharpEngine.UI;
 
 namespace SharpEngine.Editor;
 
 internal sealed class InputAssetEditorInstance : IAssetEditorInstance
 {
+    private static readonly (string Id, string Label)[] RouteOptions =
+    [
+        ("Editor", "Editor"),
+        ("RuntimeUi", "RuntimeUi"),
+        ("Gameplay", "Gameplay"),
+    ];
+
+    private static readonly (string Id, string Label)[] ValueTypeOptions =
+    [
+        ("Button", "Button"),
+        ("Axis1D", "Axis1D"),
+        ("Axis2D", "Axis2D"),
+    ];
+
     private readonly EditorAssetOpenContext Context;
     private readonly JsonAssetAuthoringDocument Document;
+    private readonly AssetEditorRetainedPaneSet RetainedPanes;
 
     public InputAssetEditorInstance(EditorAssetOpenContext Context)
     {
@@ -41,18 +56,90 @@ internal sealed class InputAssetEditorInstance : IAssetEditorInstance
             new("undo", "Undo", "Edit", 100, "reset", true),
             new("redo", "Redo", "Edit", 110, "reset", true),
         ];
+
+        RetainedPanes = new AssetEditorRetainedPaneSet(Context, "input-editor");
+        RetainedPanes.RegisterPane("details", BuildDocumentSignature, RebuildDetailsPane, 520.0f, 360.0f);
+        if (IsContext)
+        {
+            RetainedPanes.RegisterPane("bindings", BuildDocumentSignature, RebuildBindingsPane, 640.0f, 280.0f);
+        }
+        RetainedPanes.RegisterPane("summary", BuildDocumentSignature, RebuildSummaryPane, 300.0f, 480.0f);
+        RetainedPanes.RegisterPane("source", BuildSourceSignature, RebuildSourcePane, 640.0f, 260.0f);
+        RetainedPanes.RegisterPane("diagnostics", BuildDiagnosticsSignature, RebuildDiagnosticsPane, 640.0f, 220.0f);
+        RetainedPanes.SyncAll(Force: true);
     }
 
-    public AssetDescriptor Asset => Context.Asset;
-    public string EditorId => IsContext ? "input-context-editor" : "input-action-editor";
-    public string Title => Asset.Name;
-    public string PrimaryPaneId => "details";
-    public bool IsDirty => Document.IsDirty;
-    public bool IsReadOnly => Document.IsReadOnly;
-    public IReadOnlyList<AssetEditorPaneDefinition> Panes { get; }
-    public IReadOnlyList<AssetEditorCommandDefinition> Commands { get; }
-    private bool IsContext => Asset.Type.Equals("InputMappingContext",
-        StringComparison.OrdinalIgnoreCase);
+    public AssetDescriptor Asset
+    {
+        get
+        {
+            return Context.Asset;
+        }
+    }
+
+    public string EditorId
+    {
+        get
+        {
+            return IsContext ? "input-context-editor" : "input-action-editor";
+        }
+    }
+
+    public string Title
+    {
+        get
+        {
+            return Asset.Name;
+        }
+    }
+
+    public string PrimaryPaneId
+    {
+        get
+        {
+            return "details";
+        }
+    }
+
+    public bool IsDirty
+    {
+        get
+        {
+            return Document.IsDirty;
+        }
+    }
+
+    public bool IsReadOnly
+    {
+        get
+        {
+            return Document.IsReadOnly;
+        }
+    }
+
+    public IReadOnlyList<AssetEditorPaneDefinition> Panes
+    {
+        get;
+    }
+
+    public IReadOnlyList<AssetEditorCommandDefinition> Commands
+    {
+        get;
+    }
+
+    private bool IsContext
+    {
+        get
+        {
+            return Asset.Type.Equals("InputMappingContext",
+                StringComparison.OrdinalIgnoreCase);
+        }
+    }
+
+    internal UiHost? GetPaneUiHost(string PaneId)
+    {
+        return RetainedPanes.GetHost(PaneId);
+    }
 
     public EditorLayoutDocument CreateDefaultLayout()
     {
@@ -90,6 +177,7 @@ internal sealed class InputAssetEditorInstance : IAssetEditorInstance
         {
             AddBinding();
         }
+        RetainedPanes.SyncAll();
     }
 
     public bool TryHandleAction(string Action)
@@ -110,19 +198,26 @@ internal sealed class InputAssetEditorInstance : IAssetEditorInstance
         if (Action.StartsWith(BindingPrefix, StringComparison.Ordinal))
         {
             var Parts = Action[BindingPrefix.Length..].Split(':', 3);
-            if (Parts.Length == 3 && int.TryParse(Parts[0], out var Index))
+            if (Parts.Length == 3)
             {
-                SetBindingField(Index, Parts[1], Parts[2]);
+                int Index;
+                if (int.TryParse(Parts[0], out Index))
+                {
+                    SetBindingField(Index, Parts[1], Parts[2]);
+                }
             }
             return true;
         }
 
         const string RemovePrefix = "editor.input-binding-remove:";
-        if (Action.StartsWith(RemovePrefix, StringComparison.Ordinal) &&
-            int.TryParse(Action[RemovePrefix.Length..], out var RemoveIndex))
+        if (Action.StartsWith(RemovePrefix, StringComparison.Ordinal))
         {
-            RemoveBinding(RemoveIndex);
-            return true;
+            int RemoveIndex;
+            if (int.TryParse(Action[RemovePrefix.Length..], out RemoveIndex))
+            {
+                RemoveBinding(RemoveIndex);
+                return true;
+            }
         }
         if (Action == "editor.input-toggle-continuous")
         {
@@ -142,11 +237,11 @@ internal sealed class InputAssetEditorInstance : IAssetEditorInstance
     {
         return PaneId switch
         {
-            "details" => BuildDetailsMarkup(),
-            "bindings" => BuildBindingsMarkup(),
-            "summary" => BuildSummaryMarkup(),
-            "source" => AssetEditorInstanceUtilities.Source(Document.Source),
-            "diagnostics" => AssetEditorInstanceUtilities.Diagnostics([]),
+            "details" => RetainedPanes.BuildViewportMarkup("details"),
+            "bindings" => IsContext ? RetainedPanes.BuildViewportMarkup("bindings") : string.Empty,
+            "summary" => RetainedPanes.BuildViewportMarkup("summary"),
+            "source" => RetainedPanes.BuildViewportMarkup("source"),
+            "diagnostics" => RetainedPanes.BuildViewportMarkup("diagnostics"),
             _ => string.Empty,
         };
     }
@@ -155,10 +250,12 @@ internal sealed class InputAssetEditorInstance : IAssetEditorInstance
     {
         Document.Save();
         Context.Runtime.ReloadInputAssets(out _);
+        RetainedPanes.SyncAll();
     }
 
     public void Update(float DeltaSeconds)
     {
+        RetainedPanes.UpdateAll(DeltaSeconds);
     }
 
     public JsonObject Describe()
@@ -181,6 +278,7 @@ internal sealed class InputAssetEditorInstance : IAssetEditorInstance
 
     public void Dispose()
     {
+        RetainedPanes.Dispose();
     }
 
     private void SetField(string Field, string Value)
@@ -194,9 +292,17 @@ internal sealed class InputAssetEditorInstance : IAssetEditorInstance
                 _ => Value.Trim(),
             };
         }, out var Message);
-        if (!Changed && Message.Length != 0)
+        if (Changed)
         {
-            Context.SetStatus(Message);
+            RetainedPanes.SyncAll();
+        }
+        else
+        {
+            if (Message.Length != 0)
+            {
+                Context.SetStatus(Message);
+            }
+            RetainedPanes.SyncPane("details", Force: true);
         }
     }
 
@@ -206,7 +312,11 @@ internal sealed class InputAssetEditorInstance : IAssetEditorInstance
         {
             Root[Field] = !(Root[Field]?.GetValue<bool>() ?? false);
         }, out var Message);
-        if (!Changed && Message.Length != 0)
+        if (Changed)
+        {
+            RetainedPanes.SyncAll();
+        }
+        else if (Message.Length != 0)
         {
             Context.SetStatus(Message);
         }
@@ -235,7 +345,11 @@ internal sealed class InputAssetEditorInstance : IAssetEditorInstance
                 ["exactModifiers"] = false,
             });
         }, out var Message);
-        if (!Changed && Message.Length != 0)
+        if (Changed)
+        {
+            RetainedPanes.SyncAll();
+        }
+        else if (Message.Length != 0)
         {
             Context.SetStatus(Message);
         }
@@ -252,7 +366,11 @@ internal sealed class InputAssetEditorInstance : IAssetEditorInstance
             }
             Bindings.RemoveAt(Index);
         }, out var Message);
-        if (!Changed && Message.Length != 0)
+        if (Changed)
+        {
+            RetainedPanes.SyncAll();
+        }
+        else if (Message.Length != 0)
         {
             Context.SetStatus(Message);
         }
@@ -279,9 +397,17 @@ internal sealed class InputAssetEditorInstance : IAssetEditorInstance
                 _ => Value.Trim(),
             };
         }, out var Message);
-        if (!Changed && Message.Length != 0)
+        if (Changed)
         {
-            Context.SetStatus(Message);
+            RetainedPanes.SyncAll();
+        }
+        else
+        {
+            if (Message.Length != 0)
+            {
+                Context.SetStatus(Message);
+            }
+            RetainedPanes.SyncPane("bindings", Force: true);
         }
     }
 
@@ -301,89 +427,229 @@ internal sealed class InputAssetEditorInstance : IAssetEditorInstance
         }
     }
 
-    private string BuildDetailsMarkup()
+    private string BuildDocumentSignature()
     {
+        return Document.Revision.ToString(CultureInfo.InvariantCulture) + "|" +
+            (IsReadOnly ? "1" : "0");
+    }
+
+    private string BuildSourceSignature()
+    {
+        return Document.Revision.ToString(CultureInfo.InvariantCulture);
+    }
+
+    private static string BuildDiagnosticsSignature()
+    {
+        return "empty";
+    }
+
+    private void RebuildDetailsPane(UiHost Host)
+    {
+        var (Scroll, Content) = AssetEditorRetainedUi.CreateScrollRoot("inputDetailsScroll");
         var Root = Document.Snapshot;
-        var Markup = new StringBuilder("<div class=\"asset-inspector\">")
-            .Append(AssetEditorInstanceUtilities.ReadOnlyField("Asset ID", Asset.Id));
+        var (Card, Body) = AssetEditorRetainedUi.CreateSectionCard(
+            IsContext ? "Input Mapping Context" : "Input Action",
+            IsReadOnly ? "Read-Only" : Asset.Type);
+        Body.AddChild(AssetEditorRetainedUi.CreateReadOnlyFieldRow(
+            "Asset ID",
+            Asset.Id,
+            "inputAssetId"));
+
         if (IsContext)
         {
-            Markup.Append(SharpEngine.UI.UiValueEditors.Choice("Route", "inputRoute", Root["route"]!.GetValue<string>(),
-                new[]
-                {
-                    "Editor", "RuntimeUi", "Gameplay"
-                }.Select(Value => (Value, Value)), "editor.input-field:route:", IsReadOnly))
-                .Append(AssetEditorInstanceUtilities.Field("Priority",
-                    Root["priority"]!.GetValue<int>().ToString(CultureInfo.InvariantCulture),
-                    "editor.input-field:priority:", IsReadOnly))
-                .Append(ToggleButton("Active By Default",
-                    Root["activateByDefault"]!.GetValue<bool>(),
-                    "editor.input-toggle-active"));
+            var RouteValue = Root["route"]!.GetValue<string>();
+            var PriorityValue = Root["priority"]!.GetValue<int>().ToString(CultureInfo.InvariantCulture);
+            var ActiveByDefault = Root["activateByDefault"]!.GetValue<bool>();
+
+            Body.AddChild(AssetEditorRetainedUi.CreateSelectFieldRow(
+                "Route",
+                "inputRoute",
+                RouteValue,
+                RouteOptions,
+                IsReadOnly,
+                Value => SetField("route", Value),
+                "editor.input-field:route:"));
+            Body.AddChild(AssetEditorRetainedUi.CreateTextFieldRow(
+                "Priority",
+                PriorityValue,
+                IsReadOnly,
+                Value => SetField("priority", Value),
+                "inputPriority",
+                ActionName: "editor.input-field:priority:"));
+            Body.AddChild(AssetEditorRetainedUi.CreateCheckBoxRow(
+                "Active Default",
+                "inputToggle-editor.input-toggle-active",
+                ActiveByDefault,
+                IsReadOnly,
+                _ => Toggle("activateByDefault"),
+                "editor.input-toggle-active"));
         }
         else
         {
-            Markup.Append(SharpEngine.UI.UiValueEditors.Choice("Value Type", "inputValueType", Root["valueType"]!.GetValue<string>(),
-                new[]
-                {
-                    "Button", "Axis1D", "Axis2D"
-                }.Select(Value => (Value, Value)), "editor.input-field:valueType:", IsReadOnly))
-                .Append(ToggleButton("Continuous",
-                    Root["continuous"]!.GetValue<bool>(),
-                    "editor.input-toggle-continuous"));
+            var ValueTypeValue = Root["valueType"]!.GetValue<string>();
+            var Continuous = Root["continuous"]!.GetValue<bool>();
+
+            Body.AddChild(AssetEditorRetainedUi.CreateSelectFieldRow(
+                "Value Type",
+                "inputValueType",
+                ValueTypeValue,
+                ValueTypeOptions,
+                IsReadOnly,
+                Value => SetField("valueType", Value),
+                "editor.input-field:valueType:"));
+            Body.AddChild(AssetEditorRetainedUi.CreateCheckBoxRow(
+                "Continuous",
+                "inputToggle-editor.input-toggle-continuous",
+                Continuous,
+                IsReadOnly,
+                _ => Toggle("continuous"),
+                "editor.input-toggle-continuous"));
         }
-        Markup.Append("</div>");
-        return Markup.ToString();
+
+        Content.AddChild(Card);
+        Host.Root = Scroll;
     }
 
-    private string BuildBindingsMarkup()
+    private void RebuildBindingsPane(UiHost Host)
     {
-        if (!IsContext)
+        var (Scroll, Content) = AssetEditorRetainedUi.CreateScrollRoot("inputBindingsScroll");
+        var Bindings = Document.Snapshot["bindings"]!.AsArray();
+        if (Bindings.Count == 0)
         {
-            return "<div class=\"ui-editor-empty\">InputAction has no bindings</div>";
+            var EmptyCard = new PanelWidget
+            {
+                Slot = new UiLayoutSlot
+                {
+                    Width = UiAxisSize.Fill(),
+                    Height = UiAxisSize.Auto,
+                },
+                LocalStyle = new UiLocalStyleOverrides
+                {
+                    BackgroundColor = AssetEditorRetainedUi.SurfaceColor,
+                    BorderColor = AssetEditorRetainedUi.BorderColor,
+                    BorderThickness = 1.0f,
+                    CornerRadius = 4.0f,
+                    Padding = UiThickness.All(10.0f),
+                },
+            };
+            EmptyCard.AddChild(new TextWidget
+            {
+                Text = "No bindings configured",
+                HitTestVisible = false,
+                Slot = new UiLayoutSlot
+                {
+                    Width = UiAxisSize.Fill(),
+                    Height = UiAxisSize.Auto,
+                },
+                LocalStyle = new UiLocalStyleOverrides
+                {
+                    FontSize = 11.5f,
+                    TextColor = AssetEditorRetainedUi.TextMutedColor,
+                },
+            });
+            Content.AddChild(EmptyCard);
+            Host.Root = Scroll;
+            return;
         }
 
-        var Markup = new StringBuilder(
-            "<div class=\"asset-inspector input-bindings\">");
-        var Bindings = Document.Snapshot["bindings"]!.AsArray();
         for (var Index = 0; Index < Bindings.Count; Index++)
         {
-            var Binding = Bindings[Index]!.AsObject();
-            var Prefix = $"editor.input-binding:{Index}:";
-            Markup.Append("<div class=\"ui-inspector-heading input-binding-heading\"><strong>Binding ")
-                .Append(Index + 1).Append("</strong><button data-action=\"editor.input-binding-remove:")
-                .Append(Index).Append("\" title=\"Remove binding\"").Append(IsReadOnly ? " disabled=\"disabled\"" : string.Empty).Append(">Remove</button></div>")
-                .Append(AssetEditorInstanceUtilities.Field("Action",
-                    Binding["action"]!.GetValue<string>(), Prefix + "action:", IsReadOnly))
-                .Append(AssetEditorInstanceUtilities.Field("Control",
-                    Binding["control"]!.GetValue<string>(), Prefix + "control:", IsReadOnly))
-                .Append(SharpEngine.UI.UiValueEditors.Vector("Scale", new[]
-                {
-                    new SharpEngine.UI.UiValueInput("inputBinding-" + Index + "-scale-X", SharpEngine.UI.UiValueEditors.Format(Binding["scaleX"]!.GetValue<float>()), Prefix + "scaleX:", IsReadOnly),
-                    new SharpEngine.UI.UiValueInput("inputBinding-" + Index + "-scale-Y", SharpEngine.UI.UiValueEditors.Format(Binding["scaleY"]!.GetValue<float>()), Prefix + "scaleY:", IsReadOnly),
-                }, "XY"))
-                .Append(AssetEditorInstanceUtilities.Field("Modifiers",
-                    string.Join(", ", Binding["modifiers"]!.AsArray().Select(Node =>
-                        Node!.GetValue<string>())), Prefix + "modifiers:", IsReadOnly))
-                .Append(SharpEngine.UI.UiValueEditors.Boolean("Exact Modifiers", "inputBinding-" + Index + "-exact",
-                    Binding["exactModifiers"]!.GetValue<bool>(), Prefix + "exactModifiers:" + (!Binding["exactModifiers"]!.GetValue<bool>() ? "true" : "false"), IsReadOnly));
+            var BindingIndex = Index;
+            var Binding = Bindings[BindingIndex]!.AsObject();
+            var Prefix = $"editor.input-binding:{BindingIndex}:";
+            var ActionValue = Binding["action"]!.GetValue<string>();
+            var ControlValue = Binding["control"]!.GetValue<string>();
+            var ScaleX = Binding["scaleX"]!.GetValue<float>();
+            var ScaleY = Binding["scaleY"]!.GetValue<float>();
+            var ModifiersValue = string.Join(", ", Binding["modifiers"]!.AsArray().Select(Node =>
+                Node!.GetValue<string>()));
+            var ExactModifiers = Binding["exactModifiers"]!.GetValue<bool>();
+
+            var RemoveButton = AssetEditorRetainedUi.CreateButton(
+                $"inputBinding-{BindingIndex}-remove",
+                "Remove",
+                () => RemoveBinding(BindingIndex),
+                Enabled: !IsReadOnly,
+                Danger: true,
+                ActionName: $"editor.input-binding-remove:{BindingIndex}",
+                Height: 22.0f);
+
+            var (Card, Body) = AssetEditorRetainedUi.CreateSectionCard(
+                $"Binding {BindingIndex + 1}",
+                ControlValue,
+                RemoveButton);
+
+            Body.AddChild(AssetEditorRetainedUi.CreateTextFieldRow(
+                "Action",
+                ActionValue,
+                IsReadOnly,
+                Value => SetBindingField(BindingIndex, "action", Value),
+                $"inputBinding-{BindingIndex}-action",
+                ActionName: Prefix + "action:"));
+            Body.AddChild(AssetEditorRetainedUi.CreateTextFieldRow(
+                "Control",
+                ControlValue,
+                IsReadOnly,
+                Value => SetBindingField(BindingIndex, "control", Value),
+                $"inputBinding-{BindingIndex}-control",
+                ActionName: Prefix + "control:"));
+            Body.AddChild(AssetEditorRetainedUi.CreateVectorFieldRow(
+                "Scale",
+                [
+                    ("X", $"inputBinding-{BindingIndex}-scale-X", UiValueEditors.Format(ScaleX), Value => SetBindingField(BindingIndex, "scaleX", Value), Prefix + "scaleX:"),
+                    ("Y", $"inputBinding-{BindingIndex}-scale-Y", UiValueEditors.Format(ScaleY), Value => SetBindingField(BindingIndex, "scaleY", Value), Prefix + "scaleY:"),
+                ],
+                IsReadOnly));
+            Body.AddChild(AssetEditorRetainedUi.CreateTextFieldRow(
+                "Modifiers",
+                ModifiersValue,
+                IsReadOnly,
+                Value => SetBindingField(BindingIndex, "modifiers", Value),
+                $"inputBinding-{BindingIndex}-modifiers",
+                "Ctrl, Shift, Alt",
+                Prefix + "modifiers:"));
+            Body.AddChild(AssetEditorRetainedUi.CreateCheckBoxRow(
+                "Exact Modifiers",
+                $"inputBinding-{BindingIndex}-exact",
+                ExactModifiers,
+                IsReadOnly,
+                Checked => SetBindingField(BindingIndex, "exactModifiers", Checked ? "true" : "false"),
+                Prefix + "exactModifiers:" + (!ExactModifiers ? "true" : "false")));
+
+            Content.AddChild(Card);
         }
-        Markup.Append("</div>");
-        return Markup.ToString();
+
+        Host.Root = Scroll;
     }
 
-    private string BuildSummaryMarkup()
+    private void RebuildSummaryPane(UiHost Host)
     {
+        var (Scroll, Content) = AssetEditorRetainedUi.CreateScrollRoot("inputSummaryScroll");
         var Root = Document.Snapshot;
-        return "<div class=\"asset-inspector\">" +
-            AssetEditorInstanceUtilities.ReadOnlyField("Type", Asset.Type) +
-            AssetEditorInstanceUtilities.ReadOnlyField("Schema", "1") +
-            AssetEditorInstanceUtilities.ReadOnlyField("Bindings",
-                (Root["bindings"]?.AsArray().Count ?? 0).ToString()) +
-            "</div>";
+        var (Card, Body) = AssetEditorRetainedUi.CreateSectionCard("Summary");
+        Body.AddChild(AssetEditorRetainedUi.CreateReadOnlyFieldRow(
+            "Type",
+            Asset.Type,
+            "inputSummaryType"));
+        Body.AddChild(AssetEditorRetainedUi.CreateReadOnlyFieldRow(
+            "Schema",
+            "1",
+            "inputSummarySchema"));
+        Body.AddChild(AssetEditorRetainedUi.CreateReadOnlyFieldRow(
+            "Bindings",
+            (Root["bindings"]?.AsArray().Count ?? 0).ToString(CultureInfo.InvariantCulture),
+            "inputSummaryBindings"));
+        Content.AddChild(Card);
+        Host.Root = Scroll;
     }
 
-    private string ToggleButton(string Label, bool Value, string Action)
+    private void RebuildSourcePane(UiHost Host)
     {
-        return SharpEngine.UI.UiValueEditors.Boolean(Label, "inputToggle-" + Action, Value, Action, IsReadOnly);
+        Host.Root = AssetEditorRetainedUi.BuildSourceViewRoot(Document.Source);
+    }
+
+    private static void RebuildDiagnosticsPane(UiHost Host)
+    {
+        Host.Root = AssetEditorRetainedUi.BuildDiagnosticsViewRoot(Array.Empty<AssetDocumentDiagnostic>());
     }
 }

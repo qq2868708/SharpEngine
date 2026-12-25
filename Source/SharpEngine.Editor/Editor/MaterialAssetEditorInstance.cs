@@ -1,6 +1,5 @@
 using System.Globalization;
 using System.Numerics;
-using System.Text;
 using System.Text.Json.Nodes;
 using SharpEngine.Assets;
 using SharpEngine.Editor.Layout;
@@ -10,9 +9,17 @@ namespace SharpEngine.Editor;
 
 internal sealed class MaterialAssetEditorInstance : IAssetEditorInstance
 {
+    private static readonly (string Id, string Label)[] BlendModeOptions =
+    [
+        (nameof(MaterialBlendMode.Opaque), nameof(MaterialBlendMode.Opaque)),
+        (nameof(MaterialBlendMode.AlphaBlend), nameof(MaterialBlendMode.AlphaBlend)),
+        (nameof(MaterialBlendMode.Additive), nameof(MaterialBlendMode.Additive)),
+    ];
+
     private readonly EditorAssetOpenContext Context;
     private readonly JsonAssetAuthoringDocument Document;
     private readonly Viewport3D Viewport;
+    private readonly AssetEditorRetainedPaneSet RetainedPanes;
     private MaterialAssetDescription Material = null!;
 
     public MaterialAssetEditorInstance(EditorAssetOpenContext Context)
@@ -29,6 +36,12 @@ internal sealed class MaterialAssetEditorInstance : IAssetEditorInstance
             () => Material, Assets));
         Viewport.Frame(PreviewSphere.Positions.Select(Position =>
             new Vector3(Position.X, Position.Y, Position.Z)));
+
+        RetainedPanes = new AssetEditorRetainedPaneSet(Context, "material-editor");
+        RetainedPanes.RegisterPane("details", BuildDetailsSignature, RebuildDetailsPane, 340.0f, 540.0f);
+        RetainedPanes.RegisterPane("source", BuildSourceSignature, RebuildSourcePane, 640.0f, 240.0f);
+        RetainedPanes.RegisterPane("diagnostics", BuildDiagnosticsSignature, RebuildDiagnosticsPane, 640.0f, 220.0f);
+        RetainedPanes.SyncAll(Force: true);
     }
 
     public AssetDescriptor Asset
@@ -99,6 +112,11 @@ internal sealed class MaterialAssetEditorInstance : IAssetEditorInstance
         new("redo", "Redo", "Edit", 110, "reset", true),
     ];
 
+    internal UiHost? GetPaneUiHost(string PaneId)
+    {
+        return RetainedPanes.GetHost(PaneId);
+    }
+
     public EditorLayoutDocument CreateDefaultLayout()
     {
         return AssetEditorInstanceUtilities.CreatePreviewLayout("preview", "details",
@@ -122,6 +140,7 @@ internal sealed class MaterialAssetEditorInstance : IAssetEditorInstance
         if (Changed)
         {
             RefreshAsset();
+            RetainedPanes.SyncAll();
         }
     }
 
@@ -145,18 +164,7 @@ internal sealed class MaterialAssetEditorInstance : IAssetEditorInstance
         }
         var Field = Payload[..Separator];
         var Value = Payload[(Separator + 1)..].Trim();
-        var Changed = Document.Edit("material-field", Root =>
-        {
-            SetField(Root, Field, Value);
-        }, out var Message);
-        if (Changed)
-        {
-            RefreshAsset();
-        }
-        else if (Message.Length != 0)
-        {
-            Context.SetStatus(Message);
-        }
+        ApplyField(Field, Value);
         return true;
     }
 
@@ -165,9 +173,9 @@ internal sealed class MaterialAssetEditorInstance : IAssetEditorInstance
         return PaneId switch
         {
             "preview" => Viewport.BuildMarkup(Material.Name + " · " + Material.Shader),
-            "details" => BuildDetailsMarkup(),
-            "source" => AssetEditorInstanceUtilities.Source(Document.Source),
-            "diagnostics" => AssetEditorInstanceUtilities.Diagnostics([]),
+            "details" => RetainedPanes.BuildViewportMarkup("details"),
+            "source" => RetainedPanes.BuildViewportMarkup("source"),
+            "diagnostics" => RetainedPanes.BuildViewportMarkup("diagnostics"),
             _ => string.Empty,
         };
     }
@@ -176,11 +184,13 @@ internal sealed class MaterialAssetEditorInstance : IAssetEditorInstance
     {
         Document.Save();
         RefreshAsset();
+        RetainedPanes.SyncAll();
     }
 
     public void Update(float DeltaSeconds)
     {
         Viewport.Render(Context);
+        RetainedPanes.UpdateAll(DeltaSeconds);
     }
 
     public JsonObject Describe()
@@ -213,12 +223,193 @@ internal sealed class MaterialAssetEditorInstance : IAssetEditorInstance
 
     public void Dispose()
     {
+        RetainedPanes.Dispose();
+    }
+
+    private void ApplyField(string Field, string Value)
+    {
+        var Trimmed = (Value ?? string.Empty).Trim();
+        var Changed = Document.Edit("material-field", Root =>
+        {
+            SetField(Root, Field, Trimmed);
+        }, out var Message);
+        if (Changed)
+        {
+            RefreshAsset();
+            RetainedPanes.SyncAll();
+        }
+        else
+        {
+            if (Message.Length != 0)
+            {
+                Context.SetStatus(Message);
+            }
+            RetainedPanes.SyncPane("details", Force: true);
+        }
     }
 
     private void RefreshAsset()
     {
         var Root = Document.Snapshot;
         Material = AssetContent.ParseMaterial(Root.ToJsonString(), Asset.Id);
+    }
+
+    private string BuildDetailsSignature()
+    {
+        var TextureCount = Context.Runtime.Assets?.Assets.Count(Item =>
+            Item.Exists && string.Equals(Item.Type, "Texture", StringComparison.OrdinalIgnoreCase)) ?? 0;
+        return Document.Revision.ToString(CultureInfo.InvariantCulture) + "|" +
+            (IsReadOnly ? "1" : "0") + "|" +
+            TextureCount.ToString(CultureInfo.InvariantCulture);
+    }
+
+    private string BuildSourceSignature()
+    {
+        return Document.Revision.ToString(CultureInfo.InvariantCulture);
+    }
+
+    private static string BuildDiagnosticsSignature()
+    {
+        return "empty";
+    }
+
+    private void RebuildDetailsPane(UiHost Host)
+    {
+        var (Scroll, Content) = AssetEditorRetainedUi.CreateScrollRoot("materialDetailsScroll");
+        var TextureOptions = UiEditorHostBridge.BuildAssetOptions(Context.Runtime.Assets, "Texture", "(None)");
+
+        var (IdentityCard, IdentityBody) = AssetEditorRetainedUi.CreateSectionCard(
+            "Material",
+            IsReadOnly ? "Read-Only" : Material.BlendMode.ToString());
+        IdentityBody.AddChild(AssetEditorRetainedUi.CreateReadOnlyFieldRow(
+            "Asset ID",
+            Asset.Id,
+            "material-asset-id"));
+        IdentityBody.AddChild(AssetEditorRetainedUi.CreateTextFieldRow(
+            "Shader",
+            Material.Shader,
+            IsReadOnly,
+            Value => ApplyField("shader", Value),
+            "material-shader",
+            ActionName: "editor.material-field:shader:"));
+        IdentityBody.AddChild(AssetEditorRetainedUi.CreateSelectFieldRow(
+            "Blend Mode",
+            "material-blend-mode",
+            Material.BlendMode.ToString(),
+            BlendModeOptions,
+            IsReadOnly,
+            Value => ApplyField("blendMode", Value),
+            "editor.material-field:blendMode:"));
+        Content.AddChild(IdentityCard);
+
+        var (SurfaceCard, SurfaceBody) = AssetEditorRetainedUi.CreateSectionCard("Surface");
+        var BaseColorSwatch = AssetEditorRetainedUi.CreateColorSwatch(
+            ToUiColor(Material.BaseColor.R, Material.BaseColor.G, Material.BaseColor.B, Material.BaseColor.A));
+        SurfaceBody.AddChild(AssetEditorRetainedUi.CreateVectorFieldRowWithHeaderRight(
+            "Base Color",
+            [
+                ("R", "material-color-r", UiValueEditors.Format(Material.BaseColor.R), Value => ApplyField("color-r", Value), "editor.material-field:color-r:"),
+                ("G", "material-color-g", UiValueEditors.Format(Material.BaseColor.G), Value => ApplyField("color-g", Value), "editor.material-field:color-g:"),
+                ("B", "material-color-b", UiValueEditors.Format(Material.BaseColor.B), Value => ApplyField("color-b", Value), "editor.material-field:color-b:"),
+                ("A", "material-color-a", UiValueEditors.Format(Material.BaseColor.A), Value => ApplyField("color-a", Value), "editor.material-field:color-a:"),
+            ],
+            IsReadOnly,
+            BaseColorSwatch));
+        SurfaceBody.AddChild(AssetEditorRetainedUi.CreateTextFieldRow(
+            "Metallic",
+            Material.Metallic.ToString("0.###", CultureInfo.InvariantCulture),
+            IsReadOnly,
+            Value => ApplyField("metallic", Value),
+            "material-metallic",
+            "0..1",
+            "editor.material-field:metallic:"));
+        SurfaceBody.AddChild(AssetEditorRetainedUi.CreateTextFieldRow(
+            "Roughness",
+            Material.Roughness.ToString("0.###", CultureInfo.InvariantCulture),
+            IsReadOnly,
+            Value => ApplyField("roughness", Value),
+            "material-roughness",
+            "0..1",
+            "editor.material-field:roughness:"));
+        SurfaceBody.AddChild(AssetEditorRetainedUi.CreateTextFieldRow(
+            "Normal Scale",
+            Material.NormalScale.ToString("0.###", CultureInfo.InvariantCulture),
+            IsReadOnly,
+            Value => ApplyField("normalScale", Value),
+            "material-normal-scale",
+            "0..4",
+            "editor.material-field:normalScale:"));
+        Content.AddChild(SurfaceCard);
+
+        var (EmissiveCard, EmissiveBody) = AssetEditorRetainedUi.CreateSectionCard("Emissive");
+        var EmissiveSwatch = AssetEditorRetainedUi.CreateColorSwatch(
+            ToUiColor(Material.EmissiveColor.R, Material.EmissiveColor.G, Material.EmissiveColor.B, 1.0f));
+        EmissiveBody.AddChild(AssetEditorRetainedUi.CreateVectorFieldRowWithHeaderRight(
+            "Emissive Color",
+            [
+                ("R", "material-emissive-r", UiValueEditors.Format(Material.EmissiveColor.R), Value => ApplyField("emissive-r", Value), "editor.material-field:emissive-r:"),
+                ("G", "material-emissive-g", UiValueEditors.Format(Material.EmissiveColor.G), Value => ApplyField("emissive-g", Value), "editor.material-field:emissive-g:"),
+                ("B", "material-emissive-b", UiValueEditors.Format(Material.EmissiveColor.B), Value => ApplyField("emissive-b", Value), "editor.material-field:emissive-b:"),
+            ],
+            IsReadOnly,
+            EmissiveSwatch));
+        EmissiveBody.AddChild(AssetEditorRetainedUi.CreateTextFieldRow(
+            "Intensity",
+            Material.EmissiveIntensity.ToString("0.###", CultureInfo.InvariantCulture),
+            IsReadOnly,
+            Value => ApplyField("emissiveIntensity", Value),
+            "material-emissive-intensity",
+            "0..100",
+            "editor.material-field:emissiveIntensity:"));
+        Content.AddChild(EmissiveCard);
+
+        var (TextureCard, TextureBody) = AssetEditorRetainedUi.CreateSectionCard("Texture Maps");
+        TextureBody.AddChild(AssetEditorRetainedUi.CreateSelectFieldRow(
+            "Albedo Map",
+            "material-albedo-map",
+            Material.AlbedoMap ?? string.Empty,
+            WithCurrentOption(TextureOptions, Material.AlbedoMap),
+            IsReadOnly,
+            Value => ApplyField("albedoMap", Value),
+            "editor.material-field:albedoMap:"));
+        TextureBody.AddChild(AssetEditorRetainedUi.CreateSelectFieldRow(
+            "Normal Map",
+            "material-normal-map",
+            Material.NormalMap ?? string.Empty,
+            WithCurrentOption(TextureOptions, Material.NormalMap),
+            IsReadOnly,
+            Value => ApplyField("normalMap", Value),
+            "editor.material-field:normalMap:"));
+        TextureBody.AddChild(AssetEditorRetainedUi.CreateSelectFieldRow(
+            "Metallic Map",
+            "material-metallic-roughness-map",
+            Material.MetallicRoughnessMap ?? string.Empty,
+            WithCurrentOption(TextureOptions, Material.MetallicRoughnessMap),
+            IsReadOnly,
+            Value => ApplyField("metallicRoughnessMap", Value),
+            "editor.material-field:metallicRoughnessMap:"));
+        Content.AddChild(TextureCard);
+
+        Host.Root = Scroll;
+    }
+
+    private void RebuildSourcePane(UiHost Host)
+    {
+        Host.Root = AssetEditorRetainedUi.BuildSourceViewRoot(Document.Source);
+    }
+
+    private static void RebuildDiagnosticsPane(UiHost Host)
+    {
+        Host.Root = AssetEditorRetainedUi.BuildDiagnosticsViewRoot(Array.Empty<AssetDocumentDiagnostic>());
+    }
+
+    private static UiColor ToUiColor(float Red, float Green, float Blue, float Alpha)
+    {
+        return new UiColor(
+            (byte)Math.Clamp((int)MathF.Round(Red * 255.0f), 0, 255),
+            (byte)Math.Clamp((int)MathF.Round(Green * 255.0f), 0, 255),
+            (byte)Math.Clamp((int)MathF.Round(Blue * 255.0f), 0, 255),
+            (byte)Math.Clamp((int)MathF.Round(Alpha * 255.0f), 0, 255));
     }
 
     private static void Validate(JsonObject Root)
@@ -299,77 +490,6 @@ internal sealed class MaterialAssetEditorInstance : IAssetEditorInstance
             _ => throw new InvalidDataException($"Unknown Material field '{Field}'"),
         };
         Root["baseColor"]!.AsArray()[Index] = Number;
-    }
-
-    private string BuildDetailsMarkup()
-    {
-        var TextureOptions = UiEditorHostBridge.BuildAssetOptions(Context.Runtime.Assets, "Texture", "(None)");
-        var Markup = new StringBuilder("<div class=\"asset-inspector\">")
-            .Append(AssetEditorInstanceUtilities.ReadOnlyField("Asset ID", Asset.Id))
-            .Append(AssetEditorInstanceUtilities.Field("Shader", Material.Shader,
-                "editor.material-field:shader:", IsReadOnly));
-        Markup.Append(SharpEngine.UI.UiValueEditors.Vector("Base Color", new[]
-        {
-            new SharpEngine.UI.UiValueInput("material-color-r", SharpEngine.UI.UiValueEditors.Format(Material.BaseColor.R), "editor.material-field:color-r:", IsReadOnly),
-            new SharpEngine.UI.UiValueInput("material-color-g", SharpEngine.UI.UiValueEditors.Format(Material.BaseColor.G), "editor.material-field:color-g:", IsReadOnly),
-            new SharpEngine.UI.UiValueInput("material-color-b", SharpEngine.UI.UiValueEditors.Format(Material.BaseColor.B), "editor.material-field:color-b:", IsReadOnly),
-            new SharpEngine.UI.UiValueInput("material-color-a", SharpEngine.UI.UiValueEditors.Format(Material.BaseColor.A), "editor.material-field:color-a:", IsReadOnly),
-        }, "RGBA"));
-        Markup.Append(SharpEngine.UI.UiValueEditors.Vector("Emissive Color", new[]
-        {
-            new SharpEngine.UI.UiValueInput("material-emissive-r", SharpEngine.UI.UiValueEditors.Format(Material.EmissiveColor.R), "editor.material-field:emissive-r:", IsReadOnly),
-            new SharpEngine.UI.UiValueInput("material-emissive-g", SharpEngine.UI.UiValueEditors.Format(Material.EmissiveColor.G), "editor.material-field:emissive-g:", IsReadOnly),
-            new SharpEngine.UI.UiValueInput("material-emissive-b", SharpEngine.UI.UiValueEditors.Format(Material.EmissiveColor.B), "editor.material-field:emissive-b:", IsReadOnly),
-        }, "RGB"));
-        var Components = new[]
-        {
-            ("Metallic", "metallic", Material.Metallic, "0..1"),
-            ("Roughness", "roughness", Material.Roughness, "0..1"),
-            ("Normal Scale", "normalScale", Material.NormalScale, "0..4"),
-            ("Emissive Intensity", "emissiveIntensity", Material.EmissiveIntensity, "0..100"),
-        };
-        foreach (var Component in Components)
-        {
-            Markup.Append(AssetEditorInstanceUtilities.Field(Component.Item1,
-                Component.Item3.ToString("0.###", CultureInfo.InvariantCulture),
-                $"editor.material-field:{Component.Item2}:", IsReadOnly, Component.Item4));
-        }
-        var BlendModeOptions = new (string Id, string Label)[]
-        {
-            (nameof(MaterialBlendMode.Opaque), nameof(MaterialBlendMode.Opaque)),
-            (nameof(MaterialBlendMode.AlphaBlend), nameof(MaterialBlendMode.AlphaBlend)),
-            (nameof(MaterialBlendMode.Additive), nameof(MaterialBlendMode.Additive)),
-        };
-        Markup.Append(SharpEngine.UI.UiValueEditors.Choice(
-            "Blend Mode",
-            "material-blend-mode",
-            Material.BlendMode.ToString(),
-            BlendModeOptions,
-            "editor.material-field:blendMode:",
-            IsReadOnly));
-        Markup.Append(SharpEngine.UI.UiValueEditors.Reference(
-            "Albedo Map",
-            "material-albedo-map",
-            Material.AlbedoMap ?? string.Empty,
-            WithCurrentOption(TextureOptions, Material.AlbedoMap),
-            "editor.material-field:albedoMap:",
-            IsReadOnly));
-        Markup.Append(SharpEngine.UI.UiValueEditors.Reference(
-            "Normal Map",
-            "material-normal-map",
-            Material.NormalMap ?? string.Empty,
-            WithCurrentOption(TextureOptions, Material.NormalMap),
-            "editor.material-field:normalMap:",
-            IsReadOnly));
-        Markup.Append(SharpEngine.UI.UiValueEditors.Reference(
-            "Metallic Roughness Map",
-            "material-metallic-roughness-map",
-            Material.MetallicRoughnessMap ?? string.Empty,
-            WithCurrentOption(TextureOptions, Material.MetallicRoughnessMap),
-            "editor.material-field:metallicRoughnessMap:",
-            IsReadOnly));
-        Markup.Append("</div>");
-        return Markup.ToString();
     }
 
     private static IReadOnlyList<(string Id, string Label)> WithCurrentOption(

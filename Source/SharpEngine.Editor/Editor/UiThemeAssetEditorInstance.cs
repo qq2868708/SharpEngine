@@ -1,5 +1,4 @@
 using System.Globalization;
-using System.Text;
 using System.Text.Json.Nodes;
 using SharpEngine.Assets;
 using SharpEngine.Editor.Layout;
@@ -9,13 +8,54 @@ namespace SharpEngine.Editor;
 
 internal sealed class UiThemeAssetEditorInstance : IAssetEditorInstance
 {
+    private static readonly UiColor SwatchBorderColor = new(106, 121, 142, 255);
+    private static readonly UiColor ErrorBannerBackground = new(72, 32, 38, 255);
+    private static readonly UiColor ErrorBannerBorder = new(186, 74, 86, 255);
+    private static readonly UiColor ErrorBannerText = new(255, 214, 219, 255);
+
+    private static readonly UiInteractiveStyle TokenInputStyle = new()
+    {
+        StyleId = "ui-theme.token-input",
+        TargetKind = "TextInput",
+        Normal = new UiVisualStateStyle
+        {
+            Background = UiBrush.Solid(AssetEditorRetainedUi.InputBackgroundColor),
+            BorderColor = AssetEditorRetainedUi.InputBorderColor,
+            TextColor = AssetEditorRetainedUi.TextPrimaryColor,
+        },
+        Hovered = new UiVisualStateStyle
+        {
+            Background = UiBrush.Solid(new UiColor(28, 33, 41, 255)),
+            BorderColor = new UiColor(78, 92, 112, 255),
+            TextColor = AssetEditorRetainedUi.TextPrimaryColor,
+        },
+        Focused = new UiVisualStateStyle
+        {
+            Background = UiBrush.Solid(new UiColor(22, 26, 33, 255)),
+            BorderColor = AssetEditorRetainedUi.AccentColor,
+            TextColor = AssetEditorRetainedUi.TextPrimaryColor,
+        },
+        Disabled = new UiVisualStateStyle
+        {
+            Background = UiBrush.Solid(AssetEditorRetainedUi.DisabledInputBackgroundColor),
+            BorderColor = AssetEditorRetainedUi.BorderColor,
+            TextColor = AssetEditorRetainedUi.TextSecondaryColor,
+        },
+        BorderThickness = 1.0f,
+        CornerRadius = 3.0f,
+        FontRole = UiFontRole.Mono,
+        FontSize = 11.5f,
+        Padding = UiThickness.Symmetric(6.0f, 3.0f),
+        TransitionSeconds = 0.05f,
+    };
+
     private readonly EditorAssetOpenContext Context;
     private readonly TextAssetAuthoringDocument Document;
     private readonly string SlotId;
     private readonly UiHost CanvasHost;
+    private readonly AssetEditorRetainedPaneSet RetainedPanes;
     private UiThemeAsset? CurrentTheme;
     private string LastPreviewSignature = string.Empty;
-    private readonly Dictionary<string, (string Signature, string Markup)> PaneMarkupCache = new(StringComparer.Ordinal);
 
     public UiThemeAssetEditorInstance(EditorAssetOpenContext Context)
     {
@@ -25,6 +65,33 @@ internal sealed class UiThemeAssetEditorInstance : IAssetEditorInstance
         CanvasHost = new UiHost(Context.EditorRootId, SlotId);
         CanvasHost.TexturePathResolver = UriOrPath => UiEditorHostBridge.ResolveTexturePath(Context.Runtime.Assets, UriOrPath);
         Context.Runtime.NativeCanvases.Register(SlotId, CanvasHost);
+
+        RetainedPanes = new AssetEditorRetainedPaneSet(Context, "ui-theme", OnRetainedPaneInput);
+        RetainedPanes.RegisterPane(
+            "tokens",
+            () => $"{Document.Revision}|{IsReadOnly}|{Asset.Id}",
+            BuildTokensPaneRoot,
+            360.0f,
+            640.0f);
+        RetainedPanes.RegisterPane(
+            "diagnostics",
+            () => $"{Document.Revision}|{Document.Diagnostics.Count}",
+            Host =>
+            {
+                Host.Root = AssetEditorRetainedUi.BuildDiagnosticsViewRoot(Document.Diagnostics);
+            },
+            360.0f,
+            320.0f);
+        RetainedPanes.RegisterPane(
+            "source",
+            () => Document.Revision.ToString(CultureInfo.InvariantCulture),
+            Host =>
+            {
+                Host.Root = AssetEditorRetainedUi.BuildSourceViewRoot(Document.Source);
+            },
+            360.0f,
+            420.0f);
+
         SyncFromDocument();
     }
 
@@ -76,7 +143,10 @@ internal sealed class UiThemeAssetEditorInstance : IAssetEditorInstance
         }
     }
 
-    public IReadOnlyList<AssetEditorPaneDefinition> Panes { get; } =
+    public IReadOnlyList<AssetEditorPaneDefinition> Panes
+    {
+        get;
+    } =
     [
         new("preview", "Preview", false),
         new("tokens", "Tokens"),
@@ -84,7 +154,10 @@ internal sealed class UiThemeAssetEditorInstance : IAssetEditorInstance
         new("source", "Source"),
     ];
 
-    public IReadOnlyList<AssetEditorCommandDefinition> Commands { get; } =
+    public IReadOnlyList<AssetEditorCommandDefinition> Commands
+    {
+        get;
+    } =
     [
         new("undo", "Undo", "Edit", 100, "reset", true),
         new("redo", "Redo", "Edit", 110, "reset", true),
@@ -93,6 +166,15 @@ internal sealed class UiThemeAssetEditorInstance : IAssetEditorInstance
         new("add-radius", "Add Radius Token", "Tokens", 220),
         new("add-spacing", "Add Spacing Token", "Tokens", 230),
     ];
+
+    internal UiHost? GetPaneUiHost(string PaneId)
+    {
+        if (string.Equals(PaneId, "preview", StringComparison.Ordinal))
+        {
+            return CanvasHost;
+        }
+        return RetainedPanes.GetHost(PaneId);
+    }
 
     public EditorLayoutDocument CreateDefaultLayout()
     {
@@ -187,11 +269,7 @@ internal sealed class UiThemeAssetEditorInstance : IAssetEditorInstance
         const string NamePrefix = "editor.uitheme-name:";
         if (Action.StartsWith(NamePrefix, StringComparison.Ordinal))
         {
-            var NextName = Action[NamePrefix.Length..].Trim();
-            if (!string.IsNullOrWhiteSpace(NextName))
-            {
-                EditTheme(Theme => UiThemeAsset.Create(NextName, Theme.Colors, Theme.FontSizes, Theme.Radii, Theme.Spacing));
-            }
+            ApplyThemeName(Action[NamePrefix.Length..]);
             return true;
         }
 
@@ -203,13 +281,8 @@ internal sealed class UiThemeAssetEditorInstance : IAssetEditorInstance
             if (Sep > 0)
             {
                 var Key = Uri.UnescapeDataString(Payload[..Sep]);
-                var Hex = Payload[(Sep + 1)..].Trim();
-                EditTheme(Theme =>
-                {
-                    var Colors = new Dictionary<string, string>(Theme.Colors, StringComparer.Ordinal);
-                    Colors[Key] = Hex;
-                    return UiThemeAsset.Create(Theme.Name, Colors, Theme.FontSizes, Theme.Radii, Theme.Spacing);
-                });
+                var Hex = Payload[(Sep + 1)..];
+                ApplyColorToken(Key, Hex);
             }
             return true;
         }
@@ -218,12 +291,7 @@ internal sealed class UiThemeAssetEditorInstance : IAssetEditorInstance
         if (Action.StartsWith(DelColorPrefix, StringComparison.Ordinal))
         {
             var Key = Uri.UnescapeDataString(Action[DelColorPrefix.Length..]);
-            EditTheme(Theme =>
-            {
-                var Colors = new Dictionary<string, string>(Theme.Colors, StringComparer.Ordinal);
-                Colors.Remove(Key);
-                return UiThemeAsset.Create(Theme.Name, Colors, Theme.FontSizes, Theme.Radii, Theme.Spacing);
-            });
+            RemoveColorToken(Key);
             return true;
         }
 
@@ -235,11 +303,7 @@ internal sealed class UiThemeAssetEditorInstance : IAssetEditorInstance
             {
                 var Group = Parts[0];
                 var Key = Uri.UnescapeDataString(Parts[1]);
-                float Parsed;
-                if (float.TryParse(Parts[2], NumberStyles.Float, CultureInfo.InvariantCulture, out Parsed) && float.IsFinite(Parsed))
-                {
-                    EditTheme(Theme => UpdateScalarGroup(Theme, Group, Key, Parsed));
-                }
+                ApplyScalarToken(Group, Key, Parts[2]);
             }
             return true;
         }
@@ -252,7 +316,7 @@ internal sealed class UiThemeAssetEditorInstance : IAssetEditorInstance
             {
                 var Group = Parts[0];
                 var Key = Uri.UnescapeDataString(Parts[1]);
-                EditTheme(Theme => RemoveScalarKey(Theme, Group, Key));
+                RemoveScalarToken(Group, Key);
             }
             return true;
         }
@@ -262,29 +326,12 @@ internal sealed class UiThemeAssetEditorInstance : IAssetEditorInstance
 
     public string BuildPaneMarkup(string PaneId)
     {
-        var Signature = PaneId switch
-        {
-            "preview" => SlotId,
-            "tokens" => $"{Document.Revision}|{IsReadOnly}|{Asset.Id}",
-            "diagnostics" => $"{Document.Revision}|{Document.Diagnostics.Count}",
-            "source" => Document.Revision.ToString(CultureInfo.InvariantCulture),
-            _ => string.Empty,
-        };
-        (string Signature, string Markup) Cached;
-        if (PaneMarkupCache.TryGetValue(PaneId, out Cached) && string.Equals(Cached.Signature, Signature, StringComparison.Ordinal))
-        {
-            return Cached.Markup;
-        }
-        var Markup = PaneId switch
+        return PaneId switch
         {
             "preview" => BuildPreviewPane(),
-            "tokens" => BuildTokensPane(),
-            "diagnostics" => AssetEditorInstanceUtilities.Diagnostics(Document.Diagnostics),
-            "source" => AssetEditorInstanceUtilities.Source(Document.Source),
+            "tokens" or "diagnostics" or "source" => RetainedPanes.BuildViewportMarkup(PaneId),
             _ => string.Empty,
         };
-        PaneMarkupCache[PaneId] = (Signature, Markup);
-        return Markup;
     }
 
     public void Save()
@@ -296,6 +343,7 @@ internal sealed class UiThemeAssetEditorInstance : IAssetEditorInstance
     public void Update(float DeltaSeconds)
     {
         UiEditorHostBridge.UpdateCanvasHost(Context, CanvasHost, "uiThemePreviewCanvas", DeltaSeconds, 960.0f, 640.0f);
+        RetainedPanes.UpdateAll(DeltaSeconds);
     }
 
     public JsonObject Describe()
@@ -320,6 +368,7 @@ internal sealed class UiThemeAssetEditorInstance : IAssetEditorInstance
 
     public void Dispose()
     {
+        RetainedPanes.Dispose();
         Context.Runtime.NativeCanvases.Unregister(SlotId);
     }
 
@@ -330,146 +379,404 @@ internal sealed class UiThemeAssetEditorInstance : IAssetEditorInstance
             "\" tabindex=\"0\" /></div>";
     }
 
-    private string BuildTokensPane()
+    private void OnRetainedPaneInput()
     {
+        RebuildPreviewTree();
+    }
+
+    private void ApplyThemeName(string RawName)
+    {
+        if (IsReadOnly || CurrentTheme is null)
+        {
+            return;
+        }
+        var NextName = RawName.Trim();
+        if (!string.IsNullOrWhiteSpace(NextName))
+        {
+            EditTheme(Theme => UiThemeAsset.Create(NextName, Theme.Colors, Theme.FontSizes, Theme.Radii, Theme.Spacing));
+        }
+    }
+
+    private void ApplyColorToken(string Key, string RawHex)
+    {
+        if (IsReadOnly || CurrentTheme is null)
+        {
+            return;
+        }
+        var Hex = RawHex.Trim();
+        EditTheme(Theme =>
+        {
+            var Colors = new Dictionary<string, string>(Theme.Colors, StringComparer.Ordinal);
+            Colors[Key] = Hex;
+            return UiThemeAsset.Create(Theme.Name, Colors, Theme.FontSizes, Theme.Radii, Theme.Spacing);
+        });
+    }
+
+    private void RemoveColorToken(string Key)
+    {
+        if (IsReadOnly || CurrentTheme is null)
+        {
+            return;
+        }
+        EditTheme(Theme =>
+        {
+            var Colors = new Dictionary<string, string>(Theme.Colors, StringComparer.Ordinal);
+            Colors.Remove(Key);
+            return UiThemeAsset.Create(Theme.Name, Colors, Theme.FontSizes, Theme.Radii, Theme.Spacing);
+        });
+    }
+
+    private void ApplyScalarToken(string Group, string Key, string RawValue)
+    {
+        if (IsReadOnly || CurrentTheme is null)
+        {
+            return;
+        }
+        float Parsed;
+        if (float.TryParse(RawValue.Trim(), NumberStyles.Float, CultureInfo.InvariantCulture, out Parsed) && float.IsFinite(Parsed))
+        {
+            EditTheme(Theme => UpdateScalarGroup(Theme, Group, Key, Parsed));
+        }
+    }
+
+    private void RemoveScalarToken(string Group, string Key)
+    {
+        if (IsReadOnly || CurrentTheme is null)
+        {
+            return;
+        }
+        EditTheme(Theme => RemoveScalarKey(Theme, Group, Key));
+    }
+
+    private void BuildTokensPaneRoot(UiHost Host)
+    {
+        var ScrollRoot = AssetEditorRetainedUi.CreateScrollRoot("uiThemeTokensScroll");
+        var Content = ScrollRoot.Content;
+
         if (CurrentTheme is null)
         {
-            return "<div class=\"ui-editor-empty\">Theme JSON has syntax or schema errors. See Diagnostics.</div>";
+            var ErrorBanner = new PanelWidget
+            {
+                Id = "uiThemeParseError",
+                Slot = new UiLayoutSlot
+                {
+                    Width = UiAxisSize.Fill(),
+                    Height = UiAxisSize.Auto,
+                },
+                LocalStyle = new UiLocalStyleOverrides
+                {
+                    BackgroundColor = ErrorBannerBackground,
+                    BorderColor = ErrorBannerBorder,
+                    BorderThickness = 1.0f,
+                    CornerRadius = 4.0f,
+                    Padding = UiThickness.Symmetric(10.0f, 8.0f),
+                },
+            };
+            ErrorBanner.AddChild(new TextWidget
+            {
+                Id = "uiThemeParseErrorText",
+                Text = "Theme JSON has syntax or schema errors. See Diagnostics.",
+                HitTestVisible = false,
+                Slot = new UiLayoutSlot
+                {
+                    Width = UiAxisSize.Fill(),
+                    Height = UiAxisSize.Auto,
+                },
+                LocalStyle = new UiLocalStyleOverrides
+                {
+                    FontSize = 12.0f,
+                    TextColor = ErrorBannerText,
+                    TextOverflow = UiTextOverflow.Wrap,
+                },
+            });
+            Content.AddChild(ErrorBanner);
+            Host.Root = ScrollRoot.Scroll;
+            return;
         }
-        var Markup = new StringBuilder("<div class=\"asset-inspector\">");
 
-        AssetEditorInstanceUtilities.AppendSectionCardStart(Markup, "Identity");
-        Markup.Append("<div class=\"ui-section-body\">");
-        Markup.Append(AssetEditorInstanceUtilities.ReadOnlyField("Asset ID", Asset.Id))
-            .Append(AssetEditorInstanceUtilities.Field("Theme Name", CurrentTheme.Name, "editor.uitheme-name:", IsReadOnly, Id: "uiThemeNameInput"));
-        Markup.Append("</div>");
-        AssetEditorInstanceUtilities.AppendSectionCardEnd(Markup);
+        var IdentitySection = AssetEditorRetainedUi.CreateSectionCard("Identity");
+        IdentitySection.Body.AddChild(AssetEditorRetainedUi.CreateReadOnlyFieldRow("Asset ID", Asset.Id));
+        IdentitySection.Body.AddChild(AssetEditorRetainedUi.CreateTextFieldRow(
+            "Theme Name",
+            CurrentTheme.Name,
+            IsReadOnly,
+            ApplyThemeName,
+            InputId: "uiThemeNameInput",
+            ActionName: "editor.uitheme-name:"));
+        Content.AddChild(IdentitySection.Card);
 
-        var AddColorButton = IsReadOnly
-            ? null
-            : UiEditorHostBridge.BuildButton(
+        ButtonWidget? AddColorButton = null;
+        if (!IsReadOnly)
+        {
+            AddColorButton = AssetEditorRetainedUi.CreateButton(
                 "uiThemeAddColor",
                 "+ Add",
-                "editor.asset-command:add-color",
-                true,
-                "asset-button ui-btn-compact");
-        AssetEditorInstanceUtilities.AppendSectionCardStart(
-            Markup,
+                () => ExecuteCommand("add-color"),
+                Enabled: true,
+                Accent: true,
+                ActionName: "editor.asset-command:add-color",
+                Height: 22.0f);
+        }
+        var ColorsSection = AssetEditorRetainedUi.CreateSectionCard(
             "Colors",
             CurrentTheme.Colors.Count.ToString(CultureInfo.InvariantCulture),
             AddColorButton);
-        Markup.Append("<div class=\"ui-section-body\">");
         if (CurrentTheme.Colors.Count == 0)
         {
-            Markup.Append("<div class=\"ui-section-empty\">No color tokens defined.</div>");
+            ColorsSection.Body.AddChild(CreateEmptySectionText("No color tokens defined."));
         }
         else
         {
             foreach (var Pair in CurrentTheme.Colors.OrderBy(Entry => Entry.Key, StringComparer.Ordinal))
             {
-                var EncKey = Uri.EscapeDataString(Pair.Key);
+                var TokenKey = Pair.Key;
+                var EncKey = Uri.EscapeDataString(TokenKey);
                 var ParsedColor = UiColor.Parse(Pair.Value, UiColor.White);
-                var SafeParsedHex = $"#{ParsedColor.R:X2}{ParsedColor.G:X2}{ParsedColor.B:X2}{ParsedColor.A:X2}";
-                Markup.Append("<div class=\"ui-token-row\">");
-                Markup.Append("<div class=\"ui-color-swatch-chip\" style=\"background-color:")
-                    .Append(SafeParsedHex)
-                    .Append(";\"></div>");
-                Markup.Append("<label class=\"ui-token-label\" title=\"")
-                    .Append(AssetEditorInstanceUtilities.EscapeAttribute(Pair.Key))
-                    .Append("\">")
-                    .Append(AssetEditorInstanceUtilities.Escape(Pair.Key))
-                    .Append("</label>");
-                Markup.Append("<div class=\"ui-token-editor\">");
-                Markup.Append(UiValueEditors.Input(new UiValueInput(
-                    "uiThemeColor-" + EncKey,
+
+                var Row = new HorizontalStackWidget
+                {
+                    Gap = 6.0f,
+                    Slot = new UiLayoutSlot
+                    {
+                        Width = UiAxisSize.Fill(),
+                        Height = UiAxisSize.Auto,
+                    },
+                };
+
+                var Swatch = new PanelWidget
+                {
+                    Id = "uiThemeSwatch-" + EncKey,
+                    HitTestVisible = false,
+                    Slot = new UiLayoutSlot
+                    {
+                        Width = UiAxisSize.Fixed(18.0f),
+                        Height = UiAxisSize.Fixed(18.0f),
+                        VerticalAlignment = UiAlignment.Center,
+                    },
+                    LocalStyle = new UiLocalStyleOverrides
+                    {
+                        BackgroundColor = ParsedColor,
+                        BorderColor = SwatchBorderColor,
+                        BorderThickness = 1.0f,
+                        CornerRadius = 3.0f,
+                        Padding = UiThickness.Zero,
+                    },
+                };
+                Row.AddChild(Swatch);
+
+                Row.AddChild(CreateTokenLabel(TokenKey, 0.45f));
+
+                var ColorInputId = "uiThemeColor-" + EncKey;
+                var ColorInput = CreateTokenInput(
+                    ColorInputId,
                     Pair.Value,
-                    "editor.uitheme-color:" + EncKey + ":",
-                    IsReadOnly,
-                    "text")));
-                Markup.Append("</div>");
+                    IsReadOnly ? string.Empty : "editor.uitheme-color:" + EncKey + ":",
+                    0.55f,
+                    true);
                 if (!IsReadOnly)
                 {
-                    Markup.Append(AssetEditorInstanceUtilities.BuildActionButton(
-                        "uiThemeDelColor-" + EncKey,
-                        "\u00D7",
-                        "editor.uitheme-del-color:" + EncKey,
-                        true,
-                        "ui-icon-btn-danger",
-                        "Remove " + Pair.Key));
+                    ColorInput.TextCommitted += NextValue => ApplyColorToken(TokenKey, NextValue);
                 }
-                Markup.Append("</div>");
+                Row.AddChild(ColorInput);
+
+                if (!IsReadOnly)
+                {
+                    Row.AddChild(CreateDeleteTokenButton(
+                        "uiThemeDelColor-" + EncKey,
+                        "editor.uitheme-del-color:" + EncKey,
+                        "Remove " + TokenKey,
+                        () => RemoveColorToken(TokenKey)));
+                }
+
+                ColorsSection.Body.AddChild(Row);
             }
         }
-        Markup.Append("</div>");
-        AssetEditorInstanceUtilities.AppendSectionCardEnd(Markup);
+        Content.AddChild(ColorsSection.Card);
 
-        AppendScalarGroup(Markup, "Font Sizes", "fontSizes", CurrentTheme.FontSizes, "uiThemeAddFontSize", "add-font-size");
-        AppendScalarGroup(Markup, "Corner Radii", "radii", CurrentTheme.Radii, "uiThemeAddRadius", "add-radius");
-        AppendScalarGroup(Markup, "Spacing", "spacing", CurrentTheme.Spacing, "uiThemeAddSpacing", "add-spacing");
-        Markup.Append("</div>");
-        return Markup.ToString();
+        AppendScalarGroup(Content, "Font Sizes", "fontSizes", CurrentTheme.FontSizes, "uiThemeAddFontSize", "add-font-size");
+        AppendScalarGroup(Content, "Corner Radii", "radii", CurrentTheme.Radii, "uiThemeAddRadius", "add-radius");
+        AppendScalarGroup(Content, "Spacing", "spacing", CurrentTheme.Spacing, "uiThemeAddSpacing", "add-spacing");
+
+        Host.Root = ScrollRoot.Scroll;
     }
 
     private void AppendScalarGroup(
-        StringBuilder Markup,
+        VerticalStackWidget Content,
         string TitleLabel,
         string GroupKey,
         IReadOnlyDictionary<string, float> Values,
         string AddButtonId,
         string AddCommandId)
     {
-        var AddButton = IsReadOnly
-            ? null
-            : UiEditorHostBridge.BuildButton(
+        ButtonWidget? AddButton = null;
+        if (!IsReadOnly)
+        {
+            AddButton = AssetEditorRetainedUi.CreateButton(
                 AddButtonId,
                 "+ Add",
-                "editor.asset-command:" + AddCommandId,
-                true,
-                "asset-button ui-btn-compact");
-        AssetEditorInstanceUtilities.AppendSectionCardStart(
-            Markup,
+                () => ExecuteCommand(AddCommandId),
+                Enabled: true,
+                Accent: true,
+                ActionName: "editor.asset-command:" + AddCommandId,
+                Height: 22.0f);
+        }
+        var Section = AssetEditorRetainedUi.CreateSectionCard(
             TitleLabel,
             Values.Count.ToString(CultureInfo.InvariantCulture),
             AddButton);
-        Markup.Append("<div class=\"ui-section-body\">");
+
         if (Values.Count == 0)
         {
-            Markup.Append("<div class=\"ui-section-empty\">No tokens defined.</div>");
+            Section.Body.AddChild(CreateEmptySectionText("No tokens defined."));
         }
         else
         {
             foreach (var Pair in Values.OrderBy(Entry => Entry.Key, StringComparer.Ordinal))
             {
-                var EncKey = Uri.EscapeDataString(Pair.Key);
-                Markup.Append("<div class=\"ui-token-row\">");
-                Markup.Append("<label class=\"ui-token-label\" title=\"")
-                    .Append(AssetEditorInstanceUtilities.EscapeAttribute(Pair.Key))
-                    .Append("\">")
-                    .Append(AssetEditorInstanceUtilities.Escape(Pair.Key))
-                    .Append("</label>");
-                Markup.Append("<div class=\"ui-token-editor\">");
-                Markup.Append(UiValueEditors.Input(new UiValueInput(
-                    "uiThemeScalar-" + GroupKey + "-" + EncKey,
+                var TokenKey = Pair.Key;
+                var EncKey = Uri.EscapeDataString(TokenKey);
+
+                var Row = new HorizontalStackWidget
+                {
+                    Gap = 6.0f,
+                    Slot = new UiLayoutSlot
+                    {
+                        Width = UiAxisSize.Fill(),
+                        Height = UiAxisSize.Auto,
+                    },
+                };
+
+                Row.AddChild(CreateTokenLabel(TokenKey, 0.55f));
+
+                var ScalarInputId = "uiThemeScalar-" + GroupKey + "-" + EncKey;
+                var ScalarInput = CreateTokenInput(
+                    ScalarInputId,
                     Pair.Value.ToString("0.###", CultureInfo.InvariantCulture),
-                    "editor.uitheme-scalar:" + GroupKey + ":" + EncKey + ":",
-                    IsReadOnly,
-                    "number")));
-                Markup.Append("</div>");
+                    IsReadOnly ? string.Empty : "editor.uitheme-scalar:" + GroupKey + ":" + EncKey + ":",
+                    0.45f,
+                    true);
                 if (!IsReadOnly)
                 {
-                    Markup.Append(AssetEditorInstanceUtilities.BuildActionButton(
-                        "uiThemeDelScalar-" + GroupKey + "-" + EncKey,
-                        "\u00D7",
-                        "editor.uitheme-del-scalar:" + GroupKey + ":" + EncKey,
-                        true,
-                        "ui-icon-btn-danger",
-                        "Remove " + Pair.Key));
+                    ScalarInput.TextCommitted += NextValue => ApplyScalarToken(GroupKey, TokenKey, NextValue);
                 }
-                Markup.Append("</div>");
+                Row.AddChild(ScalarInput);
+
+                if (!IsReadOnly)
+                {
+                    Row.AddChild(CreateDeleteTokenButton(
+                        "uiThemeDelScalar-" + GroupKey + "-" + EncKey,
+                        "editor.uitheme-del-scalar:" + GroupKey + ":" + EncKey,
+                        "Remove " + TokenKey,
+                        () => RemoveScalarToken(GroupKey, TokenKey)));
+                }
+
+                Section.Body.AddChild(Row);
             }
         }
-        Markup.Append("</div>");
-        AssetEditorInstanceUtilities.AppendSectionCardEnd(Markup);
+
+        Content.AddChild(Section.Card);
+    }
+
+    private TextWidget CreateTokenLabel(string TokenKey, float FillWeight)
+    {
+        return new TextWidget
+        {
+            Text = TokenKey,
+            Tooltip = TokenKey,
+            HitTestVisible = false,
+            Slot = new UiLayoutSlot
+            {
+                Width = UiAxisSize.Fill(FillWeight),
+                Height = UiAxisSize.Fixed(24.0f),
+                VerticalAlignment = UiAlignment.Center,
+            },
+            LocalStyle = new UiLocalStyleOverrides
+            {
+                FontSize = 11.5f,
+                TextColor = AssetEditorRetainedUi.TextSecondaryColor,
+                TextOverflow = UiTextOverflow.Ellipsis,
+                VerticalAlignment = UiVerticalAlignment.Center,
+            },
+        };
+    }
+
+    private TextInputWidget CreateTokenInput(
+        string InputId,
+        string ValueText,
+        string ActionName,
+        float FillWeight,
+        bool Monospace)
+    {
+        return new TextInputWidget
+        {
+            Id = InputId,
+            SemanticId = InputId,
+            Value = ValueText,
+            ReadOnly = IsReadOnly,
+            Enabled = !IsReadOnly,
+            Focusable = !IsReadOnly,
+            KeepFocusOnSubmit = false,
+            ActionName = IsReadOnly ? string.Empty : ActionName,
+            Style = TokenInputStyle,
+            Slot = new UiLayoutSlot
+            {
+                Width = UiAxisSize.Fill(FillWeight),
+                Height = UiAxisSize.Fixed(24.0f),
+                VerticalAlignment = UiAlignment.Center,
+            },
+            LocalStyle = new UiLocalStyleOverrides
+            {
+                FontRole = Monospace ? UiFontRole.Mono : UiFontRole.Regular,
+            },
+        };
+    }
+
+    private static ButtonWidget CreateDeleteTokenButton(
+        string ButtonId,
+        string ActionName,
+        string TooltipText,
+        Action OnClick)
+    {
+        var DeleteButton = AssetEditorRetainedUi.CreateButton(
+            ButtonId,
+            "\u00D7",
+            OnClick,
+            Enabled: true,
+            Danger: true,
+            ActionName: ActionName,
+            Height: 24.0f);
+        DeleteButton.Tooltip = TooltipText;
+        DeleteButton.Slot = new UiLayoutSlot
+        {
+            Width = UiAxisSize.Fixed(24.0f),
+            Height = UiAxisSize.Fixed(24.0f),
+            VerticalAlignment = UiAlignment.Center,
+        };
+        DeleteButton.LocalStyle = DeleteButton.LocalStyle with
+        {
+            Padding = UiThickness.Zero,
+        };
+        return DeleteButton;
+    }
+
+    private static TextWidget CreateEmptySectionText(string Message)
+    {
+        return new TextWidget
+        {
+            Text = Message,
+            HitTestVisible = false,
+            Slot = new UiLayoutSlot
+            {
+                Width = UiAxisSize.Fill(),
+                Height = UiAxisSize.Auto,
+            },
+            LocalStyle = new UiLocalStyleOverrides
+            {
+                FontSize = 11.5f,
+                TextColor = AssetEditorRetainedUi.TextMutedColor,
+                TextOverflow = UiTextOverflow.Wrap,
+            },
+        };
     }
 
     private void EditTheme(Func<UiThemeAsset, UiThemeAsset> Transform)
@@ -503,6 +810,7 @@ internal sealed class UiThemeAssetEditorInstance : IAssetEditorInstance
             CurrentTheme = null;
         }
         RebuildPreviewTree();
+        RetainedPanes.SyncAll();
     }
 
     private void RebuildPreviewTree()

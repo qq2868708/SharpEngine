@@ -151,6 +151,11 @@ public sealed class EditorAssetOpenContext : SharpEngine.UI.IViewport3DHost
     }
 
     public void SetStatus(string Message) => Runtime.SetStatusFromExtension(Message);
+
+    internal void FlushRetainedPaneInput()
+    {
+        Runtime.AssetOpeners.RefreshEditorChrome(EditorRootId);
+    }
 }
 
 /// <summary>One type-wide default or asset-specific override. Higher priority wins;
@@ -241,6 +246,19 @@ public sealed class EditorAssetOpenerRegistry
         HostId = null;
         Bounds = default;
         return false;
+    }
+
+    internal void RefreshEditorChrome(string RootId)
+    {
+        EnsureOwnerThread();
+        foreach (var Editor in Editors.Values)
+        {
+            if (string.Equals(Editor.RootId, RootId, StringComparison.Ordinal))
+            {
+                Editor.RefreshChromeAfterRetainedInput();
+                return;
+            }
+        }
     }
 
     public IReadOnlyList<EditorAssetOpener> Openers => Entries.ToArray();

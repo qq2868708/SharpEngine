@@ -1,4 +1,6 @@
+using System.Buffers.Binary;
 using System.IO;
+using System.Text;
 using System.Text.Json.Nodes;
 using SharpEngine.Assets;
 using SharpEngine.Editor;
@@ -378,6 +380,404 @@ internal static class UiEditorToolsConsolidationValidation
 
             ValidateSceneHierarchyAndContentManagerTools(Runtime, AssertCheck);
             ValidateInspectorTool(Runtime, AssertCheck);
+            ValidateMilestoneFAssetEditorsRetainedUi(EngineRootPath, ProjectRootPath, Runtime, AssertCheck);
+        }
+
+        void ValidateMilestoneFAssetEditorsRetainedUi(
+            string EngineRootDir,
+            string TempRootDir,
+            EditorRuntime LiveEditorRuntime,
+            Action<bool, string> AssertCheck)
+        {
+            var MilestoneFDir = Path.Combine(TempRootDir, "MilestoneFRetainedEditors");
+            Directory.CreateDirectory(MilestoneFDir);
+            var Registry = LiveEditorRuntime.Assets;
+            AssertCheck(Registry is not null,
+                "MilestoneF: EditorRuntime exposes AssetRegistry for asset editor verification");
+            if (Registry is null)
+            {
+                return;
+            }
+
+            // 1. Material Asset Editor: narrow-240px Retained UI layout & read-only material-color-r/g/b/a contract + writable sync
+            var EngineMaterial = Registry.Assets.FirstOrDefault(Asset =>
+                Asset.Exists &&
+                Asset.Source == AssetSource.Engine &&
+                string.Equals(Asset.Type, "Material", StringComparison.OrdinalIgnoreCase));
+            AssertCheck(EngineMaterial is not null,
+                "MilestoneF: Engine AssetRegistry contains a read-only Engine Material asset");
+            if (EngineMaterial is not null)
+            {
+                var EngineMaterialPath = Registry.ResolvePath(EngineMaterial);
+                AssertCheck(!string.IsNullOrEmpty(EngineMaterialPath),
+                    "MilestoneF: Engine Material asset resolves to a file path");
+                if (string.IsNullOrEmpty(EngineMaterialPath))
+                {
+                    return;
+                }
+                var ReadOnlyContext = new EditorAssetOpenContext(
+                    LiveEditorRuntime,
+                    EngineMaterial,
+                    EngineMaterialPath,
+                    "material-editor",
+                    "val-mf-material-ro");
+                using var ReadOnlyMaterialEditor = new MaterialAssetEditorInstance(ReadOnlyContext);
+                ReadOnlyMaterialEditor.Update(0.016f);
+
+                var DetailsHost = ReadOnlyMaterialEditor.GetPaneUiHost("details");
+                var SourceHost = ReadOnlyMaterialEditor.GetPaneUiHost("source");
+                var DiagnosticsHost = ReadOnlyMaterialEditor.GetPaneUiHost("diagnostics");
+                var DetailsMarkup = ReadOnlyMaterialEditor.BuildPaneMarkup("details");
+                AssertCheck(DetailsHost is not null && DetailsHost.Root is not null &&
+                      SourceHost is not null && SourceHost.Root is not null &&
+                      DiagnosticsHost is not null && DiagnosticsHost.Root is not null &&
+                      DetailsMarkup.Contains("data-native-ui-canvas=\"material-editor:val-mf-material-ro:details\"", StringComparison.Ordinal),
+                    "MilestoneF: Read-only MaterialAssetEditorInstance registers details/source/diagnostics Retained UI panes");
+
+                if (DetailsHost is not null)
+                {
+                    DetailsHost.Update(0.016f, 240.0f, 540.0f);
+                    var ColorChannelIds = new[]
+                    {
+                        "material-color-r",
+                        "material-color-g",
+                        "material-color-b",
+                        "material-color-a",
+                    };
+                    var AllReadOnlyChannelsValid = true;
+                    var AllChannelsFit240 = true;
+                    for (var Index = 0; Index < ColorChannelIds.Length; Index++)
+                    {
+                        var ChannelInput = DetailsHost.FindById(ColorChannelIds[Index]) as TextInputWidget;
+                        if (ChannelInput is null ||
+                            ChannelInput.Enabled ||
+                            ChannelInput.Focusable ||
+                            !string.IsNullOrEmpty(ChannelInput.ActionName) ||
+                            ChannelInput.Value is null)
+                        {
+                            AllReadOnlyChannelsValid = false;
+                        }
+                        if (ChannelInput is null ||
+                            ChannelInput.ArrangedBounds.Width <= 10.0f ||
+                            ChannelInput.ArrangedBounds.Right > 240.5f)
+                        {
+                            AllChannelsFit240 = false;
+                        }
+                    }
+
+                    var ShaderInput = DetailsHost.FindById("material-shader") as TextInputWidget;
+                    var BlendSelect = DetailsHost.FindById("material-blend-mode") as SelectWidget;
+                    AssertCheck(AllReadOnlyChannelsValid &&
+                          ShaderInput is not null && !ShaderInput.Enabled && !ShaderInput.Focusable && string.IsNullOrEmpty(ShaderInput.ActionName) &&
+                          BlendSelect is not null && !BlendSelect.Enabled && !BlendSelect.Focusable && string.IsNullOrEmpty(BlendSelect.ActionName),
+                        "MilestoneF: Read-only Material enforces Enabled=false, Focusable=false, ActionName=\"\", non-null Value on material-color-r/g/b/a and fields");
+                    AssertCheck(AllChannelsFit240 &&
+                          ShaderInput is not null && ShaderInput.ArrangedBounds.Right <= 240.5f &&
+                          BlendSelect is not null && BlendSelect.ArrangedBounds.Right <= 240.5f,
+                        "MilestoneF: Material Retained UI fits narrow 240px pane without horizontal clipping");
+                }
+
+                var WritableMaterialPath = Path.Combine(MilestoneFDir, "WritableProbe.smaterial");
+                File.Copy(EngineMaterialPath, WritableMaterialPath, true);
+                var WritableMaterialDescriptor = new AssetDescriptor
+                {
+                    Id = "project://materials/mf-writable-probe",
+                    Type = "Material",
+                    Name = "WritableProbe",
+                    RelativePath = "Materials/WritableProbe.smaterial",
+                    Source = AssetSource.Project,
+                };
+                var WritableContext = new EditorAssetOpenContext(
+                    LiveEditorRuntime,
+                    WritableMaterialDescriptor,
+                    WritableMaterialPath,
+                    "material-editor",
+                    "val-mf-material-rw");
+                using var WritableMaterialEditor = new MaterialAssetEditorInstance(WritableContext);
+                WritableMaterialEditor.Update(0.016f);
+                var WritableDetails = WritableMaterialEditor.GetPaneUiHost("details");
+                var ColorR = WritableDetails?.FindById("material-color-r") as TextInputWidget;
+                WritableMaterialEditor.TryHandleAction("editor.material-field:metallic:0.75");
+                WritableMaterialEditor.Update(0.016f);
+                var MetallicAfter = WritableDetails?.FindById("material-metallic") as TextInputWidget;
+                AssertCheck(ColorR is not null && ColorR.Enabled && ColorR.Focusable &&
+                      string.Equals(ColorR.ActionName, "editor.material-field:color-r:", StringComparison.Ordinal) &&
+                      WritableMaterialEditor.IsDirty &&
+                      MetallicAfter is not null && string.Equals(MetallicAfter.Value, "0.75", StringComparison.Ordinal),
+                    "MilestoneF: Writable MaterialAssetEditorInstance enables interactive inputs and syncs Retained UI on edit");
+            }
+
+            // 2. UI Theme Asset Editor: Retained UI pane registration, sync, and read-only guard
+            var ThemePath = Path.Combine(MilestoneFDir, "ProbeTheme.suitheme");
+            var ThemeAsset = UiThemeAsset.Create(
+                "Milestone F Theme",
+                new Dictionary<string, string>(StringComparer.Ordinal)
+                {
+                    ["bg.panel"] = "#22262EFF",
+                    ["text.primary"] = "#E6EDF3FF",
+                },
+                new Dictionary<string, float>(StringComparer.Ordinal)
+                {
+                    ["body"] = 13.0f,
+                },
+                new Dictionary<string, float>(StringComparer.Ordinal)
+                {
+                    ["md"] = 6.0f,
+                },
+                new Dictionary<string, float>(StringComparer.Ordinal)
+                {
+                    ["md"] = 8.0f,
+                });
+            File.WriteAllText(ThemePath, ThemeAsset.Serialize());
+            var ThemeDescriptor = new AssetDescriptor
+            {
+                Id = "project://ui/mf-probe-theme",
+                Type = UiThemeAsset.AssetType,
+                Name = "Milestone F Theme",
+                RelativePath = "UI/ProbeTheme.suitheme",
+                Source = AssetSource.Project,
+            };
+            using (var ThemeEditor = new UiThemeAssetEditorInstance(
+                new EditorAssetOpenContext(LiveEditorRuntime, ThemeDescriptor, ThemePath, "ui-theme-editor", "val-mf-theme")))
+            {
+                ThemeEditor.Update(0.016f);
+                var PreviewHost = ThemeEditor.GetPaneUiHost("preview");
+                var TokensHost = ThemeEditor.GetPaneUiHost("tokens");
+                var DiagHost = ThemeEditor.GetPaneUiHost("diagnostics");
+                var SrcHost = ThemeEditor.GetPaneUiHost("source");
+                var InitialColorCount = ThemeEditor.Describe()["colorCount"]!.GetValue<int>();
+                ThemeEditor.ExecuteCommand("add-color");
+                ThemeEditor.TryHandleAction("editor.uitheme-name:Updated Theme");
+                ThemeEditor.Update(0.016f);
+                var NameInput = TokensHost?.FindById("uiThemeNameInput") as TextInputWidget;
+                var AddColorBtn = TokensHost?.FindById("uiThemeAddColor") as ButtonWidget;
+                AssertCheck(PreviewHost is not null && PreviewHost.Root is not null &&
+                      TokensHost is not null && TokensHost.Root is not null &&
+                      DiagHost is not null && DiagHost.Root is not null &&
+                      SrcHost is not null && SrcHost.Root is not null &&
+                      AddColorBtn is not null &&
+                      NameInput is not null && string.Equals(NameInput.Value, "Updated Theme", StringComparison.Ordinal) &&
+                      ThemeEditor.Describe()["colorCount"]!.GetValue<int>() == InitialColorCount + 1,
+                    "MilestoneF: UiThemeAssetEditorInstance registers preview/tokens/diagnostics/source Retained UI hosts and syncs edits");
+            }
+
+            // 3. UI Style Asset Editor: Retained UI pane registration & live sync
+            var StylePath = Path.Combine(MilestoneFDir, "ProbeStyle.suistyle");
+            var StyleAsset = UiStyleAsset.Create(
+                "Milestone F Style",
+                null,
+                new Dictionary<string, UiStylePresetData>(StringComparer.Ordinal)
+                {
+                    ["button.primary"] = new UiStylePresetData
+                    {
+                        TargetKind = "Button",
+                        Normal = new UiStyleStateData
+                        {
+                            Background = "#388BFDFF",
+                            TextColor = "#FFFFFFFF",
+                        },
+                        CornerRadius = "4",
+                        BorderThickness = 1.0f,
+                    },
+                });
+            File.WriteAllText(StylePath, StyleAsset.Serialize());
+            var StyleDescriptor = new AssetDescriptor
+            {
+                Id = "project://ui/mf-probe-style",
+                Type = UiStyleAsset.AssetType,
+                Name = "Milestone F Style",
+                RelativePath = "UI/ProbeStyle.suistyle",
+                Source = AssetSource.Project,
+            };
+            using (var StyleEditor = new UiStyleAssetEditorInstance(
+                new EditorAssetOpenContext(LiveEditorRuntime, StyleDescriptor, StylePath, "ui-style-editor", "val-mf-style")))
+            {
+                StyleEditor.Update(0.016f);
+                var PreviewHost = StyleEditor.GetPaneUiHost("preview");
+                var PresetsHost = StyleEditor.GetPaneUiHost("presets");
+                var InspectorHost = StyleEditor.GetPaneUiHost("inspector");
+                var DiagHost = StyleEditor.GetPaneUiHost("diagnostics");
+                var SrcHost = StyleEditor.GetPaneUiHost("source");
+                StyleEditor.TryHandleAction("editor.uistyle-preview-mode:All");
+                StyleEditor.TryHandleAction("editor.uistyle-name:Synced Style");
+                StyleEditor.Update(0.016f);
+                var StyleNameInput = PresetsHost?.FindById("uiStyleNameInput") as TextInputWidget;
+                AssertCheck(PreviewHost is not null && PreviewHost.FindById("uiStylePreviewCanvas") is PanelWidget &&
+                      PresetsHost is not null && PresetsHost.FindById("uiStylePresetSearch") is TextInputWidget &&
+                      InspectorHost is not null && InspectorHost.FindById("uiStyleTab-Normal") is ButtonWidget &&
+                      DiagHost is not null && DiagHost.Root is not null &&
+                      SrcHost is not null && SrcHost.Root is not null &&
+                      StyleNameInput is not null && string.Equals(StyleNameInput.Value, "Synced Style", StringComparison.Ordinal) &&
+                      string.Equals(StyleEditor.Describe()["previewMode"]?.GetValue<string>(), "All", StringComparison.Ordinal),
+                    "MilestoneF: UiStyleAssetEditorInstance registers all 5 Retained UI panes and syncs preview/presets/inspector");
+            }
+
+            // 4. Prefab Asset Editor: Retained UI TreeViewWidget hierarchy & details sync
+            var SourcePrefab = Registry.Assets.FirstOrDefault(Asset =>
+                Asset.Exists && string.Equals(Asset.Type, "Prefab", StringComparison.OrdinalIgnoreCase));
+            AssertCheck(SourcePrefab is not null,
+                "MilestoneF: AssetRegistry contains a Prefab asset for PrefabAssetEditorInstance verification");
+            if (SourcePrefab is not null)
+            {
+                var SourcePrefabPath = Registry.ResolvePath(SourcePrefab);
+                AssertCheck(!string.IsNullOrEmpty(SourcePrefabPath),
+                    "MilestoneF: Prefab asset resolves to a file path");
+                if (!string.IsNullOrEmpty(SourcePrefabPath))
+                {
+                    var WritablePrefabPath = Path.Combine(MilestoneFDir, "ProbePrefab.sprefab");
+                    File.Copy(SourcePrefabPath, WritablePrefabPath, true);
+                    var PrefabDescriptor = new AssetDescriptor
+                    {
+                        Id = "project://prefabs/mf-probe-prefab",
+                        Type = "Prefab",
+                        Name = "ProbePrefab",
+                        RelativePath = "Prefabs/ProbePrefab.sprefab",
+                        Source = AssetSource.Project,
+                    };
+                    using var PrefabEditor = new PrefabAssetEditorInstance(
+                        new EditorAssetOpenContext(LiveEditorRuntime, PrefabDescriptor, WritablePrefabPath, "prefab-editor", "val-mf-prefab"));
+                    PrefabEditor.Update(0.016f);
+                    var HierarchyHost = PrefabEditor.GetPaneUiHost("hierarchy");
+                    var DetailsHost = PrefabEditor.GetPaneUiHost("details");
+                    var HierarchyTree = HierarchyHost?.FindById("prefabHierarchyTree") as TreeViewWidget;
+                    var InitialRows = HierarchyTree?.Rows.Count ?? 0;
+                    PrefabEditor.ExecuteCommand("add-entity");
+                    PrefabEditor.Update(0.016f);
+                    var EntityIdField = DetailsHost?.FindById("prefabEntityId") as TextInputWidget;
+                    AssertCheck(HierarchyHost is not null && DetailsHost is not null &&
+                          HierarchyTree is not null && InitialRows >= 1 &&
+                          HierarchyTree.Rows.Count == InitialRows + 1 &&
+                          EntityIdField is not null && !EntityIdField.Enabled && !string.IsNullOrEmpty(EntityIdField.Value),
+                        "MilestoneF: PrefabAssetEditorInstance registers TreeViewWidget hierarchy and details Retained UI panes and syncs add-entity");
+                }
+            }
+
+            // 5. Input Asset Editor: Retained UI panes & live sync
+            var EngineInputContext = Registry.Assets.FirstOrDefault(Asset =>
+                Asset.Exists && string.Equals(Asset.Type, "InputMappingContext", StringComparison.OrdinalIgnoreCase));
+            AssertCheck(EngineInputContext is not null,
+                "MilestoneF: AssetRegistry contains an InputMappingContext asset for InputAssetEditorInstance verification");
+            if (EngineInputContext is not null)
+            {
+                var SourceInputPath = Registry.ResolvePath(EngineInputContext);
+                AssertCheck(!string.IsNullOrEmpty(SourceInputPath),
+                    "MilestoneF: InputMappingContext asset resolves to a file path");
+                if (!string.IsNullOrEmpty(SourceInputPath))
+                {
+                    var WritableInputPath = Path.Combine(MilestoneFDir, "ProbeContext.sinputcontext");
+                    var InputRootJson = JsonNode.Parse(File.ReadAllText(SourceInputPath))!.AsObject();
+                    InputRootJson["contextId"] = "project://input/contexts/mf-probe-context";
+                    File.WriteAllText(WritableInputPath, InputRootJson.ToJsonString());
+                    var InputDescriptor = new AssetDescriptor
+                    {
+                        Id = "project://input/contexts/mf-probe-context",
+                        Type = "InputMappingContext",
+                        Name = "ProbeContext",
+                        RelativePath = "Input/ProbeContext.sinputcontext",
+                        Source = AssetSource.Project,
+                    };
+                    using var InputEditor = new InputAssetEditorInstance(
+                        new EditorAssetOpenContext(LiveEditorRuntime, InputDescriptor, WritableInputPath, "input-context-editor", "val-mf-input"));
+                    InputEditor.Update(0.016f);
+                    var DetailsHost = InputEditor.GetPaneUiHost("details");
+                    var BindingsHost = InputEditor.GetPaneUiHost("bindings");
+                    var SummaryHost = InputEditor.GetPaneUiHost("summary");
+                    var SourceHost = InputEditor.GetPaneUiHost("source");
+                    var DiagHost = InputEditor.GetPaneUiHost("diagnostics");
+                    InputEditor.TryHandleAction("editor.input-field:priority:42");
+                    InputEditor.Update(0.016f);
+                    var PriorityInput = DetailsHost?.FindById("inputPriority") as TextInputWidget;
+                    var RouteSelect = DetailsHost?.FindById("inputRoute") as SelectWidget;
+                    var ActiveCheck = DetailsHost?.FindById("inputToggle-editor.input-toggle-active") as CheckBoxWidget;
+                    AssertCheck(DetailsHost is not null && BindingsHost is not null &&
+                          SummaryHost is not null && SourceHost is not null && DiagHost is not null &&
+                          RouteSelect is not null && ActiveCheck is not null &&
+                          PriorityInput is not null && string.Equals(PriorityInput.Value, "42", StringComparison.Ordinal),
+                        "MilestoneF: InputAssetEditorInstance registers all 5 Retained UI panes and syncs priority edits");
+                }
+            }
+
+            // 6. Media Asset Editor (Texture & Audio): Retained UI panes, ImageWidget backdrop/reload & Waveform bars
+            var BrandingPng = Path.Combine(EngineRootDir, "Resources", "Branding", "SharpEngine.png");
+            AssertCheck(File.Exists(BrandingPng),
+                "MilestoneF: Engine branding PNG exists for MediaAssetEditorInstance Texture verification");
+            if (File.Exists(BrandingPng))
+            {
+                var TextureDescriptor = new AssetDescriptor
+                {
+                    Id = "project://textures/mf-probe-texture",
+                    Type = "Texture",
+                    Name = "SharpEngine.png",
+                    RelativePath = "Textures/SharpEngine.png",
+                    Source = AssetSource.Project,
+                };
+                using var TextureEditor = new MediaAssetEditorInstance(
+                    new EditorAssetOpenContext(LiveEditorRuntime, TextureDescriptor, BrandingPng, "texture-editor", "val-mf-texture"));
+                TextureEditor.Update(0.016f);
+                var PreviewHost = TextureEditor.GetPaneUiHost("preview");
+                var DetailsHost = TextureEditor.GetPaneUiHost("details");
+                var TextureImage = PreviewHost?.FindById("texturePreviewImage") as ImageWidget;
+                var InitialBackground = TextureEditor.Describe()["background"]?.GetValue<string>();
+                TextureEditor.ExecuteCommand("background");
+                TextureEditor.ExecuteCommand("reload");
+                TextureEditor.Update(0.016f);
+                var TextureImageAfterReload = PreviewHost?.FindById("texturePreviewImage") as ImageWidget;
+                AssertCheck(PreviewHost is not null && DetailsHost is not null && DetailsHost.Root is not null &&
+                      PreviewHost.FindById("texturePreview") is PanelWidget &&
+                      TextureImage is not null && TextureImage.PreserveAspect && !string.IsNullOrEmpty(TextureImage.ImageAsset) &&
+                      !string.Equals(InitialBackground, TextureEditor.Describe()["background"]?.GetValue<string>(), StringComparison.Ordinal) &&
+                      TextureImageAfterReload is not null && !string.IsNullOrEmpty(TextureImageAfterReload.ImageAsset),
+                    "MilestoneF: MediaAssetEditorInstance (Texture) renders Retained ImageWidget, toggles backdrop, and survives reload");
+            }
+
+            var ProbeWavPath = Path.Combine(MilestoneFDir, "ProbeTone.wav");
+            WriteProbeWavFile(ProbeWavPath);
+            var AudioDescriptor = new AssetDescriptor
+            {
+                Id = "project://audio/mf-probe-tone",
+                Type = "Audio",
+                Name = "ProbeTone.wav",
+                RelativePath = "Audio/ProbeTone.wav",
+                Source = AssetSource.Project,
+            };
+            using (var AudioEditor = new MediaAssetEditorInstance(
+                new EditorAssetOpenContext(LiveEditorRuntime, AudioDescriptor, ProbeWavPath, "audio-editor", "val-mf-audio")))
+            {
+                AudioEditor.Update(0.016f);
+                var PreviewHost = AudioEditor.GetPaneUiHost("preview");
+                var DetailsHost = AudioEditor.GetPaneUiHost("details");
+                var Waveform = PreviewHost?.FindById("audioWaveform") as HorizontalStackWidget;
+                AssertCheck(PreviewHost is not null && DetailsHost is not null && DetailsHost.Root is not null &&
+                      Waveform is not null && Waveform.Children.Count > 0,
+                    "MilestoneF: MediaAssetEditorInstance (Audio) registers Retained UI preview/details panes and renders audioWaveform bars");
+            }
+        }
+
+        static void WriteProbeWavFile(string OutputPath)
+        {
+            const int SampleRate = 8000;
+            const int SampleCount = 800;
+            const int DataBytes = SampleCount * 2;
+            var Buffer = new byte[44 + DataBytes];
+            Encoding.ASCII.GetBytes("RIFF", Buffer.AsSpan(0, 4));
+            BinaryPrimitives.WriteInt32LittleEndian(Buffer.AsSpan(4, 4), 36 + DataBytes);
+            Encoding.ASCII.GetBytes("WAVE", Buffer.AsSpan(8, 4));
+            Encoding.ASCII.GetBytes("fmt ", Buffer.AsSpan(12, 4));
+            BinaryPrimitives.WriteInt32LittleEndian(Buffer.AsSpan(16, 4), 16);
+            BinaryPrimitives.WriteInt16LittleEndian(Buffer.AsSpan(20, 2), 1);
+            BinaryPrimitives.WriteInt16LittleEndian(Buffer.AsSpan(22, 2), 1);
+            BinaryPrimitives.WriteInt32LittleEndian(Buffer.AsSpan(24, 4), SampleRate);
+            BinaryPrimitives.WriteInt32LittleEndian(Buffer.AsSpan(28, 4), SampleRate * 2);
+            BinaryPrimitives.WriteInt16LittleEndian(Buffer.AsSpan(32, 2), 2);
+            BinaryPrimitives.WriteInt16LittleEndian(Buffer.AsSpan(34, 2), 16);
+            Encoding.ASCII.GetBytes("data", Buffer.AsSpan(36, 4));
+            BinaryPrimitives.WriteInt32LittleEndian(Buffer.AsSpan(40, 4), DataBytes);
+            for (var Index = 0; Index < SampleCount; Index++)
+            {
+                var Sample = (short)(MathF.Sin(Index * 0.25f) * 16000.0f);
+                BinaryPrimitives.WriteInt16LittleEndian(Buffer.AsSpan(44 + Index * 2, 2), Sample);
+            }
+            File.WriteAllBytes(OutputPath, Buffer);
         }
 
         void ValidateInspectorTool(

@@ -229,6 +229,14 @@ internal sealed class AssetEditorHost : IDisposable
         Refresh(RefreshValues);
     }
 
+    internal void RefreshChromeAfterRetainedInput()
+    {
+        if (!Disposed)
+        {
+            Refresh(false);
+        }
+    }
+
     public bool TryHandleAction(string HostId, string Action)
     {
         if (Disposed || !OwnsHost(HostId))
