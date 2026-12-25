@@ -478,6 +478,26 @@ internal static class UiEditorValidation
                 Editor.Describe()["activePartName"]!.GetValue<string>() == "scrollbarTrack",
                 "Changing TargetKind from ListView (Selected tab) to ScrollView clamps ActiveStateTab to Normal and selects scrollbarTrack");
 
+            Check(Editor.Describe()["activeKindFilter"]!.GetValue<string>() == "All",
+                "UiStyleAssetEditorInstance defaults activeKindFilter to All");
+            var GroupedPresetsMarkup = Editor.BuildPaneMarkup("presets");
+            Check(GroupedPresetsMarkup.Contains("uiStyleGroup-Slider", StringComparison.Ordinal) &&
+                GroupedPresetsMarkup.Contains("uiStyleFilterKind-Slider", StringComparison.Ordinal),
+                "Style Presets pane groups presets by TargetKind and renders kind filter pills");
+            Editor.TryHandleAction("editor.uistyle-toggle-group:Slider");
+            var CollapsedPresetsMarkup = Editor.BuildPaneMarkup("presets");
+            Check(!CollapsedPresetsMarkup.Contains("uiStylePreset-preset.slider", StringComparison.Ordinal),
+                "Toggling a TargetKind group hides its child presets cleanly");
+            Editor.TryHandleAction("editor.uistyle-toggle-group:Slider");
+            Editor.TryHandleAction("editor.uistyle-filter-kind:Slider");
+            var FilteredPresetsMarkup = Editor.BuildPaneMarkup("presets");
+            Check(Editor.Describe()["activeKindFilter"]!.GetValue<string>() == "Slider" &&
+                Editor.Describe()["selectedPresetId"]!.GetValue<string>() == "preset.slider" &&
+                FilteredPresetsMarkup.Contains("uiStylePreset-preset.slider", StringComparison.Ordinal) &&
+                !FilteredPresetsMarkup.Contains("uiStylePreset-preset.panel", StringComparison.Ordinal),
+                "Filtering by TargetKind isolates matching presets and auto-selects a matching preset");
+            Editor.TryHandleAction("editor.uistyle-filter-kind:All");
+
             Check(Editor.Describe()["previewMode"]!.GetValue<string>() == "Selected" &&
                 Editor.Describe()["previewBackdrop"]!.GetValue<string>() == "Theme",
                 "UiStyleAssetEditorInstance defaults to focused Selected preview mode with Theme backdrop");

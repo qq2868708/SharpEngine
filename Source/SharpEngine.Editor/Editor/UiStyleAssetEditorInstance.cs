@@ -17,9 +17,11 @@ internal sealed class UiStyleAssetEditorInstance : IAssetEditorInstance
     private string SelectedPresetId = string.Empty;
     private string ActiveStateTab = "Normal";
     private string ActivePartName = string.Empty;
+    private string ActiveKindFilter = "All";
     private string PreviewMode = "Selected";
     private string PreviewBackdrop = "Theme";
     private string LastPreviewSignature = string.Empty;
+    private readonly HashSet<string> CollapsedPresetGroups = new(StringComparer.Ordinal);
     private readonly UiTreeView PresetsTreeView = new([]);
     private readonly Dictionary<string, (string Signature, string Markup)> PaneMarkupCache = new(StringComparer.Ordinal);
 
@@ -181,9 +183,12 @@ internal sealed class UiStyleAssetEditorInstance : IAssetEditorInstance
             {
                 var Map = new Dictionary<string, UiStylePresetData>(Style.Styles, StringComparer.Ordinal);
                 var NewId = NextPresetId(Map.Keys, "preset");
+                var NewTargetKind = !string.Equals(ActiveKindFilter, "All", StringComparison.Ordinal)
+                    ? ActiveKindFilter
+                    : "Panel";
                 Map[NewId] = new UiStylePresetData
                 {
-                    TargetKind = "Panel",
+                    TargetKind = NewTargetKind,
                     Normal = new UiStyleStateData
                     {
                         Background = "bg.surface",
@@ -225,6 +230,49 @@ internal sealed class UiStyleAssetEditorInstance : IAssetEditorInstance
 
     public bool TryHandleAction(string Action)
     {
+        if (Action.StartsWith("editor.uistyle-filter-kind:", StringComparison.Ordinal))
+        {
+            var NextFilter = Uri.UnescapeDataString(Action["editor.uistyle-filter-kind:".Length..]).Trim();
+            if (string.IsNullOrEmpty(NextFilter))
+            {
+                NextFilter = "All";
+            }
+            ActiveKindFilter = NextFilter;
+            if (!string.Equals(ActiveKindFilter, "All", StringComparison.Ordinal) && CurrentStyle is not null)
+            {
+                UiStylePresetData? CurrentSelected = null;
+                var MatchesSelected = CurrentStyle.Styles.TryGetValue(SelectedPresetId, out CurrentSelected) &&
+                    CurrentSelected is not null &&
+                    string.Equals(CurrentSelected.TargetKind, ActiveKindFilter, StringComparison.Ordinal);
+                if (!MatchesSelected)
+                {
+                    var FirstMatch = CurrentStyle.Styles
+                        .Where(Pair => string.Equals(Pair.Value.TargetKind, ActiveKindFilter, StringComparison.Ordinal))
+                        .OrderBy(Pair => Pair.Key, StringComparer.Ordinal)
+                        .Select(Pair => Pair.Key)
+                        .FirstOrDefault();
+                    if (!string.IsNullOrEmpty(FirstMatch))
+                    {
+                        SelectedPresetId = FirstMatch;
+                        ClampActiveSelectionForPreset();
+                    }
+                }
+            }
+            RebuildPreviewTree(Force: true);
+            return true;
+        }
+        if (Action.StartsWith("editor.uistyle-toggle-group:", StringComparison.Ordinal))
+        {
+            var GroupKind = Uri.UnescapeDataString(Action["editor.uistyle-toggle-group:".Length..]).Trim();
+            if (!string.IsNullOrEmpty(GroupKind))
+            {
+                if (!CollapsedPresetGroups.Remove(GroupKind))
+                {
+                    CollapsedPresetGroups.Add(GroupKind);
+                }
+            }
+            return true;
+        }
         if (Action.StartsWith("editor.uistyle-select-preset:", StringComparison.Ordinal))
         {
             var Id = Uri.UnescapeDataString(Action["editor.uistyle-select-preset:".Length..]);
@@ -501,10 +549,13 @@ internal sealed class UiStyleAssetEditorInstance : IAssetEditorInstance
 
     public string BuildPaneMarkup(string PaneId)
     {
+        var CollapsedSig = CollapsedPresetGroups.Count == 0
+            ? string.Empty
+            : string.Join(",", CollapsedPresetGroups.OrderBy(K => K, StringComparer.Ordinal));
         var Signature = PaneId switch
         {
-            "preview" => $"{SlotId}|{Document.Revision}|{SelectedPresetId}|{PreviewMode}|{PreviewBackdrop}",
-            "presets" => $"{Document.Revision}|{SelectedPresetId}|{IsReadOnly}|{Asset.Id}|{Context.Runtime.Assets?.Assets.Count ?? 0}",
+            "preview" => $"{SlotId}|{Document.Revision}|{SelectedPresetId}|{ActiveKindFilter}|{PreviewMode}|{PreviewBackdrop}",
+            "presets" => $"{Document.Revision}|{SelectedPresetId}|{ActiveKindFilter}|{CollapsedSig}|{IsReadOnly}|{Asset.Id}|{Context.Runtime.Assets?.Assets.Count ?? 0}",
             "inspector" => $"{Document.Revision}|{SelectedPresetId}|{ActiveStateTab}|{ActivePartName}|{IsReadOnly}",
             "diagnostics" => $"{Document.Revision}|{Document.Diagnostics.Count}",
             "source" => Document.Revision.ToString(CultureInfo.InvariantCulture),
@@ -555,6 +606,7 @@ internal sealed class UiStyleAssetEditorInstance : IAssetEditorInstance
             ["selectedPresetId"] = SelectedPresetId,
             ["activeStateTab"] = ActiveStateTab,
             ["activePartName"] = ActivePartName,
+            ["activeKindFilter"] = ActiveKindFilter,
             ["previewMode"] = PreviewMode,
             ["previewBackdrop"] = PreviewBackdrop,
             ["diagnosticCount"] = Document.Diagnostics.Count,
@@ -673,17 +725,100 @@ internal sealed class UiStyleAssetEditorInstance : IAssetEditorInstance
             PresetHeaderActions = Actions.ToString();
         }
 
-        AssetEditorInstanceUtilities.AppendSectionCardStart(Markup, "Style Presets", null, PresetHeaderActions);
+        AssetEditorInstanceUtilities.AppendSectionCardStart(Markup, "Style Presets", CurrentStyle.Styles.Count.ToString(CultureInfo.InvariantCulture), PresetHeaderActions);
+
+        var KindGroups = CurrentStyle.Styles
+            .GroupBy(Pair => string.IsNullOrWhiteSpace(Pair.Value.TargetKind) ? "Panel" : Pair.Value.TargetKind, StringComparer.Ordinal)
+            .OrderBy(Group => Group.Key, StringComparer.Ordinal)
+            .ToArray();
+
+        if (!string.Equals(ActiveKindFilter, "All", StringComparison.Ordinal) &&
+            !KindGroups.Any(Group => string.Equals(Group.Key, ActiveKindFilter, StringComparison.Ordinal)))
+        {
+            ActiveKindFilter = "All";
+        }
+
+        if (KindGroups.Length > 1)
+        {
+            Markup.Append("<div class=\"ui-card-subbar\"><div class=\"ui-segmented-bar\">");
+            Markup.Append(UiEditorHostBridge.BuildButton(
+                "uiStyleFilterKind-All",
+                $"All ({CurrentStyle.Styles.Count})",
+                "editor.uistyle-filter-kind:All",
+                true,
+                string.Equals(ActiveKindFilter, "All", StringComparison.Ordinal) ? "asset-button selected" : "asset-button"));
+            foreach (var Group in KindGroups)
+            {
+                var EncKind = Uri.EscapeDataString(Group.Key);
+                var SelectedClass = string.Equals(ActiveKindFilter, Group.Key, StringComparison.Ordinal)
+                    ? "asset-button selected"
+                    : "asset-button";
+                Markup.Append(UiEditorHostBridge.BuildButton(
+                    "uiStyleFilterKind-" + EncKind,
+                    $"{Group.Key} ({Group.Count()})",
+                    "editor.uistyle-filter-kind:" + EncKind,
+                    true,
+                    SelectedClass));
+            }
+            Markup.Append("</div></div>");
+        }
+
         Markup.Append("<div class=\"ui-section-body\">");
-        var PresetRows = CurrentStyle.Styles
-            .OrderBy(Entry => Entry.Key, StringComparer.Ordinal)
-            .Select(Pair =>
+        var PresetRows = new List<UiTreeRow>();
+        if (string.Equals(ActiveKindFilter, "All", StringComparison.Ordinal))
+        {
+            foreach (var Group in KindGroups)
+            {
+                var EncKind = Uri.EscapeDataString(Group.Key);
+                var GroupCount = Group.Count();
+                var Expanded = !CollapsedPresetGroups.Contains(Group.Key);
+                PresetRows.Add(new UiTreeRow(
+                    "group:" + Group.Key,
+                    Group.Key,
+                    $"{GroupCount} {(GroupCount == 1 ? "preset" : "presets")}",
+                    EditorResourceUris.IconSource("folder"),
+                    0,
+                    false,
+                    true,
+                    Expanded,
+                    "editor.uistyle-toggle-group:" + EncKind,
+                    "editor.uistyle-toggle-group:" + EncKind,
+                    "uiStyleGroup-" + EncKind,
+                    "uiStyleGroupToggle-" + EncKind));
+                if (!Expanded)
+                {
+                    continue;
+                }
+                foreach (var Pair in Group.OrderBy(Entry => Entry.Key, StringComparer.Ordinal))
+                {
+                    var Enc = Uri.EscapeDataString(Pair.Key);
+                    PresetRows.Add(new UiTreeRow(
+                        Pair.Key,
+                        Pair.Key,
+                        Pair.Value.TargetKind,
+                        EditorResourceUris.IconSource("style"),
+                        1,
+                        string.Equals(Pair.Key, SelectedPresetId, StringComparison.Ordinal),
+                        false,
+                        false,
+                        "editor.uistyle-select-preset:" + Enc,
+                        string.Empty,
+                        "uiStylePreset-" + Enc,
+                        string.Empty));
+                }
+            }
+        }
+        else
+        {
+            foreach (var Pair in CurrentStyle.Styles
+                .Where(Entry => string.Equals(Entry.Value.TargetKind, ActiveKindFilter, StringComparison.Ordinal))
+                .OrderBy(Entry => Entry.Key, StringComparer.Ordinal))
             {
                 var Enc = Uri.EscapeDataString(Pair.Key);
-                return new UiTreeRow(
+                PresetRows.Add(new UiTreeRow(
                     Pair.Key,
                     Pair.Key,
-                    $"{Pair.Value.TargetKind} preset",
+                    Pair.Value.TargetKind,
                     EditorResourceUris.IconSource("style"),
                     0,
                     string.Equals(Pair.Key, SelectedPresetId, StringComparison.Ordinal),
@@ -692,11 +827,12 @@ internal sealed class UiStyleAssetEditorInstance : IAssetEditorInstance
                     "editor.uistyle-select-preset:" + Enc,
                     string.Empty,
                     "uiStylePreset-" + Enc,
-                    string.Empty);
-            }).ToArray();
+                    string.Empty));
+            }
+        }
         PresetsTreeView.SetRows(PresetRows);
         Markup.Append("<div class=\"ui-presets-tree\">");
-        if (PresetRows.Length == 0)
+        if (PresetRows.Count == 0)
         {
             Markup.Append("<div class=\"ui-section-empty\">No presets defined.</div>");
         }
@@ -1247,7 +1383,7 @@ internal sealed class UiStyleAssetEditorInstance : IAssetEditorInstance
 
     private void RebuildPreviewTree(bool Force = false)
     {
-        var Signature = $"{Document.Revision}|{SelectedPresetId}|{ActiveStateTab}|{ActivePartName}|{PreviewMode}|{PreviewBackdrop}";
+        var Signature = $"{Document.Revision}|{SelectedPresetId}|{ActiveKindFilter}|{ActiveStateTab}|{ActivePartName}|{PreviewMode}|{PreviewBackdrop}";
         if (!Force && string.Equals(LastPreviewSignature, Signature, StringComparison.Ordinal))
         {
             return;
@@ -1318,7 +1454,7 @@ internal sealed class UiStyleAssetEditorInstance : IAssetEditorInstance
         }
         else if (string.Equals(PreviewMode, "All", StringComparison.Ordinal))
         {
-            BuildAllPresetsPreview(Stack, Tokens, SurfaceBg, SubtleBorder, AccentColor, PrimaryText);
+            BuildAllPresetsPreview(Stack, Tokens, SurfaceBg, SubtleBorder, AccentColor, PrimaryText, MutedText);
         }
         else
         {
@@ -1417,35 +1553,54 @@ internal sealed class UiStyleAssetEditorInstance : IAssetEditorInstance
         UiColor SurfaceBg,
         UiColor SubtleBorder,
         UiColor AccentColor,
-        UiColor PrimaryText)
+        UiColor PrimaryText,
+        UiColor MutedText)
     {
         if (CurrentStyle is null)
         {
             return;
         }
-        foreach (var Pair in CurrentStyle.Styles.OrderBy(P => P.Key, StringComparer.Ordinal))
+        var Filtered = CurrentStyle.Styles
+            .Where(Pair => string.Equals(ActiveKindFilter, "All", StringComparison.Ordinal) ||
+                string.Equals(Pair.Value.TargetKind, ActiveKindFilter, StringComparison.Ordinal))
+            .GroupBy(Pair => string.IsNullOrWhiteSpace(Pair.Value.TargetKind) ? "Panel" : Pair.Value.TargetKind, StringComparer.Ordinal)
+            .OrderBy(Group => Group.Key, StringComparer.Ordinal);
+        foreach (var Group in Filtered)
         {
-            var Interactive = UiStyleAsset.ToInteractiveStyle(Pair.Key, Pair.Value, Tokens);
-            var IsSelected = string.Equals(Pair.Key, SelectedPresetId, StringComparison.Ordinal);
-            var Card = new PanelWidget
+            Stack.AddChild(new TextWidget
             {
-                Id = "sample-card-" + Pair.Key,
+                Id = "sample-group-header-" + Group.Key,
+                Text = $"{Group.Key.ToUpperInvariant()} ({Group.Count()})",
                 LocalStyle = new UiLocalStyleOverrides
                 {
-                    BackgroundColor = SurfaceBg,
-                    BorderColor = IsSelected ? AccentColor : SubtleBorder,
-                    BorderThickness = IsSelected ? 2.0f : 1.0f,
-                    CornerRadius = 8.0f,
-                    Padding = UiThickness.Symmetric(12.0f, 10.0f),
+                    TextColor = MutedText,
+                    FontSize = 11.0f,
                 },
-                Slot = new UiLayoutSlot
+            });
+            foreach (var Pair in Group.OrderBy(P => P.Key, StringComparer.Ordinal))
+            {
+                var Interactive = UiStyleAsset.ToInteractiveStyle(Pair.Key, Pair.Value, Tokens);
+                var IsSelected = string.Equals(Pair.Key, SelectedPresetId, StringComparison.Ordinal);
+                var Card = new PanelWidget
                 {
-                    Width = UiAxisSize.Fill(),
-                    Height = UiAxisSize.Auto,
-                },
-            };
-            Card.AddChild(BuildSampleWidgetForPreset(Pair.Key, Pair.Value.TargetKind, Interactive, PrimaryText));
-            Stack.AddChild(Card);
+                    Id = "sample-card-" + Pair.Key,
+                    LocalStyle = new UiLocalStyleOverrides
+                    {
+                        BackgroundColor = SurfaceBg,
+                        BorderColor = IsSelected ? AccentColor : SubtleBorder,
+                        BorderThickness = IsSelected ? 2.0f : 1.0f,
+                        CornerRadius = 8.0f,
+                        Padding = UiThickness.Symmetric(12.0f, 10.0f),
+                    },
+                    Slot = new UiLayoutSlot
+                    {
+                        Width = UiAxisSize.Fill(),
+                        Height = UiAxisSize.Auto,
+                    },
+                };
+                Card.AddChild(BuildSampleWidgetForPreset(Pair.Key, Pair.Value.TargetKind, Interactive, PrimaryText));
+                Stack.AddChild(Card);
+            }
         }
     }
 
