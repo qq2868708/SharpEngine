@@ -35,6 +35,7 @@
                         <li><a href="#world-assets">世界与资源</a></li>
                         <li><a href="#fbx-assets">FBX 导入与导出</a></li>
                         <li><a href="#control-movement">控制与移动</a></li>
+                        <li><a href="#physics">物理与碰撞事件</a></li>
                         <li><a href="#input-ui">输入与 UI</a></li>
                         <li><a href="#audio">运行时音频</a></li>
                         <li><a href="#settings-modules">设置与模块</a></li>
@@ -112,6 +113,12 @@
       <p>需要“模式 + 修饰器 + 根运动归属”这种组合式移动时，使用引擎提供的移动组合点，或直接启用 <code>Plugins/CharacterMovement</code> 插件。插件提供移动权威、Walking/Falling 两个可替换模式，以及 Jump、Sprint、SpeedLimit 三个有序修饰器；同实体的 <code>engine.movement</code> 会转为 <code>MOVEMENT_OVERRIDDEN</code>，Transform 只由权威写入。插件为项目级 opt-in：在项目清单的 <code>plugins</code> 登记 <code>engine://Plugins/CharacterMovement/CharacterMovement.sharpplugin</code> 后重建项目即可，引擎默认内容不引用它。</p>
       <p>功能边界、可观察状态和使用限制见 <a href="../../../../ControlAndMovement.md">控制、可控制目标与移动专题文档</a>。</p>
     </section>
+    <section class="section-card" id="physics">
+      <h2>物理与碰撞事件</h2>
+      <p>为场景实体添加 <code>Rigid Body</code>（<code>Physics/Rigid Body</code>）组件即可启用运行时确定性刚体物理模拟。组件支持 <code>Dynamic</code>（受重力、外力、冲量与碰撞反作用驱动）、<code>Kinematic</code>（由脚本或移动系统驱动并可推动动态刚体）与 <code>Static</code>（静止刚体）三种类型，可在 Inspector 中配置质量（<code>Mass</code>）、线性/角阻尼（<code>LinearDamping</code> / <code>AngularDamping</code>）、重力开关与倍率（<code>UseGravity</code> / <code>GravityScale</code>）、弹性恢复（<code>Restitution</code>）、库仑摩擦（<code>Friction</code>）以及六自由度冻结开关（<code>FreezePositionX/Y/Z</code>、<code>FreezeRotationX/Y/Z</code>）。所有配置参与 World 事务、Undo/Redo、Prefab 导出与 Cook 校验；未挂载刚体的启用碰撞体默认作为隐式静态几何参与碰撞。</p>
+      <p>运行时固定步长（1/60s）执行确定性碰撞检测与 8 迭代顺序冲量求解，完整支持 Box / Sphere / Capsule 全部 6 种形状组合、非均匀缩放/旋转/偏移中心与父子层级变换，并对非均匀球体/胶囊或剪切矩阵自动回退 GJK/EPA。静止动态刚体在低于速度阈值并持续 0.5 秒后自动休眠，在受到冲量、外部 Transform 移动、移动物体接触或下方支撑移除时自动唤醒。运行时瞬态速度、待施加力和休眠状态只存在于 Runtime，Play 停止后自动清除，不会脏化或回写 Authoring 场景。</p>
+      <p>任何组件均可覆写实体碰撞与触发器生命周期回调（<code>OnCollisionEnter</code> / <code>OnCollisionStay</code> / <code>OnCollisionExit</code>、<code>OnTriggerEnter</code> / <code>OnTriggerStay</code> / <code>OnTriggerExit</code>）响应接触或触发器进出事件，支持在回调内安全发起延迟实体销毁或组件变更，且单个回调异常会被隔离记录而不中断同实体兄弟组件或后续仿真。当同一实体启用 <code>IMovementAuthority</code>、<code>NavAgent</code> 或 <code>Movement</code> 时，<code>Dynamic</code> 刚体自动让出 Transform 写入权并按运动学模式参与碰撞，禁用或移除对应移动组件后自动恢复动态模拟。</p>
+    </section>
     <section class="section-card" id="input-ui">
       <h2>输入与 UI</h2>
       <p>游戏运行时与扩展界面采用纯 C# 保留态 UI 框架渲染，Game 目标不再依赖 RmlUi，可在 OpenGL、Vulkan 与离屏后端一致呈现，字体由 FreeType 动态生成字形图集。Runtime Module 在启动与运行期间通过稳定资产 URI 在分层界面栈（<code>Hud</code> / <code>Menu</code> / <code>Modal</code> / <code>Overlay</code>）中呈现项目 UI 文档（<code>.sui</code>），同时在主编辑器 <strong>Play-In-Editor (PIE)</strong> 视口内以透明叠加槽位直接同屏运行（<code>Modal</code> 弹出时自动释放角色输入捕获并拦截背景点击，<code>Stop</code> 后自动恢复 Play 前界面状态）。缺失资产或非法状态返回诊断并保留原有画面。接入方式与验证见 <a href="../../../../RuntimeUiScreens.md">运行时 UI：代码选择界面</a>。</p>
@@ -160,6 +167,7 @@
     </section>
     <section class="section-card" id="updates">
       <h2>本版更新</h2>
+      <p>完成阶段 4 运行时刚体物理、确定性碰撞响应与接触事件系统：新增内置 <code>Rigid Body</code>（<code>engine.rigid-body</code> v1）组件，支持 <code>Dynamic</code> / <code>Kinematic</code> / <code>Static</code>、质量/阻尼/重力倍率/弹性/摩擦与六轴冻结配置，以及运行时速度/力/冲量/力矩/唤醒控制；在固定步长中接入确定性宽相与 Box/Sphere/Capsule 6 种精确窄相（含非均匀/剪切 GJK+EPA 回退）、8 迭代顺序冲量求解、分离冲量位置修正与休眠唤醒；新增 <code>SharpComponent</code> 碰撞与触发器 <code>Enter</code> / <code>Stay</code> / <code>Exit</code> 回调、单 Transform 写入者权威让渡（自动让位于 <code>IMovementAuthority</code> / <code>NavAgent</code> / <code>Movement</code>），以及只读 <code>World.Physics</code> 快照与编辑器 MCP <code>physics</code> 观察字段（Authoring 下为 <code>null</code>，Runtime 下为当前帧快照）。</p>
       <p>完成阶段 3 运行时音频系统：新增规范化 <code>.saudio</code> 音频资产（schema v1，兼容既有原始 <code>.wav</code>）与纯 C# WAV 解码器（PCM 8/16/24/32-bit、IEEE Float 32-bit 与 <code>WAVE_FORMAT_EXTENSIBLE</code>），支持在 Content Manager 识别 <code>.saudio</code>/<code>.stexture</code> 并在音频预览编辑器查看 <code>.saudio</code> 元数据与波形；新增内置 <code>Audio Source</code>（<code>engine.audio-source</code>）与 <code>Audio Listener</code>（<code>engine.audio-listener</code>）组件、5 总线确定性软件混音器（2D/3D 空间衰减与等功率立体声 Pan、<code>PlayOneShot</code>、暂停/恢复/停止）及 Windows <code>waveOut</code> 原生输出（支持 <code>--no-audio</code> 与无头/无设备静默降级，Dedicated Server 无音频硬件依赖）；完整接入主编辑器 PIE Play/Pause/Stop 音频隔离生命周期以及 <code>ProjectCook</code> 的 <code>.saudio</code> + sidecar <code>.wav</code> 校验打包。</p>
       <p>完成阶段 2 编辑器核心面板与项目选择器的纯 C# 保留态 UI 迁移：将 <strong>Project Browser</strong>（<code>Content/UI/Editor/ProjectBrowser.sui</code>）、主编辑器 <strong>Scene Hierarchy</strong>（<code>Content/UI/Editor/SceneHierarchy.sui</code>）以及全部 4 个 <strong>Content Manager</strong> 面板（<code>Content/UI/Editor/ContentManager.sui</code>，兼容停靠与游离窗口）全面迁移至 <code>.sui</code> v2 + <code>[UiController]</code> + <code>UiHost</code> 原生 2D 画布，原生标题栏/Dock/菜单/工具栏/状态栏/弹出菜单保留薄层 RmlUi 外壳；补齐保留态画布间的跨槽位 Prefab 拖放（从 Content Manager 拖入 Scene Hierarchy）、按钮双击/右键与选中/展开语义状态、交互祖先命中路由及跨宿主点击自动失焦清理，并保持既有全部 MCP 语义 ID、响应式尺寸排版与右键菜单工作流一致。</p>
       <p>完成阶段 1 渲染管线升级（纹理资产管线、PBR 材质贴图、方向光阴影贴图与多光源支持）：新增规范化 <code>.stexture</code> 纹理资产（兼容既有原始 PNG/TGA/JPG/BMP 图片）、TGA/Windows 图片 RGBA8 解码与 Cook 传递依赖及 sidecar 图片打包；材质支持 <code>albedoMap</code> / <code>normalMap</code> / <code>metallicRoughnessMap</code>（glTF 2.0 G=Roughness, B=Metallic）与 <code>normalScale</code>，Material 编辑器支持纹理选择与实时 PBR 预览；新增 <code>Point Light</code> 与 <code>Spot Light</code> 组件并将 <code>Directional Light</code> 升级为带 <code>CastShadows</code> / <code>ShadowBias</code> / <code>ShadowNormalBias</code>（兼容自动迁移既有 v1 场景）；OpenGL 与 Vulkan 后端升级为线性空间 Cook-Torrance GGX PBR、2048² 3×3 PCF 方向光阴影与多光源着色，Offscreen CPU 回退同步支持点/聚光源与 Albedo 采样。</p>

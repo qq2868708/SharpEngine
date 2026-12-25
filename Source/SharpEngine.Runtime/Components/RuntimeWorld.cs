@@ -327,6 +327,8 @@ public sealed partial class RuntimeWorld : IDisposable
             Phase("FixedUpdate", Active(), FixedDeltaSeconds);
             Boundary();
             AdvanceNavigation(FixedDeltaSeconds, Active().OfType<NavAgentComponent>());
+            StepPhysics(FixedDeltaSeconds, Active());
+            Boundary();
         }
         Phase("Update", Active(), DeltaSeconds);
         Boundary();
@@ -460,6 +462,7 @@ public sealed partial class RuntimeWorld : IDisposable
             {
                 Pending.Cancel();
             }
+            ClearPhysicsState();
             StopOwnedAudioVoices();
             Subsystems?.Dispose();
             _disposed = true;

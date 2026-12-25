@@ -1,4 +1,5 @@
 using System.Text.Json.Nodes;
+using SharpEngine.Physics;
 
 namespace SharpEngine.Components;
 
@@ -96,6 +97,66 @@ public abstract class SharpComponent
     protected internal virtual ComponentFrameState? CaptureFrameState() { return null; }
     protected virtual void OnDisable() { }
     protected virtual void OnUninitialize() { }
+    protected virtual void OnCollisionEnter(CollisionEvent Event)
+    {
+    }
+    protected virtual void OnCollisionStay(CollisionEvent Event)
+    {
+    }
+    protected virtual void OnCollisionExit(CollisionEvent Event)
+    {
+    }
+    protected virtual void OnTriggerEnter(TriggerEvent Event)
+    {
+    }
+    protected virtual void OnTriggerStay(TriggerEvent Event)
+    {
+    }
+    protected virtual void OnTriggerExit(TriggerEvent Event)
+    {
+    }
+    internal void InvokeCollision(string Stage, CollisionEvent Event)
+    {
+        switch (Stage)
+        {
+            case "CollisionEnter":
+            {
+                OnCollisionEnter(Event);
+                break;
+            }
+            case "CollisionStay":
+            {
+                OnCollisionStay(Event);
+                break;
+            }
+            case "CollisionExit":
+            {
+                OnCollisionExit(Event);
+                break;
+            }
+        }
+    }
+    internal void InvokeTrigger(string Stage, TriggerEvent Event)
+    {
+        switch (Stage)
+        {
+            case "TriggerEnter":
+            {
+                OnTriggerEnter(Event);
+                break;
+            }
+            case "TriggerStay":
+            {
+                OnTriggerStay(Event);
+                break;
+            }
+            case "TriggerExit":
+            {
+                OnTriggerExit(Event);
+                break;
+            }
+        }
+    }
     internal void Invoke(string stage, float delta = 0)
     {
         switch (stage)

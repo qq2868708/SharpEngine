@@ -148,6 +148,7 @@ public sealed partial class EditorRuntime : IComponentRuntime
         ["document"] = _world?.Data.ToJson(),
         ["diagnostics"] = JsonSerializer.SerializeToNode(_runtimeWorld?.Diagnostics ?? []),
         ["navigation"] = _runtimeWorld?.Navigation.ToJson(),
+        ["physics"] = _runtimeWorld?.Physics.ToJson(),
         ["animation"] = _runtimeWorld is null ? null : new SharpEngine.Animation.AnimationSnapshot(_runtimeWorld.Frame).ToJson(),
         ["subsystems"] = DescribeSubsystems(),
     }.ToJsonString();
