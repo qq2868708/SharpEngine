@@ -210,7 +210,7 @@ internal sealed class NavigationDomainExecutor : RuntimeWorldDomainExecutorBase
                     var Path = Planner.FindPath(Position, Agent.Destination);
                     var Status = Path.Success
                         ? NavAgentStatus.Moving
-                        : Path.Code is "NAV_SURFACE_UNAVAILABLE" or "NAV_SURFACE_MUST_BE_HORIZONTAL"
+                        : Path.Code is "NAV_SURFACE_UNAVAILABLE" or "NAV_SURFACE_MUST_BE_HORIZONTAL" or "NAV_MESH_EMPTY"
                             ? NavAgentStatus.Unavailable
                             : NavAgentStatus.Blocked;
                     State.Reset(Position, Status, Path.Code);
@@ -241,6 +241,20 @@ internal sealed class NavigationDomainExecutor : RuntimeWorldDomainExecutorBase
                     {
                         NextPosition += (Target - NextPosition) * (Budget / Distance);
                         Budget = 0;
+                    }
+                }
+                if (Planner.IsNavMesh3D)
+                {
+                    var SnapRange = MathF.Max(0.5f, Planner.StepHeight + 0.1f);
+                    var SurfaceHit = Planner.SampleSurfacePosition(NextPosition, SnapRange);
+                    if (SurfaceHit is not null)
+                    {
+                        var HorizDx = SurfaceHit.Position.X - NextPosition.X;
+                        var HorizDz = SurfaceHit.Position.Z - NextPosition.Z;
+                        if (HorizDx * HorizDx + HorizDz * HorizDz <= 0.0025f)
+                        {
+                            NextPosition = new Vector3(NextPosition.X, SurfaceHit.Position.Y, NextPosition.Z);
+                        }
                     }
                 }
                 State.Position = NextPosition;
@@ -376,7 +390,7 @@ internal sealed class NavigationDomainExecutor : RuntimeWorldDomainExecutorBase
             var Path = Planner.FindPath(Position, Agent.Destination);
             var Status = Path.Success
                 ? NavAgentStatus.Moving
-                : Path.Code is "NAV_SURFACE_UNAVAILABLE" or "NAV_SURFACE_MUST_BE_HORIZONTAL"
+                : Path.Code is "NAV_SURFACE_UNAVAILABLE" or "NAV_SURFACE_MUST_BE_HORIZONTAL" or "NAV_MESH_EMPTY"
                     ? NavAgentStatus.Unavailable
                     : NavAgentStatus.Blocked;
             State.Reset(Position, Status, Path.Code);

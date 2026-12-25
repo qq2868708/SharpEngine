@@ -141,7 +141,84 @@ public sealed class CollisionSnapshot
     {
         return Filter(LayerMask, false, IgnoreEntityId, -1).Where(Shape => Shape.Description.BlocksNavigation).ToArray();
     }
+
+    internal ShapeGeometry[] WalkableShapes(uint WalkableMask, string? IgnoreEntityId)
+    {
+        return Filter(WalkableMask, false, IgnoreEntityId, -1)
+            .Where(Shape => Shape.Description.TypeId is "engine.box-collider" or "engine.mesh-collider")
+            .ToArray();
+    }
+
+    internal static bool IsCapsuleClear(
+        ShapeGeometry[] ObstacleShapes,
+        Vector3 FeetStart,
+        Vector3 FeetEnd,
+        float Radius,
+        float Height,
+        float FootClearance)
+    {
+        if (ObstacleShapes.Length == 0)
+        {
+            return true;
+        }
+        var TopOffset = MathF.Max(Radius, Height - Radius);
+        var BottomOffset = MathF.Min(TopOffset, FootClearance + Radius);
+        var SweptMin = new Vector3(
+            MathF.Min(FeetStart.X, FeetEnd.X) - Radius,
+            MathF.Min(FeetStart.Y, FeetEnd.Y) + BottomOffset - Radius,
+            MathF.Min(FeetStart.Z, FeetEnd.Z) - Radius);
+        var SweptMax = new Vector3(
+            MathF.Max(FeetStart.X, FeetEnd.X) + Radius,
+            MathF.Max(FeetStart.Y, FeetEnd.Y) + TopOffset + Radius,
+            MathF.Max(FeetStart.Z, FeetEnd.Z) + Radius);
+        var Tolerance = ConvexDistance.ContactTolerance;
+
+        Vector3 Support(Vector3 Direction)
+        {
+            var Base = Vector3.Dot(FeetStart, Direction) >= Vector3.Dot(FeetEnd, Direction) ? FeetStart : FeetEnd;
+            var CapOffset = Direction.Y >= 0f ? TopOffset : BottomOffset;
+            var LenSq = Direction.LengthSquared();
+            var UnitDir = LenSq > 1e-16f ? Direction / MathF.Sqrt(LenSq) : Vector3.UnitY;
+            return Base + Vector3.UnitY * CapOffset + UnitDir * Radius;
+        }
+
+        for (var Index = 0; Index < ObstacleShapes.Length; Index++)
+        {
+            var Shape = ObstacleShapes[Index];
+            if (Shape.BoundsMax.X < SweptMin.X - Tolerance || Shape.BoundsMin.X > SweptMax.X + Tolerance ||
+                Shape.BoundsMax.Y < SweptMin.Y - Tolerance || Shape.BoundsMin.Y > SweptMax.Y + Tolerance ||
+                Shape.BoundsMax.Z < SweptMin.Z - Tolerance || Shape.BoundsMin.Z > SweptMax.Z + Tolerance)
+            {
+                continue;
+            }
+            if (Shape.Intersects(Support))
+            {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    internal static bool IsPointCapsuleClear(
+        ShapeGeometry[] ObstacleShapes,
+        Vector3 Feet,
+        float Radius,
+        float Height,
+        float FootClearance)
+    {
+        return IsCapsuleClear(ObstacleShapes, Feet, Feet, Radius, Height, FootClearance);
+    }
 }
+
+internal readonly record struct NavSourceTriangle(
+    Vector3 V0,
+    Vector3 V1,
+    Vector3 V2,
+    Vector3 Normal,
+    Vector3 BoundsMin,
+    Vector3 BoundsMax,
+    string ComponentId,
+    string EntityId);
 
 internal sealed class ShapeGeometry
 {
@@ -157,6 +234,22 @@ internal sealed class ShapeGeometry
     private readonly bool DoubleSided;
     private readonly Vector3 Minimum;
     private readonly Vector3 Maximum;
+
+    internal Vector3 BoundsMin
+    {
+        get
+        {
+            return Minimum;
+        }
+    }
+
+    internal Vector3 BoundsMax
+    {
+        get
+        {
+            return Maximum;
+        }
+    }
 
     internal ShapeGeometry(string EntityId, ComponentRecord Component, Matrix4x4 Matrix, AssetRegistry? Assets)
     {
@@ -421,6 +514,165 @@ internal sealed class ShapeGeometry
             return V1;
         }
         return V2;
+    }
+
+    internal void AppendWorldTriangles(List<NavSourceTriangle> Output, Vector3 QueryMin, Vector3 QueryMax)
+    {
+        const float OverlapEpsilon = 1e-4f;
+        if (Maximum.X < QueryMin.X - OverlapEpsilon || Minimum.X > QueryMax.X + OverlapEpsilon ||
+            Maximum.Y < QueryMin.Y - OverlapEpsilon || Minimum.Y > QueryMax.Y + OverlapEpsilon ||
+            Maximum.Z < QueryMin.Z - OverlapEpsilon || Minimum.Z > QueryMax.Z + OverlapEpsilon)
+        {
+            return;
+        }
+
+        if (Description.TypeId == "engine.box-collider")
+        {
+            AppendBoxWorldTriangles(Output, QueryMin, QueryMax, OverlapEpsilon);
+            return;
+        }
+
+        if (Description.TypeId == "engine.mesh-collider")
+        {
+            AppendMeshWorldTriangles(Output, QueryMin, QueryMax, OverlapEpsilon);
+        }
+    }
+
+    private void AppendBoxWorldTriangles(List<NavSourceTriangle> Output, Vector3 QueryMin, Vector3 QueryMax, float OverlapEpsilon)
+    {
+        var WorldBoxCenter = Vector3.Transform(Center, Matrix);
+        var C000 = Vector3.Transform(Center + new Vector3(-HalfSize.X, -HalfSize.Y, -HalfSize.Z), Matrix);
+        var C100 = Vector3.Transform(Center + new Vector3(HalfSize.X, -HalfSize.Y, -HalfSize.Z), Matrix);
+        var C110 = Vector3.Transform(Center + new Vector3(HalfSize.X, HalfSize.Y, -HalfSize.Z), Matrix);
+        var C010 = Vector3.Transform(Center + new Vector3(-HalfSize.X, HalfSize.Y, -HalfSize.Z), Matrix);
+        var C001 = Vector3.Transform(Center + new Vector3(-HalfSize.X, -HalfSize.Y, HalfSize.Z), Matrix);
+        var C101 = Vector3.Transform(Center + new Vector3(HalfSize.X, -HalfSize.Y, HalfSize.Z), Matrix);
+        var C111 = Vector3.Transform(Center + new Vector3(HalfSize.X, HalfSize.Y, HalfSize.Z), Matrix);
+        var C011 = Vector3.Transform(Center + new Vector3(-HalfSize.X, HalfSize.Y, HalfSize.Z), Matrix);
+
+        // Emit all 6 oriented box faces (12 triangles) with guaranteed outward normals.
+        AppendBoxQuad(Output, C010, C011, C111, C110, WorldBoxCenter, QueryMin, QueryMax, OverlapEpsilon);
+        AppendBoxQuad(Output, C000, C100, C101, C001, WorldBoxCenter, QueryMin, QueryMax, OverlapEpsilon);
+        AppendBoxQuad(Output, C100, C110, C111, C101, WorldBoxCenter, QueryMin, QueryMax, OverlapEpsilon);
+        AppendBoxQuad(Output, C000, C001, C011, C010, WorldBoxCenter, QueryMin, QueryMax, OverlapEpsilon);
+        AppendBoxQuad(Output, C001, C101, C111, C011, WorldBoxCenter, QueryMin, QueryMax, OverlapEpsilon);
+        AppendBoxQuad(Output, C000, C010, C110, C100, WorldBoxCenter, QueryMin, QueryMax, OverlapEpsilon);
+    }
+
+    private void AppendBoxQuad(
+        List<NavSourceTriangle> Output,
+        Vector3 A,
+        Vector3 B,
+        Vector3 C,
+        Vector3 D,
+        Vector3 WorldBoxCenter,
+        Vector3 QueryMin,
+        Vector3 QueryMax,
+        float OverlapEpsilon)
+    {
+        AppendOrientedBoxTriangle(Output, A, B, C, WorldBoxCenter, QueryMin, QueryMax, OverlapEpsilon);
+        AppendOrientedBoxTriangle(Output, A, C, D, WorldBoxCenter, QueryMin, QueryMax, OverlapEpsilon);
+    }
+
+    private void AppendOrientedBoxTriangle(
+        List<NavSourceTriangle> Output,
+        Vector3 V0,
+        Vector3 V1,
+        Vector3 V2,
+        Vector3 WorldBoxCenter,
+        Vector3 QueryMin,
+        Vector3 QueryMax,
+        float OverlapEpsilon)
+    {
+        var Cross = Vector3.Cross(V1 - V0, V2 - V0);
+        var LengthSq = Cross.LengthSquared();
+        if (!float.IsFinite(LengthSq) || LengthSq <= 1e-12f)
+        {
+            return;
+        }
+        var Centroid = (V0 + V1 + V2) * (1f / 3f);
+        if (Vector3.Dot(Cross, Centroid - WorldBoxCenter) < 0f)
+        {
+            var Temp = V1;
+            V1 = V2;
+            V2 = Temp;
+            Cross = -Cross;
+        }
+        var TriMin = Vector3.Min(V0, Vector3.Min(V1, V2));
+        var TriMax = Vector3.Max(V0, Vector3.Max(V1, V2));
+        if (TriMax.X < QueryMin.X - OverlapEpsilon || TriMin.X > QueryMax.X + OverlapEpsilon ||
+            TriMax.Y < QueryMin.Y - OverlapEpsilon || TriMin.Y > QueryMax.Y + OverlapEpsilon ||
+            TriMax.Z < QueryMin.Z - OverlapEpsilon || TriMin.Z > QueryMax.Z + OverlapEpsilon)
+        {
+            return;
+        }
+        var Normal = Cross / MathF.Sqrt(LengthSq);
+        Output.Add(new NavSourceTriangle(V0, V1, V2, Normal, TriMin, TriMax, Description.ComponentId, Description.EntityId));
+    }
+
+    private void AppendMeshWorldTriangles(List<NavSourceTriangle> Output, Vector3 QueryMin, Vector3 QueryMax, float OverlapEpsilon)
+    {
+        if (MeshBvh is null || MeshBvh.TriangleCount == 0)
+        {
+            return;
+        }
+
+        TransformWorldAabbToLocal(QueryMin, QueryMax, out var LocalMin, out var LocalMax);
+        var CandidateTriangles = new List<int>(32);
+        MeshBvh.QueryAabb(LocalMin, LocalMax, CandidateTriangles);
+        if (CandidateTriangles.Count == 0)
+        {
+            return;
+        }
+        CandidateTriangles.Sort();
+
+        var NormalMatrix = Matrix4x4.Transpose(Inverse);
+        for (var Index = 0; Index < CandidateTriangles.Count; Index++)
+        {
+            var Tri = MeshBvh.GetTriangle(CandidateTriangles[Index]);
+            var W0 = Vector3.Transform(Tri.V0 + Center, Matrix);
+            var W1 = Vector3.Transform(Tri.V1 + Center, Matrix);
+            var W2 = Vector3.Transform(Tri.V2 + Center, Matrix);
+
+            var Cross = Vector3.Cross(W1 - W0, W2 - W0);
+            var LengthSq = Cross.LengthSquared();
+            if (!float.IsFinite(LengthSq) || LengthSq <= 1e-12f)
+            {
+                continue;
+            }
+            var WorldNormal = Vector3.TransformNormal(Tri.Normal, NormalMatrix);
+            var WorldNormalLenSq = WorldNormal.LengthSquared();
+            if (!float.IsFinite(WorldNormalLenSq) || WorldNormalLenSq <= 1e-12f)
+            {
+                WorldNormal = Cross / MathF.Sqrt(LengthSq);
+            }
+            else
+            {
+                WorldNormal /= MathF.Sqrt(WorldNormalLenSq);
+            }
+
+            if (DoubleSided && WorldNormal.Y < 0f)
+            {
+                WorldNormal = -WorldNormal;
+            }
+            if (Vector3.Dot(Cross, WorldNormal) < 0f)
+            {
+                var Temp = W1;
+                W1 = W2;
+                W2 = Temp;
+            }
+
+            var TriMin = Vector3.Min(W0, Vector3.Min(W1, W2));
+            var TriMax = Vector3.Max(W0, Vector3.Max(W1, W2));
+            if (TriMax.X < QueryMin.X - OverlapEpsilon || TriMin.X > QueryMax.X + OverlapEpsilon ||
+                TriMax.Y < QueryMin.Y - OverlapEpsilon || TriMin.Y > QueryMax.Y + OverlapEpsilon ||
+                TriMax.Z < QueryMin.Z - OverlapEpsilon || TriMin.Z > QueryMax.Z + OverlapEpsilon)
+            {
+                continue;
+            }
+
+            Output.Add(new NavSourceTriangle(W0, W1, W2, WorldNormal, TriMin, TriMax, Description.ComponentId, Description.EntityId));
+        }
     }
 
     internal CollisionHit? Raycast(Vector3 Origin, Vector3 Direction, float MaxDistance)

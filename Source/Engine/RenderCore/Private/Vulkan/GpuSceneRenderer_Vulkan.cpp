@@ -2056,10 +2056,22 @@ struct GpuSceneRenderer_Vulkan::Impl
             std::memcpy(Resources.BoneBuffer.Mapped, Frame.SkinMatrices,
                 static_cast<size_t>(Frame.SkinMatrixCount) * sizeof(float) * 16);
         }
+        else
+        {
+            float IdentityMatrix[16];
+            SetIdentityMatrix(IdentityMatrix);
+            std::memcpy(Resources.BoneBuffer.Mapped, IdentityMatrix, sizeof(IdentityMatrix));
+        }
         if (!Instances.empty())
         {
             std::memcpy(Resources.InstanceBuffer.Mapped, Instances.data(),
                 Instances.size() * sizeof(InstanceData));
+        }
+        else
+        {
+            InstanceData FallbackInstance{};
+            SetIdentityMatrix(FallbackInstance.Model);
+            std::memcpy(Resources.InstanceBuffer.Mapped, &FallbackInstance, sizeof(FallbackInstance));
         }
 
         const std::array<VkDescriptorBufferInfo, 3> BufferInfos

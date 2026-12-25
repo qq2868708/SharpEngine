@@ -4,7 +4,9 @@ using SharpEngine.Assets;
 using SharpEngine.Components;
 using SharpEngine.Editor;
 using SharpEngine.Physics;
+using SharpEngine.Rendering;
 using SharpEngine.Spatial;
+using SharpEngine.UI;
 using SharpEngine.World;
 
 var Count = 0;
@@ -47,7 +49,7 @@ foreach (var TypeId in TypeIds)
     var Owner = Data.CreateEntity(Registry, TypeId, Root.EntityId);
     var Component = Data.AddComponent(Registry, Owner.EntityId, TypeId).Last();
     var Descriptor = Registry.Find(TypeId)!;
-    var ExpectedVersion = TypeId.EndsWith("-collider", StringComparison.Ordinal) ? 2 : 1;
+    var ExpectedVersion = TypeId.EndsWith("-collider", StringComparison.Ordinal) || TypeId == "engine.nav-surface" ? 2 : 1;
     Check(Descriptor.SchemaVersion == ExpectedVersion && Descriptor.Schema(Registry)["$schema"]!.GetValue<string>().Contains("2020-12"), TypeId + " schema discovery");
     Check(Component.State.Count == Descriptor.Fields.Count && Descriptor.Fields.All(Field => Component.State.ContainsKey(Field.Name)), TypeId + " explicit defaults");
 }
@@ -115,6 +117,12 @@ Invalid(TypeIds[1], "Radius", JsonValue.Create(-1f)!, "COLLIDER_RADIUS");
 Invalid(TypeIds[2], "Height", JsonValue.Create(0.5f)!, "COLLIDER_HEIGHT");
 Invalid(TypeIds[3], "CellSize", JsonValue.Create(0f)!, "NAV_GRID_SIZE");
 Invalid(TypeIds[3], "CellSize", JsonValue.Create(0.001f)!, "NAV_GRID_BUDGET");
+Invalid(TypeIds[3], "MaxSlopeDegrees", JsonValue.Create(0f)!, "NAV_SURFACE_SLOPE");
+Invalid(TypeIds[3], "MaxSlopeDegrees", JsonValue.Create(86f)!, "NAV_SURFACE_SLOPE");
+Invalid(TypeIds[3], "AgentRadius", JsonValue.Create(0f)!, "NAV_SURFACE_AGENT_SHAPE");
+Invalid(TypeIds[3], "AgentHeight", JsonValue.Create(0.5f)!, "NAV_SURFACE_AGENT_SHAPE");
+Invalid(TypeIds[3], "StepHeight", JsonValue.Create(-0.1f)!, "NAV_SURFACE_STEP_HEIGHT");
+Invalid(TypeIds[3], "VolumeHeight", JsonValue.Create(0f)!, "NAV_SURFACE_VOLUME_HEIGHT");
 Invalid(TypeIds[4], "Height", JsonValue.Create(0.1f)!, "NAV_AGENT_SHAPE");
 Invalid(TypeIds[4], "Speed", JsonValue.Create(-1f)!, "NAV_AGENT_MOVEMENT");
 Invalid(TypeIds[4], "StoppingDistance", JsonValue.Create(-1f)!, "NAV_AGENT_MOVEMENT");
@@ -580,6 +588,359 @@ var SpatialAssets = AssetRegistry.Load(EngineRoot);
     var PathResult = Runtime.Navigation.FindPath(NavMeshObstacle.Surface.ComponentId, new Vector3(-4f, 0f, 0f), new Vector3(4f, 0f, 0f));
     Check(PathResult.Success && PathResult.Points.Count > 2 && PathResult.Points.Any(Point => MathF.Abs(Point.Z) > 2.8f),
         "Navigation A* detours around MeshCollider obstacle");
+}
+
+// NavSurfaceComponent v1 -> v2 migration test.
+{
+    var V1Scene = new SceneData
+    {
+        Name = "NavSurfaceV1Migration",
+    };
+    var SurfaceEntity = V1Scene.CreateEntity(Registry, "LegacySurface");
+    var SurfaceComp = V1Scene.AddComponent(Registry, SurfaceEntity.EntityId, "engine.nav-surface").Last();
+    SurfaceComp.SchemaVersion = 1;
+    SurfaceComp.State = new JsonObject
+    {
+        ["Size"] = new JsonArray(14f, 18f),
+        ["CellSize"] = 0.5f,
+        ["ObstacleMask"] = 7u,
+    };
+    var V1Json = V1Scene.Serialize();
+    var Migrated = SceneData.Parse(V1Json, Registry);
+    var MigratedSurface = Migrated.Entities.SelectMany(Entity => Entity.Components).Single(Component => Component.TypeId == "engine.nav-surface");
+    Check(MigratedSurface.SchemaVersion == 2 &&
+        MigratedSurface.State["Mode"]!.GetValue<string>() == "PlanarGrid" &&
+        Near(MigratedSurface.State["MaxSlopeDegrees"]!.GetValue<float>(), 45f) &&
+        Near(MigratedSurface.State["AgentRadius"]!.GetValue<float>(), 0.3f) &&
+        Near(MigratedSurface.State["AgentHeight"]!.GetValue<float>(), 1.8f) &&
+        Near(MigratedSurface.State["StepHeight"]!.GetValue<float>(), 0.4f) &&
+        Near(MigratedSurface.State["VolumeHeight"]!.GetValue<float>(), 20f) &&
+        MigratedSurface.State["WalkableMask"]!.GetValue<uint>() == uint.MaxValue &&
+        MigratedSurface.State["ObstacleMask"]!.GetValue<uint>() == 7u &&
+        Near(MigratedSurface.State["CellSize"]!.GetValue<float>(), 0.5f),
+        "NavSurfaceComponent migrates v1 state to v2 with PlanarGrid defaults while preserving v1 fields");
+
+    var IncompleteV1 = V1Scene.Clone();
+    var BadSurface = IncompleteV1.Entities.SelectMany(Entity => Entity.Components).Single(Component => Component.TypeId == "engine.nav-surface");
+    BadSurface.State.Remove("ObstacleMask");
+    Reject(() => SceneData.Parse(IncompleteV1.Serialize(), Registry), "incomplete NavSurface v1 state rejected", "NAV_SURFACE_MIGRATION");
+}
+
+// 3D NavMesh: sloped ramp climb, SamplePosition projection, NavAgent ticking up a ramp, and SceneDebugDrawer wireframe.
+{
+    var RampScene = new SceneData
+    {
+        Name = "NavMesh3DRamp",
+    };
+    var SurfaceOwner = RampScene.CreateEntity(Registry, "NavMesh3DSurface");
+    var SurfaceComp = RampScene.AddComponent(Registry, SurfaceOwner.EntityId, "engine.nav-surface", new JsonObject
+    {
+        ["Mode"] = "NavMesh3D",
+        ["Size"] = new JsonArray(16f, 12f),
+        ["CellSize"] = 0.5f,
+        ["MaxSlopeDegrees"] = 45f,
+        ["AgentRadius"] = 0.3f,
+        ["AgentHeight"] = 1.8f,
+        ["StepHeight"] = 0.4f,
+        ["VolumeHeight"] = 20f,
+    }).Last();
+
+    var LowerFloor = RampScene.CreateEntity(Registry, "LowerFloor");
+    LowerFloor.Components[0].State["Position"] = new JsonArray(-4f, -0.25f, 0f);
+    RampScene.AddComponent(Registry, LowerFloor.EntityId, "engine.box-collider", new JsonObject
+    {
+        ["Size"] = new JsonArray(6f, 0.5f, 6f),
+    });
+
+    var UpperPlatform = RampScene.CreateEntity(Registry, "UpperPlatform");
+    UpperPlatform.Components[0].State["Position"] = new JsonArray(5f, 1.75f, 0f);
+    RampScene.AddComponent(Registry, UpperPlatform.EntityId, "engine.box-collider", new JsonObject
+    {
+        ["Size"] = new JsonArray(6f, 0.5f, 6f),
+    });
+
+    // Ramp connects (-1, 0, 0) to (2, 2, 0): slope atan2(2, 3) = 33.69 deg <= 45 deg.
+    var RampAngleRad = MathF.Atan2(2f, 3f);
+    var RampAngleDeg = RampAngleRad * (180f / MathF.PI);
+    var RampLength = MathF.Sqrt(3f * 3f + 2f * 2f);
+    var RampThickness = 0.4f;
+    var Ramp = RampScene.CreateEntity(Registry, "WalkableRamp");
+    Ramp.Components[0].State["Position"] = new JsonArray(
+        0.5f + (RampThickness * 0.5f) * MathF.Sin(RampAngleRad),
+        1.0f - (RampThickness * 0.5f) * MathF.Cos(RampAngleRad),
+        0f);
+    Ramp.Components[0].State["Rotation"] = new JsonArray(0f, 0f, RampAngleDeg);
+    RampScene.AddComponent(Registry, Ramp.EntityId, "engine.box-collider", new JsonObject
+    {
+        ["Size"] = new JsonArray(RampLength, RampThickness, 4f),
+    });
+
+    var AgentOwner = RampScene.CreateEntity(Registry, "RampAgent");
+    AgentOwner.Components[0].State["Position"] = new JsonArray(-4f, 0f, 0f);
+    RampScene.AddComponent(Registry, AgentOwner.EntityId, "engine.nav-agent", new JsonObject
+    {
+        ["Surface"] = SurfaceComp.ComponentId,
+        ["Speed"] = 5f,
+        ["Destination"] = new JsonArray(5f, 2f, 0f),
+        ["HasDestination"] = true,
+    });
+
+    using var Runtime = new RuntimeWorld(RampScene, Registry, SpatialAssets);
+    var Nav = Runtime.Navigation;
+    var NavMesh = Nav.GetNavMesh(SurfaceComp.ComponentId);
+    Check(NavMesh is not null && !NavMesh.IsEmpty && NavMesh.PolygonCount > 0 &&
+        NavMesh.Polygons.Any(Poly => Poly.Portals.Count > 0),
+        "NavMesh3D bakes non-empty polygon and portal graph for ramp scene");
+
+    var RampPath = Nav.FindPath(SurfaceComp.ComponentId, new Vector3(-4f, 0f, 0f), new Vector3(5f, 2f, 0f));
+    Check(RampPath.Success && RampPath.Points.Count >= 3 &&
+        MathF.Abs(RampPath.Points[0].Y) < 0.05f &&
+        MathF.Abs(RampPath.Points[RampPath.Points.Count - 1].Y - 2f) < 0.05f,
+        "NavMesh3D FindPath climbs sloped ramp smoothly from Y=0 to Y=2");
+    Check(Nav.FindPath(SurfaceComp.ComponentId, new Vector3(-4f, 0f, 0f), new Vector3(5f, 2f, 0f)).Points.SequenceEqual(RampPath.Points),
+        "NavMesh3D FindPath is deterministic");
+
+    // SamplePosition 3D surface projection on sloped ramp and out-of-range rejection.
+    var RampSample = Nav.SamplePosition(SurfaceComp.ComponentId, new Vector3(0.5f, 1.4f, 0f), 2.0f);
+    Check(RampSample is not null &&
+        MathF.Abs(RampSample.Position.Y - (2f / 3f) * (RampSample.Position.X + 1f)) < 0.03f &&
+        RampSample.Normal.Y < 0.90f && RampSample.Normal.Y > 0.75f &&
+        RampSample.PolygonIndex >= 0 && RampSample.Distance < 0.38f,
+        "SamplePosition projects 3D query point onto sloped ramp surface with tilted normal");
+    Check(Nav.SamplePosition(SurfaceComp.ComponentId, new Vector3(0.5f, 9.0f, 0f), 1.0f) is null,
+        "SamplePosition returns null when surface is beyond MaxDistance");
+
+    // Tick NavAgentComponent up the ramp and verify 3D height following + arrival.
+    var SawMidRampHeight = false;
+    var PreviousY = -0.1f;
+    var MonotonicUp = true;
+    for (var StepIndex = 0; StepIndex < 240; StepIndex++)
+    {
+        Runtime.Step();
+        var AgentObs = Runtime.Navigation.Agents.Single();
+        if (AgentObs.Position.Y > 0.4f && AgentObs.Position.Y < 1.6f)
+        {
+            SawMidRampHeight = true;
+        }
+        if (AgentObs.Position.Y < PreviousY - 0.05f)
+        {
+            MonotonicUp = false;
+        }
+        PreviousY = AgentObs.Position.Y;
+        if (AgentObs.Status == NavAgentStatus.Arrived)
+        {
+            break;
+        }
+    }
+    var ArrivedAgent = Runtime.Navigation.Agents.Single();
+    Check(SawMidRampHeight && MonotonicUp && ArrivedAgent.Status == NavAgentStatus.Arrived &&
+        MathF.Abs(ArrivedAgent.Position.X - 5f) < 0.1f &&
+        MathF.Abs(ArrivedAgent.Position.Y - 2f) < 0.1f,
+        "NavAgentComponent ticks smoothly up 3D ramp and arrives on upper platform");
+
+    // SceneDebugDrawer 3D NavMesh wireframe lines in both Edit mode and PIE mode.
+    var DebugDoc = new WorldDocument(RampScene, Registry, "<navmesh3d-debug>");
+    var Bounds = new UiRect(0, 0, 1280, 720);
+    var ViewProjection = Matrix4x4.CreateLookAt(new Vector3(0f, 8f, 16f), new Vector3(0.5f, 1f, 0f), Vector3.UnitY) *
+        Matrix4x4.CreatePerspectiveFieldOfView(60f * (MathF.PI / 180f), Bounds.Width / Bounds.Height, 0.1f, 200f);
+
+    var EditLinesA = new List<ViewportVertex>();
+    var EditLinesB = new List<ViewportVertex>();
+    SceneDebugDrawer.AppendOverlayLines(EditLinesA, DebugDoc, Bounds, ViewProjection,
+        new SceneDebugDrawOptions(ShowNavigation: true), LiveNavigation: null, Assets: SpatialAssets);
+    SceneDebugDrawer.AppendOverlayLines(EditLinesB, DebugDoc, Bounds, ViewProjection,
+        new SceneDebugDrawOptions(ShowNavigation: true), LiveNavigation: null, Assets: SpatialAssets);
+    var EditHasCyanBorder = EditLinesA.Any(V => MathF.Abs(V.R - 0.24f) < 1e-3f && MathF.Abs(V.G - 0.95f) < 1e-3f && MathF.Abs(V.B - 0.88f) < 1e-3f);
+    var EditHasTealPortals = EditLinesA.Any(V => MathF.Abs(V.R - 0.14f) < 1e-3f && MathF.Abs(V.G - 0.62f) < 1e-3f && MathF.Abs(V.B - 0.60f) < 1e-3f);
+    var EditHasMagentaPath = EditLinesA.Any(V => MathF.Abs(V.R - 0.95f) < 1e-3f && MathF.Abs(V.G - 0.30f) < 1e-3f && MathF.Abs(V.B - 0.88f) < 1e-3f);
+    Check(EditLinesA.Count > 0 && EditLinesA.SequenceEqual(EditLinesB) &&
+        EditHasCyanBorder && EditHasTealPortals && EditHasMagentaPath,
+        "SceneDebugDrawer renders deterministic cyan boundary, teal portals, and magenta 3D path in Edit mode");
+
+    var PieLines = new List<ViewportVertex>();
+    SceneDebugDrawer.AppendOverlayLines(PieLines, DebugDoc, Bounds, ViewProjection,
+        new SceneDebugDrawOptions(ShowNavigation: true), LiveNavigation: Runtime.Navigation, Assets: SpatialAssets);
+    var PieHasCyanBorder = PieLines.Any(V => MathF.Abs(V.R - 0.24f) < 1e-3f && MathF.Abs(V.G - 0.95f) < 1e-3f && MathF.Abs(V.B - 0.88f) < 1e-3f);
+    var PieHasTealPortals = PieLines.Any(V => MathF.Abs(V.R - 0.14f) < 1e-3f && MathF.Abs(V.G - 0.62f) < 1e-3f && MathF.Abs(V.B - 0.60f) < 1e-3f);
+    var PieHasMagentaPath = PieLines.Any(V => MathF.Abs(V.R - 0.95f) < 1e-3f && MathF.Abs(V.G - 0.30f) < 1e-3f && MathF.Abs(V.B - 0.88f) < 1e-3f);
+    Check(PieHasCyanBorder && PieHasTealPortals && PieHasMagentaPath,
+        "SceneDebugDrawer renders 3D NavMesh boundary, portals, and live path in PIE mode");
+}
+
+// 3D NavMesh: too-steep ramp rejection (> MaxSlopeDegrees).
+{
+    var SteepScene = new SceneData
+    {
+        Name = "NavMesh3DSteepRamp",
+    };
+    var SurfaceOwner = SteepScene.CreateEntity(Registry, "Surface");
+    var SurfaceComp = SteepScene.AddComponent(Registry, SurfaceOwner.EntityId, "engine.nav-surface", new JsonObject
+    {
+        ["Mode"] = "NavMesh3D",
+        ["Size"] = new JsonArray(16f, 12f),
+        ["CellSize"] = 0.5f,
+        ["MaxSlopeDegrees"] = 45f,
+    }).Last();
+
+    var LowerFloor = SteepScene.CreateEntity(Registry, "Lower");
+    LowerFloor.Components[0].State["Position"] = new JsonArray(-4f, -0.25f, 0f);
+    SteepScene.AddComponent(Registry, LowerFloor.EntityId, "engine.box-collider", new JsonObject
+    {
+        ["Size"] = new JsonArray(6f, 0.5f, 6f),
+    });
+
+    var UpperPlatform = SteepScene.CreateEntity(Registry, "Upper");
+    UpperPlatform.Components[0].State["Position"] = new JsonArray(4f, 2.75f, 0f);
+    SteepScene.AddComponent(Registry, UpperPlatform.EntityId, "engine.box-collider", new JsonObject
+    {
+        ["Size"] = new JsonArray(6f, 0.5f, 6f),
+    });
+
+    // Steep ramp: atan2(3, 2) = 56.31 deg > 45 deg MaxSlopeDegrees.
+    var SteepRad = MathF.Atan2(3f, 2f);
+    var SteepDeg = SteepRad * (180f / MathF.PI);
+    var SteepLen = MathF.Sqrt(2f * 2f + 3f * 3f);
+    var SteepRamp = SteepScene.CreateEntity(Registry, "SteepRamp");
+    SteepRamp.Components[0].State["Position"] = new JsonArray(
+        0.2f * MathF.Sin(SteepRad),
+        1.5f - 0.2f * MathF.Cos(SteepRad),
+        0f);
+    SteepRamp.Components[0].State["Rotation"] = new JsonArray(0f, 0f, SteepDeg);
+    SteepScene.AddComponent(Registry, SteepRamp.EntityId, "engine.box-collider", new JsonObject
+    {
+        ["Size"] = new JsonArray(SteepLen, 0.4f, 4f),
+    });
+
+    using var Runtime = new RuntimeWorld(SteepScene, Registry, SpatialAssets);
+    var SteepResult = Runtime.Navigation.FindPath(SurfaceComp.ComponentId, new Vector3(-4f, 0f, 0f), new Vector3(4f, 3f, 0f));
+    Check(!SteepResult.Success && SteepResult.Code == "NAV_NO_PATH",
+        "NavMesh3D rejects ramp steeper than MaxSlopeDegrees");
+    Check(Runtime.Navigation.SamplePosition(SurfaceComp.ComponentId, new Vector3(0f, 1.5f, 0f), 0.5f) is null,
+        "NavMesh3D emits no walkable surface on too-steep ramp");
+}
+
+// 3D NavMesh: multi-level bridge / overpass (independent upper & lower decks).
+{
+    var BridgeScene = new SceneData
+    {
+        Name = "NavMesh3DBridge",
+    };
+    var SurfaceOwner = BridgeScene.CreateEntity(Registry, "Surface");
+    var SurfaceComp = BridgeScene.AddComponent(Registry, SurfaceOwner.EntityId, "engine.nav-surface", new JsonObject
+    {
+        ["Mode"] = "NavMesh3D",
+        ["Size"] = new JsonArray(14f, 14f),
+        ["CellSize"] = 0.5f,
+        ["AgentHeight"] = 1.8f,
+    }).Last();
+
+    var LowerDeck = BridgeScene.CreateEntity(Registry, "LowerDeck");
+    LowerDeck.Components[0].State["Position"] = new JsonArray(0f, -0.25f, 0f);
+    BridgeScene.AddComponent(Registry, LowerDeck.EntityId, "engine.box-collider", new JsonObject
+    {
+        ["Size"] = new JsonArray(12f, 0.5f, 12f),
+    });
+
+    // Upper bridge deck: bottom at Y=2.6 (>= 1.8m clearance), top at Y=3.0.
+    var UpperDeck = BridgeScene.CreateEntity(Registry, "UpperDeck");
+    UpperDeck.Components[0].State["Position"] = new JsonArray(0f, 2.8f, 0f);
+    BridgeScene.AddComponent(Registry, UpperDeck.EntityId, "engine.box-collider", new JsonObject
+    {
+        ["Size"] = new JsonArray(10f, 0.4f, 3f),
+    });
+
+    using var Runtime = new RuntimeWorld(BridgeScene, Registry, SpatialAssets);
+    var LowerSample = Runtime.Navigation.SamplePosition(SurfaceComp.ComponentId, new Vector3(0f, 0.1f, 0f), 1.0f);
+    var UpperSample = Runtime.Navigation.SamplePosition(SurfaceComp.ComponentId, new Vector3(0f, 3.1f, 0f), 1.0f);
+    Check(LowerSample is not null && MathF.Abs(LowerSample.Position.Y) < 0.05f &&
+        UpperSample is not null && MathF.Abs(UpperSample.Position.Y - 3.0f) < 0.05f,
+        "NavMesh3D bakes distinct multi-level spans for upper bridge deck and lower underpass");
+
+    var UnderpassPath = Runtime.Navigation.FindPath(SurfaceComp.ComponentId, new Vector3(0f, 0f, -4.5f), new Vector3(0f, 0f, 4.5f));
+    Check(UnderpassPath.Success && UnderpassPath.Points.All(Point => MathF.Abs(Point.Y) < 0.05f),
+        "NavMesh3D paths cleanly along lower deck under overpass");
+
+    var OverpassPath = Runtime.Navigation.FindPath(SurfaceComp.ComponentId, new Vector3(-3.5f, 3f, 0f), new Vector3(3.5f, 3f, 0f));
+    Check(OverpassPath.Success && OverpassPath.Points.All(Point => MathF.Abs(Point.Y - 3.0f) < 0.05f),
+        "NavMesh3D paths cleanly across upper bridge deck");
+
+    var DisconnectedLevels = Runtime.Navigation.FindPath(SurfaceComp.ComponentId, new Vector3(0f, 0f, -4.5f), new Vector3(0f, 3f, 0f));
+    Check(!DisconnectedLevels.Success && DisconnectedLevels.Code == "NAV_NO_PATH",
+        "NavMesh3D keeps vertically separated decks disconnected without a connecting ramp");
+}
+
+// 3D NavMesh: MeshCollider walkable floor + obstacle detour with smooth SSFA funnel string-pulling.
+{
+    var DetourScene = new SceneData
+    {
+        Name = "NavMesh3DDetour",
+    };
+    var SurfaceOwner = DetourScene.CreateEntity(Registry, "Surface");
+    var SurfaceComp = DetourScene.AddComponent(Registry, SurfaceOwner.EntityId, "engine.nav-surface", new JsonObject
+    {
+        ["Mode"] = "NavMesh3D",
+        ["Size"] = new JsonArray(12f, 12f),
+        ["CellSize"] = 0.5f,
+    }).Last();
+
+    var MeshFloor = DetourScene.CreateEntity(Registry, "MeshFloor");
+    MeshFloor.Components[0].State["Scale"] = new JsonArray(12f, 1f, 12f);
+    DetourScene.AddComponent(Registry, MeshFloor.EntityId, "engine.mesh-collider", new JsonObject
+    {
+        ["Mesh"] = "engine://meshes/plane",
+    });
+
+    var Wall = DetourScene.CreateEntity(Registry, "Wall");
+    Wall.Components[0].State["Position"] = new JsonArray(0f, 1f, 0f);
+    DetourScene.AddComponent(Registry, Wall.EntityId, "engine.box-collider", new JsonObject
+    {
+        ["Size"] = new JsonArray(1f, 2f, 5f),
+    });
+
+    using var Runtime = new RuntimeWorld(DetourScene, Registry, SpatialAssets);
+    var DetourPath = Runtime.Navigation.FindPath(SurfaceComp.ComponentId, new Vector3(-4f, 0f, 0f), new Vector3(4f, 0f, 0f));
+    Check(DetourPath.Success && DetourPath.Points.Count >= 3 && DetourPath.Points.Count <= 6 &&
+        DetourPath.Points.Any(Point => MathF.Abs(Point.Z) > 2.75f),
+        "NavMesh3D SSFA funnel produces smooth compact detour around wall obstacle on MeshCollider floor");
+    Check(!Runtime.Navigation.FindPath(SurfaceComp.ComponentId, new Vector3(0f, 0f, 0f), new Vector3(4f, 0f, 0f)).Success,
+        "NavMesh3D rejects blocked endpoint inside obstacle");
+}
+
+// 3D NavMesh: low-overhang headroom clearance rejection (tall agent blocked, short agent passes).
+{
+    var OverhangScene = new SceneData
+    {
+        Name = "NavMesh3DOverhang",
+    };
+    var SurfaceOwner = OverhangScene.CreateEntity(Registry, "Surface");
+    var SurfaceComp = OverhangScene.AddComponent(Registry, SurfaceOwner.EntityId, "engine.nav-surface", new JsonObject
+    {
+        ["Mode"] = "NavMesh3D",
+        ["Size"] = new JsonArray(12f, 12f),
+        ["CellSize"] = 0.5f,
+        ["AgentHeight"] = 1.8f,
+    }).Last();
+
+    var Floor = OverhangScene.CreateEntity(Registry, "Floor");
+    Floor.Components[0].State["Position"] = new JsonArray(0f, -0.25f, 0f);
+    OverhangScene.AddComponent(Registry, Floor.EntityId, "engine.box-collider", new JsonObject
+    {
+        ["Size"] = new JsonArray(12f, 0.5f, 12f),
+    });
+
+    // Low overhang spanning entire Z width with bottom at Y=1.3m (< 1.8m tall agent, > 1.0m short agent).
+    var Overhang = OverhangScene.CreateEntity(Registry, "LowOverhang");
+    Overhang.Components[0].State["Position"] = new JsonArray(0f, 1.4f, 0f);
+    OverhangScene.AddComponent(Registry, Overhang.EntityId, "engine.box-collider", new JsonObject
+    {
+        ["Size"] = new JsonArray(2f, 0.2f, 12f),
+    });
+
+    using var Runtime = new RuntimeWorld(OverhangScene, Registry, SpatialAssets);
+    Check(!Runtime.Navigation.FindPath(SurfaceComp.ComponentId, new Vector3(-4f, 0f, 0f), new Vector3(4f, 0f, 0f)).Success,
+        "NavMesh3D blocks tall agent under low overhang");
+    Check(Runtime.Navigation.FindPath(SurfaceComp.ComponentId, new Vector3(-4f, 0f, 0f), new Vector3(4f, 0f, 0f), Height: 1.0f).Success,
+        "NavMesh3D allows short agent under low overhang");
 }
 
 Console.WriteLine($"Spatial validation passed: {Count} assertions (including 600 seeded analytic queries).");

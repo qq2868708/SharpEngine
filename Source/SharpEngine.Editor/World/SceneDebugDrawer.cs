@@ -36,6 +36,7 @@ public static class SceneDebugDrawer
     private const int CircleSegments = 24;
     private const int ArcSegments = 12;
     private const int MaxNavigationGridLinesPerAxis = 64;
+    private const int MaxNavMeshEdges = 4096;
     private const int MaxMeshColliderEdges = 2048;
 
     private static readonly Vector4 SolidColliderColor = new(0.22f, 0.90f, 0.36f, 1.0f);
@@ -69,6 +70,8 @@ public static class SceneDebugDrawer
         }
 
         Dictionary<string, NavAgentObservation>? LiveAgentsByComponentId = null;
+        Dictionary<string, NavMeshData?>? CachedNavMeshes = null;
+        SceneData? EditSceneData = null;
         if (Options.ShowNavigation && LiveNavigation is not null && LiveNavigation.Agents.Count > 0)
         {
             LiveAgentsByComponentId = new Dictionary<string, NavAgentObservation>(StringComparer.Ordinal);
@@ -76,6 +79,32 @@ public static class SceneDebugDrawer
             {
                 LiveAgentsByComponentId[Agent.ComponentId] = Agent;
             }
+        }
+
+        NavMeshData? ResolveNavMesh(string SurfaceComponentId)
+        {
+            if (string.IsNullOrWhiteSpace(SurfaceComponentId))
+            {
+                return null;
+            }
+            CachedNavMeshes ??= new Dictionary<string, NavMeshData?>(StringComparer.Ordinal);
+            var Found = CachedNavMeshes.TryGetValue(SurfaceComponentId, out var Existing);
+            if (Found)
+            {
+                return Existing;
+            }
+            NavMeshData? Resolved = null;
+            if (LiveNavigation is not null)
+            {
+                Resolved = LiveNavigation.GetNavMesh(SurfaceComponentId);
+            }
+            else
+            {
+                EditSceneData ??= World.Data;
+                Resolved = NavMeshBaker.BakeForScene(EditSceneData, World.Registry, Assets, SurfaceComponentId);
+            }
+            CachedNavMeshes[SurfaceComponentId] = Resolved;
+            return Resolved;
         }
 
         foreach (var Entity in World.Entities)
@@ -155,7 +184,15 @@ public static class SceneDebugDrawer
                     if (Component.TypeId == "engine.nav-surface")
                     {
                         EnsureWorldMatrix(World, Entity, ref HasMatrix, ref WorldMatrix);
-                        DrawNavSurface(Lines, Component.State, WorldMatrix, ViewProjection, Bounds);
+                        if (ReadNavSurfaceMode(Component.State) == NavSurfaceMode.NavMesh3D)
+                        {
+                            var NavMesh = ResolveNavMesh(Component.ComponentId);
+                            DrawNavMesh3D(Lines, NavMesh, Component.State, WorldMatrix, ViewProjection, Bounds);
+                        }
+                        else
+                        {
+                            DrawNavSurface(Lines, Component.State, WorldMatrix, ViewProjection, Bounds);
+                        }
                         continue;
                     }
                     if (Component.TypeId == "engine.nav-agent")
@@ -170,7 +207,7 @@ public static class SceneDebugDrawer
                                 LiveAgent = Matched;
                             }
                         }
-                        DrawNavAgent(Lines, Component.State, WorldMatrix, ViewProjection, Bounds, LiveAgent);
+                        DrawNavAgent(Lines, Component.State, WorldMatrix, ViewProjection, Bounds, LiveAgent, ResolveNavMesh);
                         continue;
                     }
                 }
@@ -493,13 +530,105 @@ public static class SceneDebugDrawer
         }
     }
 
+    private static void DrawNavMesh3D(
+        List<ViewportVertex> Lines,
+        NavMeshData? NavMesh,
+        JsonObject State,
+        Matrix4x4 WorldMatrix,
+        Matrix4x4 ViewProjection,
+        UiRect Bounds)
+    {
+        if (NavMesh is null || NavMesh.IsEmpty)
+        {
+            var Size = ReadVector2(State, "Size", new Vector2(20.0f, 20.0f));
+            var VolumeHeight = ReadFloat(State, "VolumeHeight", 20.0f);
+            if (!float.IsFinite(Size.X) || !float.IsFinite(Size.Y) || !float.IsFinite(VolumeHeight) ||
+                Size.X <= 0.0f || Size.Y <= 0.0f || VolumeHeight <= 0.0f)
+            {
+                return;
+            }
+            var HalfX = Size.X * 0.5f;
+            var HalfY = VolumeHeight * 0.5f;
+            var HalfZ = Size.Y * 0.5f;
+            var C000 = Vector3.Transform(new Vector3(-HalfX, -HalfY, -HalfZ), WorldMatrix);
+            var C100 = Vector3.Transform(new Vector3(HalfX, -HalfY, -HalfZ), WorldMatrix);
+            var C101 = Vector3.Transform(new Vector3(HalfX, -HalfY, HalfZ), WorldMatrix);
+            var C001 = Vector3.Transform(new Vector3(-HalfX, -HalfY, HalfZ), WorldMatrix);
+            var C010 = Vector3.Transform(new Vector3(-HalfX, HalfY, -HalfZ), WorldMatrix);
+            var C110 = Vector3.Transform(new Vector3(HalfX, HalfY, -HalfZ), WorldMatrix);
+            var C111 = Vector3.Transform(new Vector3(HalfX, HalfY, HalfZ), WorldMatrix);
+            var C011 = Vector3.Transform(new Vector3(-HalfX, HalfY, HalfZ), WorldMatrix);
+
+            AddLine(Lines, C000, C100, ViewProjection, Bounds, NavSurfaceGridColor);
+            AddLine(Lines, C100, C101, ViewProjection, Bounds, NavSurfaceGridColor);
+            AddLine(Lines, C101, C001, ViewProjection, Bounds, NavSurfaceGridColor);
+            AddLine(Lines, C001, C000, ViewProjection, Bounds, NavSurfaceGridColor);
+            AddLine(Lines, C010, C110, ViewProjection, Bounds, NavSurfaceGridColor);
+            AddLine(Lines, C110, C111, ViewProjection, Bounds, NavSurfaceGridColor);
+            AddLine(Lines, C111, C011, ViewProjection, Bounds, NavSurfaceGridColor);
+            AddLine(Lines, C011, C010, ViewProjection, Bounds, NavSurfaceGridColor);
+            AddLine(Lines, C000, C010, ViewProjection, Bounds, NavSurfaceGridColor);
+            AddLine(Lines, C100, C110, ViewProjection, Bounds, NavSurfaceGridColor);
+            AddLine(Lines, C101, C111, ViewProjection, Bounds, NavSurfaceGridColor);
+            AddLine(Lines, C001, C011, ViewProjection, Bounds, NavSurfaceGridColor);
+            return;
+        }
+
+        var Lift = new Vector3(0.0f, 0.03f, 0.0f);
+        var Vertices = NavMesh.Vertices;
+        var Polygons = NavMesh.Polygons;
+        var EdgesDrawn = 0;
+
+        // Pass 1: Draw all outer boundary edges in bright cyan so walkable silhouette is always visible.
+        for (var PolyIndex = 0; PolyIndex < Polygons.Count && EdgesDrawn < MaxNavMeshEdges; PolyIndex++)
+        {
+            var Polygon = Polygons[PolyIndex];
+            var Indices = Polygon.VertexIndices;
+            var Neighbors = Polygon.NeighborPolygonIndices;
+            var Count = Indices.Count;
+            for (var EdgeIndex = 0; EdgeIndex < Count && EdgesDrawn < MaxNavMeshEdges; EdgeIndex++)
+            {
+                if (Neighbors[EdgeIndex] >= 0)
+                {
+                    continue;
+                }
+                var A = Vertices[Indices[EdgeIndex]] + Lift;
+                var B = Vertices[Indices[(EdgeIndex + 1) % Count]] + Lift;
+                AddLine(Lines, A, B, ViewProjection, Bounds, NavSurfaceBorderColor);
+                EdgesDrawn++;
+            }
+        }
+
+        // Pass 2: Draw interior shared portal edges once each in teal up to the edge cap.
+        for (var PolyIndex = 0; PolyIndex < Polygons.Count && EdgesDrawn < MaxNavMeshEdges; PolyIndex++)
+        {
+            var Polygon = Polygons[PolyIndex];
+            var Indices = Polygon.VertexIndices;
+            var Neighbors = Polygon.NeighborPolygonIndices;
+            var Count = Indices.Count;
+            for (var EdgeIndex = 0; EdgeIndex < Count && EdgesDrawn < MaxNavMeshEdges; EdgeIndex++)
+            {
+                var Neighbor = Neighbors[EdgeIndex];
+                if (Neighbor < 0 || Polygon.Index >= Neighbor)
+                {
+                    continue;
+                }
+                var A = Vertices[Indices[EdgeIndex]] + Lift;
+                var B = Vertices[Indices[(EdgeIndex + 1) % Count]] + Lift;
+                AddLine(Lines, A, B, ViewProjection, Bounds, NavSurfaceGridColor);
+                EdgesDrawn++;
+            }
+        }
+    }
+
     private static void DrawNavAgent(
         List<ViewportVertex> Lines,
         JsonObject State,
         Matrix4x4 WorldMatrix,
         Matrix4x4 ViewProjection,
         UiRect Bounds,
-        NavAgentObservation? LiveAgent)
+        NavAgentObservation? LiveAgent,
+        Func<string, NavMeshData?> ResolveNavMesh)
     {
         var Radius = ReadFloat(State, "Radius", 0.3f);
         var Height = ReadFloat(State, "Height", 1.8f);
@@ -526,11 +655,34 @@ public static class SceneDebugDrawer
         if (HasDestination)
         {
             var Destination = ReadVector3(State, "Destination", Vector3.Zero);
+            var SurfaceNode = State["Surface"] as JsonValue;
+            if (SurfaceNode is not null && SurfaceNode.GetValueKind() == JsonValueKind.String)
+            {
+                var SurfaceId = SurfaceNode.GetValue<string>();
+                var NavMesh = ResolveNavMesh(SurfaceId);
+                if (NavMesh is not null && !NavMesh.IsEmpty)
+                {
+                    var PreviewPath = NavMeshQuery.FindPath(NavMesh, FeetPosition, Destination);
+                    if (PreviewPath.Success && PreviewPath.Points.Count >= 2)
+                    {
+                        for (var Index = 0; Index + 1 < PreviewPath.Points.Count; Index++)
+                        {
+                            AddLine(Lines, PreviewPath.Points[Index] + PathLift, PreviewPath.Points[Index + 1] + PathLift, ViewProjection, Bounds, NavPathColor);
+                        }
+                        var Marker = 0.25f;
+                        var DestTop = PreviewPath.Points[PreviewPath.Points.Count - 1] + PathLift;
+                        AddLine(Lines, DestTop - Vector3.UnitX * Marker, DestTop + Vector3.UnitX * Marker, ViewProjection, Bounds, NavPathColor);
+                        AddLine(Lines, DestTop - Vector3.UnitZ * Marker, DestTop + Vector3.UnitZ * Marker, ViewProjection, Bounds, NavPathColor);
+                        return;
+                    }
+                }
+            }
+
             AddLine(Lines, FeetPosition + PathLift, Destination + PathLift, ViewProjection, Bounds, NavPathColor);
-            var Marker = 0.25f;
-            var DestTop = Destination + PathLift;
-            AddLine(Lines, DestTop - Vector3.UnitX * Marker, DestTop + Vector3.UnitX * Marker, ViewProjection, Bounds, NavPathColor);
-            AddLine(Lines, DestTop - Vector3.UnitZ * Marker, DestTop + Vector3.UnitZ * Marker, ViewProjection, Bounds, NavPathColor);
+            var FallbackMarker = 0.25f;
+            var FallbackDestTop = Destination + PathLift;
+            AddLine(Lines, FallbackDestTop - Vector3.UnitX * FallbackMarker, FallbackDestTop + Vector3.UnitX * FallbackMarker, ViewProjection, Bounds, NavPathColor);
+            AddLine(Lines, FallbackDestTop - Vector3.UnitZ * FallbackMarker, FallbackDestTop + Vector3.UnitZ * FallbackMarker, ViewProjection, Bounds, NavPathColor);
         }
     }
 
@@ -675,6 +827,20 @@ public static class SceneDebugDrawer
             return Fallback;
         }
         return Vector3.Normalize(Value);
+    }
+
+    private static NavSurfaceMode ReadNavSurfaceMode(JsonObject State)
+    {
+        var Node = State["Mode"] as JsonValue;
+        if (Node is null || Node.GetValueKind() != JsonValueKind.String)
+        {
+            return NavSurfaceMode.PlanarGrid;
+        }
+        var Text = Node.GetValue<string>();
+        var Parsed = Enum.TryParse<NavSurfaceMode>(Text, false, out var Mode);
+        return Parsed && Enum.IsDefined(typeof(NavSurfaceMode), Mode)
+            ? Mode
+            : NavSurfaceMode.PlanarGrid;
     }
 
     private static bool ReadBool(JsonObject State, string FieldName, bool DefaultValue)

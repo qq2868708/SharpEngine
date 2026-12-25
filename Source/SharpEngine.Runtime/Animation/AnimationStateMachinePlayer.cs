@@ -11,10 +11,13 @@ public sealed class AnimationStateMachinePlayer
     private readonly IReadOnlyList<SkeletonBone> Bones;
     private AnimationStateDefinition? SourceState;
     private double SourceTime;
+    private SkeletalPose? FrozenSourcePose;
+    private SkeletalPose? FrozenPreviewSourcePose;
     private double BlendElapsed;
     private double BlendDuration;
     private string BlendCurve = "Linear";
     private double BlendWeight = 1;
+    private IReadOnlyList<string> LastConsumedTriggers = Array.Empty<string>();
 
     public AnimationStateMachinePlayer(AnimationStateMachineAsset Asset,
         IReadOnlyDictionary<string, SkeletalAnimationAsset> Clips, IReadOnlyList<SkeletonBone> Bones,
@@ -53,6 +56,13 @@ public sealed class AnimationStateMachinePlayer
         get;
         private set;
     }
+    public double NormalizedTime
+    {
+        get
+        {
+            return Time / Clip(Asset.State(StateId)).Duration;
+        }
+    }
     public string? TransitionId
     {
         get;
@@ -62,9 +72,17 @@ public sealed class AnimationStateMachinePlayer
     {
         get
         {
-            return SourceState is not null;
+            return SourceState is not null || FrozenSourcePose is not null;
         }
     }
+    public IReadOnlyList<string> ConsumedTriggers
+    {
+        get
+        {
+            return LastConsumedTriggers;
+        }
+    }
+    public event Action<string>? TriggerConsumed;
     public ulong StateRevision
     {
         get;
@@ -91,11 +109,15 @@ public sealed class AnimationStateMachinePlayer
         this.StateId = StateId;
         this.Time = Normalize(State, Time);
         SourceState = null;
+        SourceTime = 0;
+        FrozenSourcePose = null;
+        FrozenPreviewSourcePose = null;
         TransitionId = null;
         BlendElapsed = 0;
         BlendDuration = 0;
         BlendWeight = 1;
         RootDelta = Matrix4x4.Identity;
+        LastConsumedTriggers = Array.Empty<string>();
         StateRevision++;
     }
 
@@ -112,8 +134,32 @@ public sealed class AnimationStateMachinePlayer
             throw new InvalidOperationException("Wait for the current transition to finish or reset the preview.");
         }
         var Edge = Asset.Transitions.FirstOrDefault(Transition =>
-            Transition.FromStateId == this.StateId && Transition.ToStateId == StateId);
-        Begin(StateId, Edge);
+            Transition.FromStateId == this.StateId && Transition.ToStateId == StateId) ??
+            Asset.Transitions.FirstOrDefault(Transition =>
+            Transition.FromStateId == AnimationStateMachineAsset.AnyStateId && Transition.ToStateId == StateId);
+        BeginTransition(StateId, Edge?.TransitionId, Edge?.BlendDuration ?? 0, Edge?.BlendCurve ?? "Linear");
+        RootDelta = Matrix4x4.Identity;
+    }
+
+    /// <summary>Cross-fade to a target state, freezing the current blended pose when interrupting an active blend.</summary>
+    public void CrossFade(string StateId, double? DurationOverride = null, string? BlendCurve = null)
+    {
+        _ = Asset.State(StateId);
+        if (DurationOverride is not null)
+        {
+            ValidateTime(DurationOverride.Value);
+        }
+        if (BlendCurve is not null && BlendCurve is not ("Linear" or "SmoothStep"))
+        {
+            throw new InvalidDataException("CrossFade requires a Linear or SmoothStep blendCurve.");
+        }
+        var Edge = Asset.Transitions.FirstOrDefault(Transition =>
+            Transition.FromStateId == this.StateId && Transition.ToStateId == StateId) ??
+            Asset.Transitions.FirstOrDefault(Transition =>
+            Transition.FromStateId == AnimationStateMachineAsset.AnyStateId && Transition.ToStateId == StateId);
+        var ResolvedDuration = DurationOverride ?? Edge?.BlendDuration ?? 0;
+        var ResolvedCurve = BlendCurve ?? Edge?.BlendCurve ?? "Linear";
+        BeginTransition(StateId, Edge?.TransitionId, ResolvedDuration, ResolvedCurve);
         RootDelta = Matrix4x4.Identity;
     }
 
@@ -121,11 +167,15 @@ public sealed class AnimationStateMachinePlayer
     {
         var Edge = Asset.Transitions.SingleOrDefault(Transition => Transition.TransitionId == TransitionId) ??
             throw new InvalidDataException("Unknown animation transition.");
-        if (IsBlending || Edge.FromStateId != StateId)
+        var IsAnyState = Edge.FromStateId == AnimationStateMachineAsset.AnyStateId;
+        var SourceMatches = IsAnyState || Edge.FromStateId == StateId;
+        var SelfAllowed = Edge.ToStateId != StateId || Edge.CanTransitionToSelf;
+        var BlendAllowed = !IsBlending || Edge.CanInterrupt;
+        if (!SourceMatches || !SelfAllowed || !BlendAllowed)
         {
             throw new InvalidOperationException("A transition can only start from its source state while no blend is active.");
         }
-        Begin(Edge.ToStateId, Edge);
+        BeginTransition(Edge.ToStateId, Edge.TransitionId, Edge.BlendDuration, Edge.BlendCurve);
         RootDelta = Matrix4x4.Identity;
     }
 
@@ -142,6 +192,7 @@ public sealed class AnimationStateMachinePlayer
             }
         }
         RootDelta = Matrix4x4.Identity;
+        LastConsumedTriggers = Array.Empty<string>();
         if (DeltaSeconds == 0)
         {
             return;
@@ -152,14 +203,18 @@ public sealed class AnimationStateMachinePlayer
         ValidateTime(PreviousTime + Advance);
         var NextTime = PreviousTime + Advance;
         Time = Normalize(State, NextTime);
-        if (SourceState is not null)
+        if (IsBlending)
         {
             var Remaining = Math.Max(0, BlendDuration - BlendElapsed);
             var BlendStep = Math.Min(DeltaSeconds, Remaining);
-            var SourceAdvance = BlendStep * SourceState.Speed;
-            ValidateTime(SourceTime + SourceAdvance);
-            var SourceDelta = RootMotionSampler.Delta(Clip(SourceState), SourceTime, SourceAdvance, SourceState.Loop);
-            SourceTime = Normalize(SourceState, SourceTime + SourceAdvance);
+            var SourceDelta = Matrix4x4.Identity;
+            if (SourceState is not null)
+            {
+                var SourceAdvance = BlendStep * SourceState.Speed;
+                ValidateTime(SourceTime + SourceAdvance);
+                SourceDelta = RootMotionSampler.Delta(Clip(SourceState), SourceTime, SourceAdvance, SourceState.Loop);
+                SourceTime = Normalize(SourceState, SourceTime + SourceAdvance);
+            }
             var Before = BlendWeight;
             BlendElapsed = Math.Min(BlendDuration, BlendElapsed + BlendStep);
             var Progress = Math.Clamp(BlendElapsed / BlendDuration, 0, 1);
@@ -177,18 +232,23 @@ public sealed class AnimationStateMachinePlayer
             if (BlendElapsed >= BlendDuration)
             {
                 SourceState = null;
+                SourceTime = 0;
+                FrozenSourcePose = null;
+                FrozenPreviewSourcePose = null;
             }
         }
         else
         {
             RootDelta = RootMotionSampler.Delta(Clip(State), PreviousTime, Advance, State.Loop);
         }
-        if (SourceState is null)
+        var Edge = Asset.SelectTransition(StateId, NextTime / Clip(State).Duration, Parameters, IsBlending);
+        if (Edge is not null)
         {
-            var Edge = Asset.SelectTransition(StateId, NextTime / Clip(State).Duration, Parameters);
-            if (Edge is not null)
+            var Consumed = ConsumeTriggers(Edge, Parameters);
+            BeginTransition(Edge.ToStateId, Edge.TransitionId, Edge.BlendDuration, Edge.BlendCurve);
+            foreach (var TriggerId in Consumed)
             {
-                Begin(Edge.ToStateId, Edge);
+                TriggerConsumed?.Invoke(TriggerId);
             }
         }
         StateRevision++;
@@ -205,8 +265,17 @@ public sealed class AnimationStateMachinePlayer
         }
         var Target = Pose(Asset.State(StateId), Time);
         var TargetBones = Target.Bones.ToDictionary(Bone => Bone.BoneId, Bone => Bone.Transform, StringComparer.Ordinal);
-        var SourceBones = SourceState is null ? null :
-            Pose(SourceState, SourceTime).Bones.ToDictionary(Bone => Bone.BoneId, Bone => Bone.Transform, StringComparer.Ordinal);
+        SkeletalPose? SourcePose = null;
+        if (FrozenSourcePose is not null)
+        {
+            SourcePose = Preview && FrozenPreviewSourcePose is not null ? FrozenPreviewSourcePose : FrozenSourcePose;
+        }
+        else if (SourceState is not null)
+        {
+            SourcePose = Pose(SourceState, SourceTime);
+        }
+        var SourceBones = SourcePose is null ? null :
+            SourcePose.Bones.ToDictionary(Bone => Bone.BoneId, Bone => Bone.Transform, StringComparer.Ordinal);
         var Result = Bones.Select(Bone =>
         {
             var To = TargetBones.GetValueOrDefault(Bone.BoneId, Bone.BindTransform);
@@ -236,18 +305,83 @@ public sealed class AnimationStateMachinePlayer
         };
     }
 
-    private void Begin(string StateId, AnimationTransitionDefinition? Edge)
+    private void BeginTransition(
+        string TargetStateId,
+        string? EdgeTransitionId,
+        double TargetBlendDuration,
+        string TargetBlendCurve)
     {
-        SourceState = Edge?.BlendDuration > 0 ? Asset.State(this.StateId) : null;
-        SourceTime = Time;
-        this.StateId = StateId;
+        if (TargetBlendDuration > 0)
+        {
+            if (IsBlending)
+            {
+                var CapturedRuntime = Sample(false);
+                var CapturedPreview = Sample(true);
+                FrozenSourcePose = CapturedRuntime;
+                FrozenPreviewSourcePose = CapturedPreview;
+                SourceState = null;
+                SourceTime = 0;
+            }
+            else
+            {
+                FrozenSourcePose = null;
+                FrozenPreviewSourcePose = null;
+                SourceState = Asset.State(this.StateId);
+                SourceTime = Time;
+            }
+        }
+        else
+        {
+            FrozenSourcePose = null;
+            FrozenPreviewSourcePose = null;
+            SourceState = null;
+            SourceTime = 0;
+        }
+        this.StateId = TargetStateId;
         Time = 0;
-        TransitionId = Edge?.TransitionId;
+        TransitionId = EdgeTransitionId;
         BlendElapsed = 0;
-        BlendDuration = Edge?.BlendDuration ?? 0;
-        BlendCurve = Edge?.BlendCurve ?? "Linear";
-        BlendWeight = SourceState is null ? 1 : 0;
+        BlendDuration = TargetBlendDuration;
+        BlendCurve = TargetBlendCurve;
+        BlendWeight = IsBlending ? 0 : 1;
         StateRevision++;
+    }
+
+    private IReadOnlyList<string> ConsumeTriggers(
+        AnimationTransitionDefinition Edge,
+        IReadOnlyDictionary<string, double> Parameters)
+    {
+        var Consumed = new List<string>();
+        var Seen = new HashSet<string>(StringComparer.Ordinal);
+        var Mutable = Parameters as IDictionary<string, double>;
+        foreach (var Condition in Edge.Conditions)
+        {
+            var Definition = Asset.FindParameter(Condition.ParameterId);
+            if (Definition is null || Definition.Type != AnimationParameterType.Trigger)
+            {
+                continue;
+            }
+            if (Parameters[Condition.ParameterId] == 0)
+            {
+                continue;
+            }
+            if (!Seen.Add(Condition.ParameterId))
+            {
+                continue;
+            }
+            Consumed.Add(Condition.ParameterId);
+            if (Mutable is not null && !Mutable.IsReadOnly)
+            {
+                Mutable[Condition.ParameterId] = 0d;
+            }
+        }
+        if (Consumed.Count == 0)
+        {
+            LastConsumedTriggers = Array.Empty<string>();
+            return LastConsumedTriggers;
+        }
+        LastConsumedTriggers = Array.AsReadOnly(Consumed.ToArray());
+        return LastConsumedTriggers;
     }
 
     private SkeletalAnimationAsset Clip(AnimationStateDefinition State) { return Clips[State.ClipId]; }

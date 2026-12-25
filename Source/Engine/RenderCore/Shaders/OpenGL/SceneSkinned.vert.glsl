@@ -42,6 +42,7 @@ uniform mat4 Model;
 uniform vec4 DrawColor;
 uniform vec4 DrawMaterial;
 uniform int HasBones;
+uniform int BoneCount;
 
 out vec3 WorldPosition;
 out vec3 WorldNormal;
@@ -51,12 +52,26 @@ flat out vec4 SurfaceColor;
 flat out vec4 MaterialParams;
 flat out uint MaterialFlags;
 
-mat4 WeightedSkin(uvec4 Indices, vec4 Weights)
+mat4 WeightedSkin(uvec4 Indices, vec4 Weights, uint MaxBoneIndex)
 {
-    return Bones[Indices.x] * Weights.x +
-        Bones[Indices.y] * Weights.y +
-        Bones[Indices.z] * Weights.z +
-        Bones[Indices.w] * Weights.w;
+    mat4 Result = mat4(0.0);
+    if (Weights.x > 0.0)
+    {
+        Result += Bones[min(Indices.x, MaxBoneIndex)] * Weights.x;
+    }
+    if (Weights.y > 0.0)
+    {
+        Result += Bones[min(Indices.y, MaxBoneIndex)] * Weights.y;
+    }
+    if (Weights.z > 0.0)
+    {
+        Result += Bones[min(Indices.z, MaxBoneIndex)] * Weights.z;
+    }
+    if (Weights.w > 0.0)
+    {
+        Result += Bones[min(Indices.w, MaxBoneIndex)] * Weights.w;
+    }
+    return Result;
 }
 
 mat3 SafeNormalMatrix(mat3 Linear)
@@ -71,13 +86,18 @@ mat3 SafeNormalMatrix(mat3 Linear)
 
 void main()
 {
-    float WeightTotal = dot(InBoneWeights + InBoneWeights1 + InBoneWeights2, vec4(1.0));
+    float WeightTotal = dot(
+        max(InBoneWeights, vec4(0.0)) +
+        max(InBoneWeights1, vec4(0.0)) +
+        max(InBoneWeights2, vec4(0.0)),
+        vec4(1.0));
     mat4 Skin = mat4(1.0);
-    if (WeightTotal > 0.0 && HasBones != 0)
+    if (WeightTotal > 0.0 && HasBones != 0 && BoneCount > 0)
     {
-        Skin = (WeightedSkin(InBoneIndices, InBoneWeights) +
-            WeightedSkin(InBoneIndices1, InBoneWeights1) +
-            WeightedSkin(InBoneIndices2, InBoneWeights2)) / WeightTotal;
+        uint MaxBoneIndex = min(uint(max(BoneCount - 1, 0)), 255u);
+        Skin = (WeightedSkin(InBoneIndices, InBoneWeights, MaxBoneIndex) +
+            WeightedSkin(InBoneIndices1, InBoneWeights1, MaxBoneIndex) +
+            WeightedSkin(InBoneIndices2, InBoneWeights2, MaxBoneIndex)) / WeightTotal;
     }
     mat4 WorldMatrix = Model * Skin;
     mat3 Linear = mat3(WorldMatrix);

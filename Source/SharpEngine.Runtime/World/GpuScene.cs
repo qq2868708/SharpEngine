@@ -78,11 +78,23 @@ public sealed record GpuBvhNode(
     int FirstTriangle,
     int TriangleCount);
 
+internal readonly record struct GpuBoneBounds(
+    int BoneIndex,
+    Vector3 Minimum,
+    Vector3 Maximum);
+
+internal sealed record GpuSkinnedBounds(
+    GpuBoneBounds[] Bones,
+    bool HasUnweighted,
+    Vector3 UnweightedMinimum,
+    Vector3 UnweightedMaximum);
+
 public sealed class GpuMeshPayload
 {
     private readonly GpuSceneVertex[] VertexData;
     private readonly uint[] IndexData;
     private readonly GpuMeshSection[] SectionData;
+    private readonly Lazy<GpuSkinnedBounds> SkinnedBoundsCache;
 
     internal GpuMeshPayload(string AssetId, string ContentHash, bool Skinned,
         string? DefaultMaterial,
@@ -103,6 +115,7 @@ public sealed class GpuMeshPayload
         this.BvhTriangles = BvhTriangles;
         this.Minimum = Minimum;
         this.Maximum = Maximum;
+        SkinnedBoundsCache = new Lazy<GpuSkinnedBounds>(ComputeSkinnedBounds);
     }
 
     public string AssetId
@@ -201,6 +214,66 @@ public sealed class GpuMeshPayload
         {
             return SectionData;
         }
+    }
+
+    internal GpuSkinnedBounds GetSkinnedBounds()
+    {
+        return SkinnedBoundsCache.Value;
+    }
+
+    private GpuSkinnedBounds ComputeSkinnedBounds()
+    {
+        var BoneExtents = new Dictionary<int, (Vector3 Min, Vector3 Max)>();
+        var HasUnweighted = false;
+        var UnweightedMin = new Vector3(float.MaxValue);
+        var UnweightedMax = new Vector3(float.MinValue);
+        for (var SectionIndex = 0; SectionIndex < SectionData.Length; SectionIndex++)
+        {
+            var Section = SectionData[SectionIndex];
+            var Start = Math.Max(0, Section.FirstIndex);
+            var End = Math.Min(Start + Section.IndexCount, VertexData.Length);
+            for (var VertexIndex = Start; VertexIndex < End; VertexIndex++)
+            {
+                var Vertex = VertexData[VertexIndex];
+                var Position = Vertex.Position;
+                var TotalWeight = 0.0f;
+                for (var Item = 0; Item < SkeletalMeshAsset.MaximumInfluences; Item++)
+                {
+                    var Weight = Vertex.BoneWeight(Item);
+                    if (Weight <= 0.0f)
+                    {
+                        continue;
+                    }
+                    TotalWeight += Weight;
+                    var LocalBone = (int)Vertex.BoneIndex(Item);
+                    var GlobalBone = LocalBone >= 0 && LocalBone < Section.BoneMap.Count
+                        ? Section.BoneMap[LocalBone]
+                        : LocalBone;
+                    var HasBone = BoneExtents.TryGetValue(GlobalBone, out var Extent);
+                    if (HasBone)
+                    {
+                        BoneExtents[GlobalBone] = (
+                            Vector3.Min(Extent.Min, Position),
+                            Vector3.Max(Extent.Max, Position));
+                    }
+                    else
+                    {
+                        BoneExtents[GlobalBone] = (Position, Position);
+                    }
+                }
+                if (TotalWeight <= 0.0f)
+                {
+                    UnweightedMin = Vector3.Min(UnweightedMin, Position);
+                    UnweightedMax = Vector3.Max(UnweightedMax, Position);
+                    HasUnweighted = true;
+                }
+            }
+        }
+        var Bones = BoneExtents
+            .OrderBy(Pair => Pair.Key)
+            .Select(Pair => new GpuBoneBounds(Pair.Key, Pair.Value.Min, Pair.Value.Max))
+            .ToArray();
+        return new GpuSkinnedBounds(Bones, HasUnweighted, UnweightedMin, UnweightedMax);
     }
 }
 
@@ -898,21 +971,57 @@ public static class GpuSceneBuilder
             {
                 continue;
             }
-            var LocalMin = Instance.Mesh.Minimum;
-            var LocalMax = Instance.Mesh.Maximum;
-            for (var Corner = 0; Corner < 8; Corner++)
+            if (Instance.Mesh.Skinned && Instance.SkinMatrices.Count > 0)
             {
-                var Local = new Vector3(
-                    (Corner & 1) == 0 ? LocalMin.X : LocalMax.X,
-                    (Corner & 2) == 0 ? LocalMin.Y : LocalMax.Y,
-                    (Corner & 4) == 0 ? LocalMin.Z : LocalMax.Z);
-                var WorldCorner = Vector3.Transform(Local, Instance.Model);
-                if (!IsFinite(WorldCorner))
+                var SkinnedInfo = Instance.Mesh.GetSkinnedBounds();
+                var AddedSkinnedBounds = false;
+                for (var BoneIndex = 0; BoneIndex < SkinnedInfo.Bones.Length; BoneIndex++)
+                {
+                    var BoneBounds = SkinnedInfo.Bones[BoneIndex];
+                    var ClampedMatrixIndex = Math.Clamp(
+                        BoneBounds.BoneIndex,
+                        0,
+                        Instance.SkinMatrices.Count - 1);
+                    var CombinedTransform = Instance.SkinMatrices[ClampedMatrixIndex] * Instance.Model;
+                    var Expanded = ExpandWorldBounds(
+                        BoneBounds.Minimum,
+                        BoneBounds.Maximum,
+                        CombinedTransform,
+                        ref WorldMin,
+                        ref WorldMax);
+                    if (Expanded)
+                    {
+                        HasBounds = true;
+                        AddedSkinnedBounds = true;
+                    }
+                }
+                if (SkinnedInfo.HasUnweighted)
+                {
+                    var Expanded = ExpandWorldBounds(
+                        SkinnedInfo.UnweightedMinimum,
+                        SkinnedInfo.UnweightedMaximum,
+                        Instance.Model,
+                        ref WorldMin,
+                        ref WorldMax);
+                    if (Expanded)
+                    {
+                        HasBounds = true;
+                        AddedSkinnedBounds = true;
+                    }
+                }
+                if (AddedSkinnedBounds)
                 {
                     continue;
                 }
-                WorldMin = Vector3.Min(WorldMin, WorldCorner);
-                WorldMax = Vector3.Max(WorldMax, WorldCorner);
+            }
+            var StaticExpanded = ExpandWorldBounds(
+                Instance.Mesh.Minimum,
+                Instance.Mesh.Maximum,
+                Instance.Model,
+                ref WorldMin,
+                ref WorldMax);
+            if (StaticExpanded)
+            {
                 HasBounds = true;
             }
         }
@@ -966,6 +1075,32 @@ public static class GpuSceneBuilder
             Near,
             Far);
         return LightView * LightOrtho;
+    }
+
+    private static bool ExpandWorldBounds(
+        Vector3 LocalMin,
+        Vector3 LocalMax,
+        Matrix4x4 Transform,
+        ref Vector3 WorldMin,
+        ref Vector3 WorldMax)
+    {
+        var Expanded = false;
+        for (var Corner = 0; Corner < 8; Corner++)
+        {
+            var Local = new Vector3(
+                (Corner & 1) == 0 ? LocalMin.X : LocalMax.X,
+                (Corner & 2) == 0 ? LocalMin.Y : LocalMax.Y,
+                (Corner & 4) == 0 ? LocalMin.Z : LocalMax.Z);
+            var WorldCorner = Vector3.Transform(Local, Transform);
+            if (!IsFinite(WorldCorner))
+            {
+                continue;
+            }
+            WorldMin = Vector3.Min(WorldMin, WorldCorner);
+            WorldMax = Vector3.Max(WorldMax, WorldCorner);
+            Expanded = true;
+        }
+        return Expanded;
     }
 
     private static GpuSceneFrame BuildSceneFrame(WorldDocument World, UiRect Bounds,
@@ -1223,7 +1358,8 @@ public static class GpuSceneBuilder
 
     internal static GpuMeshPayload CreateProceduralStaticPayload(string ResourceKey,
         IReadOnlyList<Vector3> Positions, IReadOnlyList<int> Indices,
-        IReadOnlyList<Vector2>? Uvs = null)
+        IReadOnlyList<Vector2>? Uvs = null,
+        IReadOnlyList<Vector3>? Normals = null)
     {
         var Builder = new StringBuilder(ResourceKey.Length + Positions.Count * 24 + Indices.Count * 8);
         Builder.Append(ResourceKey);
@@ -1247,13 +1383,26 @@ public static class GpuSceneBuilder
                 Builder.Append(BitConverter.SingleToInt32Bits(Uv.Y));
             }
         }
+        if (Normals is not null)
+        {
+            Builder.Append("#n");
+            foreach (var Normal in Normals)
+            {
+                Builder.Append('|');
+                Builder.Append(BitConverter.SingleToInt32Bits(Normal.X));
+                Builder.Append(',');
+                Builder.Append(BitConverter.SingleToInt32Bits(Normal.Y));
+                Builder.Append(',');
+                Builder.Append(BitConverter.SingleToInt32Bits(Normal.Z));
+            }
+        }
         foreach (var Index in Indices)
         {
             Builder.Append(';');
             Builder.Append(Index);
         }
         var HashValue = Hash("procedural-static", Builder.ToString());
-        return BuildExpanded(ResourceKey, HashValue, false, null, Positions, Indices, null, Uvs);
+        return BuildExpanded(ResourceKey, HashValue, false, null, Positions, Indices, null, Uvs, Normals);
     }
 
     public static GpuPayloadCacheSnapshot DescribeCache(AssetRegistry Assets) =>
@@ -1343,8 +1492,10 @@ public static class GpuSceneBuilder
         var Positions = Mesh.Positions.Select(Position =>
             new Vector3(Position.X, Position.Y, Position.Z)).ToArray();
         Vector2[]? Uvs = Mesh.Uvs?.Select(Uv => new Vector2(Uv.U, Uv.V)).ToArray();
+        Vector3[]? Normals = Mesh.Normals?.Select(Normal =>
+            new Vector3(Normal.X, Normal.Y, Normal.Z)).ToArray();
         return BuildExpanded(Mesh.AssetId, HashStatic(Mesh), false,
-            Mesh.DefaultMaterial, Positions, Mesh.Indices, null, Uvs);
+            Mesh.DefaultMaterial, Positions, Mesh.Indices, null, Uvs, Normals);
     }
 
     private static GpuMeshPayload BuildSkeletal(SkeletalMeshAsset Mesh)
@@ -1352,8 +1503,10 @@ public static class GpuSceneBuilder
         var Positions = Mesh.Positions.Select(Position =>
             new Vector3(Position.X, Position.Y, Position.Z)).ToArray();
         Vector2[]? Uvs = Mesh.Uvs?.Select(Uv => new Vector2(Uv.U, Uv.V)).ToArray();
+        Vector3[]? Normals = Mesh.Normals?.Select(Normal =>
+            new Vector3(Normal.X, Normal.Y, Normal.Z)).ToArray();
         return BuildExpanded(Mesh.AssetId, HashSkeletal(Mesh), true,
-            Mesh.DefaultMaterial, Positions, Mesh.Indices, Mesh.Influences, Uvs);
+            Mesh.DefaultMaterial, Positions, Mesh.Indices, Mesh.Influences, Uvs, Normals);
     }
 
     internal static Vector2 FallbackBoxUv(Vector3 Position, Vector3 Normal)
@@ -1409,7 +1562,8 @@ public static class GpuSceneBuilder
         bool Skinned, string? DefaultMaterial, IReadOnlyList<Vector3> Positions,
         IReadOnlyList<int> SourceIndices,
         IReadOnlyList<BoneInfluences>? Influences,
-        IReadOnlyList<Vector2>? SourceUvs)
+        IReadOnlyList<Vector2>? SourceUvs,
+        IReadOnlyList<Vector3>? SourceNormals = null)
     {
         var Vertices = new List<GpuSceneVertex>(SourceIndices.Count);
         var Indices = new List<uint>(SourceIndices.Count);
@@ -1417,6 +1571,7 @@ public static class GpuSceneBuilder
         var CurrentBones = new SortedSet<int>();
         var SectionTriangles = new List<int>();
         var HasAuthoredUvs = SourceUvs is not null && SourceUvs.Count == Positions.Count;
+        var HasAuthoredNormals = SourceNormals is not null && SourceNormals.Count == Positions.Count;
 
         void FlushSection()
         {
@@ -1437,20 +1592,34 @@ public static class GpuSceneBuilder
                 var Position0 = Positions[Index0];
                 var Position1 = Positions[Index1];
                 var Position2 = Positions[Index2];
-                var Normal = Vector3.Normalize(Vector3.Cross(Position1 - Position0,
+                var FaceNormal = Vector3.Normalize(Vector3.Cross(Position1 - Position0,
                     Position2 - Position0));
-                if (!IsFinite(Normal))
+                if (!IsFinite(FaceNormal) || FaceNormal.LengthSquared() < 1e-8f)
                 {
-                    Normal = Vector3.UnitY;
+                    FaceNormal = Vector3.UnitY;
                 }
-                var Uv0 = HasAuthoredUvs ? SourceUvs![Index0] : FallbackBoxUv(Position0, Normal);
-                var Uv1 = HasAuthoredUvs ? SourceUvs![Index1] : FallbackBoxUv(Position1, Normal);
-                var Uv2 = HasAuthoredUvs ? SourceUvs![Index2] : FallbackBoxUv(Position2, Normal);
-                var Tangent = ComputeTangent(Position0, Position1, Position2, Uv0, Uv1, Uv2, Normal);
+                var Uv0 = HasAuthoredUvs ? SourceUvs![Index0] : FallbackBoxUv(Position0, FaceNormal);
+                var Uv1 = HasAuthoredUvs ? SourceUvs![Index1] : FallbackBoxUv(Position1, FaceNormal);
+                var Uv2 = HasAuthoredUvs ? SourceUvs![Index2] : FallbackBoxUv(Position2, FaceNormal);
+                var FaceTangent = HasAuthoredNormals
+                    ? default
+                    : ComputeTangent(Position0, Position1, Position2, Uv0, Uv1, Uv2, FaceNormal);
                 for (var Corner = 0; Corner < 3; Corner++)
                 {
                     var SourceIndex = SourceIndices[SourceOffset + Corner];
                     var CornerUv = Corner == 0 ? Uv0 : Corner == 1 ? Uv1 : Uv2;
+                    var CornerNormal = FaceNormal;
+                    if (HasAuthoredNormals)
+                    {
+                        var CandidateNormal = SourceNormals![SourceIndex];
+                        if (IsFinite(CandidateNormal) && CandidateNormal.LengthSquared() > 1e-10f)
+                        {
+                            CornerNormal = Vector3.Normalize(CandidateNormal);
+                        }
+                    }
+                    var CornerTangent = HasAuthoredNormals
+                        ? ComputeTangent(Position0, Position1, Position2, Uv0, Uv1, Uv2, CornerNormal)
+                        : FaceTangent;
                     BoneInfluences? Influence = Influences is null ? null :
                         Influences[SourceIndex];
                     var BoneIndices = new uint[SkeletalMeshAsset.MaximumInfluences];
@@ -1474,7 +1643,7 @@ public static class GpuSceneBuilder
                             Weights[Item] = Weight;
                         }
                     }
-                    var Vertex = new GpuSceneVertex(Positions[SourceIndex], Normal, CornerUv, Tangent,
+                    var Vertex = new GpuSceneVertex(Positions[SourceIndex], CornerNormal, CornerUv, CornerTangent,
                         BoneIndices[0], BoneIndices[1], BoneIndices[2], BoneIndices[3],
                         BoneIndices[4], BoneIndices[5], BoneIndices[6], BoneIndices[7],
                         BoneIndices[8], BoneIndices[9], BoneIndices[10], BoneIndices[11],

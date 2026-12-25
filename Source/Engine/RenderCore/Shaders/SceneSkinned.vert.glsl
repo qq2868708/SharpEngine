@@ -59,12 +59,31 @@ layout(location = 4) flat out vec4 SurfaceColor;
 layout(location = 5) flat out vec4 MaterialParams;
 layout(location = 6) flat out uint MaterialFlags;
 
-mat4 WeightedSkin(uint Offset, uvec4 Indices, vec4 Weights)
+mat4 WeightedSkin(uint Offset, uint BoneCount, uvec4 Indices, vec4 Weights)
 {
-    return Bones[Offset + Indices.x] * Weights.x +
-        Bones[Offset + Indices.y] * Weights.y +
-        Bones[Offset + Indices.z] * Weights.z +
-        Bones[Offset + Indices.w] * Weights.w;
+    mat4 Result = mat4(0.0);
+    if (BoneCount == 0u)
+    {
+        return Result;
+    }
+    uint MaxIndex = BoneCount - 1u;
+    if (Weights.x > 0.0)
+    {
+        Result += Bones[Offset + min(Indices.x, MaxIndex)] * Weights.x;
+    }
+    if (Weights.y > 0.0)
+    {
+        Result += Bones[Offset + min(Indices.y, MaxIndex)] * Weights.y;
+    }
+    if (Weights.z > 0.0)
+    {
+        Result += Bones[Offset + min(Indices.z, MaxIndex)] * Weights.z;
+    }
+    if (Weights.w > 0.0)
+    {
+        Result += Bones[Offset + min(Indices.w, MaxIndex)] * Weights.w;
+    }
+    return Result;
 }
 
 mat3 SafeNormalMatrix(mat3 Linear)
@@ -80,13 +99,19 @@ mat3 SafeNormalMatrix(mat3 Linear)
 void main()
 {
     InstanceData Instance = Instances[gl_InstanceIndex];
-    float WeightTotal = dot(InBoneWeights + InBoneWeights1 + InBoneWeights2, vec4(1.0));
+    float WeightTotal = dot(
+        max(InBoneWeights, vec4(0.0)) +
+        max(InBoneWeights1, vec4(0.0)) +
+        max(InBoneWeights2, vec4(0.0)),
+        vec4(1.0));
     mat4 Skin = mat4(1.0);
     if (WeightTotal > 0.0 && Instance.SkinInfo.y > 0u)
     {
-        Skin = (WeightedSkin(Instance.SkinInfo.x, InBoneIndices, InBoneWeights) +
-            WeightedSkin(Instance.SkinInfo.x, InBoneIndices1, InBoneWeights1) +
-            WeightedSkin(Instance.SkinInfo.x, InBoneIndices2, InBoneWeights2)) / WeightTotal;
+        uint BoneOffset = Instance.SkinInfo.x;
+        uint BoneCount = Instance.SkinInfo.y;
+        Skin = (WeightedSkin(BoneOffset, BoneCount, InBoneIndices, InBoneWeights) +
+            WeightedSkin(BoneOffset, BoneCount, InBoneIndices1, InBoneWeights1) +
+            WeightedSkin(BoneOffset, BoneCount, InBoneIndices2, InBoneWeights2)) / WeightTotal;
     }
     mat4 WorldMatrix = Instance.Model * Skin;
     mat3 Linear = mat3(WorldMatrix);

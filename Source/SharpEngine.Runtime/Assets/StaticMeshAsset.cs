@@ -20,7 +20,8 @@ public sealed partial class StaticMeshAsset
         IReadOnlyList<int> indices, string? defaultMaterial = null,
         string? sourcePath = null, string? sourceSha256 = null,
         IReadOnlyList<StaticMeshSocket>? Sockets = null,
-        IReadOnlyList<AssetVector2>? Uvs = null)
+        IReadOnlyList<AssetVector2>? Uvs = null,
+        IReadOnlyList<AssetVector3>? Normals = null)
     {
         AssetId = RequireText(assetId, nameof(assetId));
         Name = RequireText(name, nameof(name));
@@ -33,6 +34,7 @@ public sealed partial class StaticMeshAsset
         SourceSha256 = string.IsNullOrWhiteSpace(sourceSha256) ? null : sourceSha256.Trim();
         this.Sockets = Array.AsReadOnly(Sockets?.ToArray() ?? []);
         this.Uvs = Uvs is null ? null : Array.AsReadOnly(Uvs.ToArray());
+        this.Normals = Normals is null ? null : Array.AsReadOnly(Normals.ToArray());
         Validate();
         SocketHierarchy = new StaticMeshSocketHierarchy(this.Sockets);
     }
@@ -44,6 +46,10 @@ public sealed partial class StaticMeshAsset
     public IReadOnlyList<AssetVector3> Positions { get; }
     public IReadOnlyList<int> Indices { get; }
     public IReadOnlyList<AssetVector2>? Uvs
+    {
+        get;
+    }
+    public IReadOnlyList<AssetVector3>? Normals
     {
         get;
     }
@@ -62,8 +68,10 @@ public sealed partial class StaticMeshAsset
     public string ExportOriginalFbx(AssetRegistry Registry, string Destination) =>
         FbxSourceContract.ExportOriginalFbx(Registry, AssetId, Destination);
 
-    public MeshAssetDescription ToMeshDescription() => new(Name, Primitive,
-        Positions, Indices, DefaultMaterial, Uvs);
+    public MeshAssetDescription ToMeshDescription()
+    {
+        return new MeshAssetDescription(Name, Primitive, Positions, Indices, DefaultMaterial, Uvs, Normals);
+    }
 
     public string Serialize(bool indented = true) => ToJson().ToJsonString(
         new JsonSerializerOptions { WriteIndented = indented });
@@ -89,6 +97,11 @@ public sealed partial class StaticMeshAsset
         {
             Result["uvs"] = new JsonArray(Uvs.Select(Uv =>
                 new JsonArray(Uv.U, Uv.V)).ToArray());
+        }
+        if (Normals is not null)
+        {
+            Result["normals"] = new JsonArray(Normals.Select(Normal =>
+                new JsonArray(Normal.X, Normal.Y, Normal.Z)).ToArray());
         }
         if (SourcePath is not null)
         {
@@ -128,7 +141,7 @@ public sealed partial class StaticMeshAsset
                 {
                     Required.Add("sockets");
                 }
-                ExactWithOptional(Root, Required, ["defaultMaterial", "sourcePath", "sourceSha256", "uvs"]);
+                ExactWithOptional(Root, Required, ["defaultMaterial", "sourcePath", "sourceSha256", "uvs", "normals"]);
                 if (Version is not (1 or 2 or CurrentSchemaVersion) ||
                     Root["kind"]!.GetValue<string>() != "static-mesh")
                 {
@@ -138,7 +151,7 @@ public sealed partial class StaticMeshAsset
             }
 
             ExactWithOptional(Root, ["schemaVersion", "name", "primitive", "coordinateSystem",
-                "defaultMaterial", "positions", "indices"], ["uvs"]);
+                "defaultMaterial", "positions", "indices"], ["uvs", "normals"]);
             if (Root["schemaVersion"]!.GetValue<int>() != 1)
             {
                 throw new InvalidDataException("Unsupported mesh schema");
@@ -181,6 +194,17 @@ public sealed partial class StaticMeshAsset
             }
             Uvs = UvsArray.Select((Node, Index) => ParseVector2(Node, $"uvs[{Index}]")).ToArray();
         }
+        AssetVector3[]? Normals = null;
+        var NormalsNode = Root["normals"];
+        if (NormalsNode is not null && NormalsNode.GetValueKind() != JsonValueKind.Null)
+        {
+            var NormalsArray = NormalsNode as JsonArray;
+            if (NormalsArray is null)
+            {
+                throw new InvalidDataException("normals must be an array");
+            }
+            Normals = NormalsArray.Select((Node, Index) => ParseVector3(Node, $"normals[{Index}]")).ToArray();
+        }
         return new StaticMeshAsset(AssetId,
             RequiredString(Root, "name"), RequiredString(Root, "primitive"),
             RequiredString(Root, "coordinateSystem"), Positions, Indices,
@@ -189,7 +213,8 @@ public sealed partial class StaticMeshAsset
             Root["schemaVersion"]!.GetValue<int>() == 1 ? [] :
                 (Root["sockets"] as JsonArray ?? throw new InvalidDataException("STATIC_MESH_SOCKET_SCHEMA: sockets must be an array"))
                 .Select(Node => ParseSocket(Node, Root["schemaVersion"]!.GetValue<int>())).ToArray(),
-            Uvs);
+            Uvs,
+            Normals);
     }
 
     private void Validate()
@@ -210,6 +235,17 @@ public sealed partial class StaticMeshAsset
             if (Uvs.Any(Uv => !float.IsFinite(Uv.U) || !float.IsFinite(Uv.V)))
             {
                 throw new InvalidDataException($"Static mesh '{AssetId}' has a non-finite UV");
+            }
+        }
+        if (Normals is not null)
+        {
+            if (Normals.Count != Positions.Count)
+            {
+                throw new InvalidDataException($"Static mesh '{AssetId}' normals length must match positions count");
+            }
+            if (Normals.Any(Normal => !IsFinite(Normal)))
+            {
+                throw new InvalidDataException($"Static mesh '{AssetId}' has a non-finite normal");
             }
         }
         SourceAssetContract.ValidateMetadata(SourcePath, SourceSha256, AssetId);

@@ -22,10 +22,17 @@ public sealed record BoneKeyframe(
     double Time,
     BoneTransform Transform);
 
+public enum AnimationInterpolation
+{
+    Linear = 0,
+    Step = 1,
+}
+
 public sealed record BoneTrack(
     string TrackId,
     string BoneId,
-    IReadOnlyList<BoneKeyframe> Keyframes);
+    IReadOnlyList<BoneKeyframe> Keyframes,
+    AnimationInterpolation Interpolation = AnimationInterpolation.Linear);
 
 /// <summary>Authoritative editor event range. This contract does not execute gameplay callbacks.</summary>
 public sealed record AnimationNotify(string NotifyId, string Name, double Time, double Duration);
@@ -257,12 +264,17 @@ public sealed class SkeletalAnimationAsset
                     ["scale"] = PlayableJson.Vector3(key.Transform.Scale),
                 });
             }
-            tracks.Add(new JsonObject
+            var TrackObject = new JsonObject
             {
                 ["trackId"] = track.TrackId,
                 ["boneId"] = track.BoneId,
                 ["keyframes"] = keys,
-            });
+            };
+            if (track.Interpolation != AnimationInterpolation.Linear)
+            {
+                TrackObject["interpolation"] = track.Interpolation.ToString();
+            }
+            tracks.Add(TrackObject);
         }
 
         var Result = new JsonObject
@@ -378,6 +390,10 @@ public sealed class SkeletalAnimationAsset
         {
             if (string.IsNullOrWhiteSpace(track.TrackId) || !trackIds.Add(track.TrackId)) throw new InvalidDataException("Track IDs must be unique and non-empty");
             if (!boneIds.Contains(track.BoneId) || !trackBones.Add(track.BoneId)) throw new InvalidDataException($"Track '{track.TrackId}' references a missing or duplicate bone");
+            if (!Enum.IsDefined(track.Interpolation))
+            {
+                throw new InvalidDataException($"Track '{track.TrackId}' has unsupported interpolation '{track.Interpolation}'");
+            }
             if (track.Keyframes.Count == 0) throw new InvalidDataException($"Track '{track.TrackId}' requires keyframes");
             var previous = -1d;
             foreach (var key in track.Keyframes)
@@ -390,21 +406,39 @@ public sealed class SkeletalAnimationAsset
         SourceAssetContract.ValidateMetadata(SourcePath, SourceSha256, AssetId);
     }
 
-    private static BoneTransform SampleTrack(BoneTrack track, double time)
+    private static BoneTransform SampleTrack(BoneTrack Track, double Time)
     {
-        if (track.Keyframes.Count == 1 || time <= track.Keyframes[0].Time) return track.Keyframes[0].Transform;
-        if (time >= track.Keyframes[^1].Time) return track.Keyframes[^1].Transform;
-        for (var index = 1; index < track.Keyframes.Count; index++)
+        if (Track.Keyframes.Count == 1 || Time <= Track.Keyframes[0].Time)
         {
-            var right = track.Keyframes[index];
-            if (time > right.Time) continue;
-            var left = track.Keyframes[index - 1];
-            var amount = (float)((time - left.Time) / (right.Time - left.Time));
-            return new BoneTransform(Vector3.Lerp(left.Transform.Position, right.Transform.Position, amount),
-                Quaternion.Slerp(left.Transform.Rotation, right.Transform.Rotation, amount),
-                Vector3.Lerp(left.Transform.Scale, right.Transform.Scale, amount));
+            return Track.Keyframes[0].Transform;
         }
-        return track.Keyframes[^1].Transform;
+        if (Time >= Track.Keyframes[^1].Time)
+        {
+            return Track.Keyframes[^1].Transform;
+        }
+        for (var Index = 1; Index < Track.Keyframes.Count; Index++)
+        {
+            var Right = Track.Keyframes[Index];
+            if (Time > Right.Time)
+            {
+                continue;
+            }
+            if (Time == Right.Time)
+            {
+                return Right.Transform;
+            }
+            var Left = Track.Keyframes[Index - 1];
+            if (Track.Interpolation == AnimationInterpolation.Step)
+            {
+                return Left.Transform;
+            }
+            var Amount = (float)((Time - Left.Time) / (Right.Time - Left.Time));
+            return new BoneTransform(
+                Vector3.Lerp(Left.Transform.Position, Right.Transform.Position, Amount),
+                Quaternion.Slerp(Left.Transform.Rotation, Right.Transform.Rotation, Amount),
+                Vector3.Lerp(Left.Transform.Scale, Right.Transform.Scale, Amount));
+        }
+        return Track.Keyframes[^1].Transform;
     }
 
     private static void ValidateTransform(BoneTransform transform, string path)
@@ -427,11 +461,37 @@ public sealed class SkeletalAnimationAsset
             new BoneTransform(ParseVector3(value["bindPosition"], "bindPosition"), ParseQuaternion(value["bindRotation"], "bindRotation"), ParseVector3(value["bindScale"], "bindScale")));
     }
 
-    private static BoneTrack ParseTrack(JsonNode? node)
+    private static BoneTrack ParseTrack(JsonNode? Node)
     {
-        var value = node?.AsObject() ?? throw new InvalidDataException("Track must be an object");
-        PlayableJson.Exact(value, "trackId", "boneId", "keyframes");
-        return new BoneTrack(value["trackId"]!.GetValue<string>(), value["boneId"]!.GetValue<string>(), value["keyframes"]!.AsArray().Select(ParseKeyframe).ToArray());
+        var Value = Node?.AsObject() ?? throw new InvalidDataException("Track must be an object");
+        ExactWithOptional(Value, ["trackId", "boneId", "keyframes"], ["interpolation"]);
+        var Interpolation = AnimationInterpolation.Linear;
+        var InterpolationNode = Value["interpolation"];
+        if (InterpolationNode is not null && InterpolationNode.GetValueKind() != JsonValueKind.Null)
+        {
+            if (InterpolationNode.GetValueKind() != JsonValueKind.String)
+            {
+                throw new InvalidDataException("Track interpolation must be a string");
+            }
+            var RawInterpolation = InterpolationNode.GetValue<string>().Trim();
+            if (string.Equals(RawInterpolation, nameof(AnimationInterpolation.Linear), StringComparison.OrdinalIgnoreCase))
+            {
+                Interpolation = AnimationInterpolation.Linear;
+            }
+            else if (string.Equals(RawInterpolation, nameof(AnimationInterpolation.Step), StringComparison.OrdinalIgnoreCase))
+            {
+                Interpolation = AnimationInterpolation.Step;
+            }
+            else
+            {
+                throw new InvalidDataException($"Unsupported track interpolation '{RawInterpolation}'");
+            }
+        }
+        return new BoneTrack(
+            Value["trackId"]!.GetValue<string>(),
+            Value["boneId"]!.GetValue<string>(),
+            Value["keyframes"]!.AsArray().Select(ParseKeyframe).ToArray(),
+            Interpolation);
     }
 
     private static BoneKeyframe ParseKeyframe(JsonNode? node)

@@ -653,9 +653,14 @@ bool GpuSceneRenderer_OpenGL::Initialize()
     glGenBuffers(1, &State->InstanceBuffer);
     glGenBuffers(1, &State->BoneBuffer);
     glGenBuffers(1, &State->FrameBuffer);
+    std::vector<float> InitialBones(static_cast<size_t>(MaximumBones) * 16, 0.0f);
+    for (uint32_t BoneIndex = 0; BoneIndex < MaximumBones; ++BoneIndex)
+    {
+        SetIdentityMatrix(InitialBones.data() + static_cast<size_t>(BoneIndex) * 16);
+    }
     glBindBuffer(GL_UNIFORM_BUFFER, State->BoneBuffer);
     glBufferData(GL_UNIFORM_BUFFER, MaximumBones * sizeof(float) * 16,
-        nullptr, GL_STREAM_DRAW);
+        InitialBones.data(), GL_STREAM_DRAW);
     glBindBuffer(GL_UNIFORM_BUFFER, State->FrameBuffer);
     glBufferData(GL_UNIFORM_BUFFER, sizeof(FrameData), nullptr, GL_STREAM_DRAW);
 
@@ -1239,6 +1244,8 @@ bool GpuSceneRenderer_OpenGL::Render(const GpuSceneFrame* Frame)
             State->ShadowSkinnedProgram, "Model");
         const GLint ShadowHasBonesLoc = glGetUniformLocation(
             State->ShadowSkinnedProgram, "HasBones");
+        const GLint ShadowBoneCountLoc = glGetUniformLocation(
+            State->ShadowSkinnedProgram, "BoneCount");
         for (const auto* Draw : SkinnedDraws)
         {
             if ((Draw->MaterialFlags & MaterialFlagCastShadow) == 0)
@@ -1248,12 +1255,14 @@ bool GpuSceneRenderer_OpenGL::Render(const GpuSceneFrame* Frame)
             const auto& Mesh = State->Meshes.at(Draw->Resource);
             glBindVertexArray(Mesh.VertexArray);
             glUniformMatrix4fv(ShadowModelLoc, 1, GL_FALSE, Draw->Model);
-            glUniform1i(ShadowHasBonesLoc, Draw->SkinMatrixCount > 0 ? 1 : 0);
-            if (Draw->SkinMatrixCount > 0)
+            const uint32_t ClampedBoneCount = (std::min)(Draw->SkinMatrixCount, MaximumBones);
+            glUniform1i(ShadowHasBonesLoc, ClampedBoneCount > 0 ? 1 : 0);
+            glUniform1i(ShadowBoneCountLoc, static_cast<GLint>(ClampedBoneCount));
+            if (ClampedBoneCount > 0)
             {
                 glBindBuffer(GL_UNIFORM_BUFFER, State->BoneBuffer);
                 glBufferSubData(GL_UNIFORM_BUFFER, 0,
-                    static_cast<GLsizeiptr>(Draw->SkinMatrixCount * sizeof(float) * 16),
+                    static_cast<GLsizeiptr>(ClampedBoneCount * sizeof(float) * 16),
                     Frame->SkinMatrices + static_cast<size_t>(Draw->SkinMatrixOffset) * 16);
                 glBindBufferBase(GL_UNIFORM_BUFFER, 0, State->BoneBuffer);
             }
@@ -1344,6 +1353,7 @@ bool GpuSceneRenderer_OpenGL::Render(const GpuSceneFrame* Frame)
     const GLint SkinnedColorLoc = glGetUniformLocation(State->SkinnedProgram, "DrawColor");
     const GLint SkinnedMaterialLoc = glGetUniformLocation(State->SkinnedProgram, "DrawMaterial");
     const GLint SkinnedHasBonesLoc = glGetUniformLocation(State->SkinnedProgram, "HasBones");
+    const GLint SkinnedBoneCountLoc = glGetUniformLocation(State->SkinnedProgram, "BoneCount");
     for (const auto* Draw : SkinnedDraws)
     {
         const auto& Mesh = State->Meshes.at(Draw->Resource);
@@ -1364,12 +1374,14 @@ bool GpuSceneRenderer_OpenGL::Render(const GpuSceneFrame* Frame)
             static_cast<float>(EffectiveFlags)
         };
         glUniform4fv(SkinnedMaterialLoc, 1, MaterialVector);
-        glUniform1i(SkinnedHasBonesLoc, Draw->SkinMatrixCount > 0 ? 1 : 0);
-        if (Draw->SkinMatrixCount > 0)
+        const uint32_t ClampedBoneCount = (std::min)(Draw->SkinMatrixCount, MaximumBones);
+        glUniform1i(SkinnedHasBonesLoc, ClampedBoneCount > 0 ? 1 : 0);
+        glUniform1i(SkinnedBoneCountLoc, static_cast<GLint>(ClampedBoneCount));
+        if (ClampedBoneCount > 0)
         {
             glBindBuffer(GL_UNIFORM_BUFFER, State->BoneBuffer);
             glBufferSubData(GL_UNIFORM_BUFFER, 0,
-                static_cast<GLsizeiptr>(Draw->SkinMatrixCount * sizeof(float) * 16),
+                static_cast<GLsizeiptr>(ClampedBoneCount * sizeof(float) * 16),
                 Frame->SkinMatrices + static_cast<size_t>(Draw->SkinMatrixOffset) * 16);
             glBindBufferBase(GL_UNIFORM_BUFFER, 0, State->BoneBuffer);
         }
@@ -1492,12 +1504,14 @@ bool GpuSceneRenderer_OpenGL::Render(const GpuSceneFrame* Frame)
                     static_cast<float>(EffectiveFlags)
                 };
                 glUniform4fv(SkinnedMaterialLoc, 1, MaterialVector);
-                glUniform1i(SkinnedHasBonesLoc, Draw->SkinMatrixCount > 0 ? 1 : 0);
-                if (Draw->SkinMatrixCount > 0)
+                const uint32_t ClampedBoneCount = (std::min)(Draw->SkinMatrixCount, MaximumBones);
+                glUniform1i(SkinnedHasBonesLoc, ClampedBoneCount > 0 ? 1 : 0);
+                glUniform1i(SkinnedBoneCountLoc, static_cast<GLint>(ClampedBoneCount));
+                if (ClampedBoneCount > 0)
                 {
                     glBindBuffer(GL_UNIFORM_BUFFER, State->BoneBuffer);
                     glBufferSubData(GL_UNIFORM_BUFFER, 0,
-                        static_cast<GLsizeiptr>(Draw->SkinMatrixCount * sizeof(float) * 16),
+                        static_cast<GLsizeiptr>(ClampedBoneCount * sizeof(float) * 16),
                         Frame->SkinMatrices + static_cast<size_t>(Draw->SkinMatrixOffset) * 16);
                     glBindBufferBase(GL_UNIFORM_BUFFER, 0, State->BoneBuffer);
                 }
@@ -1546,12 +1560,14 @@ bool GpuSceneRenderer_OpenGL::Render(const GpuSceneFrame* Frame)
                 "SelectionPass"), 1);
             glUniformMatrix4fv(SkinnedModelLoc, 1, GL_FALSE, Draw.Model);
             glUniform4fv(SkinnedColorLoc, 1, SelectionColor.data());
-            glUniform1i(SkinnedHasBonesLoc, Draw.SkinMatrixCount > 0 ? 1 : 0);
-            if (Draw.SkinMatrixCount > 0)
+            const uint32_t ClampedBoneCount = (std::min)(Draw.SkinMatrixCount, MaximumBones);
+            glUniform1i(SkinnedHasBonesLoc, ClampedBoneCount > 0 ? 1 : 0);
+            glUniform1i(SkinnedBoneCountLoc, static_cast<GLint>(ClampedBoneCount));
+            if (ClampedBoneCount > 0)
             {
                 glBindBuffer(GL_UNIFORM_BUFFER, State->BoneBuffer);
                 glBufferSubData(GL_UNIFORM_BUFFER, 0,
-                    static_cast<GLsizeiptr>(Draw.SkinMatrixCount * sizeof(float) * 16),
+                    static_cast<GLsizeiptr>(ClampedBoneCount * sizeof(float) * 16),
                     Frame->SkinMatrices + static_cast<size_t>(Draw.SkinMatrixOffset) * 16);
                 glBindBufferBase(GL_UNIFORM_BUFFER, 0, State->BoneBuffer);
             }

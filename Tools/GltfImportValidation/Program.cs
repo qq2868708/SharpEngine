@@ -56,6 +56,60 @@ try
     Check(StaticMesh.Positions.Count == 4, $"Imported static quad must have 4 positions, got {StaticMesh.Positions.Count}.");
     Check(StaticMesh.Indices.Count == 6, $"Imported static quad must have 6 indices, got {StaticMesh.Indices.Count}.");
     Check(StaticMesh.Uvs is not null && StaticMesh.Uvs.Count == 4, "Imported static mesh must preserve TEXCOORD_0 UVs.");
+    Check(StaticMesh.Normals is not null && StaticMesh.Normals.Count == 4, "Imported static mesh must preserve NORMAL vectors.");
+    Check(MathF.Abs(StaticMesh.Normals![1].X - 0.6f) < 1e-4f &&
+        MathF.Abs(StaticMesh.Normals[1].Y) < 1e-4f &&
+        MathF.Abs(StaticMesh.Normals[1].Z - 0.8f) < 1e-4f,
+        $"Imported static mesh normal[1] must round-trip (0.6, 0, 0.8), got ({StaticMesh.Normals[1].X}, {StaticMesh.Normals[1].Y}, {StaticMesh.Normals[1].Z}).");
+    var StaticMeshDesc = StaticMesh.ToMeshDescription();
+    Check(StaticMeshDesc.Normals is not null && StaticMeshDesc.Normals.Count == 4 &&
+        MathF.Abs(StaticMeshDesc.Normals[1].X - 0.6f) < 1e-4f,
+        "StaticMeshAsset.ToMeshDescription() must forward Normals to MeshAssetDescription.");
+    var StaticMeshRoundTrip = StaticMeshAsset.Parse(StaticMesh.Serialize());
+    Check(StaticMeshRoundTrip.Normals is not null && StaticMeshRoundTrip.Normals.Count == 4 &&
+        MathF.Abs(StaticMeshRoundTrip.Normals[2].Y - 0.6f) < 1e-4f &&
+        MathF.Abs(StaticMeshRoundTrip.Normals[2].Z - 0.8f) < 1e-4f,
+        "StaticMeshAsset JSON serialize/parse must round-trip Normals.");
+    var StaticNormalsMismatchRejected = false;
+    try
+    {
+        _ = new StaticMeshAsset(
+            "project://test/bad-normals",
+            "BadNormals",
+            "Custom",
+            "Y-up",
+            StaticMesh.Positions,
+            StaticMesh.Indices,
+            Normals: [new AssetVector3(0.0f, 1.0f, 0.0f)]);
+    }
+    catch (InvalidDataException)
+    {
+        StaticNormalsMismatchRejected = true;
+    }
+    Check(StaticNormalsMismatchRejected, "StaticMeshAsset must reject normals whose length differs from positions.");
+    var StaticNonFiniteNormalRejected = false;
+    try
+    {
+        _ = new StaticMeshAsset(
+            "project://test/nan-normals",
+            "NanNormals",
+            "Custom",
+            "Y-up",
+            StaticMesh.Positions,
+            StaticMesh.Indices,
+            Normals:
+            [
+                new AssetVector3(float.NaN, 0.0f, 1.0f),
+                new AssetVector3(0.0f, 0.0f, 1.0f),
+                new AssetVector3(0.0f, 0.0f, 1.0f),
+                new AssetVector3(0.0f, 0.0f, 1.0f),
+            ]);
+    }
+    catch (InvalidDataException)
+    {
+        StaticNonFiniteNormalRejected = true;
+    }
+    Check(StaticNonFiniteNormalRejected, "StaticMeshAsset must reject non-finite normals.");
     Check(StaticMesh.SourcePath is null && StaticMesh.SourceSha256 is null, "glTF static mesh must keep FBX provenance fields null.");
     // Verify node hierarchy translation (1, 2, 3) was baked into vertex 0 (originally (0, 0, 0)).
     Check(MathF.Abs(StaticMesh.Positions[0].X - 1.0f) < 1e-4f &&
@@ -111,6 +165,28 @@ try
     Check(ExternalResult.PrimaryStaticMeshId is not null && ExternalResult.TextureIds!.Count == 1,
         "Text .gltf must produce static mesh and extracted external PNG texture.");
 
+    Registry = AssetRegistry.Load(EngineRoot, ProjectRoot, ProjectManifest);
+    var TextQuadMesh = AssetContent.LoadStaticMesh(Registry, ExternalResult.PrimaryStaticMeshId!);
+    Check(TextQuadMesh.Normals is null, "Static mesh imported without NORMAL attribute must leave Normals null.");
+    var TextQuadRawJson = JsonNode.Parse(File.ReadAllText(Registry.ResolvePath(Registry.Find(ExternalResult.PrimaryStaticMeshId!)!)!))!.AsObject();
+    Check(!TextQuadRawJson.ContainsKey("normals"), "StaticMeshAsset without Normals must omit 'normals' from JSON.");
+
+    // 2b. Non-uniform scaled static mesh inverse-transpose NORMAL transformation
+    var ScaledNormalGlbPath = Path.Combine(SourceDir, "scaled_normals.glb");
+    WriteNonUniformScaledNormalGlb(ScaledNormalGlbPath);
+    var ScaledNormalResult = GltfImporter.ImportToProject(ScaledNormalGlbPath, ProjectRoot, "Imported/ScaledNormal", "ScaledTri");
+    Check(ScaledNormalResult.Success && ScaledNormalResult.PrimaryStaticMeshId is not null,
+        $"Non-uniform scaled normal GLB must import: {ScaledNormalResult.Code} {ScaledNormalResult.Message}");
+    Registry = AssetRegistry.Load(EngineRoot, ProjectRoot, ProjectManifest);
+    var ScaledNormalMesh = AssetContent.LoadStaticMesh(Registry, ScaledNormalResult.PrimaryStaticMeshId!);
+    Check(ScaledNormalMesh.Normals is not null && ScaledNormalMesh.Normals.Count == 3,
+        "Non-uniform scaled mesh must preserve 3 normals.");
+    var ExpectedScaledNormal = Vector3.Normalize(new Vector3(-0.5f, 1.0f, 0.0f));
+    Check(MathF.Abs(ScaledNormalMesh.Normals![0].X - ExpectedScaledNormal.X) < 1e-4f &&
+        MathF.Abs(ScaledNormalMesh.Normals[0].Y - ExpectedScaledNormal.Y) < 1e-4f &&
+        MathF.Abs(ScaledNormalMesh.Normals[0].Z - ExpectedScaledNormal.Z) < 1e-4f,
+        $"Static NORMAL under non-uniform scale (2,1,1) must use inverse-transpose ({ExpectedScaledNormal.X:F4}, {ExpectedScaledNormal.Y:F4}, 0), got ({ScaledNormalMesh.Normals[0].X:F4}, {ScaledNormalMesh.Normals[0].Y:F4}, {ScaledNormalMesh.Normals[0].Z:F4}).");
+
     var MaliciousGltfPath = Path.Combine(ExternalGltfDir, "traversal.gltf");
     File.WriteAllText(MaliciousGltfPath, """
     {
@@ -142,6 +218,30 @@ try
     var LoadedSkinnedMesh = AssetContent.LoadSkeletalMesh(Registry, SkinnedResult.PrimarySkeletalMeshId!);
     Check(LoadedSkinnedMesh.Uvs is not null && LoadedSkinnedMesh.Uvs.Count == LoadedSkinnedMesh.Positions.Count,
         "Imported skeletal mesh must include UVs.");
+    Check(LoadedSkinnedMesh.Normals is not null && LoadedSkinnedMesh.Normals.Count == LoadedSkinnedMesh.Positions.Count,
+        "Imported skeletal mesh must include NORMAL vectors.");
+    Check(MathF.Abs(LoadedSkinnedMesh.Normals![1].X - 0.6f) < 1e-4f &&
+        MathF.Abs(LoadedSkinnedMesh.Normals[1].Y) < 1e-4f &&
+        MathF.Abs(LoadedSkinnedMesh.Normals[1].Z - 0.8f) < 1e-4f,
+        $"Imported skeletal mesh normal[1] must round-trip (0.6, 0, 0.8), got ({LoadedSkinnedMesh.Normals[1].X}, {LoadedSkinnedMesh.Normals[1].Y}, {LoadedSkinnedMesh.Normals[1].Z}).");
+    var SkinnedNormalsMismatchRejected = false;
+    try
+    {
+        _ = new SkeletalMeshAsset(
+            "project://test/bad-skinned-normals",
+            "BadSkinnedNormals",
+            LoadedSkinnedMesh.SkeletonId,
+            LoadedSkinnedMesh.Bones,
+            LoadedSkinnedMesh.Positions,
+            LoadedSkinnedMesh.Indices,
+            LoadedSkinnedMesh.Influences,
+            Normals: [new AssetVector3(0.0f, 1.0f, 0.0f)]);
+    }
+    catch (InvalidDataException)
+    {
+        SkinnedNormalsMismatchRejected = true;
+    }
+    Check(SkinnedNormalsMismatchRejected, "SkeletalMeshAsset must reject normals whose length differs from positions.");
     Check(LoadedSkinnedMesh.Influences.Count == LoadedSkinnedMesh.Positions.Count,
         "Imported skeletal mesh must have one BoneInfluences entry per vertex.");
     foreach (var Influence in LoadedSkinnedMesh.Influences)
@@ -156,6 +256,12 @@ try
     Check(LoadedAnim.Duration >= 0.5 - 1e-4 && LoadedAnim.SampleRate == 30.0f,
         $"Imported animation must have duration >= 0.5 and sampleRate 30, got {LoadedAnim.Duration} / {LoadedAnim.SampleRate}.");
     Check(LoadedAnim.Tracks.Count == 1, $"Imported animation must have 1 animated bone track, got {LoadedAnim.Tracks.Count}.");
+    Check(LoadedAnim.Tracks[0].Interpolation == AnimationInterpolation.Linear,
+        "LINEAR glTF animation track must import with AnimationInterpolation.Linear.");
+    var LinearAnimJson = JsonNode.Parse(File.ReadAllText(Registry.ResolvePath(Registry.Find(SkinnedResult.AnimationIds[0])!)!))!.AsObject();
+    var LinearTrackJson = LinearAnimJson["tracks"]![0]!.AsObject();
+    Check(!LinearTrackJson.ContainsKey("interpolation"),
+        "Linear BoneTrack must omit 'interpolation' from JSON for byte-identical round-trips.");
     Check(LoadedAnim.Tracks[0].Keyframes.Count == 3,
         $"Track keyframe count must be union of translation [0, 0.5] and rotation [0, 0.25, 0.5] = 3, got {LoadedAnim.Tracks[0].Keyframes.Count}.");
 
@@ -165,10 +271,97 @@ try
     var FrameState = SkeletonInst.Prepare("hero-entity", "hero-comp", SampledPose, "OK");
     Check(FrameState.Positions.Count == LoadedSkinnedMesh.Positions.Count, "Skinned pose evaluation must produce finite vertex positions.");
 
-    // 4. Cook pipeline verification with imported static PBR + skeletal + animation assets
+    // 3b. Milestone C advanced glTF features: bind-adjusted skinned NORMAL, UNSIGNED_SHORT joints,
+    // normalized UNSIGNED_BYTE weights, STEP interpolation, CUBICSPLINE Hermite resampling, mixed STEP+LINEAR
+    var AdvancedGlbPath = Path.Combine(SourceDir, "milestone_c_skinned.glb");
+    WriteMilestoneCSkinnedFeaturesGlb(AdvancedGlbPath);
+    var AdvancedResult = GltfImporter.ImportToProject(AdvancedGlbPath, ProjectRoot, "Imported/Advanced", "RigC");
+    Check(AdvancedResult.Success, $"Milestone C skinned GLB import must succeed: {AdvancedResult.Code} {AdvancedResult.Message}");
+    Check(AdvancedResult.PrimarySkeletalMeshId is not null &&
+        AdvancedResult.AnimationIds is not null && AdvancedResult.AnimationIds.Count == 3,
+        $"Milestone C GLB must emit skeletal mesh + 3 animations (STEP, CUBICSPLINE, Mixed), got {AdvancedResult.AnimationIds?.Count ?? 0}.");
+
+    Registry = AssetRegistry.Load(EngineRoot, ProjectRoot, ProjectManifest);
+    var AdvancedMesh = AssetContent.LoadSkeletalMesh(Registry, AdvancedResult.PrimarySkeletalMeshId!);
+    Check(AdvancedMesh.Normals is not null && AdvancedMesh.Normals.Count == 4,
+        "Milestone C skinned mesh must import 4 normals.");
+    // Vertex 0 is 100% bound to bone 0 (identity bind-adjust): normal (0, 0, 1) stays (0, 0, 1).
+    Check(MathF.Abs(AdvancedMesh.Normals![0].X) < 1e-4f &&
+        MathF.Abs(AdvancedMesh.Normals[0].Y) < 1e-4f &&
+        MathF.Abs(AdvancedMesh.Normals[0].Z - 1.0f) < 1e-4f,
+        $"Skinned normal[0] under identity bind-adjust must stay (0,0,1), got ({AdvancedMesh.Normals[0].X}, {AdvancedMesh.Normals[0].Y}, {AdvancedMesh.Normals[0].Z}).");
+    // Vertex 3 is 100% bound to bone 1 (90-degree Z bind-adjust): local normal (1, 0, 0) rotates to (0, 1, 0).
+    Check(MathF.Abs(AdvancedMesh.Normals[3].X) < 1e-4f &&
+        MathF.Abs(AdvancedMesh.Normals[3].Y - 1.0f) < 1e-4f &&
+        MathF.Abs(AdvancedMesh.Normals[3].Z) < 1e-4f,
+        $"Skinned normal[3] under 90-deg Z bind-adjust must rotate (1,0,0) -> (0,1,0), got ({AdvancedMesh.Normals[3].X}, {AdvancedMesh.Normals[3].Y}, {AdvancedMesh.Normals[3].Z}).");
+    // Vertex 2 uses UNSIGNED_SHORT joints [1, 0, 0, 0] and normalized UNSIGNED_BYTE weights [204, 51, 0, 0] -> 0.8 and 0.2.
+    Check(AdvancedMesh.Influences[2].BoneIndices.Count == 2 &&
+        AdvancedMesh.Influences[2].BoneIndices[0] == 1 &&
+        AdvancedMesh.Influences[2].BoneIndices[1] == 0 &&
+        MathF.Abs(AdvancedMesh.Influences[2].Weights[0] - 0.8f) < 0.01f &&
+        MathF.Abs(AdvancedMesh.Influences[2].Weights[1] - 0.2f) < 0.01f,
+        $"UNSIGNED_SHORT joints + normalized UNSIGNED_BYTE weights must decode to bone 1 (0.8) and bone 0 (0.2).");
+
+    var StepAnimId = AdvancedResult.AnimationIds![0];
+    var CubicAnimId = AdvancedResult.AnimationIds[1];
+    var MixedAnimId = AdvancedResult.AnimationIds[2];
+
+    var StepAnim = AssetContent.LoadSkeletalAnimation(Registry, StepAnimId);
+    Check(StepAnim.Tracks.Count == 1 && StepAnim.Tracks[0].Interpolation == AnimationInterpolation.Step,
+        "Pure STEP glTF animation must import with AnimationInterpolation.Step.");
+    var StepAnimRawJson = JsonNode.Parse(File.ReadAllText(Registry.ResolvePath(Registry.Find(StepAnimId)!)!))!.AsObject();
+    Check(string.Equals(StepAnimRawJson["tracks"]![0]!["interpolation"]?.GetValue<string>(), "Step", StringComparison.Ordinal),
+        "Step BoneTrack must serialize '\"interpolation\": \"Step\"' in JSON.");
+    var StepRoundTrip = SkeletalAnimationAsset.Parse(StepAnim.Serialize());
+    Check(StepRoundTrip.Tracks[0].Interpolation == AnimationInterpolation.Step,
+        "SkeletalAnimationAsset JSON round-trip must preserve AnimationInterpolation.Step.");
+    Check(MathF.Abs(StepAnim.Sample(0.0).Get("Arm").Position.Y - 1.0f) < 1e-4f &&
+        MathF.Abs(StepAnim.Sample(0.25).Get("Arm").Position.Y - 1.0f) < 1e-4f &&
+        MathF.Abs(StepAnim.Sample(0.49).Get("Arm").Position.Y - 1.0f) < 1e-4f &&
+        MathF.Abs(StepAnim.Sample(0.5).Get("Arm").Position.Y - 3.0f) < 1e-4f &&
+        MathF.Abs(StepAnim.Sample(0.75).Get("Arm").Position.Y - 3.0f) < 1e-4f &&
+        MathF.Abs(StepAnim.Sample(1.0).Get("Arm").Position.Y - 5.0f) < 1e-4f,
+        "STEP track must hold each keyframe constant until the exact next keyframe time.");
+
+    var CubicAnim = AssetContent.LoadSkeletalAnimation(Registry, CubicAnimId);
+    Check(CubicAnim.Tracks.Count == 1 && CubicAnim.Tracks[0].Keyframes.Count >= 30,
+        $"Curved CUBICSPLINE over 1.0s must resample at 30 Hz (>= 30 keyframes), got {CubicAnim.Tracks[0].Keyframes.Count}.");
+    var CubicPoseQuarter = CubicAnim.Sample(0.25).Get("Arm");
+    var CubicPoseMid = CubicAnim.Sample(0.5).Get("Arm");
+    var CubicPoseThreeQuarter = CubicAnim.Sample(0.75).Get("Arm");
+    Check(MathF.Abs(CubicPoseQuarter.Position.Y - 1.125f) < 0.01f &&
+        MathF.Abs(CubicPoseMid.Position.Y - 1.5f) < 1e-4f &&
+        MathF.Abs(CubicPoseThreeQuarter.Position.Y - 1.125f) < 0.01f,
+        $"CUBICSPLINE translation Hermite arch must match Y(0.25)=1.125, Y(0.5)=1.5, Y(0.75)=1.125, got ({CubicPoseQuarter.Position.Y:F4}, {CubicPoseMid.Position.Y:F4}, {CubicPoseThreeQuarter.Position.Y:F4}).");
+    var ExpectedCubicRotMid = Quaternion.Normalize(new Quaternion(0.0f, 0.0f, 1.0f, 1.0f));
+    var CubicRotMidDot = MathF.Abs(Quaternion.Dot(CubicPoseMid.Rotation, ExpectedCubicRotMid));
+    Check(CubicRotMidDot > 0.9999f,
+        $"CUBICSPLINE rotation Hermite curve at t=0.5 must reach 90-deg Z rotation (dot > 0.9999), got dot={CubicRotMidDot:F6}.");
+
+    var MixedAnim = AssetContent.LoadSkeletalAnimation(Registry, MixedAnimId);
+    Check(MixedAnim.Tracks.Count == 1 && MixedAnim.Tracks[0].Interpolation == AnimationInterpolation.Linear,
+        "Mixed STEP + LINEAR channels on one bone must merge into a Linear track with pre-step hold keys.");
+    var MixedMid = MixedAnim.Sample(0.25).Get("Arm");
+    var MixedEnd = MixedAnim.Sample(0.5).Get("Arm");
+    var ExpectedMixedRotMid = Quaternion.CreateFromAxisAngle(Vector3.UnitZ, 0.5f);
+    Check(MathF.Abs(MixedMid.Position.Y - 1.0f) < 1e-4f &&
+        MathF.Abs(Quaternion.Dot(MixedMid.Rotation, ExpectedMixedRotMid)) > 0.999f &&
+        MathF.Abs(MixedEnd.Position.Y - 3.0f) < 1e-4f,
+        $"Mixed STEP+LINEAR track at t=0.25 must hold translation Y=1.0 while interpolating rotation to 0.5 rad, got Y={MixedMid.Position.Y:F4}.");
+
+    // 4. Cook pipeline verification with imported static PBR + skeletal + animation assets (including Normals + Step)
     WriteCookWorld(ProjectRoot, StaticResult.PrimaryStaticMeshId!, OpaqueMaterialId,
-        SkinnedResult.PrimarySkeletalMeshId!, SkinnedResult.AnimationIds[0]);
-    RunCookVerification(EngineRoot, ProjectManifest, Path.Combine(ValidationRoot, "CookOutput"), Check);
+        SkinnedResult.PrimarySkeletalMeshId!, SkinnedResult.AnimationIds[0],
+        AdvancedResult.PrimarySkeletalMeshId!, StepAnimId);
+    RunCookVerification(
+        EngineRoot,
+        ProjectManifest,
+        Path.Combine(ValidationRoot, "CookOutput"),
+        StaticResult.PrimaryStaticMeshId!,
+        SkinnedResult.PrimarySkeletalMeshId!,
+        StepAnimId,
+        Check);
 
     // 5. EditorRuntime.ImportGltfAsset + MCP assets.import-gltf verification
     VerifyEditorMcpImportAndTransientDebugDraw(EngineRoot, ProjectRoot, ProjectManifest, StaticGlbPath, Check);
@@ -530,7 +723,14 @@ static void VerifySceneDebugDrawer(Action<bool, string> Check)
         "WorldViewportRenderer.BuildOverlayFrame must append all enabled debug draw lines cleanly.");
 }
 
-static void RunCookVerification(string EngineRoot, string ProjectManifest, string OutputRoot, Action<bool, string> Check)
+static void RunCookVerification(
+    string EngineRoot,
+    string ProjectManifest,
+    string OutputRoot,
+    string StaticMeshId,
+    string SkeletalMeshId,
+    string StepAnimationId,
+    Action<bool, string> Check)
 {
     var CookProject = Path.Combine(EngineRoot, "Tools", "ProjectCook", "SharpEngine.ProjectCook.csproj");
     var Build = RunProcess("dotnet", ["build", CookProject, "-c", "Debug"], EngineRoot);
@@ -548,6 +748,51 @@ static void RunCookVerification(string EngineRoot, string ProjectManifest, strin
         "Cook manifest must include imported static PBR glTF assets.");
     Check(CookManifestText.Contains("project://imported/character/", StringComparison.OrdinalIgnoreCase),
         "Cook manifest must include imported skeletal & animation glTF assets.");
+
+    var ManifestJson = JsonNode.Parse(CookManifestText)!.AsObject();
+    var CookedEntries = ManifestJson["assets"]!.AsArray();
+    string? FindCookedAssetPath(string TargetAssetId)
+    {
+        foreach (var Item in CookedEntries)
+        {
+            var EntryObj = Item!.AsObject();
+            var IdValue = EntryObj["id"]?.GetValue<string>();
+            if (string.Equals(IdValue, TargetAssetId, StringComparison.OrdinalIgnoreCase))
+            {
+                var CookedPath = EntryObj["cookedPath"]!.GetValue<string>();
+                return Path.Combine(OutputRoot, "Project", "Content", CookedPath.Replace('/', Path.DirectorySeparatorChar));
+            }
+        }
+        return null;
+    }
+
+    var CookedStaticPath = FindCookedAssetPath(StaticMeshId);
+    Check(CookedStaticPath is not null && File.Exists(CookedStaticPath),
+        $"Cooked static mesh file must exist for '{StaticMeshId}'.");
+    var CookedStaticMesh = StaticMeshAsset.Parse(File.ReadAllText(CookedStaticPath!), CookedStaticPath!);
+    Check(CookedStaticMesh.Normals is not null && CookedStaticMesh.Normals.Count == 4 &&
+        MathF.Abs(CookedStaticMesh.Normals[1].X - 0.6f) < 1e-4f &&
+        MathF.Abs(CookedStaticMesh.Normals[1].Z - 0.8f) < 1e-4f,
+        "Cook must preserve authored smooth Normals on StaticMeshAsset.");
+
+    var CookedSkeletalPath = FindCookedAssetPath(SkeletalMeshId);
+    Check(CookedSkeletalPath is not null && File.Exists(CookedSkeletalPath),
+        $"Cooked skeletal mesh file must exist for '{SkeletalMeshId}'.");
+    var CookedSkeletalMesh = SkeletalMeshAsset.Parse(File.ReadAllText(CookedSkeletalPath!), CookedSkeletalPath!);
+    Check(CookedSkeletalMesh.Normals is not null && CookedSkeletalMesh.Normals.Count == 4 &&
+        MathF.Abs(CookedSkeletalMesh.Normals[1].X - 0.6f) < 1e-4f &&
+        MathF.Abs(CookedSkeletalMesh.Normals[1].Z - 0.8f) < 1e-4f,
+        "Cook must preserve authored smooth Normals on SkeletalMeshAsset.");
+
+    var CookedStepAnimPath = FindCookedAssetPath(StepAnimationId);
+    Check(CookedStepAnimPath is not null && File.Exists(CookedStepAnimPath),
+        $"Cooked STEP skeletal animation file must exist for '{StepAnimationId}'.");
+    var CookedStepAnim = SkeletalAnimationAsset.Parse(File.ReadAllText(CookedStepAnimPath!), CookedStepAnimPath!);
+    Check(CookedStepAnim.Tracks.Count == 1 &&
+        CookedStepAnim.Tracks[0].Interpolation == AnimationInterpolation.Step &&
+        MathF.Abs(CookedStepAnim.Sample(0.25).Get("Arm").Position.Y - 1.0f) < 1e-4f &&
+        MathF.Abs(CookedStepAnim.Sample(0.5).Get("Arm").Position.Y - 3.0f) < 1e-4f,
+        "Cook must preserve AnimationInterpolation.Step on SkeletalAnimationAsset tracks.");
 }
 
 static string CreateFixtureProject(string EngineRoot, string ProjectRoot)
@@ -644,7 +889,9 @@ static void WriteCookWorld(
     string StaticMeshId,
     string MaterialId,
     string SkeletalMeshId,
-    string AnimationId)
+    string AnimationId,
+    string StepSkeletalMeshId,
+    string StepAnimationId)
 {
     var Components = ComponentRegistry.CreateBuiltin();
     var Scene = new SceneData
@@ -673,6 +920,15 @@ static void WriteCookWorld(
     var AnimatorComp = ComponentRecord.Create(Components.Find("engine.animator")!, Components);
     AnimatorComp.State["Clip"] = AnimationId;
     SkinnedEntity.Components.Add(AnimatorComp);
+
+    var StepEntity = Scene.CreateEntity(Components, "ImportedStepHero");
+    StepEntity.EntityId = "imported-step-hero";
+    var StepSkinnedComp = ComponentRecord.Create(Components.Find("engine.skeletal-mesh")!, Components);
+    StepSkinnedComp.State["Mesh"] = StepSkeletalMeshId;
+    StepEntity.Components.Add(StepSkinnedComp);
+    var StepAnimatorComp = ComponentRecord.Create(Components.Find("engine.animator")!, Components);
+    StepAnimatorComp.State["Clip"] = StepAnimationId;
+    StepEntity.Components.Add(StepAnimatorComp);
 
     File.WriteAllText(Path.Combine(ProjectRoot, "Content", "Worlds", "Main.sworld"), Scene.Serialize());
 }
@@ -704,6 +960,12 @@ static void WriteStaticPbrGlb(string OutputPath)
         1.0f, 1.0f,
         0.0f, 1.0f,
     ]);
+    var Normals = PackFloats([
+        0.0f, 0.0f, 1.0f,
+        0.6f, 0.0f, 0.8f,
+        0.0f, 0.6f, 0.8f,
+        -0.6f, 0.0f, 0.8f,
+    ]);
     var Indices = PackUInt16([0, 1, 2, 0, 2, 3]);
     var AlbedoPng = CreateMinimalPng2x2(220, 120, 40, 255);
     var NormalPng = CreateMinimalPng2x2(128, 128, 255, 255);
@@ -713,6 +975,7 @@ static void WriteStaticPbrGlb(string OutputPath)
     var IdxOffset = AppendAligned(Indices, out var IdxLen);
     var AlbedoOffset = AppendAligned(AlbedoPng, out var AlbedoLen);
     var NormalOffset = AppendAligned(NormalPng, out var NormalLen);
+    var MeshNormalOffset = AppendAligned(Normals, out var MeshNormalLen);
     while ((Bin.Position & 3) != 0)
     {
         Bin.WriteByte(0);
@@ -760,6 +1023,7 @@ static void WriteStaticPbrGlb(string OutputPath)
                         {
                             ["POSITION"] = 0,
                             ["TEXCOORD_0"] = 1,
+                            ["NORMAL"] = 3,
                         },
                         ["indices"] = 2,
                         ["material"] = 0,
@@ -777,6 +1041,7 @@ static void WriteStaticPbrGlb(string OutputPath)
                         {
                             ["POSITION"] = 0,
                             ["TEXCOORD_0"] = 1,
+                            ["NORMAL"] = 3,
                         },
                         ["indices"] = 2,
                         ["material"] = 1,
@@ -841,12 +1106,14 @@ static void WriteStaticPbrGlb(string OutputPath)
             new JsonObject { ["buffer"] = 0, ["byteOffset"] = IdxOffset, ["byteLength"] = IdxLen },
             new JsonObject { ["buffer"] = 0, ["byteOffset"] = AlbedoOffset, ["byteLength"] = AlbedoLen },
             new JsonObject { ["buffer"] = 0, ["byteOffset"] = NormalOffset, ["byteLength"] = NormalLen },
+            new JsonObject { ["buffer"] = 0, ["byteOffset"] = MeshNormalOffset, ["byteLength"] = MeshNormalLen },
         },
         ["accessors"] = new JsonArray
         {
             new JsonObject { ["bufferView"] = 0, ["componentType"] = 5126, ["count"] = 4, ["type"] = "VEC3" },
             new JsonObject { ["bufferView"] = 1, ["componentType"] = 5126, ["count"] = 4, ["type"] = "VEC2" },
             new JsonObject { ["bufferView"] = 2, ["componentType"] = 5123, ["count"] = 6, ["type"] = "SCALAR" },
+            new JsonObject { ["bufferView"] = 5, ["componentType"] = 5126, ["count"] = 4, ["type"] = "VEC3" },
         },
     };
 
@@ -952,6 +1219,12 @@ static void WriteSkinnedAnimatedGlb(string OutputPath)
         1.0f, 1.0f,
         0.0f, 1.0f,
     ]);
+    var Normals = PackFloats([
+        -0.6f, 0.0f, 0.8f,
+         0.6f, 0.0f, 0.8f,
+         0.0f, 0.6f, 0.8f,
+         0.0f, -0.6f, 0.8f,
+    ]);
     var Indices = PackUInt16([0, 1, 2, 0, 2, 3]);
     // Vertex 2 intentionally has duplicate joint index 1 and unnormalized weights to test deduplication + normalization!
     var Joints = new byte[]
@@ -999,6 +1272,7 @@ static void WriteSkinnedAnimatedGlb(string OutputPath)
     var TValOff = AppendAligned(TransValues, out var TValLen);
     var RTimeOff = AppendAligned(RotTimes, out var RTimeLen);
     var RValOff = AppendAligned(RotValues, out var RValLen);
+    var NormOff = AppendAligned(Normals, out var NormLen);
     while ((Bin.Position & 3) != 0)
     {
         Bin.WriteByte(0);
@@ -1053,6 +1327,7 @@ static void WriteSkinnedAnimatedGlb(string OutputPath)
                             ["TEXCOORD_0"] = 1,
                             ["JOINTS_0"] = 3,
                             ["WEIGHTS_0"] = 4,
+                            ["NORMAL"] = 10,
                         },
                         ["indices"] = 2,
                     },
@@ -1089,6 +1364,7 @@ static void WriteSkinnedAnimatedGlb(string OutputPath)
             new JsonObject { ["buffer"] = 0, ["byteOffset"] = TValOff, ["byteLength"] = TValLen },
             new JsonObject { ["buffer"] = 0, ["byteOffset"] = RTimeOff, ["byteLength"] = RTimeLen },
             new JsonObject { ["buffer"] = 0, ["byteOffset"] = RValOff, ["byteLength"] = RValLen },
+            new JsonObject { ["buffer"] = 0, ["byteOffset"] = NormOff, ["byteLength"] = NormLen },
         },
         ["accessors"] = new JsonArray
         {
@@ -1102,10 +1378,491 @@ static void WriteSkinnedAnimatedGlb(string OutputPath)
             new JsonObject { ["bufferView"] = 7, ["componentType"] = 5126, ["count"] = 2, ["type"] = "VEC3" },
             new JsonObject { ["bufferView"] = 8, ["componentType"] = 5126, ["count"] = 3, ["type"] = "SCALAR" },
             new JsonObject { ["bufferView"] = 9, ["componentType"] = 5126, ["count"] = 3, ["type"] = "VEC4" },
+            new JsonObject { ["bufferView"] = 10, ["componentType"] = 5126, ["count"] = 4, ["type"] = "VEC3" },
         },
     };
 
     WriteGlbFile(OutputPath, Root, BinBytes);
+}
+
+static void WriteNonUniformScaledNormalGlb(string OutputPath)
+{
+    var Bin = new MemoryStream();
+    int AppendAligned(byte[] Data, out int Length)
+    {
+        while ((Bin.Position & 3) != 0)
+        {
+            Bin.WriteByte(0);
+        }
+        var Offset = (int)Bin.Position;
+        Bin.Write(Data, 0, Data.Length);
+        Length = Data.Length;
+        return Offset;
+    }
+
+    var Positions = PackFloats([
+        0.0f, 0.0f, 0.0f,
+        1.0f, 1.0f, 0.0f,
+        0.0f, 0.0f, 1.0f,
+    ]);
+    var LocalNormal = Vector3.Normalize(new Vector3(-1.0f, 1.0f, 0.0f));
+    var Normals = PackFloats([
+        LocalNormal.X, LocalNormal.Y, LocalNormal.Z,
+        LocalNormal.X, LocalNormal.Y, LocalNormal.Z,
+        LocalNormal.X, LocalNormal.Y, LocalNormal.Z,
+    ]);
+    var Indices = PackUInt16([0, 1, 2]);
+
+    var PosOff = AppendAligned(Positions, out var PosLen);
+    var NormOff = AppendAligned(Normals, out var NormLen);
+    var IdxOff = AppendAligned(Indices, out var IdxLen);
+    while ((Bin.Position & 3) != 0)
+    {
+        Bin.WriteByte(0);
+    }
+    var BinBytes = Bin.ToArray();
+
+    var Root = new JsonObject
+    {
+        ["asset"] = new JsonObject
+        {
+            ["version"] = "2.0",
+        },
+        ["scene"] = 0,
+        ["scenes"] = new JsonArray
+        {
+            new JsonObject
+            {
+                ["nodes"] = new JsonArray(0),
+            },
+        },
+        ["nodes"] = new JsonArray
+        {
+            new JsonObject
+            {
+                ["name"] = "ScaledNode",
+                ["scale"] = new JsonArray(2.0f, 1.0f, 1.0f),
+                ["mesh"] = 0,
+            },
+        },
+        ["meshes"] = new JsonArray
+        {
+            new JsonObject
+            {
+                ["name"] = "SlopedTri",
+                ["primitives"] = new JsonArray
+                {
+                    new JsonObject
+                    {
+                        ["attributes"] = new JsonObject
+                        {
+                            ["POSITION"] = 0,
+                            ["NORMAL"] = 1,
+                        },
+                        ["indices"] = 2,
+                    },
+                },
+            },
+        },
+        ["buffers"] = new JsonArray
+        {
+            new JsonObject
+            {
+                ["byteLength"] = BinBytes.Length,
+            },
+        },
+        ["bufferViews"] = new JsonArray
+        {
+            new JsonObject
+            {
+                ["buffer"] = 0,
+                ["byteOffset"] = PosOff,
+                ["byteLength"] = PosLen,
+            },
+            new JsonObject
+            {
+                ["buffer"] = 0,
+                ["byteOffset"] = NormOff,
+                ["byteLength"] = NormLen,
+            },
+            new JsonObject
+            {
+                ["buffer"] = 0,
+                ["byteOffset"] = IdxOff,
+                ["byteLength"] = IdxLen,
+            },
+        },
+        ["accessors"] = new JsonArray
+        {
+            new JsonObject
+            {
+                ["bufferView"] = 0,
+                ["componentType"] = 5126,
+                ["count"] = 3,
+                ["type"] = "VEC3",
+            },
+            new JsonObject
+            {
+                ["bufferView"] = 1,
+                ["componentType"] = 5126,
+                ["count"] = 3,
+                ["type"] = "VEC3",
+            },
+            new JsonObject
+            {
+                ["bufferView"] = 2,
+                ["componentType"] = 5123,
+                ["count"] = 3,
+                ["type"] = "SCALAR",
+            },
+        },
+    };
+
+    WriteGlbFile(OutputPath, Root, BinBytes);
+}
+
+static void WriteMilestoneCSkinnedFeaturesGlb(string OutputPath)
+{
+    var Bin = new MemoryStream();
+    int AppendAligned(byte[] Data, out int Length)
+    {
+        while ((Bin.Position & 3) != 0)
+        {
+            Bin.WriteByte(0);
+        }
+        var Offset = (int)Bin.Position;
+        Bin.Write(Data, 0, Data.Length);
+        Length = Data.Length;
+        return Offset;
+    }
+
+    var Positions = PackFloats([
+        -0.5f, 0.0f, 0.0f,
+         0.5f, 0.0f, 0.0f,
+         0.5f, 2.0f, 0.0f,
+        -0.5f, 2.0f, 0.0f,
+    ]);
+    var Normals = PackFloats([
+        0.0f, 0.0f, 1.0f,
+        0.0f, 0.0f, 1.0f,
+        0.0f, 0.0f, 1.0f,
+        1.0f, 0.0f, 0.0f,
+    ]);
+    var Indices = PackUInt16([0, 1, 2, 0, 2, 3]);
+    // UNSIGNED_SHORT joints (componentType 5123)
+    var Joints = PackUInt16([
+        0, 0, 0, 0,
+        0, 0, 0, 0,
+        1, 0, 0, 0,
+        1, 0, 0, 0,
+    ]);
+    // Normalized UNSIGNED_BYTE weights (componentType 5121, normalized = true)
+    var Weights = new byte[]
+    {
+        255, 0, 0, 0,
+        255, 0, 0, 0,
+        204, 51, 0, 0,
+        255, 0, 0, 0,
+    };
+
+    // Bone 0 bind-adjust = Identity; Bone 1 bind-adjust = RotZ(+90 deg)
+    var IbmRoot = Matrix4x4.Identity;
+    var IbmArm = Matrix4x4.CreateRotationZ(MathF.PI * 0.5f) * Matrix4x4.CreateTranslation(0.0f, -1.0f, 0.0f);
+    var InverseBind = PackMatrices([IbmRoot, IbmArm]);
+
+    // Animation 0: STEP translation [0.0 -> (0,1,0), 0.5 -> (0,3,0), 1.0 -> (0,5,0)]
+    var StepTimes = PackFloats([0.0f, 0.5f, 1.0f]);
+    var StepTrans = PackFloats([
+        0.0f, 1.0f, 0.0f,
+        0.0f, 3.0f, 0.0f,
+        0.0f, 5.0f, 0.0f,
+    ]);
+
+    // Animation 1: CUBICSPLINE translation arch + CUBICSPLINE rotation curve over [0.0, 1.0]
+    var CubicTimes = PackFloats([0.0f, 1.0f]);
+    var CubicTrans = PackFloats([
+        0.0f, 0.0f, 0.0f,  0.0f, 0.0f, 0.0f,  0.0f, 6.0f, 0.0f,
+        0.0f, -6.0f, 0.0f, 0.0f, 0.0f, 0.0f,  0.0f, 0.0f, 0.0f,
+    ]);
+    var CubicRot = PackFloats([
+        0.0f, 0.0f, 0.0f, 0.0f,   0.0f, 0.0f, 0.0f, 1.0f,   0.0f, 0.0f, 4.0f, 0.0f,
+        0.0f, 0.0f, -4.0f, 0.0f,  0.0f, 0.0f, 0.0f, 1.0f,   0.0f, 0.0f, 0.0f, 0.0f,
+    ]);
+
+    // Animation 2: Mixed STEP translation + LINEAR rotation on the same bone over [0.0, 0.5]
+    var MixedTimes = PackFloats([0.0f, 0.5f]);
+    var MixedStepTrans = PackFloats([
+        0.0f, 1.0f, 0.0f,
+        0.0f, 3.0f, 0.0f,
+    ]);
+    var MixedQ0 = Quaternion.Identity;
+    var MixedQ1 = Quaternion.CreateFromAxisAngle(Vector3.UnitZ, 1.0f);
+    var MixedLinearRot = PackFloats([
+        MixedQ0.X, MixedQ0.Y, MixedQ0.Z, MixedQ0.W,
+        MixedQ1.X, MixedQ1.Y, MixedQ1.Z, MixedQ1.W,
+    ]);
+
+    var PosOff = AppendAligned(Positions, out var PosLen);
+    var NormOff = AppendAligned(Normals, out var NormLen);
+    var IdxOff = AppendAligned(Indices, out var IdxLen);
+    var JointOff = AppendAligned(Joints, out var JointLen);
+    var WeightOff = AppendAligned(Weights, out var WeightLen);
+    var IbmOff = AppendAligned(InverseBind, out var IbmLen);
+    var StepTOff = AppendAligned(StepTimes, out var StepTLen);
+    var StepVOff = AppendAligned(StepTrans, out var StepVLen);
+    var CubicTOff = AppendAligned(CubicTimes, out var CubicTLen);
+    var CubicTransOff = AppendAligned(CubicTrans, out var CubicTransLen);
+    var CubicRotOff = AppendAligned(CubicRot, out var CubicRotLen);
+    var MixedTOff = AppendAligned(MixedTimes, out var MixedTLen);
+    var MixedTransOff = AppendAligned(MixedStepTrans, out var MixedTransLen);
+    var MixedRotOff = AppendAligned(MixedLinearRot, out var MixedRotLen);
+    while ((Bin.Position & 3) != 0)
+    {
+        Bin.WriteByte(0);
+    }
+    var BinBytes = Bin.ToArray();
+
+    var Root = new JsonObject
+    {
+        ["asset"] = new JsonObject
+        {
+            ["version"] = "2.0",
+        },
+        ["scene"] = 0,
+        ["scenes"] = new JsonArray
+        {
+            new JsonObject
+            {
+                ["nodes"] = new JsonArray(0, 2),
+            },
+        },
+        ["nodes"] = new JsonArray
+        {
+            new JsonObject
+            {
+                ["name"] = "Root",
+                ["children"] = new JsonArray(1),
+            },
+            new JsonObject
+            {
+                ["name"] = "Arm",
+                ["translation"] = new JsonArray(0.0f, 1.0f, 0.0f),
+            },
+            new JsonObject
+            {
+                ["name"] = "RigCMeshNode",
+                ["mesh"] = 0,
+                ["skin"] = 0,
+            },
+        },
+        ["skins"] = new JsonArray
+        {
+            new JsonObject
+            {
+                ["name"] = "RigCSkeleton",
+                ["joints"] = new JsonArray(0, 1),
+                ["inverseBindMatrices"] = 5,
+            },
+        },
+        ["meshes"] = new JsonArray
+        {
+            new JsonObject
+            {
+                ["name"] = "RigCBody",
+                ["primitives"] = new JsonArray
+                {
+                    new JsonObject
+                    {
+                        ["attributes"] = new JsonObject
+                        {
+                            ["POSITION"] = 0,
+                            ["NORMAL"] = 1,
+                            ["JOINTS_0"] = 3,
+                            ["WEIGHTS_0"] = 4,
+                        },
+                        ["indices"] = 2,
+                    },
+                },
+            },
+        },
+        ["animations"] = new JsonArray
+        {
+            new JsonObject
+            {
+                ["name"] = "StepPose",
+                ["samplers"] = new JsonArray
+                {
+                    new JsonObject
+                    {
+                        ["input"] = 6,
+                        ["output"] = 7,
+                        ["interpolation"] = "STEP",
+                    },
+                },
+                ["channels"] = new JsonArray
+                {
+                    new JsonObject
+                    {
+                        ["sampler"] = 0,
+                        ["target"] = new JsonObject
+                        {
+                            ["node"] = 1,
+                            ["path"] = "translation",
+                        },
+                    },
+                },
+            },
+            new JsonObject
+            {
+                ["name"] = "CubicArch",
+                ["samplers"] = new JsonArray
+                {
+                    new JsonObject
+                    {
+                        ["input"] = 8,
+                        ["output"] = 9,
+                        ["interpolation"] = "CUBICSPLINE",
+                    },
+                    new JsonObject
+                    {
+                        ["input"] = 8,
+                        ["output"] = 10,
+                        ["interpolation"] = "CUBICSPLINE",
+                    },
+                },
+                ["channels"] = new JsonArray
+                {
+                    new JsonObject
+                    {
+                        ["sampler"] = 0,
+                        ["target"] = new JsonObject
+                        {
+                            ["node"] = 1,
+                            ["path"] = "translation",
+                        },
+                    },
+                    new JsonObject
+                    {
+                        ["sampler"] = 1,
+                        ["target"] = new JsonObject
+                        {
+                            ["node"] = 1,
+                            ["path"] = "rotation",
+                        },
+                    },
+                },
+            },
+            new JsonObject
+            {
+                ["name"] = "MixedStepLinear",
+                ["samplers"] = new JsonArray
+                {
+                    new JsonObject
+                    {
+                        ["input"] = 11,
+                        ["output"] = 12,
+                        ["interpolation"] = "STEP",
+                    },
+                    new JsonObject
+                    {
+                        ["input"] = 11,
+                        ["output"] = 13,
+                        ["interpolation"] = "LINEAR",
+                    },
+                },
+                ["channels"] = new JsonArray
+                {
+                    new JsonObject
+                    {
+                        ["sampler"] = 0,
+                        ["target"] = new JsonObject
+                        {
+                            ["node"] = 1,
+                            ["path"] = "translation",
+                        },
+                    },
+                    new JsonObject
+                    {
+                        ["sampler"] = 1,
+                        ["target"] = new JsonObject
+                        {
+                            ["node"] = 1,
+                            ["path"] = "rotation",
+                        },
+                    },
+                },
+            },
+        },
+        ["buffers"] = new JsonArray
+        {
+            new JsonObject
+            {
+                ["byteLength"] = BinBytes.Length,
+            },
+        },
+        ["bufferViews"] = new JsonArray
+        {
+            MakeBufferView(0, PosOff, PosLen),
+            MakeBufferView(0, NormOff, NormLen),
+            MakeBufferView(0, IdxOff, IdxLen),
+            MakeBufferView(0, JointOff, JointLen),
+            MakeBufferView(0, WeightOff, WeightLen),
+            MakeBufferView(0, IbmOff, IbmLen),
+            MakeBufferView(0, StepTOff, StepTLen),
+            MakeBufferView(0, StepVOff, StepVLen),
+            MakeBufferView(0, CubicTOff, CubicTLen),
+            MakeBufferView(0, CubicTransOff, CubicTransLen),
+            MakeBufferView(0, CubicRotOff, CubicRotLen),
+            MakeBufferView(0, MixedTOff, MixedTLen),
+            MakeBufferView(0, MixedTransOff, MixedTransLen),
+            MakeBufferView(0, MixedRotOff, MixedRotLen),
+        },
+        ["accessors"] = new JsonArray
+        {
+            MakeAccessor(0, 5126, 4, "VEC3"),
+            MakeAccessor(1, 5126, 4, "VEC3"),
+            MakeAccessor(2, 5123, 6, "SCALAR"),
+            MakeAccessor(3, 5123, 4, "VEC4"),
+            MakeAccessor(4, 5121, 4, "VEC4", Normalized: true),
+            MakeAccessor(5, 5126, 2, "MAT4"),
+            MakeAccessor(6, 5126, 3, "SCALAR"),
+            MakeAccessor(7, 5126, 3, "VEC3"),
+            MakeAccessor(8, 5126, 2, "SCALAR"),
+            MakeAccessor(9, 5126, 6, "VEC3"),
+            MakeAccessor(10, 5126, 6, "VEC4"),
+            MakeAccessor(11, 5126, 2, "SCALAR"),
+            MakeAccessor(12, 5126, 2, "VEC3"),
+            MakeAccessor(13, 5126, 2, "VEC4"),
+        },
+    };
+
+    WriteGlbFile(OutputPath, Root, BinBytes);
+}
+
+static JsonObject MakeBufferView(int Buffer, int ByteOffset, int ByteLength)
+{
+    return new JsonObject
+    {
+        ["buffer"] = Buffer,
+        ["byteOffset"] = ByteOffset,
+        ["byteLength"] = ByteLength,
+    };
+}
+
+static JsonObject MakeAccessor(int BufferView, int ComponentType, int Count, string Type, bool Normalized = false)
+{
+    var Result = new JsonObject
+    {
+        ["bufferView"] = BufferView,
+        ["componentType"] = ComponentType,
+        ["count"] = Count,
+        ["type"] = Type,
+    };
+    if (Normalized)
+    {
+        Result["normalized"] = true;
+    }
+    return Result;
 }
 
 static void WriteGlbFile(string PathValue, JsonObject Root, byte[] BinBytes)

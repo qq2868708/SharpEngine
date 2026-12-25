@@ -60,6 +60,7 @@ public static class GltfImporter
 
     private const double MinimumAnimationDuration = 1.0 / 30.0;
     private const float DefaultAnimationSampleRate = 30.0f;
+    private const double StepHoldEpsilon = 1e-4;
 
     public static GltfImportResult ImportToProject(
         string GltfPath,
@@ -1263,6 +1264,21 @@ public static class GltfImporter
                     }
                 }
 
+                Vector3[]? RawNormals = null;
+                var HasNormal = Primitive.Attributes.TryGetValue("NORMAL", out var NormalAccessorIndex);
+                if (HasNormal)
+                {
+                    var CandidateNormals = ReadVector3Accessor(Document, NormalAccessorIndex);
+                    if (CandidateNormals.Length == RawPositions.Length)
+                    {
+                        RawNormals = CandidateNormals;
+                    }
+                    else
+                    {
+                        Diagnostics.Add($"Ignored NORMAL attribute on mesh '{Mesh.Name}' primitive {PrimitiveIndex} because normal count ({CandidateNormals.Length}) does not match vertex count ({RawPositions.Length}).");
+                    }
+                }
+
                 string? DefaultMaterial = null;
                 string? ResolvedMaterialId = null;
                 var HasResolvedMaterial = Primitive.MaterialIndex.HasValue &&
@@ -1279,22 +1295,47 @@ public static class GltfImporter
                 {
                     var SkinData = ImportedSkins[Node.SkinIndex!.Value];
                     var Influences = ReadSkinInfluences(Document, Primitive, RawPositions.Length, SkinData.Bones.Count);
+                    Matrix4x4[]? BindAdjustMatrices = null;
+                    if (SkinData.InverseBindMatrices is not null)
+                    {
+                        BindAdjustMatrices = new Matrix4x4[SkinData.Bones.Count];
+                        for (var BoneIndex = 0; BoneIndex < SkinData.Bones.Count; BoneIndex++)
+                        {
+                            BindAdjustMatrices[BoneIndex] = SkinData.InverseBindMatrices[BoneIndex] * SkinData.BindModelMatrices[BoneIndex];
+                        }
+                    }
                     var SkinnedPositions = new AssetVector3[RawPositions.Length];
+                    AssetVector3[]? SkinnedNormals = RawNormals is not null ? new AssetVector3[RawPositions.Length] : null;
                     for (var Vertex = 0; Vertex < RawPositions.Length; Vertex++)
                     {
                         var Position = RawPositions[Vertex];
-                        if (SkinData.InverseBindMatrices is not null)
+                        if (BindAdjustMatrices is not null)
                         {
                             var Influence = Influences[Vertex];
                             var BindPosition = Vector3.Zero;
+                            var BlendedLinear = new Matrix4x4();
                             for (var Slot = 0; Slot < Influence.BoneIndices.Count; Slot++)
                             {
                                 var BoneIndex = Influence.BoneIndices[Slot];
                                 var Weight = Influence.Weights[Slot];
-                                var BindAdjust = SkinData.InverseBindMatrices[BoneIndex] * SkinData.BindModelMatrices[BoneIndex];
+                                var BindAdjust = BindAdjustMatrices[BoneIndex];
                                 BindPosition += Vector3.Transform(Position, BindAdjust) * Weight;
+                                if (SkinnedNormals is not null)
+                                {
+                                    BlendedLinear += BindAdjust * Weight;
+                                }
                             }
                             Position = BindPosition;
+                            if (SkinnedNormals is not null)
+                            {
+                                var NormalMatrix = ComputeNormalMatrix(BlendedLinear);
+                                var TransformedNormal = Vector3.TransformNormal(RawNormals![Vertex], NormalMatrix);
+                                SkinnedNormals[Vertex] = NormalizeNormalSafe(TransformedNormal);
+                            }
+                        }
+                        else if (SkinnedNormals is not null)
+                        {
+                            SkinnedNormals[Vertex] = NormalizeNormalSafe(RawNormals![Vertex]);
                         }
                         SkinnedPositions[Vertex] = new AssetVector3(Position.X, Position.Y, Position.Z);
                     }
@@ -1320,7 +1361,8 @@ public static class GltfImporter
                         DefaultMaterial,
                         sourcePath: null,
                         sourceSha256: null,
-                        Uvs: Uvs);
+                        Uvs: Uvs,
+                        Normals: SkinnedNormals);
                     var Serialized = SkeletalMesh.Serialize(indented: true) + "\n";
 
                     PendingWrites.Add(new PendingFileWrite(FullPath, null, Serialized));
@@ -1341,6 +1383,17 @@ public static class GltfImporter
                     {
                         var Transformed = Vector3.Transform(RawPositions[Vertex], WorldMatrix);
                         BakedPositions[Vertex] = new AssetVector3(Transformed.X, Transformed.Y, Transformed.Z);
+                    }
+                    AssetVector3[]? BakedNormals = null;
+                    if (RawNormals is not null)
+                    {
+                        var NormalMatrix = ComputeNormalMatrix(WorldMatrix);
+                        BakedNormals = new AssetVector3[RawNormals.Length];
+                        for (var Vertex = 0; Vertex < RawNormals.Length; Vertex++)
+                        {
+                            var TransformedNormal = Vector3.TransformNormal(RawNormals[Vertex], NormalMatrix);
+                            BakedNormals[Vertex] = NormalizeNormalSafe(TransformedNormal);
+                        }
                     }
                     var Indices = RawIndices;
                     if (WorldMatrix.GetDeterminant() < 0.0f)
@@ -1375,7 +1428,8 @@ public static class GltfImporter
                         sourcePath: null,
                         sourceSha256: null,
                         Sockets: null,
-                        Uvs: Uvs);
+                        Uvs: Uvs,
+                        Normals: BakedNormals);
                     var Serialized = StaticMesh.Serialize(indented: true) + "\n";
 
                     PendingWrites.Add(new PendingFileWrite(FullPath, null, Serialized));
@@ -1540,16 +1594,7 @@ public static class GltfImporter
             else if (Channel.Path == "rotation")
             {
                 var Values = ReadVector4Accessor(Document, Sampler.OutputAccessor);
-                var Quaternions = new Quaternion[Values.Length];
-                for (var Index = 0; Index < Values.Length; Index++)
-                {
-                    Quaternions[Index] = NormalizeQuaternionSafe(new Quaternion(
-                        Values[Index].X,
-                        Values[Index].Y,
-                        Values[Index].Z,
-                        Values[Index].W));
-                }
-                Group.Rotation = new SampledChannel<Quaternion>(Times, Quaternions, Sampler.Interpolation);
+                Group.Rotation = new SampledChannel<Vector4>(Times, Values, Sampler.Interpolation);
             }
             else if (Channel.Path == "scale")
             {
@@ -1567,10 +1612,21 @@ public static class GltfImporter
             var Group = Pair.Value;
             var Bone = Skin.Bones[BoneIndex];
 
+            var HasStepChannel = IsStepChannel(Group.Translation) ||
+                IsStepChannel(Group.Rotation) ||
+                IsStepChannel(Group.Scale);
+            var HasNonStepChannel = IsNonStepChannel(Group.Translation) ||
+                IsNonStepChannel(Group.Rotation) ||
+                IsNonStepChannel(Group.Scale);
+            var TrackInterpolation = HasStepChannel && !HasNonStepChannel
+                ? AnimationInterpolation.Step
+                : AnimationInterpolation.Linear;
+            var NeedsStepHoldKeys = HasStepChannel && HasNonStepChannel;
+
             var RawTimes = new List<double>();
-            CollectChannelTimes(Group.Translation, RawTimes);
-            CollectChannelTimes(Group.Rotation, RawTimes);
-            CollectChannelTimes(Group.Scale, RawTimes);
+            CollectVector3ChannelTimes(Group.Translation, RawTimes, NeedsStepHoldKeys);
+            CollectQuaternionChannelTimes(Group.Rotation, RawTimes, NeedsStepHoldKeys);
+            CollectVector3ChannelTimes(Group.Scale, RawTimes, NeedsStepHoldKeys);
             if (RawTimes.Count == 0)
             {
                 continue;
@@ -1595,13 +1651,13 @@ public static class GltfImporter
             foreach (var Time in UniqueTimes)
             {
                 var Position = Group.Translation is not null
-                    ? SampleVector3Channel(Group.Translation, (float)Time)
+                    ? SampleVector3Channel(Group.Translation, Time)
                     : Bone.BindTransform.Position;
                 var Rotation = Group.Rotation is not null
-                    ? SampleQuaternionChannel(Group.Rotation, (float)Time)
+                    ? SampleQuaternionChannel(Group.Rotation, Time)
                     : Bone.BindTransform.Rotation;
                 var Scale = Group.Scale is not null
-                    ? SampleVector3Channel(Group.Scale, (float)Time)
+                    ? SampleVector3Channel(Group.Scale, Time)
                     : Bone.BindTransform.Scale;
                 var Transform = SanitizeBoneTransform(Position, Rotation, Scale);
                 Keyframes.Add(new BoneKeyframe(Time, Transform));
@@ -1611,7 +1667,7 @@ public static class GltfImporter
                 }
             }
 
-            Tracks.Add(new BoneTrack($"track_{Bone.BoneId}", Bone.BoneId, Keyframes));
+            Tracks.Add(new BoneTrack($"track_{Bone.BoneId}", Bone.BoneId, Keyframes, TrackInterpolation));
         }
 
         if (Tracks.Count == 0)
@@ -1640,24 +1696,228 @@ public static class GltfImporter
         return new BuiltAnimationRecord(Asset, BareId, RelativePath, FullPath);
     }
 
-    private static void CollectChannelTimes<TValue>(SampledChannel<TValue>? Channel, List<double> Target)
+    private static bool IsStepChannel<TValue>(SampledChannel<TValue>? Channel)
+    {
+        return Channel is not null && string.Equals(Channel.Interpolation, "STEP", StringComparison.OrdinalIgnoreCase);
+    }
+
+    private static bool IsNonStepChannel<TValue>(SampledChannel<TValue>? Channel)
+    {
+        return Channel is not null && !string.Equals(Channel.Interpolation, "STEP", StringComparison.OrdinalIgnoreCase);
+    }
+
+    private static void CollectVector3ChannelTimes(SampledChannel<Vector3>? Channel, List<double> Target, bool EmitStepHoldKeys)
     {
         if (Channel is null)
         {
             return;
         }
-        foreach (var Time in Channel.Times)
+        var IsCubic = string.Equals(Channel.Interpolation, "CUBICSPLINE", StringComparison.OrdinalIgnoreCase);
+        var IsStep = string.Equals(Channel.Interpolation, "STEP", StringComparison.OrdinalIgnoreCase);
+        var Stride = IsCubic ? 3 : 1;
+        var Count = Math.Min(Channel.Times.Length, Channel.Values.Length / Stride);
+        for (var Index = 0; Index < Count; Index++)
         {
+            var Time = Channel.Times[Index];
             if (float.IsFinite(Time) && Time >= 0.0f)
             {
                 Target.Add(Time);
             }
         }
+        if (EmitStepHoldKeys && IsStep)
+        {
+            for (var Index = 1; Index < Count; Index++)
+            {
+                var LeftTime = Channel.Times[Index - 1];
+                var RightTime = Channel.Times[Index];
+                if (!float.IsFinite(LeftTime) || !float.IsFinite(RightTime) || LeftTime < 0.0f || RightTime <= LeftTime)
+                {
+                    continue;
+                }
+                var HoldTime = (double)RightTime - StepHoldEpsilon;
+                if (HoldTime > LeftTime + 1e-5 && RightTime - HoldTime > 1e-5)
+                {
+                    Target.Add(HoldTime);
+                }
+            }
+        }
+        if (IsCubic)
+        {
+            for (var Index = 1; Index < Count; Index++)
+            {
+                var LeftTime = Channel.Times[Index - 1];
+                var RightTime = Channel.Times[Index];
+                if (!float.IsFinite(LeftTime) || !float.IsFinite(RightTime) || LeftTime < 0.0f || RightTime <= LeftTime)
+                {
+                    continue;
+                }
+                if (!IsCubicVector3IntervalCurved(Channel, Index - 1, Index))
+                {
+                    continue;
+                }
+                var Delta = (double)RightTime - LeftTime;
+                var Subdivisions = Math.Max(2, (int)Math.Ceiling(Delta * DefaultAnimationSampleRate));
+                for (var Step = 1; Step < Subdivisions; Step++)
+                {
+                    Target.Add(LeftTime + Delta * Step / Subdivisions);
+                }
+            }
+        }
     }
 
-    private static Vector3 SampleVector3Channel(SampledChannel<Vector3> Channel, float Time)
+    private static void CollectQuaternionChannelTimes(SampledChannel<Vector4>? Channel, List<double> Target, bool EmitStepHoldKeys)
+    {
+        if (Channel is null)
+        {
+            return;
+        }
+        var IsCubic = string.Equals(Channel.Interpolation, "CUBICSPLINE", StringComparison.OrdinalIgnoreCase);
+        var IsStep = string.Equals(Channel.Interpolation, "STEP", StringComparison.OrdinalIgnoreCase);
+        var Stride = IsCubic ? 3 : 1;
+        var Count = Math.Min(Channel.Times.Length, Channel.Values.Length / Stride);
+        for (var Index = 0; Index < Count; Index++)
+        {
+            var Time = Channel.Times[Index];
+            if (float.IsFinite(Time) && Time >= 0.0f)
+            {
+                Target.Add(Time);
+            }
+        }
+        if (EmitStepHoldKeys && IsStep)
+        {
+            for (var Index = 1; Index < Count; Index++)
+            {
+                var LeftTime = Channel.Times[Index - 1];
+                var RightTime = Channel.Times[Index];
+                if (!float.IsFinite(LeftTime) || !float.IsFinite(RightTime) || LeftTime < 0.0f || RightTime <= LeftTime)
+                {
+                    continue;
+                }
+                var HoldTime = (double)RightTime - StepHoldEpsilon;
+                if (HoldTime > LeftTime + 1e-5 && RightTime - HoldTime > 1e-5)
+                {
+                    Target.Add(HoldTime);
+                }
+            }
+        }
+        if (IsCubic)
+        {
+            for (var Index = 1; Index < Count; Index++)
+            {
+                var LeftTime = Channel.Times[Index - 1];
+                var RightTime = Channel.Times[Index];
+                if (!float.IsFinite(LeftTime) || !float.IsFinite(RightTime) || LeftTime < 0.0f || RightTime <= LeftTime)
+                {
+                    continue;
+                }
+                if (!IsCubicQuaternionIntervalCurved(Channel, Index - 1, Index))
+                {
+                    continue;
+                }
+                var Delta = (double)RightTime - LeftTime;
+                var Subdivisions = Math.Max(2, (int)Math.Ceiling(Delta * DefaultAnimationSampleRate));
+                for (var Step = 1; Step < Subdivisions; Step++)
+                {
+                    Target.Add(LeftTime + Delta * Step / Subdivisions);
+                }
+            }
+        }
+    }
+
+    private static bool IsCubicVector3IntervalCurved(SampledChannel<Vector3> Channel, int LeftIndex, int RightIndex)
+    {
+        var DeltaTime = Channel.Times[RightIndex] - Channel.Times[LeftIndex];
+        var LeftValue = Channel.Values[LeftIndex * 3 + 1];
+        var OutTangent = Channel.Values[LeftIndex * 3 + 2];
+        var InTangent = Channel.Values[RightIndex * 3 + 0];
+        var RightValue = Channel.Values[RightIndex * 3 + 1];
+        float[] TestFactors = [0.25f, 0.5f, 0.75f];
+        for (var Index = 0; Index < TestFactors.Length; Index++)
+        {
+            var Factor = TestFactors[Index];
+            var Cubic = EvaluateCubicHermiteVector3(LeftValue, OutTangent, RightValue, InTangent, DeltaTime, Factor);
+            var Linear = Vector3.Lerp(LeftValue, RightValue, Factor);
+            if ((Cubic - Linear).LengthSquared() > 1e-8f)
+            {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static bool IsCubicQuaternionIntervalCurved(SampledChannel<Vector4> Channel, int LeftIndex, int RightIndex)
+    {
+        var DeltaTime = Channel.Times[RightIndex] - Channel.Times[LeftIndex];
+        var LeftRaw = Channel.Values[LeftIndex * 3 + 1];
+        var OutTangent = Channel.Values[LeftIndex * 3 + 2];
+        var InTangent = Channel.Values[RightIndex * 3 + 0];
+        var RightRaw = Channel.Values[RightIndex * 3 + 1];
+        var LeftQuat = NormalizeQuaternionSafe(ToQuaternion(LeftRaw));
+        var RightQuat = NormalizeQuaternionSafe(ToQuaternion(RightRaw));
+        float[] TestFactors = [0.25f, 0.5f, 0.75f];
+        for (var Index = 0; Index < TestFactors.Length; Index++)
+        {
+            var Factor = TestFactors[Index];
+            var Cubic = EvaluateCubicHermiteQuaternion(LeftRaw, OutTangent, RightRaw, InTangent, DeltaTime, Factor);
+            var Linear = NormalizeQuaternionSafe(Quaternion.Slerp(LeftQuat, RightQuat, Factor));
+            if (1.0f - MathF.Abs(Quaternion.Dot(Cubic, Linear)) > 1e-6f)
+            {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static Vector3 EvaluateCubicHermiteVector3(
+        Vector3 LeftValue,
+        Vector3 OutTangent,
+        Vector3 RightValue,
+        Vector3 InTangent,
+        float DeltaTime,
+        float Factor)
+    {
+        var Factor2 = Factor * Factor;
+        var Factor3 = Factor2 * Factor;
+        var H00 = 2.0f * Factor3 - 3.0f * Factor2 + 1.0f;
+        var H10 = Factor3 - 2.0f * Factor2 + Factor;
+        var H01 = -2.0f * Factor3 + 3.0f * Factor2;
+        var H11 = Factor3 - Factor2;
+        return LeftValue * H00 +
+            OutTangent * (H10 * DeltaTime) +
+            RightValue * H01 +
+            InTangent * (H11 * DeltaTime);
+    }
+
+    private static Quaternion EvaluateCubicHermiteQuaternion(
+        Vector4 LeftValue,
+        Vector4 OutTangent,
+        Vector4 RightValue,
+        Vector4 InTangent,
+        float DeltaTime,
+        float Factor)
+    {
+        var Factor2 = Factor * Factor;
+        var Factor3 = Factor2 * Factor;
+        var H00 = 2.0f * Factor3 - 3.0f * Factor2 + 1.0f;
+        var H10 = Factor3 - 2.0f * Factor2 + Factor;
+        var H01 = -2.0f * Factor3 + 3.0f * Factor2;
+        var H11 = Factor3 - Factor2;
+        var Blended = LeftValue * H00 +
+            OutTangent * (H10 * DeltaTime) +
+            RightValue * H01 +
+            InTangent * (H11 * DeltaTime);
+        return NormalizeQuaternionSafe(ToQuaternion(Blended));
+    }
+
+    private static Quaternion ToQuaternion(Vector4 Value)
+    {
+        return new Quaternion(Value.X, Value.Y, Value.Z, Value.W);
+    }
+
+    private static Vector3 SampleVector3Channel(SampledChannel<Vector3> Channel, double Time)
     {
         var IsCubic = string.Equals(Channel.Interpolation, "CUBICSPLINE", StringComparison.OrdinalIgnoreCase);
+        var IsStep = string.Equals(Channel.Interpolation, "STEP", StringComparison.OrdinalIgnoreCase);
         var Stride = IsCubic ? 3 : 1;
         var Offset = IsCubic ? 1 : 0;
         var Count = Math.Min(Channel.Times.Length, Channel.Values.Length / Stride);
@@ -1676,28 +1936,44 @@ public static class GltfImporter
 
         for (var Index = 1; Index < Count; Index++)
         {
-            var RightTime = Channel.Times[Index];
+            var RightTime = (double)Channel.Times[Index];
             if (Time > RightTime)
             {
                 continue;
             }
-            var LeftTime = Channel.Times[Index - 1];
+            if (Time == RightTime)
+            {
+                if (Index + 1 < Count && Channel.Times[Index + 1] == Channel.Times[Index])
+                {
+                    continue;
+                }
+                return Channel.Values[Index * Stride + Offset];
+            }
+            var LeftTime = (double)Channel.Times[Index - 1];
             var LeftValue = Channel.Values[(Index - 1) * Stride + Offset];
-            if (string.Equals(Channel.Interpolation, "STEP", StringComparison.OrdinalIgnoreCase) || RightTime <= LeftTime)
+            if (IsStep || RightTime <= LeftTime)
             {
                 return LeftValue;
             }
+            var DeltaTime = (float)(RightTime - LeftTime);
+            var Factor = Math.Clamp((float)((Time - LeftTime) / (RightTime - LeftTime)), 0.0f, 1.0f);
             var RightValue = Channel.Values[Index * Stride + Offset];
-            var Factor = Math.Clamp((Time - LeftTime) / (RightTime - LeftTime), 0.0f, 1.0f);
+            if (IsCubic)
+            {
+                var OutTangent = Channel.Values[(Index - 1) * 3 + 2];
+                var InTangent = Channel.Values[Index * 3 + 0];
+                return EvaluateCubicHermiteVector3(LeftValue, OutTangent, RightValue, InTangent, DeltaTime, Factor);
+            }
             return Vector3.Lerp(LeftValue, RightValue, Factor);
         }
 
         return Channel.Values[(Count - 1) * Stride + Offset];
     }
 
-    private static Quaternion SampleQuaternionChannel(SampledChannel<Quaternion> Channel, float Time)
+    private static Quaternion SampleQuaternionChannel(SampledChannel<Vector4> Channel, double Time)
     {
         var IsCubic = string.Equals(Channel.Interpolation, "CUBICSPLINE", StringComparison.OrdinalIgnoreCase);
+        var IsStep = string.Equals(Channel.Interpolation, "STEP", StringComparison.OrdinalIgnoreCase);
         var Stride = IsCubic ? 3 : 1;
         var Offset = IsCubic ? 1 : 0;
         var Count = Math.Min(Channel.Times.Length, Channel.Values.Length / Stride);
@@ -1707,32 +1983,49 @@ public static class GltfImporter
         }
         if (Count == 1 || Time <= Channel.Times[0])
         {
-            return NormalizeQuaternionSafe(Channel.Values[Offset]);
+            return NormalizeQuaternionSafe(ToQuaternion(Channel.Values[Offset]));
         }
         if (Time >= Channel.Times[Count - 1])
         {
-            return NormalizeQuaternionSafe(Channel.Values[(Count - 1) * Stride + Offset]);
+            return NormalizeQuaternionSafe(ToQuaternion(Channel.Values[(Count - 1) * Stride + Offset]));
         }
 
         for (var Index = 1; Index < Count; Index++)
         {
-            var RightTime = Channel.Times[Index];
+            var RightTime = (double)Channel.Times[Index];
             if (Time > RightTime)
             {
                 continue;
             }
-            var LeftTime = Channel.Times[Index - 1];
-            var LeftValue = NormalizeQuaternionSafe(Channel.Values[(Index - 1) * Stride + Offset]);
-            if (string.Equals(Channel.Interpolation, "STEP", StringComparison.OrdinalIgnoreCase) || RightTime <= LeftTime)
+            if (Time == RightTime)
             {
-                return LeftValue;
+                if (Index + 1 < Count && Channel.Times[Index + 1] == Channel.Times[Index])
+                {
+                    continue;
+                }
+                return NormalizeQuaternionSafe(ToQuaternion(Channel.Values[Index * Stride + Offset]));
             }
-            var RightValue = NormalizeQuaternionSafe(Channel.Values[Index * Stride + Offset]);
-            var Factor = Math.Clamp((Time - LeftTime) / (RightTime - LeftTime), 0.0f, 1.0f);
+            var LeftTime = (double)Channel.Times[Index - 1];
+            var LeftRaw = Channel.Values[(Index - 1) * Stride + Offset];
+            if (IsStep || RightTime <= LeftTime)
+            {
+                return NormalizeQuaternionSafe(ToQuaternion(LeftRaw));
+            }
+            var DeltaTime = (float)(RightTime - LeftTime);
+            var Factor = Math.Clamp((float)((Time - LeftTime) / (RightTime - LeftTime)), 0.0f, 1.0f);
+            var RightRaw = Channel.Values[Index * Stride + Offset];
+            if (IsCubic)
+            {
+                var OutTangent = Channel.Values[(Index - 1) * 3 + 2];
+                var InTangent = Channel.Values[Index * 3 + 0];
+                return EvaluateCubicHermiteQuaternion(LeftRaw, OutTangent, RightRaw, InTangent, DeltaTime, Factor);
+            }
+            var LeftValue = NormalizeQuaternionSafe(ToQuaternion(LeftRaw));
+            var RightValue = NormalizeQuaternionSafe(ToQuaternion(RightRaw));
             return NormalizeQuaternionSafe(Quaternion.Slerp(LeftValue, RightValue, Factor));
         }
 
-        return NormalizeQuaternionSafe(Channel.Values[(Count - 1) * Stride + Offset]);
+        return NormalizeQuaternionSafe(ToQuaternion(Channel.Values[(Count - 1) * Stride + Offset]));
     }
 
     private static BoneInfluences[] ReadSkinInfluences(
@@ -2498,6 +2791,39 @@ public static class GltfImporter
         return new BoneTransform(SafePosition, SafeRotation, SafeScale);
     }
 
+    private static Matrix4x4 ComputeNormalMatrix(Matrix4x4 Transform)
+    {
+        var Linear = new Matrix4x4(
+            Transform.M11, Transform.M12, Transform.M13, 0.0f,
+            Transform.M21, Transform.M22, Transform.M23, 0.0f,
+            Transform.M31, Transform.M32, Transform.M33, 0.0f,
+            0.0f, 0.0f, 0.0f, 1.0f);
+        var Inverted = Matrix4x4.Invert(Linear, out var Inverse);
+        if (Inverted &&
+            float.IsFinite(Inverse.M11) && float.IsFinite(Inverse.M12) && float.IsFinite(Inverse.M13) &&
+            float.IsFinite(Inverse.M21) && float.IsFinite(Inverse.M22) && float.IsFinite(Inverse.M23) &&
+            float.IsFinite(Inverse.M31) && float.IsFinite(Inverse.M32) && float.IsFinite(Inverse.M33))
+        {
+            return Matrix4x4.Transpose(Inverse);
+        }
+        return Linear;
+    }
+
+    private static AssetVector3 NormalizeNormalSafe(Vector3 Value)
+    {
+        if (!IsFinite(Value))
+        {
+            return new AssetVector3(0.0f, 1.0f, 0.0f);
+        }
+        var LengthSquared = Value.LengthSquared();
+        if (!float.IsFinite(LengthSquared) || LengthSquared < 1e-12f)
+        {
+            return new AssetVector3(0.0f, 1.0f, 0.0f);
+        }
+        var Normalized = Vector3.Normalize(Value);
+        return new AssetVector3(Normalized.X, Normalized.Y, Normalized.Z);
+    }
+
     private static Quaternion NormalizeQuaternionSafe(Quaternion Value)
     {
         if (!IsFinite(Value))
@@ -2955,7 +3281,7 @@ public static class GltfImporter
             set;
         }
 
-        public SampledChannel<Quaternion>? Rotation
+        public SampledChannel<Vector4>? Rotation
         {
             get;
             set;

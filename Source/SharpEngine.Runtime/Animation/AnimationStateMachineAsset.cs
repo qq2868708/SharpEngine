@@ -5,18 +5,38 @@ using SharpEngine.Components;
 
 namespace SharpEngine.Animation;
 
-public sealed record AnimationParameterDefinition(string ParameterId, double DefaultValue);
+public enum AnimationParameterType
+{
+    Float = 0,
+    Int = 1,
+    Bool = 2,
+    Trigger = 3,
+}
+
+public sealed record AnimationParameterDefinition(
+    string ParameterId,
+    double DefaultValue,
+    AnimationParameterType Type = AnimationParameterType.Float);
 public sealed record AnimationStateDefinition(string StateId, string ClipId, bool Loop, double Speed);
 public sealed record AnimationCondition(string ParameterId, string Comparison, double Value);
-public sealed record AnimationTransitionDefinition(string TransitionId, string FromStateId,
-    string ToStateId, double? ExitTime, IReadOnlyList<AnimationCondition> Conditions,
-    double BlendDuration = 0, string BlendCurve = "Linear");
+public sealed record AnimationTransitionDefinition(
+    string TransitionId,
+    string FromStateId,
+    string ToStateId,
+    double? ExitTime,
+    IReadOnlyList<AnimationCondition> Conditions,
+    double BlendDuration = 0,
+    string BlendCurve = "Linear",
+    bool CanInterrupt = false,
+    bool CanTransitionToSelf = false);
 
 /// <summary>Ordered, immutable animation decisions. Playables remain domain independent.</summary>
 public sealed class AnimationStateMachineAsset
 {
     public const int CurrentSchemaVersion = 2;
+    public const string AnyStateId = "*";
     private readonly JsonObject Document;
+    private readonly Dictionary<string, AnimationParameterDefinition> ParametersById;
 
     public string AssetId
     {
@@ -61,8 +81,13 @@ public sealed class AnimationStateMachineAsset
         Parameters = Array.AsReadOnly(Document["parameters"]!.AsArray().Select(Node =>
         {
             var Item = Node!.AsObject();
-            Exact(Item, "parameterId", "defaultValue");
-            return new AnimationParameterDefinition(Text(Item, "parameterId"), Number(Item, "defaultValue"));
+            ExactWithOptional(Item, ["parameterId", "defaultValue"], ["type"]);
+            var ParameterType = ParseParameterType(Item);
+            if (ParameterType == AnimationParameterType.Float && Item.ContainsKey("type"))
+            {
+                Item.Remove("type");
+            }
+            return new AnimationParameterDefinition(Text(Item, "parameterId"), Number(Item, "defaultValue"), ParameterType);
         }).ToArray());
         States = Array.AsReadOnly(Document["states"]!.AsArray().Select(Node =>
         {
@@ -80,36 +105,67 @@ public sealed class AnimationStateMachineAsset
                 Item["blendDuration"] = 0d;
                 Item["blendCurve"] = "Linear";
             }
-            Exact(Item, "transitionId", "fromStateId", "toStateId", "exitTime", "conditions", "blendDuration", "blendCurve");
+            ExactWithOptional(
+                Item,
+                ["transitionId", "fromStateId", "toStateId", "exitTime", "conditions", "blendDuration", "blendCurve"],
+                ["canInterrupt", "canTransitionToSelf"]);
+            var CanInterrupt = ParseOptionalBool(Item, "canInterrupt");
+            if (!CanInterrupt && Item.ContainsKey("canInterrupt"))
+            {
+                Item.Remove("canInterrupt");
+            }
+            var CanTransitionToSelf = ParseOptionalBool(Item, "canTransitionToSelf");
+            if (!CanTransitionToSelf && Item.ContainsKey("canTransitionToSelf"))
+            {
+                Item.Remove("canTransitionToSelf");
+            }
             var Conditions = Array.AsReadOnly(Item["conditions"]!.AsArray().Select(ConditionNode =>
             {
                 var Condition = ConditionNode!.AsObject();
                 Exact(Condition, "parameterId", "comparison", "value");
                 return new AnimationCondition(Text(Condition, "parameterId"), Text(Condition, "comparison"), Number(Condition, "value"));
             }).ToArray());
-            return new AnimationTransitionDefinition(Text(Item, "transitionId"), Text(Item, "fromStateId"),
-                Text(Item, "toStateId"), Item["exitTime"] is null ? null : Number(Item, "exitTime"), Conditions,
-                Number(Item, "blendDuration"), Text(Item, "blendCurve"));
+            return new AnimationTransitionDefinition(
+                Text(Item, "transitionId"),
+                Text(Item, "fromStateId"),
+                Text(Item, "toStateId"),
+                Item["exitTime"] is null ? null : Number(Item, "exitTime"),
+                Conditions,
+                Number(Item, "blendDuration"),
+                Text(Item, "blendCurve"),
+                CanInterrupt,
+                CanTransitionToSelf);
         }).ToArray());
         Unique(Parameters.Select(Parameter => Parameter.ParameterId), "parameter");
         Unique(States.Select(State => State.StateId), "state");
         Unique(Transitions.Select(Transition => Transition.TransitionId), "transition");
-        _ = State(InitialStateId);
+        ParametersById = Parameters.ToDictionary(Parameter => Parameter.ParameterId, StringComparer.Ordinal);
         foreach (var State in States)
         {
+            if (State.StateId == AnyStateId)
+            {
+                throw new InvalidDataException($"State ID '{AnyStateId}' is reserved for AnyState transitions.");
+            }
             if (State.Speed <= 0)
             {
                 throw new InvalidDataException("State speed must be positive.");
             }
         }
-        var ParameterIds = Parameters.Select(Parameter => Parameter.ParameterId).ToHashSet(StringComparer.Ordinal);
+        _ = State(InitialStateId);
         foreach (var Transition in Transitions)
         {
-            _ = State(Transition.FromStateId);
-            _ = State(Transition.ToStateId);
-            if (Transition.ExitTime < 0 || Transition.ExitTime > 1 || Transition.FromStateId == Transition.ToStateId)
+            if (Transition.FromStateId != AnyStateId)
             {
-                throw new InvalidDataException("Transitions require distinct states and an exitTime in [0, 1] or null.");
+                _ = State(Transition.FromStateId);
+            }
+            _ = State(Transition.ToStateId);
+            if (Transition.ExitTime < 0 || Transition.ExitTime > 1)
+            {
+                throw new InvalidDataException("Transitions require an exitTime in [0, 1] or null.");
+            }
+            if (Transition.FromStateId == Transition.ToStateId && !Transition.CanTransitionToSelf)
+            {
+                throw new InvalidDataException("Transitions require distinct states unless canTransitionToSelf is true.");
             }
             if (Transition.BlendDuration < 0 || Transition.BlendCurve is not ("Linear" or "SmoothStep"))
             {
@@ -117,7 +173,7 @@ public sealed class AnimationStateMachineAsset
             }
             foreach (var Condition in Transition.Conditions)
             {
-                if (!ParameterIds.Contains(Condition.ParameterId) || !Comparisons.Contains(Condition.Comparison))
+                if (!ParametersById.ContainsKey(Condition.ParameterId) || !Comparisons.Contains(Condition.Comparison))
                 {
                     throw new InvalidDataException("Transition condition references an unknown parameter or comparison.");
                 }
@@ -138,12 +194,65 @@ public sealed class AnimationStateMachineAsset
             throw new InvalidDataException($"Unknown animation state '{StateId}'.");
     }
 
-    public AnimationTransitionDefinition? SelectTransition(string StateId, double NormalizedTime,
+    public AnimationParameterDefinition? FindParameter(string ParameterId)
+    {
+        var Found = ParametersById.TryGetValue(ParameterId, out var Definition);
+        if (Found)
+        {
+            return Definition;
+        }
+        return null;
+    }
+
+    public AnimationTransitionDefinition? SelectTransition(
+        string StateId,
+        double NormalizedTime,
         IReadOnlyDictionary<string, double> Values)
     {
-        return Transitions.FirstOrDefault(Transition => Transition.FromStateId == StateId &&
-            (Transition.ExitTime is null || NormalizedTime >= Transition.ExitTime.Value) &&
-            Transition.Conditions.All(Condition => Compare(Values[Condition.ParameterId], Condition.Comparison, Condition.Value)));
+        return SelectTransition(StateId, NormalizedTime, Values, false);
+    }
+
+    public AnimationTransitionDefinition? SelectTransition(
+        string StateId,
+        double NormalizedTime,
+        IReadOnlyDictionary<string, double> Values,
+        bool InterruptOnly)
+    {
+        return Transitions.FirstOrDefault(Transition =>
+            MatchesTransition(Transition, StateId, NormalizedTime, Values, InterruptOnly));
+    }
+
+    private static bool MatchesTransition(
+        AnimationTransitionDefinition Transition,
+        string StateId,
+        double NormalizedTime,
+        IReadOnlyDictionary<string, double> Values,
+        bool InterruptOnly)
+    {
+        if (InterruptOnly && !Transition.CanInterrupt)
+        {
+            return false;
+        }
+        if (Transition.FromStateId != AnyStateId && Transition.FromStateId != StateId)
+        {
+            return false;
+        }
+        if (Transition.ToStateId == StateId && !Transition.CanTransitionToSelf)
+        {
+            return false;
+        }
+        if (Transition.ExitTime is not null && NormalizedTime < Transition.ExitTime.Value)
+        {
+            return false;
+        }
+        foreach (var Condition in Transition.Conditions)
+        {
+            if (!Compare(Values[Condition.ParameterId], Condition.Comparison, Condition.Value))
+            {
+                return false;
+            }
+        }
+        return true;
     }
 
     internal Dictionary<string, double> ResolveParameters(IEnumerable<AnimatorParameter> Overrides)
@@ -198,6 +307,66 @@ public sealed class AnimationStateMachineAsset
         {
             throw new InvalidDataException("Unexpected or missing fields in animation state machine.");
         }
+    }
+
+    private static void ExactWithOptional(JsonObject Value, string[] Required, string[] Optional)
+    {
+        foreach (var Field in Required)
+        {
+            if (!Value.ContainsKey(Field))
+            {
+                throw new InvalidDataException("Unexpected or missing fields in animation state machine.");
+            }
+        }
+        foreach (var Property in Value)
+        {
+            var IsRequired = Required.Contains(Property.Key, StringComparer.Ordinal);
+            var IsOptional = Optional.Contains(Property.Key, StringComparer.Ordinal);
+            if (!IsRequired && !IsOptional)
+            {
+                throw new InvalidDataException("Unexpected or missing fields in animation state machine.");
+            }
+        }
+    }
+
+    private static AnimationParameterType ParseParameterType(JsonObject Item)
+    {
+        if (!Item.ContainsKey("type"))
+        {
+            return AnimationParameterType.Float;
+        }
+        var Raw = Text(Item, "type");
+        if (Raw == "Float")
+        {
+            return AnimationParameterType.Float;
+        }
+        if (Raw == "Int")
+        {
+            return AnimationParameterType.Int;
+        }
+        if (Raw == "Bool")
+        {
+            return AnimationParameterType.Bool;
+        }
+        if (Raw == "Trigger")
+        {
+            return AnimationParameterType.Trigger;
+        }
+        throw new InvalidDataException($"Unsupported animation parameter type '{Raw}'.");
+    }
+
+    private static bool ParseOptionalBool(JsonObject Item, string Field)
+    {
+        if (!Item.ContainsKey(Field))
+        {
+            return false;
+        }
+        var Node = Item[Field];
+        if (Node is null)
+        {
+            throw new InvalidDataException($"'{Field}' must be a boolean.");
+        }
+        return Node.GetValue<bool>();
     }
 
     private static string Text(JsonObject Value, string Field)

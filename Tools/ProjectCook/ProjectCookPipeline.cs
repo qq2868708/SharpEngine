@@ -571,7 +571,8 @@ internal static class ProjectCookPipeline
                     sourcePath: null,
                     sourceSha256: null,
                     Sockets: Mesh.Sockets,
-                    Uvs: Mesh.Uvs);
+                    Uvs: Mesh.Uvs,
+                    Normals: Mesh.Normals);
                 var CookedMeshPath = RelativePath.EndsWith(".obj", StringComparison.OrdinalIgnoreCase)
                     ? RelativePath[..^4] + ".sstaticmesh"
                     : RelativePath;
@@ -640,7 +641,8 @@ internal static class ProjectCookPipeline
                     Mesh.DefaultMaterial,
                     sourcePath: null,
                     sourceSha256: null,
-                    Uvs: Mesh.Uvs);
+                    Uvs: Mesh.Uvs,
+                    Normals: Mesh.Normals);
                 return (NormalizeUtf8Lf(CookedMesh.Serialize()), Descriptor.Type, RelativePath, Dependencies);
             }
 

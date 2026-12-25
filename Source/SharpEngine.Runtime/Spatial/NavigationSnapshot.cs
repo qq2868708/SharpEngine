@@ -9,7 +9,7 @@ public sealed record NavPathResult(bool Success, string Code, IReadOnlyList<Vect
 public sealed record NavAgentObservation(string EntityId, string ComponentId, NavAgentStatus Status,
     string Code, Vector3 Position, Vector3 Velocity, float RemainingDistance, IReadOnlyList<Vector3> Path);
 
-/// <summary>Planar XZ navigation. Configuration is authoritative; paths are derived.</summary>
+/// <summary>Planar XZ and 3D NavMesh navigation. Configuration is authoritative; baked meshes and paths are derived.</summary>
 public sealed class NavigationSnapshot
 {
     private readonly SpatialScene Scene;
@@ -32,13 +32,72 @@ public sealed class NavigationSnapshot
     }
 
     public NavPathResult FindPath(string SurfaceComponentId, Vector3 Start, Vector3 Destination,
-        float Radius = 0.3f, float Height = 1.8f, string? IgnoreEntityId = null)
+        float? Radius = null, float? Height = null, string? IgnoreEntityId = null)
     {
         var Planner = CreatePlanner(SurfaceComponentId, Radius, Height, IgnoreEntityId);
         return Planner.FindPath(Start, Destination);
     }
 
-    internal NavPlanner CreatePlanner(string SurfaceComponentId, float Radius, float Height, string? IgnoreEntityId)
+    public NavMeshData? GetNavMesh(string SurfaceComponentId)
+    {
+        if (string.IsNullOrWhiteSpace(SurfaceComponentId))
+        {
+            return null;
+        }
+        return NavMeshBaker.BakeCached(Scene, Collision, SurfaceComponentId, null, null, null, out _);
+    }
+
+    public NavMeshSampleHit? SamplePosition(string SurfaceComponentId, Vector3 Point, float MaxDistance = 2.0f)
+    {
+        SpatialScene.RequireFinite(Point);
+        if (!float.IsFinite(MaxDistance) || MaxDistance < 0f)
+        {
+            throw new ArgumentOutOfRangeException(nameof(MaxDistance), "MaxDistance must be finite and nonnegative.");
+        }
+        if (string.IsNullOrWhiteSpace(SurfaceComponentId))
+        {
+            return null;
+        }
+        var ReadOk = NavMeshBaker.TryReadSurface(
+            Scene,
+            SurfaceComponentId,
+            out var Mode,
+            out var Matrix,
+            out var Inverse,
+            out var Settings,
+            out _,
+            out _);
+        if (!ReadOk)
+        {
+            return null;
+        }
+        if (Mode == NavSurfaceMode.NavMesh3D)
+        {
+            var NavMesh = NavMeshBaker.BakeCached(Scene, Collision, SurfaceComponentId, null, null, null, out _);
+            if (NavMesh is null)
+            {
+                return null;
+            }
+            return NavMeshQuery.SamplePosition(NavMesh, Point, MaxDistance);
+        }
+
+        var Local = Vector3.Transform(Point, Inverse);
+        var HalfX = Settings.Size.X * 0.5f;
+        var HalfZ = Settings.Size.Y * 0.5f;
+        var ClampedLocal = new Vector3(
+            Math.Clamp(Local.X, -HalfX, HalfX),
+            0f,
+            Math.Clamp(Local.Z, -HalfZ, HalfZ));
+        var Projected = Vector3.Transform(ClampedLocal, Matrix);
+        var Distance = Vector3.Distance(Point, Projected);
+        if (Distance > MaxDistance)
+        {
+            return null;
+        }
+        return new NavMeshSampleHit(Projected, Vector3.UnitY, 0, Distance);
+    }
+
+    internal NavPlanner CreatePlanner(string SurfaceComponentId, float? Radius, float? Height, string? IgnoreEntityId)
     {
         return new(Scene, Collision, SurfaceComponentId, Radius, Height, IgnoreEntityId);
     }
@@ -77,43 +136,84 @@ internal sealed class NavPlanner
     private readonly float Radius;
     private readonly float Height;
     private readonly string? Error;
+    private readonly NavMeshData? BakedNavMesh;
+    internal readonly bool IsNavMesh3D;
+    internal readonly float StepHeight;
     internal readonly string Fingerprint = "";
 
     internal NavPlanner(SpatialScene Scene, CollisionSnapshot Collision, string SurfaceComponentId,
-        float Radius, float Height, string? IgnoreEntityId)
+        float? RadiusOverride, float? HeightOverride, string? IgnoreEntityId)
     {
-        this.Radius = Radius;
-        this.Height = Height;
+        var ReadOk = NavMeshBaker.TryReadSurface(
+            Scene,
+            SurfaceComponentId,
+            out var Mode,
+            out Matrix,
+            out Inverse,
+            out var Settings,
+            out var Surface,
+            out var ReadError);
+        if (!ReadOk)
+        {
+            Error = ReadError;
+            return;
+        }
+
+        if (Mode == NavSurfaceMode.NavMesh3D)
+        {
+            IsNavMesh3D = true;
+            StepHeight = Settings.StepHeight;
+            var EffectiveRadius = RadiusOverride ?? Settings.AgentRadius;
+            var EffectiveHeight = HeightOverride ?? Settings.AgentHeight;
+            Radius = EffectiveRadius;
+            Height = EffectiveHeight;
+            if (!float.IsFinite(EffectiveRadius) || !float.IsFinite(EffectiveHeight) ||
+                EffectiveRadius <= 0f || EffectiveHeight < EffectiveRadius * 2f)
+            {
+                Error = "NAV_AGENT_SHAPE";
+                return;
+            }
+            BakedNavMesh = NavMeshBaker.BakeCached(
+                Scene,
+                Collision,
+                SurfaceComponentId,
+                EffectiveRadius,
+                EffectiveHeight,
+                IgnoreEntityId,
+                out Error);
+            if (BakedNavMesh is not null)
+            {
+                Obstacles = Collision.Obstacles(Settings.ObstacleMask, IgnoreEntityId);
+                Fingerprint = BakedNavMesh.Fingerprint;
+            }
+            return;
+        }
+
+        Radius = RadiusOverride ?? 0.3f;
+        Height = HeightOverride ?? 1.8f;
         if (!float.IsFinite(Radius) || !float.IsFinite(Height) || Radius <= 0 || Height < Radius * 2)
         {
             Error = "NAV_AGENT_SHAPE";
             return;
         }
-        var Owner = Scene.Data.Entities.FirstOrDefault(Entity => Entity.Components.Any(Component => Component.ComponentId == SurfaceComponentId));
-        var Surface = Owner?.Components.Single(Component => Component.ComponentId == SurfaceComponentId);
-        if (Owner is null || Surface is null || Surface.TypeId != "engine.nav-surface" || !Surface.Enabled || !Scene.Active.Contains(Owner.EntityId))
-        {
-            Error = "NAV_SURFACE_UNAVAILABLE";
-            return;
-        }
-        Scene.Registry.ValidateState(Scene.Registry.Get(typeof(NavSurfaceComponent)), Surface.State);
-        Matrix = Scene.Matrices[Owner.EntityId];
-        var Invertible = Matrix4x4.Invert(Matrix, out Inverse);
-        if (!Invertible || !SpatialScene.IsFinite(Inverse) || MathF.Abs(Matrix.M12) > 0.0001f || MathF.Abs(Matrix.M32) > 0.0001f || Matrix.M22 <= 0)
-        {
-            Error = "NAV_SURFACE_MUST_BE_HORIZONTAL";
-            return;
-        }
-        var Values = Surface.State["Size"]!.AsArray();
-        Size = new(Values[0]!.GetValue<float>(), Values[1]!.GetValue<float>());
-        var CellSize = Surface.State["CellSize"]!.GetValue<float>();
+        Size = Settings.Size;
+        var CellSize = Settings.CellSize;
         Columns = (int)MathF.Ceiling(Size.X / CellSize);
         Rows = (int)MathF.Ceiling(Size.Y / CellSize);
         Margin = Radius * new Vector2(new Vector3(Inverse.M11, Inverse.M21, Inverse.M31).Length(),
             new Vector3(Inverse.M13, Inverse.M23, Inverse.M33).Length());
-        Obstacles = Collision.Obstacles(Surface.State["ObstacleMask"]!.GetValue<uint>(), IgnoreEntityId);
-        Fingerprint = Surface.ToJson().ToJsonString() + SpatialScene.Json(Matrix).ToJsonString() +
+        Obstacles = Collision.Obstacles(Settings.ObstacleMask, IgnoreEntityId);
+        Fingerprint = Surface!.ToJson().ToJsonString() + SpatialScene.Json(Matrix).ToJsonString() +
             string.Join('|', Obstacles.Select(Shape => Shape.Fingerprint));
+    }
+
+    internal NavMeshSampleHit? SampleSurfacePosition(Vector3 Point, float MaxDistance)
+    {
+        if (!IsNavMesh3D || BakedNavMesh is null || BakedNavMesh.IsEmpty)
+        {
+            return null;
+        }
+        return NavMeshQuery.SamplePosition(BakedNavMesh, Point, MaxDistance);
     }
 
     internal NavPathResult FindPath(Vector3 Start, Vector3 Destination)
@@ -121,6 +221,14 @@ internal sealed class NavPlanner
         if (Error is not null)
         {
             return Failure(Error);
+        }
+        if (IsNavMesh3D)
+        {
+            if (BakedNavMesh is null)
+            {
+                return Failure("NAV_SURFACE_UNAVAILABLE");
+            }
+            return NavMeshQuery.FindPathInternal(BakedNavMesh, Start, Destination, 0f, Obstacles);
         }
         SpatialScene.RequireFinite(Start);
         SpatialScene.RequireFinite(Destination);

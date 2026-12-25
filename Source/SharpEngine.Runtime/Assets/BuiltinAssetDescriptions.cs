@@ -18,7 +18,8 @@ public sealed record MeshAssetDescription(
     IReadOnlyList<AssetVector3> Positions,
     IReadOnlyList<int> Indices,
     string? DefaultMaterial,
-    IReadOnlyList<AssetVector2>? Uvs = null);
+    IReadOnlyList<AssetVector2>? Uvs = null,
+    IReadOnlyList<AssetVector3>? Normals = null);
 
 public enum MaterialBlendMode : uint
 {
@@ -61,7 +62,8 @@ public static class AssetContent
         {
             var mesh = WavefrontObjImporter.Load(path, descriptor.Name);
             return new StaticMeshAsset(id, mesh.Name, mesh.Primitive, "Y-up",
-                mesh.Positions, mesh.Indices, mesh.DefaultMaterial);
+                mesh.Positions, mesh.Indices, mesh.DefaultMaterial,
+                Uvs: mesh.Uvs, Normals: mesh.Normals);
         }
         var parsed = StaticMeshAsset.Parse(File.ReadAllText(path), path, id);
         if (!string.Equals(parsed.AssetId, id, StringComparison.OrdinalIgnoreCase))
@@ -121,9 +123,60 @@ public static class AssetContent
             indices.Any(index => index < 0 || index >= positions.Count))
             throw new InvalidDataException($"Mesh '{id}' has invalid triangle indices");
 
+        IReadOnlyList<AssetVector2>? Uvs = null;
+        var HasUvs = root.TryGetProperty("uvs", out var UvsElement);
+        if (HasUvs && UvsElement.ValueKind != JsonValueKind.Null)
+        {
+            if (UvsElement.ValueKind != JsonValueKind.Array)
+            {
+                throw new InvalidDataException($"Mesh '{id}' uvs must be an array");
+            }
+            var ParsedUvs = new List<AssetVector2>();
+            foreach (var Value in UvsElement.EnumerateArray())
+            {
+                var Uv = Value.EnumerateArray().Select(Component => Component.GetSingle()).ToArray();
+                if (Uv.Length != 2 || Uv.Any(Component => !float.IsFinite(Component)))
+                {
+                    throw new InvalidDataException($"Mesh '{id}' has an invalid UV");
+                }
+                ParsedUvs.Add(new AssetVector2(Uv[0], Uv[1]));
+            }
+            if (ParsedUvs.Count != positions.Count)
+            {
+                throw new InvalidDataException($"Mesh '{id}' uvs length must match positions count");
+            }
+            Uvs = ParsedUvs.AsReadOnly();
+        }
+
+        IReadOnlyList<AssetVector3>? Normals = null;
+        var HasNormals = root.TryGetProperty("normals", out var NormalsElement);
+        if (HasNormals && NormalsElement.ValueKind != JsonValueKind.Null)
+        {
+            if (NormalsElement.ValueKind != JsonValueKind.Array)
+            {
+                throw new InvalidDataException($"Mesh '{id}' normals must be an array");
+            }
+            var ParsedNormals = new List<AssetVector3>();
+            foreach (var Value in NormalsElement.EnumerateArray())
+            {
+                var Xyz = Value.EnumerateArray().Select(Component => Component.GetSingle()).ToArray();
+                if (Xyz.Length != 3 || Xyz.Any(Component => !float.IsFinite(Component)))
+                {
+                    throw new InvalidDataException($"Mesh '{id}' has an invalid normal");
+                }
+                ParsedNormals.Add(new AssetVector3(Xyz[0], Xyz[1], Xyz[2]));
+            }
+            if (ParsedNormals.Count != positions.Count)
+            {
+                throw new InvalidDataException($"Mesh '{id}' normals length must match positions count");
+            }
+            Normals = ParsedNormals.AsReadOnly();
+        }
+
         return new MeshAssetDescription(GetText(root, "name", id),
             GetText(root, "primitive", "Custom"), positions.AsReadOnly(),
-            Array.AsReadOnly(indices), GetText(root, "defaultMaterial", string.Empty));
+            Array.AsReadOnly(indices), GetText(root, "defaultMaterial", string.Empty),
+            Uvs, Normals);
     }
 
     public static MaterialAssetDescription LoadMaterial(AssetRegistry Registry, string Id)

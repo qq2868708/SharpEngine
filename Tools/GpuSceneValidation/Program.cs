@@ -1,4 +1,5 @@
 using System.Numerics;
+using SharpEngine.Animation;
 using SharpEngine.Assets;
 using SharpEngine.Components;
 using SharpEngine.Interop;
@@ -372,6 +373,325 @@ try
         EnvHost.LastScene.Environment.FogEnabled &&
         MathF.Abs(EnvHost.LastScene.Environment.FogDensity - 0.03f) < 0.0001f,
         "Viewport3D must propagate GpuEnvironmentSettings into ViewportGpuScene");
+
+    // Smooth-normal GpuMeshPayload generation (static + skeletal), CPU/Offscreen smooth-normal parity,
+    // dynamic skinned shadow frustum expansion, and bone-count bounds clamping.
+    var MeshesDir = Directory.CreateDirectory(Path.Combine(TempDir.FullName, "Content", "Meshes"));
+    var SkeletonsDir = Directory.CreateDirectory(Path.Combine(TempDir.FullName, "Content", "Skeletons"));
+    var AnimationsDir = Directory.CreateDirectory(Path.Combine(TempDir.FullName, "Content", "Animations"));
+
+    var SmoothPositions = new AssetVector3[]
+    {
+        new(-1.0f, 0.0f, 0.0f),
+        new(1.0f, 0.0f, 0.0f),
+        new(0.0f, 1.5f, 0.0f),
+    };
+    var SmoothIndices = new int[]
+    {
+        0, 1, 2,
+    };
+    var AuthoredSmoothNormals = new AssetVector3[]
+    {
+        new(-0.6f, 0.0f, 0.8f),
+        new(0.6f, 0.0f, 0.8f),
+        new(0.0f, 0.6f, 0.8f),
+    };
+
+    var SmoothStaticAsset = new StaticMeshAsset(
+        "project://meshes/smooth-tri",
+        "SmoothTri",
+        "Custom",
+        "Y-up",
+        SmoothPositions,
+        SmoothIndices,
+        Normals: AuthoredSmoothNormals);
+    var FlatStaticAsset = new StaticMeshAsset(
+        "project://meshes/flat-tri",
+        "FlatTri",
+        "Custom",
+        "Y-up",
+        SmoothPositions,
+        SmoothIndices);
+    File.WriteAllText(Path.Combine(MeshesDir.FullName, "SmoothTri.sstaticmesh"), SmoothStaticAsset.Serialize());
+    File.WriteAllText(Path.Combine(MeshesDir.FullName, "FlatTri.sstaticmesh"), FlatStaticAsset.Serialize());
+
+    var TwoBones = new SkeletonBone[]
+    {
+        new("root", "Root", null, BoneTransform.Identity),
+        new("arm", "Arm", "root", new BoneTransform(new Vector3(0.0f, 1.0f, 0.0f), Quaternion.Identity, Vector3.One)),
+    };
+    var LimbSkeleton = new SkeletonAsset("project://skeletons/limb", "Limb", TwoBones);
+    File.WriteAllText(Path.Combine(SkeletonsDir.FullName, "Limb.sskeleton"), LimbSkeleton.Serialize());
+
+    var LimbPositions = new AssetVector3[]
+    {
+        new(-0.5f, 0.0f, 0.0f),
+        new(0.5f, 0.0f, 0.0f),
+        new(0.0f, 0.8f, 0.0f),
+        new(-0.25f, 1.0f, 0.0f),
+        new(0.25f, 1.0f, 0.0f),
+        new(0.0f, 1.8f, 0.0f),
+    };
+    var LimbIndices = new int[]
+    {
+        0, 1, 2,
+        3, 4, 5,
+    };
+    var LimbInfluences = new BoneInfluences[]
+    {
+        BoneInfluences.Four(0, 0, 0, 0, 1.0f, 0.0f, 0.0f, 0.0f),
+        BoneInfluences.Four(0, 0, 0, 0, 1.0f, 0.0f, 0.0f, 0.0f),
+        BoneInfluences.Four(0, 0, 0, 0, 1.0f, 0.0f, 0.0f, 0.0f),
+        BoneInfluences.Four(1, 0, 0, 0, 1.0f, 0.0f, 0.0f, 0.0f),
+        BoneInfluences.Four(1, 0, 0, 0, 1.0f, 0.0f, 0.0f, 0.0f),
+        BoneInfluences.Four(1, 0, 0, 0, 1.0f, 0.0f, 0.0f, 0.0f),
+    };
+    var LimbNormals = new AssetVector3[]
+    {
+        new(-0.6f, 0.0f, 0.8f),
+        new(0.6f, 0.0f, 0.8f),
+        new(0.0f, 0.6f, 0.8f),
+        new(-0.6f, 0.0f, 0.8f),
+        new(0.6f, 0.0f, 0.8f),
+        new(0.0f, 0.6f, 0.8f),
+    };
+    var SmoothLimbAsset = new SkeletalMeshAsset(
+        "project://meshes/limb-smooth",
+        "LimbSmooth",
+        "project://skeletons/limb",
+        TwoBones,
+        LimbPositions,
+        LimbIndices,
+        LimbInfluences,
+        Normals: LimbNormals);
+    var FlatLimbAsset = new SkeletalMeshAsset(
+        "project://meshes/limb-flat",
+        "LimbFlat",
+        "project://skeletons/limb",
+        TwoBones,
+        LimbPositions,
+        LimbIndices,
+        LimbInfluences);
+    File.WriteAllText(Path.Combine(MeshesDir.FullName, "LimbSmooth.sskeletalmesh"), SmoothLimbAsset.Serialize());
+    File.WriteAllText(Path.Combine(MeshesDir.FullName, "LimbFlat.sskeletalmesh"), FlatLimbAsset.Serialize());
+
+    var SwingRotation = Quaternion.CreateFromAxisAngle(Vector3.UnitY, MathF.PI * 0.45f);
+    var LimbSwingClip = new SkeletalAnimationAsset(
+        "project://animations/limb-swing",
+        "LimbSwing",
+        1.0,
+        30.0f,
+        TwoBones,
+        [
+            new BoneTrack(
+                "arm-track",
+                "arm",
+                [
+                    new BoneKeyframe(0.0, new BoneTransform(new Vector3(0.0f, 1.0f, 0.0f), Quaternion.Identity, Vector3.One)),
+                    new BoneKeyframe(1.0, new BoneTransform(new Vector3(0.0f, 1.0f, 0.0f), SwingRotation, Vector3.One)),
+                ]),
+        ],
+        "project://skeletons/limb");
+    File.WriteAllText(Path.Combine(AnimationsDir.FullName, "LimbSwing.sskeletalanimation"), LimbSwingClip.Serialize());
+
+    File.WriteAllText(Path.Combine(AssetsDir.FullName, "assets.json"), """
+        {
+          "schemaVersion": 2,
+          "assets": [
+            {"id":"textures/checker","type":"Texture","name":"Checker","path":"Textures/Checker.stexture","importer":"SharpEngine.TextureJson"},
+            {"id":"materials/pbr","type":"Material","name":"Pbr","path":"Materials/Pbr.smaterial","importer":"SharpEngine.MaterialJson"},
+            {"id":"materials/glass","type":"Material","name":"Glass","path":"Materials/Glass.smaterial","importer":"SharpEngine.MaterialJson"},
+            {"id":"meshes/smooth-tri","type":"StaticMesh","name":"SmoothTri","path":"Meshes/SmoothTri.sstaticmesh","importer":"SharpEngine.StaticMeshJson"},
+            {"id":"meshes/flat-tri","type":"StaticMesh","name":"FlatTri","path":"Meshes/FlatTri.sstaticmesh","importer":"SharpEngine.StaticMeshJson"},
+            {"id":"skeletons/limb","type":"Skeleton","name":"Limb","path":"Skeletons/Limb.sskeleton","importer":"SharpEngine.SkeletonJson"},
+            {"id":"meshes/limb-smooth","type":"SkeletalMesh","name":"LimbSmooth","path":"Meshes/LimbSmooth.sskeletalmesh","importer":"SharpEngine.SkeletalMeshJson"},
+            {"id":"meshes/limb-flat","type":"SkeletalMesh","name":"LimbFlat","path":"Meshes/LimbFlat.sskeletalmesh","importer":"SharpEngine.SkeletalMeshJson"},
+            {"id":"animations/limb-swing","type":"SkeletalAnimation","name":"LimbSwing","path":"Animations/LimbSwing.sskeletalanimation","importer":"SharpEngine.SkeletalAnimationJson"}
+          ]
+        }
+        """);
+    var SkinningRegistry = AssetRegistry.LoadFromManifests(Path.Combine(Root, "engine.json"), ProjectManifest);
+
+    var SmoothScene = new SceneData
+    {
+        WorldId = "smooth-normal-validation",
+        Name = "Smooth Normal Validation",
+    };
+    var CamEntity = SmoothScene.CreateEntity(World.Registry, "Cam");
+    CamEntity.Components[0].State["Position"] = new System.Text.Json.Nodes.JsonArray(0.0f, 0.8f, 4.0f);
+    _ = SmoothScene.AddComponent(World.Registry, CamEntity.EntityId, "engine.camera");
+    SmoothScene.ActiveCameraId = CamEntity.EntityId;
+
+    var DirLightEntity = SmoothScene.CreateEntity(World.Registry, "Sun");
+    DirLightEntity.Components[0].State["Rotation"] = new System.Text.Json.Nodes.JsonArray(-10.0f, -45.0f, 0.0f);
+    var DirLightComp = SmoothScene.AddComponent(World.Registry, DirLightEntity.EntityId, "engine.directional-light").Last();
+    DirLightComp.State["Intensity"] = 1.5f;
+
+    var SmoothStaticEntity = SmoothScene.CreateEntity(World.Registry, "SmoothStatic");
+    var SmoothStaticComp = SmoothScene.AddComponent(World.Registry, SmoothStaticEntity.EntityId, "engine.static-mesh").Last();
+    SmoothStaticComp.State["Mesh"] = "project://meshes/smooth-tri";
+
+    var FlatStaticEntity = SmoothScene.CreateEntity(World.Registry, "FlatStatic");
+    FlatStaticEntity.Components[0].State["Position"] = new System.Text.Json.Nodes.JsonArray(3.0f, 0.0f, 0.0f);
+    var FlatStaticComp = SmoothScene.AddComponent(World.Registry, FlatStaticEntity.EntityId, "engine.static-mesh").Last();
+    FlatStaticComp.State["Mesh"] = "project://meshes/flat-tri";
+
+    var SmoothLimbEntity = SmoothScene.CreateEntity(World.Registry, "SmoothLimb");
+    SmoothLimbEntity.Components[0].State["Position"] = new System.Text.Json.Nodes.JsonArray(-2.5f, 0.0f, 0.0f);
+    var SmoothLimbComp = SmoothScene.AddComponent(World.Registry, SmoothLimbEntity.EntityId, "engine.skeletal-mesh").Last();
+    SmoothLimbComp.State["Mesh"] = "project://meshes/limb-smooth";
+    SmoothLimbComp.State["Animation"] = "project://animations/limb-swing";
+    SmoothLimbComp.State["AnimationTime"] = 0.0f;
+
+    var FlatLimbEntity = SmoothScene.CreateEntity(World.Registry, "FlatLimb");
+    FlatLimbEntity.Components[0].State["Position"] = new System.Text.Json.Nodes.JsonArray(-5.0f, 0.0f, 0.0f);
+    var FlatLimbComp = SmoothScene.AddComponent(World.Registry, FlatLimbEntity.EntityId, "engine.skeletal-mesh").Last();
+    FlatLimbComp.State["Mesh"] = "project://meshes/limb-flat";
+
+    var SmoothWorld = new WorldDocument(SmoothScene, World.Registry);
+    SceneRenderPreparation.Prepare(SmoothWorld, SkinningRegistry);
+    var SmoothGpuFrame = GpuSceneBuilder.BuildFrame(SmoothWorld, Bounds, SkinningRegistry);
+
+    var SmoothStaticInst = SmoothGpuFrame.Instances.Single(I => I.EntityId == SmoothStaticEntity.EntityId);
+    var FlatStaticInst = SmoothGpuFrame.Instances.Single(I => I.EntityId == FlatStaticEntity.EntityId);
+    var SmoothLimbInst = SmoothGpuFrame.Instances.Single(I => I.EntityId == SmoothLimbEntity.EntityId);
+    var FlatLimbInst = SmoothGpuFrame.Instances.Single(I => I.EntityId == FlatLimbEntity.EntityId);
+
+    Check(SmoothStaticInst.Mesh.Vertices.Count == 3 &&
+        Vector3.Distance(SmoothStaticInst.Mesh.Vertices[0].Normal, Vector3.Normalize(new Vector3(-0.6f, 0.0f, 0.8f))) < 0.001f &&
+        Vector3.Distance(SmoothStaticInst.Mesh.Vertices[1].Normal, Vector3.Normalize(new Vector3(0.6f, 0.0f, 0.8f))) < 0.001f &&
+        Vector3.Distance(SmoothStaticInst.Mesh.Vertices[2].Normal, Vector3.Normalize(new Vector3(0.0f, 0.6f, 0.8f))) < 0.001f,
+        "Static GpuMeshPayload must preserve authored smooth per-vertex normals");
+    Check(SmoothStaticInst.Mesh.Vertices.All(V =>
+        MathF.Abs(new Vector3(V.Tangent.X, V.Tangent.Y, V.Tangent.Z).Length() - 1.0f) < 0.001f &&
+        MathF.Abs(Vector3.Dot(V.Normal, new Vector3(V.Tangent.X, V.Tangent.Y, V.Tangent.Z))) < 0.001f),
+        "Smooth-normal GpuMeshPayload tangents must stay orthonormal to each corner normal");
+    Check(FlatStaticInst.Mesh.Vertices.All(V =>
+        Vector3.Distance(V.Normal, Vector3.UnitZ) < 0.001f),
+        "Static mesh with null Normals must fall back to flat triangle face normals");
+    Check(SmoothStaticInst.Mesh.ContentHash != FlatStaticInst.Mesh.ContentHash,
+        "HashStatic must differentiate authored smooth normals from flat fallback");
+
+    Check(SmoothLimbInst.Mesh.Vertices.Count == 6 &&
+        Vector3.Distance(SmoothLimbInst.Mesh.Vertices[0].Normal, Vector3.Normalize(new Vector3(-0.6f, 0.0f, 0.8f))) < 0.001f &&
+        Vector3.Distance(SmoothLimbInst.Mesh.Vertices[4].Normal, Vector3.Normalize(new Vector3(0.6f, 0.0f, 0.8f))) < 0.001f &&
+        Vector3.Distance(SmoothLimbInst.Mesh.Vertices[5].Normal, Vector3.Normalize(new Vector3(0.0f, 0.6f, 0.8f))) < 0.001f,
+        "Skeletal GpuMeshPayload must preserve authored smooth per-vertex normals");
+    Check(SmoothLimbInst.Mesh.ContentHash != FlatLimbInst.Mesh.ContentHash,
+        "HashSkeletal must differentiate authored smooth normals from flat fallback");
+
+    // Verify CPU/Offscreen SceneRenderer smooth + skinned vertex normal shading parity
+    var CpuFrameT0 = SceneRenderer.BuildFrame(SmoothWorld, Bounds, SkinningRegistry);
+    Check(CpuFrameT0.Triangles.Length >= 3,
+        "SceneRenderer must emit triangles for smooth-normal meshes");
+    var FirstTriR0 = CpuFrameT0.Triangles[0].R;
+    var FirstTriR1 = CpuFrameT0.Triangles[1].R;
+    Check(MathF.Abs(FirstTriR0 - FirstTriR1) > 0.05f,
+        "SceneRenderer must shade smooth-normal corners distinctly under directional lighting");
+
+    var AnimatedSceneData = SmoothScene.Clone();
+    var AnimLimbComp = AnimatedSceneData.Entities
+        .Single(E => E.EntityId == SmoothLimbEntity.EntityId)
+        .Components.Single(C => C.TypeId == "engine.skeletal-mesh");
+    AnimLimbComp.State["LoopAnimation"] = false;
+    AnimLimbComp.State["AnimationTime"] = 0.5f;
+    var AnimatedWorld = new WorldDocument(AnimatedSceneData, World.Registry);
+    SceneRenderPreparation.Prepare(AnimatedWorld, SkinningRegistry);
+    var CpuFrameT1 = SceneRenderer.BuildFrame(AnimatedWorld, Bounds, SkinningRegistry);
+    var ShadingChangedOnRotate = false;
+    var SharedCount = Math.Min(CpuFrameT0.Triangles.Length, CpuFrameT1.Triangles.Length);
+    for (var VertexIdx = 0; VertexIdx < SharedCount; VertexIdx++)
+    {
+        if (MathF.Abs(CpuFrameT0.Triangles[VertexIdx].R - CpuFrameT1.Triangles[VertexIdx].R) > 0.02f)
+        {
+            ShadingChangedOnRotate = true;
+            break;
+        }
+    }
+    Check(ShadingChangedOnRotate,
+        "SceneRenderer must transform smooth skeletal normals with active skin matrices");
+
+    // Verify dynamic skinned shadow frustum expansion on animated pose
+    var ShadowLightDir = Vector3.Normalize(new Vector3(0.25f, -1.0f, -0.35f));
+    var BindLimbInstance = new GpuSceneInstance(
+        "bind-limb",
+        "bind-limb-comp",
+        SmoothLimbInst.Mesh,
+        Matrix4x4.Identity,
+        Vector4.One,
+        [Matrix4x4.Identity, Matrix4x4.Identity],
+        Selected: false,
+        CastShadow: true);
+    var FarLimbOffset = new Vector3(24.0f, 3.0f, -14.0f);
+    var AnimatedLimbInstance = new GpuSceneInstance(
+        "anim-limb",
+        "anim-limb-comp",
+        SmoothLimbInst.Mesh,
+        Matrix4x4.Identity,
+        Vector4.One,
+        [Matrix4x4.Identity, Matrix4x4.CreateTranslation(FarLimbOffset)],
+        Selected: false,
+        CastShadow: true);
+
+    var BindShadowMatrix = GpuSceneBuilder.ComputeDirectionalShadowMatrix(ShadowLightDir, [BindLimbInstance]);
+    var AnimatedShadowMatrix = GpuSceneBuilder.ComputeDirectionalShadowMatrix(ShadowLightDir, [AnimatedLimbInstance]);
+    Check(AnimatedShadowMatrix != BindShadowMatrix,
+        "ComputeDirectionalShadowMatrix must update when active SkinMatrices move limbs");
+
+    var AnimatedTipWorld = new Vector3(0.0f, 1.8f, 0.0f) + FarLimbOffset;
+    var BindTipClip = Vector4.Transform(new Vector4(AnimatedTipWorld, 1.0f), BindShadowMatrix);
+    var BindTipNdc = new Vector3(BindTipClip.X, BindTipClip.Y, BindTipClip.Z) / BindTipClip.W;
+    var BindClippedOut = MathF.Abs(BindTipNdc.X) > 1.0f || MathF.Abs(BindTipNdc.Y) > 1.0f ||
+        BindTipNdc.Z < 0.0f || BindTipNdc.Z > 1.0f;
+    Check(BindClippedOut,
+        "Static bind-pose shadow frustum should not cover an animated limb displaced by 24m");
+
+    var AnimTipClip = Vector4.Transform(new Vector4(AnimatedTipWorld, 1.0f), AnimatedShadowMatrix);
+    var AnimTipNdc = new Vector3(AnimTipClip.X, AnimTipClip.Y, AnimTipClip.Z) / AnimTipClip.W;
+    Check(float.IsFinite(AnimTipNdc.X) && float.IsFinite(AnimTipNdc.Y) && float.IsFinite(AnimTipNdc.Z) &&
+        AnimTipNdc.X >= -1.0f && AnimTipNdc.X <= 1.0f &&
+        AnimTipNdc.Y >= -1.0f && AnimTipNdc.Y <= 1.0f &&
+        AnimTipNdc.Z >= 0.0f && AnimTipNdc.Z <= 1.0f,
+        "Dynamic skinned shadow frustum must keep displaced animated limbs strictly inside shadow NDC");
+
+    // Verify bone-count bounds clamping when SkinMatrices has fewer entries than referenced bone indices
+    var ClampedShift = new Vector3(12.0f, 0.0f, 0.0f);
+    var TruncatedBoneInstance = new GpuSceneInstance(
+        "truncated-bones",
+        "truncated-bones-comp",
+        SmoothLimbInst.Mesh,
+        Matrix4x4.Identity,
+        Vector4.One,
+        [Matrix4x4.CreateTranslation(ClampedShift)],
+        Selected: false,
+        CastShadow: true);
+    var ClampedShadowMatrix = GpuSceneBuilder.ComputeDirectionalShadowMatrix(ShadowLightDir, [TruncatedBoneInstance]);
+    var ClampedTipClip = Vector4.Transform(new Vector4(new Vector3(0.0f, 1.8f, 0.0f) + ClampedShift, 1.0f), ClampedShadowMatrix);
+    var ClampedTipNdc = new Vector3(ClampedTipClip.X, ClampedTipClip.Y, ClampedTipClip.Z) / ClampedTipClip.W;
+    Check(ClampedShadowMatrix != Matrix4x4.Identity &&
+        float.IsFinite(ClampedTipNdc.X) && ClampedTipNdc.X >= -1.0f && ClampedTipNdc.X <= 1.0f &&
+        float.IsFinite(ClampedTipNdc.Y) && ClampedTipNdc.Y >= -1.0f && ClampedTipNdc.Y <= 1.0f &&
+        float.IsFinite(ClampedTipNdc.Z) && ClampedTipNdc.Z >= 0.0f && ClampedTipNdc.Z <= 1.0f,
+        "ComputeDirectionalShadowMatrix must safely clamp out-of-range bone indices to SkinMatrices.Count - 1");
+
+    // Verify Vulkan and OpenGL skinned shaders include explicit weight guards and bone-count clamping
+    var ShaderRoot = Path.Combine(Root, "Source", "Engine", "RenderCore", "Shaders");
+    var VkSceneSkinned = File.ReadAllText(Path.Combine(ShaderRoot, "SceneSkinned.vert.glsl"));
+    var VkShadowSkinned = File.ReadAllText(Path.Combine(ShaderRoot, "ShadowSkinned.vert.glsl"));
+    var GlSceneSkinned = File.ReadAllText(Path.Combine(ShaderRoot, "OpenGL", "SceneSkinned.vert.glsl"));
+    var GlShadowSkinned = File.ReadAllText(Path.Combine(ShaderRoot, "OpenGL", "ShadowSkinned.vert.glsl"));
+    Check(VkSceneSkinned.Contains("if (Weights.x > 0.0)", StringComparison.Ordinal) &&
+        VkSceneSkinned.Contains("min(Indices.x, MaxIndex)", StringComparison.Ordinal) &&
+        VkShadowSkinned.Contains("if (Weights.x > 0.0)", StringComparison.Ordinal) &&
+        VkShadowSkinned.Contains("min(Indices.x, MaxIndex)", StringComparison.Ordinal),
+        "Vulkan skinned shaders must guard bone lookups by Weights > 0 and clamp indices to BoneCount - 1");
+    Check(GlSceneSkinned.Contains("uniform int BoneCount;", StringComparison.Ordinal) &&
+        GlSceneSkinned.Contains("if (Weights.x > 0.0)", StringComparison.Ordinal) &&
+        GlSceneSkinned.Contains("255u", StringComparison.Ordinal) &&
+        GlShadowSkinned.Contains("uniform int BoneCount;", StringComparison.Ordinal) &&
+        GlShadowSkinned.Contains("if (Weights.x > 0.0)", StringComparison.Ordinal) &&
+        GlShadowSkinned.Contains("255u", StringComparison.Ordinal),
+        "OpenGL skinned shaders must declare BoneCount, guard Weights > 0, and clamp indices < 256u");
 }
 finally
 {
