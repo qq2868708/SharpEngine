@@ -298,7 +298,7 @@ internal static class UiEditorToolsConsolidationValidation
 
             var Assets = Runtime.GetAssetRegistryOrFallback();
             var Instantiator = new UiScreenInstantiator(Assets);
-            foreach (var DocFile in new[] { "CommandConsole.sui", "OutputLog.sui", "StatsProfiler.sui", "SceneHierarchy.sui", "ContentManager.sui" })
+            foreach (var DocFile in new[] { "CommandConsole.sui", "OutputLog.sui", "StatsProfiler.sui", "SceneHierarchy.sui", "ContentManager.sui", "Inspector.sui" })
             {
                 var DiskPath = Path.Combine(EngineRootPath, "Content", "UI", "Editor", DocFile);
                 AssertCheck(File.Exists(DiskPath), $"Consolidation: Built-in tool UI document exists on disk ({DocFile})");
@@ -377,6 +377,131 @@ internal static class UiEditorToolsConsolidationValidation
             }
 
             ValidateSceneHierarchyAndContentManagerTools(Runtime, AssertCheck);
+            ValidateInspectorTool(Runtime, AssertCheck);
+        }
+
+        void ValidateInspectorTool(
+            EditorRuntime Runtime,
+            Action<bool, string> AssertCheck)
+        {
+            var InspectorController = Runtime.BuiltInRetainedTools.Inspector;
+            var InspectorHost = Runtime.BuiltInRetainedTools.InspectorUiHost;
+            AssertCheck(InspectorController is not null && InspectorHost is not null,
+                "Consolidation: EditorRuntime mounts retained Inspector controller and UiHost");
+            if (InspectorController is null || InspectorHost is null)
+            {
+                return;
+            }
+
+            Runtime.InvokeUiAction("editor.select-entity:ground");
+            InspectorController.SyncIfNeeded(true);
+            InspectorHost.Update(0.016f, 360.0f, 520.0f);
+
+            var SelectedObject = InspectorHost.FindById("selectedObject") as TextWidget;
+            var SelectedKind = InspectorHost.FindById("selectedKind") as TextWidget;
+            var EntityActive = InspectorHost.FindById("entity-active") as CheckBoxWidget;
+            var PosXInput = InspectorHost.FindById("component-field-ground-transform-Position%2F0") as TextInputWidget;
+            var ColorOpenBtn = InspectorHost.FindById("color-picker-ground-mesh-renderer-Color-open") as ButtonWidget;
+            AssertCheck(InspectorController.ComponentCardCount >= 2 &&
+                  SelectedObject is not null && SelectedObject.Text.Contains("Ground", StringComparison.Ordinal) &&
+                  SelectedKind is not null &&
+                  EntityActive is not null &&
+                  PosXInput is not null &&
+                  ColorOpenBtn is not null,
+                "Consolidation: Inspector sync populates entity header, Transform field inputs, and ColorPicker trigger");
+
+            if (PosXInput is not null)
+            {
+                string? CommitError;
+                var Committed = Runtime.TryCommitInspectorField("ground-transform", "Position/0", "json", "2.5", out CommitError);
+                InspectorController.SyncIfNeeded(true);
+                InspectorHost.Update(0.016f, 360.0f, 520.0f);
+                var PosXAfterEdit = InspectorHost.FindById("component-field-ground-transform-Position%2F0") as TextInputWidget;
+                AssertCheck(Committed && string.IsNullOrEmpty(CommitError) &&
+                      ReferenceEquals(PosXInput, PosXAfterEdit) &&
+                      string.Equals(PosXInput.Value, "2.5", StringComparison.Ordinal),
+                    "Consolidation: Inspector value changes update existing TextInputWidget instances in-place");
+
+                Runtime.InvokeUiAction("editor.undo");
+                InspectorController.SyncIfNeeded(true);
+                InspectorHost.Update(0.016f, 360.0f, 520.0f);
+                AssertCheck(string.Equals(PosXInput.Value, "0", StringComparison.Ordinal),
+                    "Consolidation: Undo updates Inspector TextInputWidget back to original value in-place");
+            }
+
+            if (ColorOpenBtn is not null)
+            {
+                var DirtyBeforePicker = Runtime.IsDirty;
+                ColorOpenBtn.PerformClick();
+                InspectorController.SyncIfNeeded(true);
+                InspectorHost.Update(0.016f, 360.0f, 520.0f);
+
+                var HueWidget = InspectorHost.FindById("color-picker-ground-mesh-renderer-Color-hue");
+                var SvWidget = InspectorHost.FindById("color-picker-ground-mesh-renderer-Color-sv");
+                var AlphaWidget = InspectorHost.FindById("color-picker-ground-mesh-renderer-Color-alpha") as SliderWidget;
+                var PreviewWidget = InspectorHost.FindById("color-picker-ground-mesh-renderer-Color-preview");
+                var CancelBtn = InspectorHost.FindById("color-picker-ground-mesh-renderer-Color-cancel") as ButtonWidget;
+                var ApplyBtn = InspectorHost.FindById("color-picker-ground-mesh-renderer-Color-apply") as ButtonWidget;
+                AssertCheck(InspectorController.OpenColorPickerCount == 1 &&
+                      HueWidget is not null && SvWidget is not null &&
+                      AlphaWidget is not null && PreviewWidget is not null &&
+                      CancelBtn is not null && ApplyBtn is not null,
+                    "Consolidation: Clicking ColorPicker trigger opens inline collapsible picker with hue/sv/alpha/preview/cancel/apply controls");
+
+                // Simulate dock splitter resize + canvas focus loss; inline picker must survive
+                bool Handled;
+                string Fragment;
+                InspectorHost.DispatchPointer(5, 0, 0, 0, 0, 0, 0.0f, 0.0f, string.Empty, out Handled, out Fragment);
+                InspectorHost.Update(0.016f, 300.0f, 480.0f);
+                AssertCheck(InspectorController.OpenColorPickerCount == 1 &&
+                      InspectorHost.FindById("color-picker-ground-mesh-renderer-Color-sv") is not null,
+                    "Consolidation: Inline ColorPicker survives dock resize and canvas focus loss");
+
+                if (CancelBtn is not null)
+                {
+                    CancelBtn.PerformClick();
+                    InspectorController.SyncIfNeeded(true);
+                    InspectorHost.Update(0.016f, 360.0f, 520.0f);
+                    AssertCheck(InspectorController.OpenColorPickerCount == 0 && Runtime.IsDirty == DirtyBeforePicker,
+                        "Consolidation: Inline ColorPicker Cancel closes picker without dirtying World");
+                }
+            }
+
+            Runtime.InvokeUiAction("editor.select-entity:player-view");
+            InspectorController.SyncIfNeeded(true);
+            InspectorHost.Update(0.016f, 360.0f, 520.0f);
+
+            var FovInput = InspectorHost.FindById("component-field-player-view-camera-FieldOfView") as TextInputWidget;
+            AssertCheck(FovInput is not null,
+                "Consolidation: Selecting player-view exposes Camera FieldOfView TextInputWidget");
+            if (FovInput is not null)
+            {
+                var OriginalFov = FovInput.Value;
+                InspectorHost.Focus(FovInput);
+                bool Handled;
+                string Fragment;
+                InspectorHost.DispatchKey(0, 0x41, 1, string.Empty, out Handled, out Fragment);
+                InspectorHost.DispatchKey(1, 0x41, 1, string.Empty, out Handled, out Fragment);
+                InspectorHost.DispatchKey(2, 0, 0, "999", out Handled, out Fragment);
+                InspectorHost.DispatchKey(0, 0x0D, 0, string.Empty, out Handled, out Fragment);
+                InspectorHost.DispatchKey(1, 0x0D, 0, string.Empty, out Handled, out Fragment);
+                InspectorController.SyncIfNeeded(true);
+                InspectorHost.Update(0.016f, 360.0f, 520.0f);
+
+                AssertCheck(string.Equals(FovInput.DraftText, "999", StringComparison.Ordinal) &&
+                      string.Equals(FovInput.Value, OriginalFov, StringComparison.Ordinal) &&
+                      !string.IsNullOrEmpty(Runtime.LastInspectorError),
+                    "Consolidation: Invalid Inspector commit rejects value, records error, and preserves uncommitted draft");
+
+                InspectorHost.DispatchKey(0, 0x1B, 0, string.Empty, out Handled, out Fragment);
+                InspectorHost.DispatchKey(1, 0x1B, 0, string.Empty, out Handled, out Fragment);
+                InspectorController.SyncIfNeeded(true);
+                InspectorHost.Update(0.016f, 360.0f, 520.0f);
+
+                AssertCheck(string.Equals(FovInput.DraftText, OriginalFov, StringComparison.Ordinal) &&
+                      string.Equals(FovInput.Value, OriginalFov, StringComparison.Ordinal),
+                    "Consolidation: Escape after invalid Inspector commit reverts draft back to committed value");
+            }
         }
 
         void ValidateSceneHierarchyAndContentManagerTools(

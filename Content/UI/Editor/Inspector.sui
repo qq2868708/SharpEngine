@@ -1,0 +1,440 @@
+{
+  "$schema": "https://sharpengine.dev/schemas/ui-document-v2.json",
+  "schemaVersion": 2,
+  "name": "Editor Inspector",
+  "referenceSize": {
+    "width": 320,
+    "height": 640
+  },
+  "controller": "editor.ui.inspector",
+  "root": {
+    "id": "inspector-root",
+    "type": "Panel",
+    "name": "InspectorRoot",
+    "slot": {
+      "widthMode": "Fill",
+      "width": 1,
+      "heightMode": "Fill",
+      "height": 1
+    },
+    "localStyle": {
+      "backgroundColor": "#22262E",
+      "borderThickness": 0,
+      "cornerRadius": 0,
+      "padding": [6, 6, 6, 6]
+    },
+    "children": [
+      {
+        "id": "inspector-layout",
+        "type": "VerticalStack",
+        "name": "Layout",
+        "slot": {
+          "widthMode": "Fill",
+          "width": 1,
+          "heightMode": "Fill",
+          "height": 1
+        },
+        "props": {
+          "gap": 6
+        },
+        "children": [
+          {
+            "id": "inspectorContent",
+            "type": "ScrollView",
+            "name": "inspectorContent",
+            "slot": {
+              "widthMode": "Fill",
+              "width": 1,
+              "heightMode": "Fill",
+              "height": 1,
+              "clipContent": true
+            },
+            "props": {
+              "allowVertical": true,
+              "allowHorizontal": false
+            },
+            "localStyle": {
+              "backgroundColor": "#1B1F26",
+              "borderColor": "#2D3440",
+              "borderThickness": 1,
+              "cornerRadius": 3
+            },
+            "children": [
+              {
+                "id": "inspector-scroll-body",
+                "type": "VerticalStack",
+                "name": "ScrollBody",
+                "slot": {
+                  "widthMode": "Fill",
+                  "width": 1,
+                  "heightMode": "Auto"
+                },
+                "props": {
+                  "gap": 8,
+                  "padding": [8, 8, 8, 8]
+                },
+                "children": [
+                  {
+                    "id": "inspector-header-card",
+                    "type": "Panel",
+                    "name": "HeaderCard",
+                    "slot": {
+                      "widthMode": "Fill",
+                      "width": 1,
+                      "heightMode": "Auto"
+                    },
+                    "localStyle": {
+                      "backgroundColor": "#252A34",
+                      "borderColor": "#343C4A",
+                      "borderThickness": 1,
+                      "cornerRadius": 4,
+                      "padding": [8, 7, 8, 7]
+                    },
+                    "children": [
+                      {
+                        "id": "inspector-header-stack",
+                        "type": "VerticalStack",
+                        "name": "HeaderStack",
+                        "slot": {
+                          "widthMode": "Fill",
+                          "width": 1,
+                          "heightMode": "Auto"
+                        },
+                        "props": {
+                          "gap": 4
+                        },
+                        "children": [
+                          {
+                            "id": "inspector-header-top",
+                            "type": "HorizontalStack",
+                            "name": "HeaderTop",
+                            "slot": {
+                              "widthMode": "Fill",
+                              "width": 1,
+                              "heightMode": "Fixed",
+                              "height": 22
+                            },
+                            "props": {
+                              "gap": 6
+                            },
+                            "children": [
+                              {
+                                "id": "selectedObject",
+                                "type": "Text",
+                                "name": "selectedObject",
+                                "slot": {
+                                  "widthMode": "Fill",
+                                  "width": 1,
+                                  "heightMode": "Fill",
+                                  "height": 1
+                                },
+                                "props": {
+                                  "text": "Main Scene"
+                                },
+                                "localStyle": {
+                                  "fontSize": "md",
+                                  "textColor": "#ECF2FA",
+                                  "verticalAlignment": "Center",
+                                  "textOverflow": "Ellipsis"
+                                }
+                              },
+                              {
+                                "id": "inspector-context-badge",
+                                "type": "Text",
+                                "name": "ContextBadge",
+                                "slot": {
+                                  "widthMode": "Auto",
+                                  "heightMode": "Fixed",
+                                  "height": 18,
+                                  "verticalAlignment": "Center"
+                                },
+                                "props": {
+                                  "text": "Authoring"
+                                },
+                                "localStyle": {
+                                  "backgroundColor": "#2B4664",
+                                  "borderColor": "#4D7CB0",
+                                  "borderThickness": 1,
+                                  "cornerRadius": 3,
+                                  "fontSize": "xs",
+                                  "textColor": "#DCEAF8",
+                                  "verticalAlignment": "Center",
+                                  "padding": [6, 1, 6, 1]
+                                }
+                              }
+                            ]
+                          },
+                          {
+                            "id": "inspector-header-sub",
+                            "type": "HorizontalStack",
+                            "name": "HeaderSub",
+                            "slot": {
+                              "widthMode": "Fill",
+                              "width": 1,
+                              "heightMode": "Fixed",
+                              "height": 22
+                            },
+                            "props": {
+                              "gap": 6
+                            },
+                            "children": [
+                              {
+                                "id": "selectedKind",
+                                "type": "Text",
+                                "name": "selectedKind",
+                                "slot": {
+                                  "widthMode": "Fill",
+                                  "width": 1,
+                                  "heightMode": "Fill",
+                                  "height": 1
+                                },
+                                "props": {
+                                  "text": "World"
+                                },
+                                "localStyle": {
+                                  "fontSize": "xs",
+                                  "textColor": "#8EA1B8",
+                                  "verticalAlignment": "Center",
+                                  "textOverflow": "Ellipsis"
+                                }
+                              },
+                              {
+                                "id": "entity-active",
+                                "type": "CheckBox",
+                                "name": "entity-active",
+                                "visible": false,
+                                "slot": {
+                                  "widthMode": "Auto",
+                                  "heightMode": "Fixed",
+                                  "height": 20,
+                                  "verticalAlignment": "Center"
+                                },
+                                "props": {
+                                  "text": "Active",
+                                  "checked": true
+                                },
+                                "localStyle": {
+                                  "backgroundColor": "#181C22",
+                                  "borderColor": "#424954",
+                                  "borderThickness": 1,
+                                  "cornerRadius": 3,
+                                  "textColor": "#D4DCE8",
+                                  "fontSize": "xs",
+                                  "padding": [2, 1, 2, 1]
+                                }
+                              }
+                            ]
+                          }
+                        ]
+                      }
+                    ]
+                  },
+                  {
+                    "id": "inspector-components-host",
+                    "type": "VerticalStack",
+                    "name": "ComponentsHost",
+                    "slot": {
+                      "widthMode": "Fill",
+                      "width": 1,
+                      "heightMode": "Auto"
+                    },
+                    "props": {
+                      "gap": 8
+                    }
+                  },
+                  {
+                    "id": "componentError",
+                    "type": "Text",
+                    "name": "componentError",
+                    "visible": false,
+                    "slot": {
+                      "widthMode": "Fill",
+                      "width": 1,
+                      "heightMode": "Auto"
+                    },
+                    "props": {
+                      "text": ""
+                    },
+                    "localStyle": {
+                      "backgroundColor": "#4A232B",
+                      "borderColor": "#9E4452",
+                      "borderThickness": 1,
+                      "cornerRadius": 3,
+                      "fontSize": "xs",
+                      "textColor": "#FFB8C0",
+                      "textOverflow": "Wrap",
+                      "padding": [8, 6, 8, 6]
+                    }
+                  },
+                  {
+                    "id": "inspector-status-card",
+                    "type": "Panel",
+                    "name": "StatusCard",
+                    "slot": {
+                      "widthMode": "Fill",
+                      "width": 1,
+                      "heightMode": "Auto"
+                    },
+                    "localStyle": {
+                      "backgroundColor": "#212630",
+                      "borderColor": "#2E3542",
+                      "borderThickness": 1,
+                      "cornerRadius": 4,
+                      "padding": [8, 6, 8, 6]
+                    },
+                    "children": [
+                      {
+                        "id": "inspector-status-stack",
+                        "type": "VerticalStack",
+                        "name": "StatusStack",
+                        "slot": {
+                          "widthMode": "Fill",
+                          "width": 1,
+                          "heightMode": "Auto"
+                        },
+                        "props": {
+                          "gap": 4
+                        },
+                        "children": [
+                          {
+                            "id": "inspector-status-title",
+                            "type": "Text",
+                            "name": "StatusTitle",
+                            "slot": {
+                              "widthMode": "Fill",
+                              "width": 1,
+                              "heightMode": "Fixed",
+                              "height": 16
+                            },
+                            "props": {
+                              "text": "PROPERTIES"
+                            },
+                            "localStyle": {
+                              "fontSize": "xs",
+                              "textColor": "#7D8EA3",
+                              "verticalAlignment": "Center"
+                            }
+                          },
+                          {
+                            "id": "inspector-status-row",
+                            "type": "HorizontalStack",
+                            "name": "StatusRow",
+                            "slot": {
+                              "widthMode": "Fill",
+                              "width": 1,
+                              "heightMode": "Fixed",
+                              "height": 18
+                            },
+                            "props": {
+                              "gap": 6
+                            },
+                            "children": [
+                              {
+                                "id": "inspector-status-label",
+                                "type": "Text",
+                                "name": "StatusLabel",
+                                "slot": {
+                                  "widthMode": "Fixed",
+                                  "width": 56,
+                                  "heightMode": "Fill",
+                                  "height": 1
+                                },
+                                "props": {
+                                  "text": "State"
+                                },
+                                "localStyle": {
+                                  "fontSize": "xs",
+                                  "textColor": "#8EA1B8",
+                                  "verticalAlignment": "Center"
+                                }
+                              },
+                              {
+                                "id": "inspector-status-value",
+                                "type": "Text",
+                                "name": "StatusValue",
+                                "slot": {
+                                  "widthMode": "Fill",
+                                  "width": 1,
+                                  "heightMode": "Fill",
+                                  "height": 1
+                                },
+                                "props": {
+                                  "text": "Ready"
+                                },
+                                "localStyle": {
+                                  "fontSize": "xs",
+                                  "textColor": "#CFD9E6",
+                                  "verticalAlignment": "Center",
+                                  "textOverflow": "Ellipsis"
+                                }
+                              }
+                            ]
+                          },
+                          {
+                            "id": "inspector-source-row",
+                            "type": "HorizontalStack",
+                            "name": "SourceRow",
+                            "slot": {
+                              "widthMode": "Fill",
+                              "width": 1,
+                              "heightMode": "Fixed",
+                              "height": 18
+                            },
+                            "props": {
+                              "gap": 6
+                            },
+                            "children": [
+                              {
+                                "id": "inspector-source-label",
+                                "type": "Text",
+                                "name": "SourceLabel",
+                                "slot": {
+                                  "widthMode": "Fixed",
+                                  "width": 56,
+                                  "heightMode": "Fill",
+                                  "height": 1
+                                },
+                                "props": {
+                                  "text": "Source"
+                                },
+                                "localStyle": {
+                                  "fontSize": "xs",
+                                  "textColor": "#8EA1B8",
+                                  "verticalAlignment": "Center"
+                                }
+                              },
+                              {
+                                "id": "inspector-source-value",
+                                "type": "Text",
+                                "name": "SourceValue",
+                                "slot": {
+                                  "widthMode": "Fill",
+                                  "width": 1,
+                                  "heightMode": "Fill",
+                                  "height": 1
+                                },
+                                "props": {
+                                  "text": "Engine"
+                                },
+                                "localStyle": {
+                                  "fontSize": "xs",
+                                  "textColor": "#CFD9E6",
+                                  "verticalAlignment": "Center",
+                                  "textOverflow": "Ellipsis"
+                                }
+                              }
+                            ]
+                          }
+                        ]
+                      }
+                    ]
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      }
+    ]
+  }
+}

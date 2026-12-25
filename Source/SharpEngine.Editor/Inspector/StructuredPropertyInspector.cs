@@ -63,6 +63,44 @@ public sealed class StructuredPropertyInspector
         this.Changed = Changed;
     }
 
+    internal bool HasCustomizations
+    {
+        get
+        {
+            return Drawers.Count > 0 || ComponentExtensions.Count > 0;
+        }
+    }
+
+    internal int CountMatchingExtensions(IPropertyTreeDataSource Source, string ComponentTypeId)
+    {
+        var Count = 0;
+        if (ComponentExtensions.Count > 0)
+        {
+            for (var Index = 0; Index < ComponentExtensions.Count; Index++)
+            {
+                if (string.Equals(
+                    ComponentExtensions[Index].Extension.TargetComponentTypeId,
+                    ComponentTypeId,
+                    StringComparison.Ordinal))
+                {
+                    Count++;
+                }
+            }
+        }
+        if (Drawers.Count > 0)
+        {
+            var Properties = Source.GetRootProperties();
+            for (var Index = 0; Index < Properties.Count; Index++)
+            {
+                if (FindDrawer(Properties[Index]) is not null)
+                {
+                    Count++;
+                }
+            }
+        }
+        return Count;
+    }
+
     public IDisposable RegisterPropertyDrawer(IPropertyDrawer Drawer)
     {
         ArgumentNullException.ThrowIfNull(Drawer);

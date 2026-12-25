@@ -1047,7 +1047,9 @@ public sealed class UiHost
             var Semantic = !string.IsNullOrEmpty(W.SemanticId) ? W.SemanticId : W.Id;
             var VisibleNow = W.Visible && W.ArrangedBounds.Width > 0.0f && W.ArrangedBounds.Height > 0.0f &&
                 W.ClipBounds.Width > 0.0f && W.ClipBounds.Height > 0.0f;
-            var HitOk = VisibleNow && W.Enabled && W.Interactive;
+            var CenterX = W.ArrangedBounds.X + W.ArrangedBounds.Width * 0.5f;
+            var CenterY = W.ArrangedBounds.Y + W.ArrangedBounds.Height * 0.5f;
+            var HitOk = VisibleNow && W.Enabled && W.Interactive && W.ClipBounds.Contains(CenterX, CenterY);
             var Text = W.DescribeText();
             var Value = W.DescribeValue();
             var Action = W.DescribeAction();

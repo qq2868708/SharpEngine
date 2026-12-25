@@ -68,6 +68,8 @@ public sealed partial class EditorRuntime
     private string _hierarchySearch = string.Empty;
     private int _hierarchyRefreshVersion = 1;
     private int _contentRefreshVersion = 1;
+    private string _inspectorStatusMessage = "Ready";
+    private string _inspectorSourceSummary = "Engine";
     private readonly HashSet<string> _collapsedHierarchy = new(StringComparer.OrdinalIgnoreCase);
     private float _seconds;
     private float _statsElapsed;
@@ -814,8 +816,17 @@ public sealed partial class EditorRuntime
                 SetText("viewportStats",
                     $"{frame.EntityCount} entities · {TriangleCount} triangles · " +
                     $"{_world.Entities.Count(entity => entity.Kind == WorldEntityKind.Light)} scene lights · {PlayState}");
-                SetText("assetSource", $"{PlayState} · {_seconds:0.0}s");
-                if (PlayState == EditorPlayState.Playing) RefreshInspector();
+                var NextSourceSummary = $"{PlayState} · {_seconds:0.0}s";
+                _inspectorSourceSummary = NextSourceSummary;
+                SetText("assetSource", NextSourceSummary);
+                if (PlayState == EditorPlayState.Playing)
+                {
+                    RefreshInspector();
+                }
+                else
+                {
+                    BuiltInRetainedTools.SyncInspectorIfVisible();
+                }
                 _statsElapsed = 0;
                 _statsFrames = 0;
             }
@@ -1365,12 +1376,7 @@ public sealed partial class EditorRuntime
                 MarkExtensionUiDirty();
                 RefreshHierarchy();
                 RefreshAssets();
-                SetText("selectedObject", _world.Name);
-                SetText("selectedKind", $"World · {_world.Entities.Count} entities");
-                SetText("parent", "—");
-                SetText("position", "—");
-                SetText("rotation", "—");
-                SetText("scale", "—");
+                RefreshInspector();
                 RefreshViewportModeUi();
                 SetStatus($"Selected {_world.Name}");
                 break;
@@ -1487,13 +1493,8 @@ public sealed partial class EditorRuntime
             asset.RelativePath, asset.Source);
         MarkExtensionUiDirty();
         RefreshHierarchy();
+        RefreshInspector();
         RefreshViewportModeUi();
-        SetText("selectedObject", asset.Name);
-        SetText("selectedKind", $"{asset.Type} · {asset.Source} · {(asset.ReadOnly ? "Read only" : "Editable")}");
-        SetText("position", asset.Id);
-        SetText("rotation", asset.RelativePath);
-        SetText("scale", asset.Exists ? "Available" : "File missing");
-        SetText("parent", "—");
         CommitContentManagerState($"Selected {asset.Id}");
     }
 
@@ -1525,6 +1526,7 @@ public sealed partial class EditorRuntime
                     Source: Source);
                 MarkExtensionUiDirty();
                 RefreshHierarchy();
+                RefreshInspector();
                 RefreshViewportModeUi();
                 CommitContentManagerState(
                     $"{ContentManagerLabel(ManagerId)} · {Manager.CurrentFolderDisplay}");
@@ -1551,16 +1553,8 @@ public sealed partial class EditorRuntime
             Source: Source);
         MarkExtensionUiDirty();
         RefreshHierarchy();
+        RefreshInspector();
         RefreshViewportModeUi();
-        var Entry = Manager.VisibleEntries.FirstOrDefault(Candidate =>
-            string.Equals(Candidate.RelativePath, RelativePath,
-                StringComparison.OrdinalIgnoreCase));
-        SetText("selectedObject", Path.GetFileName(RelativePath));
-        SetText("selectedKind", $"{Entry?.Type ?? "File"} · {Source} · Source file");
-        SetText("parent", "Content");
-        SetText("position", RelativePath);
-        SetText("rotation", "—");
-        SetText("scale", File.Exists(FullPath) ? "Available" : "Missing");
         CommitContentManagerState($"Selected Content/{RelativePath}");
         if (OpenEditor)
         {
@@ -2352,15 +2346,16 @@ public sealed partial class EditorRuntime
     private void RefreshInspector()
     {
         RefreshComponentInspector();
-        var entity = _world?.Entities.FirstOrDefault(e => e.Id == SelectedEntityId);
-        if (entity is not null)
+        var Entity = _world?.Entities.FirstOrDefault(E => E.Id == SelectedEntityId);
+        if (Entity is not null)
         {
-            SetText("selectedObject", entity.Name);
-            SetText("selectedKind", $"{entity.Kind} · {entity.Id}");
-            SetText("position", Format(entity.Position));
-            SetText("rotation", Format(entity.Rotation));
-            SetText("scale", Format(entity.Scale));
-            SetText("parent", entity.ParentId.Length == 0 ? "None" : entity.ParentId);
+            SetText("selectedObject", Entity.Name);
+            SetText("selectedKind", $"{Entity.Kind} · {Entity.Id}");
+            SetText("position", Format(Entity.Position));
+            SetText("rotation", Format(Entity.Rotation));
+            SetText("scale", Format(Entity.Scale));
+            SetText("parent", Entity.ParentId.Length == 0 ? "None" : Entity.ParentId);
+            BuiltInRetainedTools.SyncInspectorIfVisible();
             return;
         }
         if (_selection.Kind == EditorSelectionKind.Scene)
@@ -2368,16 +2363,18 @@ public sealed partial class EditorRuntime
             SetText("selectedObject", _world?.Name ?? "Scene");
             SetText("selectedKind", $"World · {_world?.Entities.Count ?? 0} entities");
             SetInspectorDetails("-", "-", "-", "-");
+            BuiltInRetainedTools.SyncInspectorIfVisible();
             return;
         }
-        var asset = _selection.Id is null ? null : _assets?.Find(_selection.Id);
-        if (asset is not null)
+        var Asset = _selection.Id is null ? null : _assets?.Find(_selection.Id);
+        if (Asset is not null)
         {
-            SetText("selectedObject", asset.Name);
+            SetText("selectedObject", Asset.Name);
             SetText("selectedKind",
-                $"{asset.Type} · {asset.Source} · {(asset.ReadOnly ? "Read only" : "Editable")}");
-            SetInspectorDetails("-", asset.Id, asset.RelativePath,
-                asset.Exists ? "Available" : "File missing");
+                $"{Asset.Type} · {Asset.Source} · {(Asset.ReadOnly ? "Read only" : "Editable")}");
+            SetInspectorDetails("-", Asset.Id, Asset.RelativePath,
+                Asset.Exists ? "Available" : "File missing");
+            BuiltInRetainedTools.SyncInspectorIfVisible();
             return;
         }
         if (_selection.Path is not null)
@@ -2385,12 +2382,96 @@ public sealed partial class EditorRuntime
             SetText("selectedObject", Path.GetFileName(_selection.Path));
             SetText("selectedKind", $"{_selection.Kind} · {_selection.Source}");
             SetInspectorDetails("Content", _selection.Path, "-", "Available");
+            BuiltInRetainedTools.SyncInspectorIfVisible();
             return;
         }
         SetText("selectedObject", _contentManagers is null
             ? "No selection" : ContentManagerLabel(_contentManagers.ActivePaneId));
         SetText("selectedKind", "No selection");
         SetInspectorDetails("-", "-", "-", "-");
+        BuiltInRetainedTools.SyncInspectorIfVisible();
+    }
+
+    internal EditorInspectorSelectionSnapshot BuildInspectorSelectionSnapshot()
+    {
+        var Entity = SelectedEntity;
+        if (Entity is not null)
+        {
+            return new EditorInspectorSelectionSnapshot(
+                Entity.Name,
+                $"{Entity.Kind} · {Entity.Id}",
+                Entity,
+                Array.Empty<(string Label, string Value)>(),
+                _inspectorStatusMessage,
+                _inspectorSourceSummary);
+        }
+        if (_selection.Kind == EditorSelectionKind.Scene)
+        {
+            var WorldName = _world?.Name ?? "Scene";
+            var EntityCount = _world?.Entities.Count ?? 0;
+            var MeshCount = _world?.MeshCount ?? 0;
+            var LightCount = _world?.Entities.Count(Candidate => Candidate.Kind == WorldEntityKind.Light) ?? 0;
+            return new EditorInspectorSelectionSnapshot(
+                WorldName,
+                $"World · {EntityCount} entities",
+                null,
+                new (string Label, string Value)[]
+                {
+                    ("Entities", EntityCount.ToString(CultureInfo.InvariantCulture)),
+                    ("Meshes", MeshCount.ToString(CultureInfo.InvariantCulture)),
+                    ("Lights", LightCount.ToString(CultureInfo.InvariantCulture)),
+                    ("Source", _world?.SourcePath ?? "Untitled"),
+                },
+                _inspectorStatusMessage,
+                _inspectorSourceSummary);
+        }
+        var Asset = _selection.Id is null ? null : _assets?.Find(_selection.Id);
+        if (Asset is not null)
+        {
+            return new EditorInspectorSelectionSnapshot(
+                Asset.Name,
+                $"{Asset.Type} · {Asset.Source} · {(Asset.ReadOnly ? "Read only" : "Editable")}",
+                null,
+                new (string Label, string Value)[]
+                {
+                    ("Asset ID", Asset.Id),
+                    ("Path", Asset.RelativePath),
+                    ("Origin", Asset.Source.ToString()),
+                    ("Status", Asset.Exists ? "Available" : "File missing"),
+                },
+                _inspectorStatusMessage,
+                _inspectorSourceSummary);
+        }
+        if (_selection.Path is not null)
+        {
+            var FileName = Path.GetFileName(_selection.Path);
+            if (string.IsNullOrEmpty(FileName))
+            {
+                FileName = _selection.Path;
+            }
+            return new EditorInspectorSelectionSnapshot(
+                FileName,
+                $"{_selection.Kind} · {_selection.Source}",
+                null,
+                new (string Label, string Value)[]
+                {
+                    ("Location", "Content"),
+                    ("Path", _selection.Path),
+                    ("Origin", _selection.Source?.ToString() ?? "Project"),
+                },
+                _inspectorStatusMessage,
+                _inspectorSourceSummary);
+        }
+        var FallbackTitle = _contentManagers is null
+            ? "No selection"
+            : ContentManagerLabel(_contentManagers.ActivePaneId);
+        return new EditorInspectorSelectionSnapshot(
+            FallbackTitle,
+            "No selection",
+            null,
+            Array.Empty<(string Label, string Value)>(),
+            _inspectorStatusMessage,
+            _inspectorSourceSummary);
     }
 
     private void SetInspectorDetails(string parent, string position, string rotation,
@@ -2607,8 +2688,10 @@ public sealed partial class EditorRuntime
 
     private void SetStatus(string value)
     {
+        _inspectorStatusMessage = string.IsNullOrWhiteSpace(value) ? "Ready" : value;
         SetText("statusText", value);
         SetText("status", value);
+        BuiltInRetainedTools.SyncInspectorIfVisible();
         Log(value);
     }
 
@@ -2756,7 +2839,15 @@ public sealed partial class EditorRuntime
 
     private void SetText(string id, string value)
     {
-        if (_uiText.TryGetValue(id, out var previous) && previous == value) return;
+        if (string.Equals(id, "componentError", StringComparison.Ordinal))
+        {
+            SetInspectorError(value);
+            return;
+        }
+        if (_uiText.TryGetValue(id, out var previous) && previous == value)
+        {
+            return;
+        }
         _uiText[id] = value;
         _nativeApi.SetUiText(id, value);
     }

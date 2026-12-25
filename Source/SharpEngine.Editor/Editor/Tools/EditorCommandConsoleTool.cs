@@ -20,6 +20,13 @@ public sealed partial class EditorCommandConsoleController : UiControllerBase
         string Tooltip,
         bool IsBuiltIn);
 
+    private static readonly UiColor PrimaryTextColor = new(230, 237, 243, 255);
+    private static readonly UiColor MutedTextColor = new(139, 148, 158, 255);
+    private static readonly UiColor AccentBlueColor = new(56, 139, 253, 255);
+    private static readonly UiColor SuccessGreenColor = new(63, 185, 80, 255);
+    private static readonly UiColor WarningAmberColor = new(210, 153, 34, 255);
+    private static readonly UiColor ErrorRedColor = new(248, 81, 73, 255);
+
     private static readonly ConsoleSuggestionEntry[] BuiltInVerbs =
     [
         new ConsoleSuggestionEntry("help", "Help — List built-in & editor commands", "Print command console usage and command list", true),
@@ -86,7 +93,7 @@ public sealed partial class EditorCommandConsoleController : UiControllerBase
         Runtime = Editor;
         if (Entries.Count == 0)
         {
-            AppendEntry("INFO", "Command Console ready. Type 'help' to list built-in verbs and registered editor commands.", new UiColor(88, 166, 255, 255));
+            AppendEntry("INFO", "Command Console ready. Type 'help' to list built-in verbs and registered editor commands.", AccentBlueColor);
         }
         SyncIfNeeded(true);
     }
@@ -161,15 +168,15 @@ public sealed partial class EditorCommandConsoleController : UiControllerBase
             case SharpLogLevel.Error:
             case SharpLogLevel.Critical:
                 Kind = "ERR";
-                Color = new UiColor(248, 81, 73, 255);
+                Color = ErrorRedColor;
                 break;
             case SharpLogLevel.Warning:
                 Kind = "WRN";
-                Color = new UiColor(210, 153, 34, 255);
+                Color = WarningAmberColor;
                 break;
             default:
                 Kind = "SYS";
-                Color = new UiColor(139, 148, 158, 255);
+                Color = MutedTextColor;
                 break;
         }
         AppendEntry(Kind, $"[{Event.Category}] {Event.Message}", Color, Event.Timestamp);
@@ -203,7 +210,7 @@ public sealed partial class EditorCommandConsoleController : UiControllerBase
         }
         HistoryCursor = History.Count;
 
-        AppendEntry("CMD", "> " + Trimmed, new UiColor(63, 185, 80, 255));
+        AppendEntry("CMD", "> " + Trimmed, SuccessGreenColor);
 
         var SpaceIdx = Trimmed.IndexOf(' ');
         var Verb = SpaceIdx > 0 ? Trimmed[..SpaceIdx] : Trimmed;
@@ -238,7 +245,7 @@ public sealed partial class EditorCommandConsoleController : UiControllerBase
                 AppendEntry(
                     "INFO",
                     string.Format(CultureInfo.InvariantCulture, "Stats opened · backend={0} frameAvg={1:F2}ms sceneAvg={2:F2}ms", Backend, FrameAvg, SceneAvg),
-                    new UiColor(88, 166, 255, 255));
+                    AccentBlueColor);
                 SetStatusMessage("Opened Statistics & Profiler");
             }
             return;
@@ -248,17 +255,17 @@ public sealed partial class EditorCommandConsoleController : UiControllerBase
         {
             if (string.IsNullOrEmpty(Arg))
             {
-                AppendEntry("WRN", "Usage: select <entityId>", new UiColor(210, 153, 34, 255));
+                AppendEntry("WRN", "Usage: select <entityId>", WarningAmberColor);
                 return;
             }
             if (Runtime is not null && Runtime.TrySelectEntityById(Arg))
             {
-                AppendEntry("INFO", $"Selected entity '{Arg}'.", new UiColor(63, 185, 80, 255));
+                AppendEntry("INFO", $"Selected entity '{Arg}'.", SuccessGreenColor);
                 SetStatusMessage($"Selected '{Arg}'");
             }
             else
             {
-                AppendEntry("ERR", $"Entity '{Arg}' not found in current world.", new UiColor(248, 81, 73, 255));
+                AppendEntry("ERR", $"Entity '{Arg}' not found in current world.", ErrorRedColor);
                 SetStatusMessage($"Entity '{Arg}' not found");
             }
             return;
@@ -268,7 +275,7 @@ public sealed partial class EditorCommandConsoleController : UiControllerBase
         {
             if (string.IsNullOrEmpty(Arg))
             {
-                AppendEntry("WRN", "Usage: open <assetUri>", new UiColor(210, 153, 34, 255));
+                AppendEntry("WRN", "Usage: open <assetUri>", WarningAmberColor);
                 return;
             }
             if (Runtime is not null)
@@ -277,7 +284,7 @@ public sealed partial class EditorCommandConsoleController : UiControllerBase
                 AppendEntry(
                     Result.Success ? "INFO" : "ERR",
                     Result.Success ? $"Opened '{Arg}'." : $"Failed to open '{Arg}': {Result.Message}",
-                    Result.Success ? new UiColor(63, 185, 80, 255) : new UiColor(248, 81, 73, 255));
+                    Result.Success ? SuccessGreenColor : ErrorRedColor);
                 SetStatusMessage(Result.Success ? $"Opened {Arg}" : Result.Message);
             }
             return;
@@ -287,18 +294,18 @@ public sealed partial class EditorCommandConsoleController : UiControllerBase
         {
             if (string.IsNullOrEmpty(Arg))
             {
-                AppendEntry("WRN", "Usage: action <editorUiAction>", new UiColor(210, 153, 34, 255));
+                AppendEntry("WRN", "Usage: action <editorUiAction>", WarningAmberColor);
                 return;
             }
             Runtime?.InvokeUiAction(Arg);
-            AppendEntry("INFO", $"Dispatched action '{Arg}'.", new UiColor(88, 166, 255, 255));
+            AppendEntry("INFO", $"Dispatched action '{Arg}'.", AccentBlueColor);
             SetStatusMessage($"Dispatched {Arg}");
             return;
         }
 
         if (Runtime is null)
         {
-            AppendEntry("ERR", "EditorRuntime is not attached.", new UiColor(248, 81, 73, 255));
+            AppendEntry("ERR", "EditorRuntime is not attached.", ErrorRedColor);
             return;
         }
 
@@ -325,7 +332,7 @@ public sealed partial class EditorCommandConsoleController : UiControllerBase
             else if (Matches.Length > 1)
             {
                 var Preview = string.Join(", ", Matches.Take(5).Select(M => M.Id));
-                AppendEntry("WRN", $"Ambiguous command '{Trimmed}'. Matches ({Matches.Length}): {Preview}", new UiColor(210, 153, 34, 255));
+                AppendEntry("WRN", $"Ambiguous command '{Trimmed}'. Matches ({Matches.Length}): {Preview}", WarningAmberColor);
                 SetStatusMessage($"Ambiguous: {Matches.Length} matches");
                 return;
             }
@@ -333,7 +340,7 @@ public sealed partial class EditorCommandConsoleController : UiControllerBase
 
         if (Matched is null)
         {
-            AppendEntry("ERR", $"Unknown command '{Trimmed}'. Type 'help' for available commands.", new UiColor(248, 81, 73, 255));
+            AppendEntry("ERR", $"Unknown command '{Trimmed}'. Type 'help' for available commands.", ErrorRedColor);
             SetStatusMessage($"Unknown command: {Trimmed}");
             return;
         }
@@ -341,13 +348,13 @@ public sealed partial class EditorCommandConsoleController : UiControllerBase
         bool CanRun;
         if (Runtime.TryCheckCommandExecutable(Matched.Id, out CanRun) && !CanRun)
         {
-            AppendEntry("WRN", $"Command '{Matched.Id}' ({Matched.Label}) is disabled in the current editor state.", new UiColor(210, 153, 34, 255));
+            AppendEntry("WRN", $"Command '{Matched.Id}' ({Matched.Label}) is disabled in the current editor state.", WarningAmberColor);
             SetStatusMessage($"Disabled: {Matched.Id}");
             return;
         }
 
         Runtime.InvokeUiAction("editor.command:" + Matched.Id);
-        AppendEntry("INFO", $"Executed command '{Matched.Id}' ({Matched.Label}).", new UiColor(63, 185, 80, 255));
+        AppendEntry("INFO", $"Executed command '{Matched.Id}' ({Matched.Label}).", SuccessGreenColor);
         SetStatusMessage($"Executed {Matched.Id}");
     }
 
@@ -475,7 +482,7 @@ public sealed partial class EditorCommandConsoleController : UiControllerBase
 
     private void PrintHelp()
     {
-        AppendEntry("INFO", "Built-in console commands: help | clear | stat | select <entityId> | open <assetUri> | action <uiAction>", new UiColor(88, 166, 255, 255));
+        AppendEntry("INFO", "Built-in console commands: help | clear | stat | select <entityId> | open <assetUri> | action <uiAction>", AccentBlueColor);
         var Commands = Runtime?.SnapshotCommands() ?? Array.Empty<EditorCommand>();
         var Builder = new StringBuilder();
         var Listed = Math.Min(10, Commands.Count);
@@ -488,7 +495,7 @@ public sealed partial class EditorCommandConsoleController : UiControllerBase
             Builder.Append(Commands[Index].Id);
         }
         var Suffix = Commands.Count > Listed ? $" ... (+{Commands.Count - Listed} more in Suggestions)" : string.Empty;
-        AppendEntry("INFO", $"Registered editor commands ({Commands.Count}): {Builder}{Suffix}", new UiColor(156, 173, 194, 255));
+        AppendEntry("INFO", $"Registered editor commands ({Commands.Count}): {Builder}{Suffix}", MutedTextColor);
         SetStatusMessage("Printed help");
     }
 
@@ -617,8 +624,8 @@ public sealed partial class EditorCommandConsoleController : UiControllerBase
         var Entry = Item as ConsoleTranscriptEntry;
         var Row = new HorizontalStackWidget
         {
-            Gap = 6.0f,
-            Padding = UiThickness.Symmetric(6.0f, 1.0f),
+            Gap = 5.0f,
+            Padding = UiThickness.Symmetric(5.0f, 1.0f),
             Slot = new UiLayoutSlot
             {
                 Width = UiAxisSize.Fill(),
@@ -629,9 +636,9 @@ public sealed partial class EditorCommandConsoleController : UiControllerBase
         {
             return Row;
         }
-        Row.AddChild(EditorBuiltInRetainedTools.CreateMonoText(Entry.TimeText, new UiColor(124, 140, 160, 255), 11.0f, UiSizeMode.Fixed, 58.0f));
-        Row.AddChild(EditorBuiltInRetainedTools.CreateMonoText(Entry.Kind, Entry.AccentColor, 11.0f, UiSizeMode.Fixed, 34.0f));
-        Row.AddChild(EditorBuiltInRetainedTools.CreateMonoText(Entry.Message, new UiColor(224, 232, 240, 255), 12.0f, UiSizeMode.Fill, 1.0f));
+        Row.AddChild(EditorBuiltInRetainedTools.CreateMonoText(Entry.TimeText, MutedTextColor, 11.0f, UiSizeMode.Fixed, 54.0f));
+        Row.AddChild(EditorBuiltInRetainedTools.CreateMonoText(Entry.Kind, Entry.AccentColor, 11.0f, UiSizeMode.Fixed, 30.0f));
+        Row.AddChild(EditorBuiltInRetainedTools.CreateMonoText(Entry.Message, PrimaryTextColor, 11.5f, UiSizeMode.Fill, 1.0f));
         return Row;
     }
 
@@ -640,8 +647,8 @@ public sealed partial class EditorCommandConsoleController : UiControllerBase
         var Suggestion = Item as ConsoleSuggestionEntry;
         var Row = new HorizontalStackWidget
         {
-            Gap = 8.0f,
-            Padding = UiThickness.Symmetric(6.0f, 1.0f),
+            Gap = 6.0f,
+            Padding = UiThickness.Symmetric(5.0f, 1.0f),
             Slot = new UiLayoutSlot
             {
                 Width = UiAxisSize.Fill(),
@@ -652,9 +659,9 @@ public sealed partial class EditorCommandConsoleController : UiControllerBase
         {
             return Row;
         }
-        var TagColor = Suggestion.IsBuiltIn ? new UiColor(63, 185, 80, 255) : new UiColor(88, 166, 255, 255);
-        Row.AddChild(EditorBuiltInRetainedTools.CreateMonoText(Suggestion.CommandId.TrimEnd(), TagColor, 11.5f, UiSizeMode.Fixed, 130.0f));
-        Row.AddChild(EditorBuiltInRetainedTools.CreateMonoText(Suggestion.Label, new UiColor(172, 186, 204, 255), 11.5f, UiSizeMode.Fill, 1.0f));
+        var TagColor = Suggestion.IsBuiltIn ? SuccessGreenColor : AccentBlueColor;
+        Row.AddChild(EditorBuiltInRetainedTools.CreateMonoText(Suggestion.CommandId.TrimEnd(), TagColor, 11.0f, UiSizeMode.Fixed, 104.0f));
+        Row.AddChild(EditorBuiltInRetainedTools.CreateMonoText(Suggestion.Label, MutedTextColor, 11.0f, UiSizeMode.Fill, 1.0f));
         return Row;
     }
 }

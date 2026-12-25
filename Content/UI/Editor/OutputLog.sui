@@ -18,10 +18,10 @@
       "height": 1
     },
     "localStyle": {
-      "backgroundColor": "#11161D",
+      "backgroundColor": "#22262E",
       "borderThickness": 0,
       "cornerRadius": 0,
-      "padding": [8, 8, 8, 8]
+      "padding": [8, 6, 8, 6]
     },
     "children": [
       {
@@ -35,21 +35,21 @@
           "height": 1
         },
         "props": {
-          "gap": 6
+          "gap": 5
         },
         "children": [
           {
-            "id": "log-toolbar",
+            "id": "log-toolbar-top",
             "type": "HorizontalStack",
-            "name": "Toolbar",
+            "name": "ToolbarTop",
             "slot": {
               "widthMode": "Fill",
               "width": 1,
               "heightMode": "Fixed",
-              "height": 28
+              "height": 26
             },
             "props": {
-              "gap": 6
+              "gap": 5
             },
             "children": [
               {
@@ -66,105 +66,13 @@
                   "placeholder": "Filter message, category, or source..."
                 },
                 "localStyle": {
-                  "fontSize": "sm"
-                }
-              },
-              {
-                "id": "log-toggle-info",
-                "type": "Button",
-                "name": "ToggleInfo",
-                "slot": {
-                  "widthMode": "Fixed",
-                  "width": 54,
-                  "heightMode": "Fill",
-                  "height": 1
-                },
-                "props": {
-                  "text": "Info"
-                }
-              },
-              {
-                "id": "log-toggle-warn",
-                "type": "Button",
-                "name": "ToggleWarn",
-                "slot": {
-                  "widthMode": "Fixed",
-                  "width": 58,
-                  "heightMode": "Fill",
-                  "height": 1
-                },
-                "props": {
-                  "text": "Warn"
-                }
-              },
-              {
-                "id": "log-toggle-error",
-                "type": "Button",
-                "name": "ToggleError",
-                "slot": {
-                  "widthMode": "Fixed",
-                  "width": 58,
-                  "heightMode": "Fill",
-                  "height": 1
-                },
-                "props": {
-                  "text": "Error"
-                }
-              },
-              {
-                "id": "log-toggle-debug",
-                "type": "Button",
-                "name": "ToggleDebug",
-                "slot": {
-                  "widthMode": "Fixed",
-                  "width": 60,
-                  "heightMode": "Fill",
-                  "height": 1
-                },
-                "props": {
-                  "text": "Debug"
-                }
-              },
-              {
-                "id": "log-autoscroll-check",
-                "type": "CheckBox",
-                "name": "AutoScroll",
-                "slot": {
-                  "widthMode": "Auto",
-                  "heightMode": "Fill",
-                  "height": 1
-                },
-                "props": {
-                  "text": "Auto-Scroll",
-                  "checked": true
-                }
-              },
-              {
-                "id": "log-copy-button",
-                "type": "Button",
-                "name": "CopyButton",
-                "slot": {
-                  "widthMode": "Fixed",
-                  "width": 52,
-                  "heightMode": "Fill",
-                  "height": 1
-                },
-                "props": {
-                  "text": "Copy"
-                }
-              },
-              {
-                "id": "log-clear-button",
-                "type": "Button",
-                "name": "ClearButton",
-                "slot": {
-                  "widthMode": "Fixed",
-                  "width": 54,
-                  "heightMode": "Fill",
-                  "height": 1
-                },
-                "props": {
-                  "text": "Clear"
+                  "backgroundColor": "#1B1F26",
+                  "borderColor": "#2D3440",
+                  "borderThickness": 1,
+                  "cornerRadius": 3,
+                  "textColor": "#E6EDF3",
+                  "fontSize": "xs",
+                  "padding": [6, 3, 6, 3]
                 }
               },
               {
@@ -180,10 +88,184 @@
                   "text": "0 / 0"
                 },
                 "localStyle": {
+                  "backgroundColor": "#1B1F26",
+                  "borderColor": "#2D3440",
+                  "borderThickness": 1,
+                  "cornerRadius": 3,
                   "fontRole": "Mono",
                   "fontSize": "xs",
-                  "textColor": "#9CADC2",
-                  "verticalAlignment": "Center"
+                  "textColor": "#8B949E",
+                  "verticalAlignment": "Center",
+                  "padding": [6, 2, 6, 2]
+                }
+              },
+              {
+                "id": "log-copy-button",
+                "type": "Button",
+                "name": "CopyButton",
+                "slot": {
+                  "widthMode": "Fixed",
+                  "width": 46,
+                  "heightMode": "Fill",
+                  "height": 1
+                },
+                "props": {
+                  "text": "Copy"
+                },
+                "localStyle": {
+                  "backgroundColor": "#30353E",
+                  "borderColor": "#2D3440",
+                  "borderThickness": 1,
+                  "cornerRadius": 3,
+                  "textColor": "#E6EDF3",
+                  "fontSize": "xs",
+                  "padding": [6, 2, 6, 2]
+                }
+              },
+              {
+                "id": "log-clear-button",
+                "type": "Button",
+                "name": "ClearButton",
+                "slot": {
+                  "widthMode": "Fixed",
+                  "width": 48,
+                  "heightMode": "Fill",
+                  "height": 1
+                },
+                "props": {
+                  "text": "Clear"
+                },
+                "localStyle": {
+                  "backgroundColor": "#30353E",
+                  "borderColor": "#2D3440",
+                  "borderThickness": 1,
+                  "cornerRadius": 3,
+                  "textColor": "#E6EDF3",
+                  "fontSize": "xs",
+                  "padding": [6, 2, 6, 2]
+                }
+              }
+            ]
+          },
+          {
+            "id": "log-toolbar-filters",
+            "type": "WrapStack",
+            "name": "ToolbarFilters",
+            "slot": {
+              "widthMode": "Fill",
+              "width": 1,
+              "heightMode": "Auto"
+            },
+            "props": {
+              "gap": 4
+            },
+            "children": [
+              {
+                "id": "log-toggle-info",
+                "type": "Button",
+                "name": "ToggleInfo",
+                "slot": {
+                  "widthMode": "Auto",
+                  "heightMode": "Fixed",
+                  "height": 22
+                },
+                "props": {
+                  "text": "Info"
+                },
+                "localStyle": {
+                  "backgroundColor": "#2E5A88",
+                  "borderColor": "#388BFD",
+                  "borderThickness": 1,
+                  "cornerRadius": 3,
+                  "textColor": "#E6EDF3",
+                  "fontSize": "xs",
+                  "padding": [7, 2, 7, 2]
+                }
+              },
+              {
+                "id": "log-toggle-warn",
+                "type": "Button",
+                "name": "ToggleWarn",
+                "slot": {
+                  "widthMode": "Auto",
+                  "heightMode": "Fixed",
+                  "height": 22
+                },
+                "props": {
+                  "text": "Warn"
+                },
+                "localStyle": {
+                  "backgroundColor": "#4D3C1E",
+                  "borderColor": "#D29922",
+                  "borderThickness": 1,
+                  "cornerRadius": 3,
+                  "textColor": "#F5E2B8",
+                  "fontSize": "xs",
+                  "padding": [7, 2, 7, 2]
+                }
+              },
+              {
+                "id": "log-toggle-error",
+                "type": "Button",
+                "name": "ToggleError",
+                "slot": {
+                  "widthMode": "Auto",
+                  "heightMode": "Fixed",
+                  "height": 22
+                },
+                "props": {
+                  "text": "Error"
+                },
+                "localStyle": {
+                  "backgroundColor": "#52272A",
+                  "borderColor": "#F85149",
+                  "borderThickness": 1,
+                  "cornerRadius": 3,
+                  "textColor": "#FCDAD7",
+                  "fontSize": "xs",
+                  "padding": [7, 2, 7, 2]
+                }
+              },
+              {
+                "id": "log-toggle-debug",
+                "type": "Button",
+                "name": "ToggleDebug",
+                "slot": {
+                  "widthMode": "Auto",
+                  "heightMode": "Fixed",
+                  "height": 22
+                },
+                "props": {
+                  "text": "Debug"
+                },
+                "localStyle": {
+                  "backgroundColor": "#2F3642",
+                  "borderColor": "#8B949E",
+                  "borderThickness": 1,
+                  "cornerRadius": 3,
+                  "textColor": "#E6EDF3",
+                  "fontSize": "xs",
+                  "padding": [7, 2, 7, 2]
+                }
+              },
+              {
+                "id": "log-autoscroll-check",
+                "type": "CheckBox",
+                "name": "AutoScroll",
+                "slot": {
+                  "widthMode": "Auto",
+                  "heightMode": "Fixed",
+                  "height": 22
+                },
+                "props": {
+                  "text": "Auto-Scroll",
+                  "checked": true
+                },
+                "localStyle": {
+                  "fontSize": "xs",
+                  "textColor": "#E6EDF3",
+                  "accentColor": "#388BFD",
+                  "cornerRadius": 3
                 }
               }
             ]
@@ -201,8 +283,8 @@
             "props": {
               "orientation": "horizontal",
               "splitRatio": 0.22,
-              "minFirstSize": 110,
-              "minSecondSize": 220
+              "minFirstSize": 92,
+              "minSecondSize": 180
             },
             "children": [
               {
@@ -227,15 +309,17 @@
                       "widthMode": "Fill",
                       "width": 1,
                       "heightMode": "Fixed",
-                      "height": 18
+                      "height": 16,
+                      "clipContent": true
                     },
                     "props": {
                       "text": "Categories"
                     },
                     "localStyle": {
                       "fontSize": "xs",
-                      "textColor": "#9CADC2",
-                      "verticalAlignment": "Center"
+                      "textColor": "#8B949E",
+                      "verticalAlignment": "Center",
+                      "textOverflow": "Ellipsis"
                     }
                   },
                   {
@@ -246,18 +330,19 @@
                       "widthMode": "Fill",
                       "width": 1,
                       "heightMode": "Fill",
-                      "height": 1
+                      "height": 1,
+                      "clipContent": true
                     },
                     "props": {
-                      "itemHeight": 24,
-                      "gap": 2,
+                      "itemHeight": 22,
+                      "gap": 1,
                       "padding": [4, 4, 4, 4]
                     },
                     "localStyle": {
-                      "backgroundColor": "#0D1117",
-                      "borderColor": "#263140",
+                      "backgroundColor": "#1B1F26",
+                      "borderColor": "#2D3440",
                       "borderThickness": 1,
-                      "cornerRadius": 4
+                      "cornerRadius": 3
                     }
                   }
                 ]
@@ -273,7 +358,7 @@
                   "height": 1
                 },
                 "props": {
-                  "gap": 6
+                  "gap": 5
                 },
                 "children": [
                   {
@@ -284,18 +369,19 @@
                       "widthMode": "Fill",
                       "width": 1,
                       "heightMode": "Fill",
-                      "height": 1
+                      "height": 1,
+                      "clipContent": true
                     },
                     "props": {
-                      "itemHeight": 24,
+                      "itemHeight": 22,
                       "gap": 1,
                       "padding": [4, 4, 4, 4]
                     },
                     "localStyle": {
-                      "backgroundColor": "#0D1117",
-                      "borderColor": "#263140",
+                      "backgroundColor": "#1B1F26",
+                      "borderColor": "#2D3440",
                       "borderThickness": 1,
-                      "cornerRadius": 4
+                      "cornerRadius": 3
                     }
                   },
                   {
@@ -306,14 +392,15 @@
                       "widthMode": "Fill",
                       "width": 1,
                       "heightMode": "Fixed",
-                      "height": 64
+                      "height": 60,
+                      "clipContent": true
                     },
                     "localStyle": {
-                      "backgroundColor": "#141A23",
-                      "borderColor": "#263140",
+                      "backgroundColor": "#1B1F26",
+                      "borderColor": "#2D3440",
                       "borderThickness": 1,
-                      "cornerRadius": 4,
-                      "padding": [8, 6, 8, 6]
+                      "cornerRadius": 3,
+                      "padding": [8, 5, 8, 5]
                     },
                     "children": [
                       {
@@ -332,7 +419,7 @@
                         "localStyle": {
                           "fontRole": "Mono",
                           "fontSize": "xs",
-                          "textColor": "#B7C5D6",
+                          "textColor": "#8B949E",
                           "textOverflow": "Wrap",
                           "verticalAlignment": "Top"
                         }

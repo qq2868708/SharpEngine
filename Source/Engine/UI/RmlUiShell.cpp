@@ -5467,6 +5467,10 @@ std::string RmlUiShell::PointerInput(std::string_view hostId, uint32_t event,
             const int32_t LocalX = x - static_cast<int32_t>(std::lround(CanvasIt->second.Bounds.X));
             const int32_t LocalY = y - static_cast<int32_t>(std::lround(CanvasIt->second.Bounds.Y));
             const auto BeforeRevision = state.StateRevision;
+            if (event == 1 && !host->ActiveCanvasFocusSlot.empty() && host->ActiveCanvasFocusSlot != NativeCanvasSlot)
+            {
+                state.NotifyCanvasFocusLost(*host);
+            }
             uint8_t Accepted = 0;
             uint8_t Handled = 0;
             std::string Fragment;
@@ -5505,10 +5509,6 @@ std::string RmlUiShell::PointerInput(std::string_view hostId, uint32_t event,
             }
             if (event == 1)
             {
-                if (!host->ActiveCanvasFocusSlot.empty() && host->ActiveCanvasFocusSlot != NativeCanvasSlot)
-                {
-                    state.NotifyCanvasFocusLost(*host);
-                }
                 state.McpButtons |= ButtonBit;
                 host->McpCanvasCaptureSlot = NativeCanvasSlot;
                 if (NativeCanvasViewport != nullptr)

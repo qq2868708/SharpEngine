@@ -19,6 +19,9 @@ public sealed partial class EditorRuntime : IComponentRuntime
     private string? _playSelection;
     private string _componentMarkup = "";
     private string _componentSearch = "";
+    private int _inspectorRefreshVersion = 1;
+    private string _lastInspectorError = string.Empty;
+    private bool _hadInspectorCustomizations;
     private bool _addComponentOpen, _inspectorEditing;
     private bool ValueEditing;
     private bool ValueRefreshPending;
@@ -31,6 +34,383 @@ public sealed partial class EditorRuntime : IComponentRuntime
     public ComponentRegistry? Components => _world?.Registry;
     public RuntimeWorld? RuntimeWorld => _runtimeWorld;
     private ulong ComponentRevision => _runtimeWorld?.Revision ?? _authoring?.DocumentRevision ?? 0;
+
+    internal int InspectorRefreshVersion
+    {
+        get
+        {
+            return _inspectorRefreshVersion;
+        }
+    }
+
+    internal string LastInspectorError
+    {
+        get
+        {
+            return _lastInspectorError;
+        }
+    }
+
+    internal bool IsAddComponentMenuOpen
+    {
+        get
+        {
+            return _addComponentOpen;
+        }
+    }
+
+    internal string ComponentSearchText
+    {
+        get
+        {
+            return _componentSearch;
+        }
+    }
+
+    internal bool IsRuntimePlayContext
+    {
+        get
+        {
+            return _runtimeWorld is not null;
+        }
+    }
+
+    internal ulong CurrentComponentRevision
+    {
+        get
+        {
+            return ComponentRevision;
+        }
+    }
+
+    internal bool IsComponentCollapsed(string ComponentId)
+    {
+        return _collapsedComponents.Contains(ComponentId);
+    }
+
+    internal bool IsFieldCollapsed(string FoldId)
+    {
+        return _collapsedFields.Contains(FoldId);
+    }
+
+    internal void ClearLastInspectorError()
+    {
+        if (string.IsNullOrEmpty(_lastInspectorError))
+        {
+            return;
+        }
+        _lastInspectorError = string.Empty;
+        SetText("componentError", string.Empty);
+    }
+
+    internal void SetComponentSearchFromRetained(string Search)
+    {
+        var Next = Search ?? string.Empty;
+        if (string.Equals(_componentSearch, Next, StringComparison.Ordinal))
+        {
+            return;
+        }
+        _componentSearch = Next;
+        RefreshAddComponentMenu();
+    }
+
+    internal bool TryCommitInspectorField(
+        string ComponentId,
+        string Path,
+        string ValueKind,
+        string RawText,
+        out string? ErrorMessage,
+        string? TransactionGroupId = null)
+    {
+        ErrorMessage = null;
+        if (_world is null || Components is null)
+        {
+            ErrorMessage = "World is unavailable";
+            SetInspectorError(ErrorMessage);
+            return false;
+        }
+        try
+        {
+            var Owner = _world.Data.Entities.FirstOrDefault(Entity =>
+                Entity.Components.Any(Candidate => Candidate.ComponentId == ComponentId));
+            if (Owner is null)
+            {
+                ErrorMessage = "Target entity is unavailable";
+                SetInspectorError(ErrorMessage);
+                return false;
+            }
+            var Component = Owner.Components.FirstOrDefault(Candidate => Candidate.ComponentId == ComponentId);
+            if (Component is null)
+            {
+                ErrorMessage = "Target component is unavailable";
+                SetInspectorError(ErrorMessage);
+                return false;
+            }
+            var Segments = Path.Split('/');
+            var State = (JsonObject)Component.State.DeepClone();
+            JsonNode Cursor = State;
+            for (var Index = 0; Index < Segments.Length - 1; Index++)
+            {
+                var ArrayCursor = Cursor as JsonArray;
+                if (ArrayCursor is not null)
+                {
+                    Cursor = ArrayCursor[int.Parse(Segments[Index], CultureInfo.InvariantCulture)]!;
+                }
+                else
+                {
+                    Cursor = Cursor[Segments[Index]]!;
+                }
+            }
+            JsonNode? ParsedValue;
+            if (string.Equals(ValueKind, "string", StringComparison.Ordinal))
+            {
+                ParsedValue = JsonValue.Create(RawText);
+            }
+            else if (string.Equals(ValueKind, "reference", StringComparison.Ordinal))
+            {
+                ParsedValue = RawText.Length == 0 ? null : JsonValue.Create(RawText);
+            }
+            else if (string.Equals(ValueKind, "enum", StringComparison.Ordinal))
+            {
+                ParsedValue = JsonValue.Create(RawText);
+            }
+            else
+            {
+                ParsedValue = JsonNode.Parse(RawText);
+            }
+            var TargetArray = Cursor as JsonArray;
+            if (TargetArray is not null)
+            {
+                TargetArray[int.Parse(Segments[^1], CultureInfo.InvariantCulture)] = ParsedValue;
+            }
+            else
+            {
+                Cursor[Segments[^1]] = ParsedValue;
+            }
+
+            var Request = ComponentRequest("patch");
+            Request["componentId"] = ComponentId;
+            Request["entityId"] = Owner.EntityId;
+            Request["state"] = State;
+            Request["expectedRevision"] = ComponentRevision;
+            if (!string.IsNullOrEmpty(TransactionGroupId))
+            {
+                Request["transactionGroupId"] = TransactionGroupId;
+            }
+            var Response = EditComponent(Request);
+            if (Response["success"]?.GetValue<bool>() == true)
+            {
+                ErrorMessage = null;
+                return true;
+            }
+            ErrorMessage = Response["diagnostics"]?[0]?["message"]?.GetValue<string>() ?? "Component edit rejected";
+            SetInspectorError(ErrorMessage);
+            return false;
+        }
+        catch (Exception Error)
+        {
+            ErrorMessage = Error.Message;
+            SetInspectorError(ErrorMessage);
+            return false;
+        }
+    }
+
+    internal void SetInspectorError(string Message)
+    {
+        var Next = Message ?? string.Empty;
+        _lastInspectorError = Next;
+        _uiText["componentError"] = Next;
+        _nativeApi.SetUiText("componentError", Next);
+        _inspectorRefreshVersion++;
+        BuiltInRetainedTools.SyncInspectorIfVisible();
+    }
+
+    internal bool TryValidateComponentRemoval(WorldEntity Entity, ComponentRecord Component, out string? Reason)
+    {
+        Reason = null;
+        if (_world is null || Components is null)
+        {
+            Reason = "World is unavailable";
+            return false;
+        }
+        try
+        {
+            var Staging = _world.Data.Clone();
+            Staging.RemoveComponent(Components, Entity.Id, Component.ComponentId);
+            return true;
+        }
+        catch (Exception Error)
+        {
+            Reason = Error.Message;
+            return false;
+        }
+    }
+
+    internal IReadOnlyList<InspectorAddComponentCandidate> BuildAddComponentCandidates(WorldEntity Entity)
+    {
+        if (Components is null)
+        {
+            return Array.Empty<InspectorAddComponentCandidate>();
+        }
+        var Result = new List<InspectorAddComponentCandidate>();
+        var ExistingTypes = Entity.Components.Select(Item => Item.TypeId).ToArray();
+        foreach (var Type in Components.Types.OrderBy(Candidate => Candidate.MenuPath, StringComparer.Ordinal))
+        {
+            var SearchBlob = Type.MenuPath + Type.DisplayName + Type.ModuleId + Type.RuntimeType.FullName;
+            if (Type.TypeId == "engine.transform" ||
+                !SearchBlob.Contains(_componentSearch, StringComparison.OrdinalIgnoreCase))
+            {
+                continue;
+            }
+            string? Reason = null;
+            var Dependencies = string.Empty;
+            try
+            {
+                Dependencies = string.Join(", ",
+                    Components.Addition(Type.TypeId, ExistingTypes)
+                        .Where(Dependency => Dependency.TypeId != Type.TypeId)
+                        .Select(Dependency => Dependency.DisplayName));
+            }
+            catch (Exception Error)
+            {
+                Reason = Error.Message;
+            }
+            Result.Add(new InspectorAddComponentCandidate(
+                Type.TypeId,
+                Type.MenuPath,
+                Type.ModuleId,
+                Dependencies,
+                Reason));
+        }
+        return Result;
+    }
+
+    internal IReadOnlyList<(string Id, string Label)> BuildChoiceOrReferenceOptions(Type ValueType, bool IsReference)
+    {
+        var Options = new List<(string Id, string Label)>();
+        if (ValueType.IsEnum)
+        {
+            foreach (var Name in Enum.GetNames(ValueType))
+            {
+                Options.Add((Name, Name));
+            }
+            return Options;
+        }
+        if (!IsReference)
+        {
+            return Options;
+        }
+        Options.Add((string.Empty, "None"));
+        if (ValueType == typeof(SharpEntity))
+        {
+            if (_world is not null)
+            {
+                foreach (var Entity in _world.Entities)
+                {
+                    Options.Add((Entity.Id, Entity.Name));
+                }
+            }
+            return Options;
+        }
+        if (typeof(SharpComponent).IsAssignableFrom(ValueType))
+        {
+            if (_world is not null && Components is not null)
+            {
+                foreach (var Entity in _world.Data.Entities)
+                {
+                    foreach (var Candidate in Entity.Components)
+                    {
+                        var Descriptor = Components.Find(Candidate.TypeId);
+                        if (Descriptor is not null && ValueType.IsAssignableFrom(Descriptor.RuntimeType))
+                        {
+                            Options.Add((Candidate.ComponentId, Entity.Name + " / " + Candidate.TypeId));
+                        }
+                    }
+                }
+            }
+            return Options;
+        }
+        var TargetAssetType = ValueType.GetGenericArguments()[0];
+        foreach (var Asset in _assets?.Assets ?? Array.Empty<AssetDescriptor>())
+        {
+            if (Asset.Exists && EditorAssetReferenceTypes.Matches(Asset.Type, TargetAssetType))
+            {
+                Options.Add((Asset.Id, Asset.Name));
+            }
+        }
+        return Options;
+    }
+
+    internal string BuildCollectionGuardPrefix(
+        ComponentRecord Component,
+        string Path,
+        JsonNode? Value,
+        string ActionGuardPrefix)
+    {
+        return ActionGuardPrefix +
+            "editor.component-collection-value:" + Component.ComponentId + ":" +
+            Uri.EscapeDataString(Path + "|" + CollectionEditing.Fingerprint(Value)) + ":";
+    }
+
+    internal string BuildCollectionActionPrefix(
+        ComponentRecord Component,
+        string Path,
+        JsonNode? Value,
+        Type ElementType,
+        string ActionGuardPrefix)
+    {
+        var Guard = BuildCollectionGuardPrefix(Component, Path, Value, ActionGuardPrefix);
+        return Guard + "editor.component-list:" + Component.ComponentId + ":" + Uri.EscapeDataString(
+            Path + "|" + DefaultElement(ElementType) + "|" + CollectionEditing.Fingerprint(Value)) + ":";
+    }
+
+    internal string BuildNullObjectCreateAction(
+        ComponentRecord Component,
+        string Path,
+        Type ValueType,
+        string ActionGuardPrefix)
+    {
+        var Initial = Components!.Data(ValueType).Defaults(Components);
+        return ActionGuardPrefix + "editor.component-field:" + Component.ComponentId + ":" +
+            Uri.EscapeDataString(ComponentRevision + "|json|" + Path + "|null") + ":" + Initial.ToJsonString();
+    }
+
+    internal int CountComponentCustomizations(
+        WorldEntity Entity,
+        ComponentRecord Component,
+        ComponentDescriptor Descriptor)
+    {
+        if (!PropertyInspector.HasCustomizations)
+        {
+            return 0;
+        }
+        var Source = PrepareComponentPropertySource(Component, Descriptor);
+        return PropertyInspector.CountMatchingExtensions(Source, Component.TypeId);
+    }
+
+    internal static string FormatInspectorFieldText(JsonNode? Value, Type ValueType)
+    {
+        return InspectorFieldText(Value, ValueType);
+    }
+
+    internal static string FormatInspectorComponentTitle(string Name)
+    {
+        return InspectorComponentTitle(Name);
+    }
+
+    internal static string ResolveComponentIconName(string TypeId)
+    {
+        return TypeId switch
+        {
+            "engine.transform" => "move",
+            "engine.mesh-renderer" => "mesh",
+            "engine.camera" => "camera",
+            "engine.light" => "light",
+            "engine.audio-source" => "audio",
+            "engine.audio-listener" => "audio",
+            _ => "data",
+        };
+    }
 
     public void RegisterComponentModule(Assembly assembly, string moduleId, string generationId)
     {
@@ -285,6 +665,9 @@ public sealed partial class EditorRuntime : IComponentRuntime
             if (SelectedEntityId is { } selection && _world.Entities.All(e => e.Id != selection)) _selection = EditorSelection.Scene;
             _inspectorEditing = _inspectorGesture is not null || ValueEditing || ValuePointerCommit;
             _inspectorGestureRevision = ComponentRevision;
+            _lastInspectorError = string.Empty;
+            _uiText["componentError"] = string.Empty;
+            _nativeApi.SetUiText("componentError", string.Empty);
             RefreshHierarchy(); RefreshWorldTitle();
             if (!_inspectorEditing) { RefreshInspector(); RefreshComponentInspector(force: true); }
             RefreshPrefabEditor();
@@ -295,7 +678,7 @@ public sealed partial class EditorRuntime : IComponentRuntime
         }
         catch (Exception error)
         {
-            SetText("componentError", error.Message);
+            SetInspectorError(error.Message);
             return new() { ["success"] = false, ["beforeRevision"] = before, ["afterRevision"] = ComponentRevision,
                 ["diagnostics"] = new JsonArray(new JsonObject { ["code"] = error is ComponentValidationException validation ? validation.Code : "COMPONENT_EDIT_REJECTED",
                     ["severity"] = "error", ["message"] = error.Message, ["fieldPath"] = error is ComponentValidationException field ? field.FieldPath : "",
@@ -429,7 +812,12 @@ public sealed partial class EditorRuntime : IComponentRuntime
             if (parts[0] == "reorder") command["index"] = int.Parse(parts[2], CultureInfo.InvariantCulture);
             _ = EditComponent(command); return true;
         }
-        catch (Exception error) { _inspectorEditing = true; SetText("componentError", error.Message); return true; }
+        catch (Exception error)
+        {
+            _inspectorEditing = true;
+            SetInspectorError(error.Message);
+            return true;
+        }
     }
     private void RefreshComponentInspector(bool force = false)
     {
@@ -437,15 +825,19 @@ public sealed partial class EditorRuntime : IComponentRuntime
         {
             return;
         }
+        _inspectorRefreshVersion++;
+        BuiltInRetainedTools.SyncInspectorIfVisible();
+
+        var HasCustomizations = PropertyInspector.HasCustomizations;
+        if (!HasCustomizations && !_hadInspectorCustomizations)
+        {
+            return;
+        }
+        _hadInspectorCustomizations = HasCustomizations;
         var Entity = SelectedEntity;
         var Markup = new StringBuilder();
         if (Entity is not null && Components is not null)
         {
-            Markup.Append("<div class=\"inspector-entity-state\"><span class=\"inspector-context\">")
-                .Append(_runtimeWorld is null ? "Authoring" : "Runtime — changes discarded on Stop")
-                .Append("</span><label class=\"inspector-active\"><span>Active</span>")
-                .Append(SharpEngine.UI.UiValueEditors.BooleanInput("entity-active", Entity.ActiveSelf,
-                    "editor.component-active:" + (!Entity.ActiveSelf ? "true" : "false"))).Append("</label></div>");
             foreach (var Component in Entity.Components)
             {
                 var Type = Components.Find(Component.TypeId);
@@ -453,95 +845,19 @@ public sealed partial class EditorRuntime : IComponentRuntime
                 {
                     continue;
                 }
-                var Id = Escape(Component.ComponentId);
-                var Collapsed = _collapsedComponents.Contains(Component.ComponentId);
-                var Icon = Component.TypeId switch
-                {
-                    "engine.transform" => "move",
-                    "engine.mesh-renderer" => "mesh",
-                    "engine.camera" => "camera",
-                    "engine.light" => "light",
-                    "engine.audio-source" => "audio",
-                    "engine.audio-listener" => "audio",
-                    _ => "data",
-                };
-                Markup.Append("<div class=\"component\" data-component-id=\"").Append(Id).Append("\" draggable=\"true\"><div class=\"component-title component-header\">")
-                    .Append("<button title=\"").Append(Escape(Type.DisplayName)).Append("\" data-action=\"editor.component-collapse:").Append(Id).Append("\">")
-                    .Append(InspectorIcon(Collapsed ? "chevron-right" : "chevron-down", "component-chevron"))
-                    .Append(InspectorIcon(Icon, "component-type-icon"))
-                    .Append("<span class=\"component-name\">").Append(Escape(InspectorComponentTitle(Type.DisplayName))).Append("</span></button>");
                 if (Component.TypeId != "engine.transform")
                 {
-                    Markup.Append(SharpEngine.UI.UiValueEditors.BooleanInput("component-enabled-" + Component.ComponentId,
-                        Component.Enabled, "editor.component-enabled:" + Component.ComponentId + ":" + (!Component.Enabled ? "true" : "false")));
+                    var Source = PrepareComponentPropertySource(Component, Type);
+                    Markup.Append(PropertyInspector.RenderProperties(Source));
                 }
-                Markup.Append("</div>");
-                if (!Collapsed)
+                var ExtensionMarkup = PropertyInspector.BuildComponentExtensionsMarkup(
+                    CreateComponentInspectorContext(Entity, Component));
+                if (ExtensionMarkup.Length > 0)
                 {
-                    if (Component.TypeId == "engine.transform")
-                    {
-                        Markup.Append(SharpEngine.UI.UiValueEditors.Transform(string.Empty,
-                            ComponentVectorInputs(Component, "Position"), ComponentVectorInputs(Component, "Rotation"), ComponentVectorInputs(Component, "Scale")));
-                    }
-                    else
-                    {
-                        var Source = PrepareComponentPropertySource(Component, Type);
-                        Markup.Append(PropertyInspector.RenderProperties(Source));
-                    }
-                    var ExtensionMarkup = PropertyInspector.BuildComponentExtensionsMarkup(
-                        CreateComponentInspectorContext(Entity, Component));
-                    if (ExtensionMarkup.Length > 0)
-                    {
-                        Markup.Append(ExtensionMarkup);
-                    }
-                    Markup.Append("<div class=\"component-actions\"><button data-action=\"editor.component-reset:").Append(Id).Append("\">")
-                        .Append(InspectorIcon("reset")).Append("<span>Reset</span></button><div class=\"grow\" />");
-                    if (Component.TypeId != "engine.transform")
-                    {
-                        string? Reason = null;
-                        try
-                        {
-                            var Staging = _world!.Data.Clone();
-                            Staging.RemoveComponent(Components, Entity.Id, Component.ComponentId);
-                        }
-                        catch (Exception Error)
-                        {
-                            Reason = Error.Message;
-                        }
-                        Markup.Append("<button class=\"component-icon-button component-danger\" ")
-                            .Append(Reason is null ? "" : "disabled=\"disabled\" ")
-                            .Append("title=\"").Append(Escape(Reason ?? "Remove component")).Append("\" data-action=\"editor.component-remove:").Append(Id).Append("\">")
-                            .Append(InspectorActionIcon("trash", Reason ?? "Remove component")).Append("</button>");
-                    }
-                    if (_runtimeWorld is null)
-                    {
-                        var Index = Entity.Record.Components.IndexOf(Component);
-                        if (Index > 0)
-                        {
-                            Markup.Append("<button class=\"component-icon-button\" title=\"Move component up\" data-action=\"editor.component-reorder:").Append(Id).Append(':').Append(Index - 1).Append("\">")
-                                .Append(InspectorActionIcon("up", "Move component up")).Append("</button>");
-                        }
-                        if (Index + 1 < Entity.Components.Count)
-                        {
-                            Markup.Append("<button class=\"component-icon-button\" title=\"Move component down\" data-action=\"editor.component-reorder:").Append(Id).Append(':').Append(Index + 1).Append("\">")
-                                .Append(InspectorActionIcon("down", "Move component down")).Append("</button>");
-                        }
-                    }
-                    Markup.Append("</div>");
+                    Markup.Append(ExtensionMarkup);
                 }
-                Markup.Append("</div>");
             }
-            Markup.Append("<button id=\"add-component\" class=\"add-component\" data-action=\"editor.component-menu\">")
-                .Append(InspectorIcon("add")).Append("<span>Add Component</span></button>");
-            if (_addComponentOpen)
-            {
-                Markup.Append("<input id=\"component-search\" type=\"text\" placeholder=\"Search components\" value=\"").Append(Escape(_componentSearch)).Append("\" data-change-action=\"editor.component-search:\" /><div id=\"componentMenuResults\">").Append(AddComponentMarkup()).Append("</div>");
-            }
-            Markup.Append("<div class=\"component-actions component-entity-actions\"><button class=\"component-prefab\" data-action=\"editor.prefab-export\">")
-                .Append(InspectorIcon("export")).Append("<span>Save as Prefab</span></button><button class=\"component-icon-button component-danger\" title=\"Delete entity\" data-action=\"editor.component-destroy-entity\">")
-                .Append(InspectorActionIcon("trash", "Delete entity")).Append("</button></div>");
         }
-        Markup.Append("<div id=\"componentError\" class=\"component-error\"></div>");
         var Html = Markup.ToString();
         if (force || Html != _componentMarkup)
         {
@@ -549,30 +865,15 @@ public sealed partial class EditorRuntime : IComponentRuntime
             _componentMarkup = Html;
         }
     }
-    private static string InspectorIcon(string Name, string Class = "") => $"<img class=\"icon {Class}\" src=\"{EditorResourceUris.IconSource(Name)}\" />";
-    private static string InspectorActionIcon(string Name, string Tooltip) => InspectorIcon(Name) + "<span class=\"control-tooltip tooltip-right\">" + Escape(Tooltip) + "</span>";
     private static string InspectorComponentTitle(string Name)
     {
         var Title = Name.EndsWith("Component", StringComparison.Ordinal) && Name.Length > 9 ? Name[..^9] : Name;
         return System.Text.RegularExpressions.Regex.Replace(Title, "(?<=[a-z0-9])(?=[A-Z])", " ");
     }
-    private void RefreshAddComponentMenu() => _nativeApi.SetUiMarkup("componentMenuResults", AddComponentMarkup());
-    private string AddComponentMarkup()
+    private void RefreshAddComponentMenu()
     {
-        if (Components is null || SelectedEntity is not { } entity) return "";
-        var html = new StringBuilder();
-        foreach (var type in Components.Types.OrderBy(t => t.MenuPath, StringComparer.Ordinal))
-        {
-            if (type.TypeId == "engine.transform" || !(type.MenuPath + type.DisplayName + type.ModuleId + type.RuntimeType.FullName).Contains(_componentSearch, StringComparison.OrdinalIgnoreCase)) continue;
-            string? reason = null; string dependencies = "";
-            try { dependencies = string.Join(", ", Components.Addition(type.TypeId, entity.Components.Select(c => c.TypeId)).Where(d => d.TypeId != type.TypeId).Select(d => d.DisplayName)); }
-            catch (Exception error) { reason = error.Message; }
-            html.Append("<button class=\"component-menu-item\" title=\"").Append(Escape(reason ?? (dependencies.Length == 0 ? type.ModuleId : "Also adds: " + dependencies))).Append("\" ")
-                .Append(reason is null ? "" : "disabled=\"disabled\" ").Append("data-action=\"editor.component-add:").Append(Uri.EscapeDataString(type.TypeId)).Append("\">").Append(Escape(type.MenuPath));
-            if (dependencies.Length != 0) html.Append(" (+ ").Append(Escape(dependencies)).Append(')');
-            html.Append("</button>");
-        }
-        return html.ToString();
+        _inspectorRefreshVersion++;
+        BuiltInRetainedTools.SyncInspectorIfVisible();
     }
     private void AppendComponentField(
         StringBuilder Markup,
@@ -726,12 +1027,6 @@ public sealed partial class EditorRuntime : IComponentRuntime
                     SharpEngine.UI.UiValueEditors.Text(Name, Input, Field.Tooltip));
             }
         }
-    }
-
-    private SharpEngine.UI.UiValueInput[] ComponentVectorInputs(ComponentRecord Component, string Path)
-    {
-        var Values = Component.State[Path]!.AsArray();
-        return Enumerable.Range(0, Values.Count).Select(Index => ComponentInput(Component, Path + "/" + Index, Values[Index], typeof(float))).ToArray();
     }
 
     private SharpEngine.UI.UiValueInput ComponentInput(ComponentRecord Component, string Path, JsonNode? Value, Type Type, string ActionGuardPrefix = "")

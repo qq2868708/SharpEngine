@@ -1,7 +1,6 @@
 using System.Net;
 using System.Text;
 using SharpEngine.Editor.Layout;
-using SharpEngine.Logging;
 
 namespace SharpEngine.Editor;
 
@@ -49,33 +48,6 @@ internal static class EditorDockMarkup
                 EditorPaneIds.Logs => "Logs",
                 _ => paneId,
             };
-    }
-
-    internal static string LogEntriesId(string hostId) => $"logs-{hostId}";
-
-    internal static string BuildLogEntriesMarkup(IEnumerable<SharpLogEvent> entries)
-    {
-        var markup = new StringBuilder();
-        foreach (var entry in entries)
-        {
-            markup.Append("<div class=\"log-entry log-level-")
-                .Append(Escape(entry.LevelName)).Append("\">")
-                .Append("<span class=\"log-time\">")
-                .Append(Escape(entry.Timestamp.ToLocalTime().ToString("HH:mm:ss.fff")))
-                .Append("</span><span class=\"log-level\">")
-                .Append(Escape(entry.LevelName.ToUpperInvariant()))
-                .Append("</span><span class=\"log-source\">")
-                .Append(Escape(entry.Source)).Append("</span><span class=\"log-category\">")
-                .Append(Escape(entry.Category)).Append("</span><span class=\"log-message\">")
-                .Append(Escape(entry.Message));
-            if (!string.IsNullOrWhiteSpace(entry.Exception))
-                markup.Append("<span class=\"log-exception\">")
-                    .Append(Escape(entry.Exception!)).Append("</span>");
-            markup.Append("</span></div>");
-        }
-        return markup.Length == 0
-            ? "<div class=\"logs-empty\">No log records yet.</div>"
-            : markup.ToString();
     }
 
     private static void AppendNode(StringBuilder markup, DockNodeState node, string hostId,
@@ -200,7 +172,7 @@ internal static class EditorDockMarkup
                 markup.Append("<div class=\"extension-dock-pane\" style=\"width:100%;height:100%;display:flex;\"><viewport id=\"builtinPaneCanvas-hierarchy\" data-native-ui-canvas=\"builtin.pane.hierarchy\" style=\"flex-grow:1;width:100%;height:100%;min-width:0px;min-height:0px;\" tabindex=\"0\" /></div>");
                 break;
             case EditorPaneIds.Inspector:
-                markup.Append("<div id=\"inspectorContent\" class=\"pane-content\"><div id=\"selectedObject\">Main Scene</div><div class=\"object-kind\" id=\"selectedKind\">World</div><div id=\"componentInspector\"></div><div class=\"legacy-inspector-details\"><div class=\"component-title\">Details</div><div class=\"field\"><label>Parent</label><span id=\"parent\">None</span></div><div class=\"field\"><label>Position</label><span id=\"position\">0 / 0 / 0</span></div><div class=\"field\"><label>Rotation</label><span id=\"rotation\">0 / 0 / 0</span></div><div class=\"field\"><label>Scale</label><span id=\"scale\">1 / 1 / 1</span></div></div><div class=\"component\"><div class=\"component-title\">Properties</div><div class=\"field\"><label>State</label><span id=\"status\">Ready</span></div><div class=\"field\"><label>Source</label><span id=\"assetSource\">Engine</span></div></div></div>");
+                markup.Append("<div class=\"extension-dock-pane\" style=\"width:100%;height:100%;display:flex;\"><viewport id=\"builtinPaneCanvas-inspector\" data-native-ui-canvas=\"builtin.pane.inspector\" style=\"flex-grow:1;width:100%;height:100%;min-width:0px;min-height:0px;\" tabindex=\"0\" /></div>");
                 break;
             case EditorPaneIds.Console:
                 markup.Append("<div class=\"extension-dock-pane\" style=\"width:100%;height:100%;display:flex;\"><viewport id=\"builtinPaneCanvas-console\" data-native-ui-canvas=\"builtin.pane.console\" style=\"flex-grow:1;width:100%;height:100%;min-width:0px;min-height:0px;\" tabindex=\"0\" /></div>");

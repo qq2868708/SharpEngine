@@ -16,6 +16,8 @@ internal sealed class EditorBuiltInRetainedTools : IDisposable
     internal const string LogsSlotId = "builtin.pane.logs";
     internal const string HierarchySlotId = "builtin.pane.hierarchy";
     internal const string HierarchyElementId = "builtinPaneCanvas-hierarchy";
+    internal const string InspectorSlotId = "builtin.pane.inspector";
+    internal const string InspectorElementId = "builtinPaneCanvas-inspector";
     private const string ConsoleElementId = "builtinPaneCanvas-console";
     private const string LogsElementId = "builtinPaneCanvas-logs";
 
@@ -93,6 +95,11 @@ internal sealed class EditorBuiltInRetainedTools : IDisposable
     private EditorSceneHierarchyController? HierarchyController;
     private bool HierarchyWasVisible;
     private string HierarchyLastHostId = string.Empty;
+    private UiHost? InspectorHost;
+    private UiScreenInstance? InspectorScreen;
+    private EditorInspectorController? InspectorController;
+    private bool InspectorWasVisible;
+    private string InspectorLastHostId = string.Empty;
     private long NextLogSequence = 1;
     private int LogVersion;
     private bool Initialized;
@@ -143,6 +150,22 @@ internal sealed class EditorBuiltInRetainedTools : IDisposable
         get
         {
             return HierarchyHost;
+        }
+    }
+
+    internal EditorInspectorController? Inspector
+    {
+        get
+        {
+            return InspectorController;
+        }
+    }
+
+    internal UiHost? InspectorUiHost
+    {
+        get
+        {
+            return InspectorHost;
         }
     }
 
@@ -211,6 +234,18 @@ internal sealed class EditorBuiltInRetainedTools : IDisposable
         Runtime.NativeCanvases.Register(
             HierarchySlotId,
             HierarchyHost,
+            AfterInputFlush: Runtime.FlushRetainedInputUi);
+
+        var InspectorDoc = LoadBuiltInDocument(Runtime.EngineRootPath, "Inspector.sui");
+        InspectorHost = new UiHost("main", InspectorSlotId);
+        InspectorHost.TexturePathResolver = UriOrPath => UiEditorHostBridge.ResolveTexturePath(Assets, UriOrPath);
+        InspectorScreen = Instantiator.Instantiate(InspectorDoc);
+        InspectorController = InspectorScreen.GetController<EditorInspectorController>();
+        InspectorController?.AttachRuntime(Runtime);
+        InspectorHost.Root = InspectorScreen.Root;
+        Runtime.NativeCanvases.Register(
+            InspectorSlotId,
+            InspectorHost,
             AfterInputFlush: Runtime.FlushRetainedInputUi);
 
         var ContentDoc = LoadBuiltInDocument(Runtime.EngineRootPath, "ContentManager.sui");
@@ -288,6 +323,15 @@ internal sealed class EditorBuiltInRetainedTools : IDisposable
             ref HierarchyWasVisible,
             ref HierarchyLastHostId,
             0.0f);
+        Action<bool>? InspectorSync = InspectorController is null ? null : InspectorController.SyncIfNeeded;
+        SyncBuiltInPane(
+            EditorPaneIds.Inspector,
+            InspectorElementId,
+            InspectorHost,
+            InspectorSync,
+            ref InspectorWasVisible,
+            ref InspectorLastHostId,
+            0.0f);
         foreach (var State in ContentSlots.Values)
         {
             Action<bool>? ContentSync = State.Controller is null ? null : State.Controller.SyncIfNeeded;
@@ -321,6 +365,28 @@ internal sealed class EditorBuiltInRetainedTools : IDisposable
             HierarchySync,
             ref HierarchyWasVisible,
             ref HierarchyLastHostId,
+            0.0f);
+    }
+
+    public void SyncInspectorIfVisible()
+    {
+        if (!Initialized || Disposed || InspectorHost is null)
+        {
+            return;
+        }
+        InspectorController?.MarkDirty();
+        if (!Runtime.IsPaneVisibleInternal(EditorPaneIds.Inspector))
+        {
+            return;
+        }
+        Action<bool>? InspectorSync = InspectorController is null ? null : InspectorController.SyncIfNeeded;
+        SyncBuiltInPane(
+            EditorPaneIds.Inspector,
+            InspectorElementId,
+            InspectorHost,
+            InspectorSync,
+            ref InspectorWasVisible,
+            ref InspectorLastHostId,
             0.0f);
     }
 
@@ -446,6 +512,23 @@ internal sealed class EditorBuiltInRetainedTools : IDisposable
                 ref HierarchyLastHostId,
                 DeltaSeconds);
         }
+        if (InspectorHost is not null)
+        {
+            var Visible = Runtime.IsPaneVisibleInternal(EditorPaneIds.Inspector);
+            if (Visible)
+            {
+                InspectorScreen?.Tick(DeltaSeconds);
+            }
+            Action<bool>? InspectorSync = InspectorController is null ? null : InspectorController.SyncIfNeeded;
+            SyncBuiltInPane(
+                EditorPaneIds.Inspector,
+                InspectorElementId,
+                InspectorHost,
+                InspectorSync,
+                ref InspectorWasVisible,
+                ref InspectorLastHostId,
+                DeltaSeconds);
+        }
         foreach (var State in ContentSlots.Values)
         {
             var Visible = Runtime.IsPaneVisibleInternal(State.PaneId);
@@ -488,9 +571,11 @@ internal sealed class EditorBuiltInRetainedTools : IDisposable
         ConsoleHost?.ClearNativeSubmission();
         LogsHost?.ClearNativeSubmission();
         HierarchyHost?.ClearNativeSubmission();
+        InspectorHost?.ClearNativeSubmission();
         Runtime.NativeCanvases.Unregister(ConsoleSlotId);
         Runtime.NativeCanvases.Unregister(LogsSlotId);
         Runtime.NativeCanvases.Unregister(HierarchySlotId);
+        Runtime.NativeCanvases.Unregister(InspectorSlotId);
         foreach (var State in ContentSlots.Values)
         {
             State.Host.ClearNativeSubmission();
@@ -501,15 +586,19 @@ internal sealed class EditorBuiltInRetainedTools : IDisposable
         ConsoleScreen?.Dispose();
         LogsScreen?.Dispose();
         HierarchyScreen?.Dispose();
+        InspectorScreen?.Dispose();
         ConsoleHost = null;
         LogsHost = null;
         HierarchyHost = null;
+        InspectorHost = null;
         ConsoleScreen = null;
         LogsScreen = null;
         HierarchyScreen = null;
+        InspectorScreen = null;
         ConsoleController = null;
         LogsController = null;
         HierarchyController = null;
+        InspectorController = null;
     }
 
     internal static UiDocumentAsset LoadBuiltInDocument(string EngineRoot, string FileName)
@@ -548,11 +637,7 @@ internal sealed class EditorBuiltInRetainedTools : IDisposable
             Text = TextValue,
             Slot = new UiLayoutSlot
             {
-                Width = new UiAxisSize
-                {
-                    Mode = WidthMode,
-                    Value = WidthValue,
-                },
+                Width = new UiAxisSize(WidthMode, WidthValue),
                 Height = UiAxisSize.Fill(),
             },
             LocalStyle = new UiLocalStyleOverrides

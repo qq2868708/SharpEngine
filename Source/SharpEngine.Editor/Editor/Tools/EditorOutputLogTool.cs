@@ -9,6 +9,22 @@ public sealed partial class EditorOutputLogController : UiControllerBase
 {
     public sealed record CategoryFilterRow(string CategoryKey, string DisplayLabel, int Count);
 
+    private static readonly UiColor PrimaryTextColor = new(230, 237, 243, 255);
+    private static readonly UiColor SecondaryTextColor = new(196, 206, 218, 255);
+    private static readonly UiColor MutedTextColor = new(139, 148, 158, 255);
+    private static readonly UiColor RecessedWellColor = new(27, 31, 38, 255);
+    private static readonly UiColor SubtleBorderColor = new(45, 52, 64, 255);
+    private static readonly UiColor AccentBlueFillColor = new(46, 90, 136, 255);
+    private static readonly UiColor AccentBlueBorderColor = new(56, 139, 253, 255);
+    private static readonly UiColor WarnFillColor = new(77, 60, 30, 255);
+    private static readonly UiColor WarnBorderColor = new(210, 153, 34, 255);
+    private static readonly UiColor WarnTextColor = new(245, 226, 184, 255);
+    private static readonly UiColor ErrorFillColor = new(82, 39, 42, 255);
+    private static readonly UiColor ErrorBorderColor = new(248, 81, 73, 255);
+    private static readonly UiColor ErrorTextColor = new(252, 218, 215, 255);
+    private static readonly UiColor DebugFillColor = new(47, 54, 66, 255);
+    private static readonly UiColor CategoryTintColor = new(121, 184, 255, 255);
+
     [UiBindWidget("log-search-input")]
     private TextInputWidget? SearchInput;
 
@@ -332,33 +348,46 @@ public sealed partial class EditorOutputLogController : UiControllerBase
 
     private void UpdateSeverityButtonStyles()
     {
-        ApplyToggleAppearance(ToggleInfoButton, "Info", ShowInfo, new UiColor(47, 129, 247, 255));
-        ApplyToggleAppearance(ToggleWarnButton, "Warn", ShowWarn, new UiColor(210, 153, 34, 255));
-        ApplyToggleAppearance(ToggleErrorButton, "Error", ShowError, new UiColor(248, 81, 73, 255));
-        ApplyToggleAppearance(ToggleDebugButton, "Debug", ShowDebug, new UiColor(139, 148, 158, 255));
+        ApplyToggleAppearance(ToggleInfoButton, "Info", ShowInfo, AccentBlueFillColor, AccentBlueBorderColor, PrimaryTextColor);
+        ApplyToggleAppearance(ToggleWarnButton, "Warn", ShowWarn, WarnFillColor, WarnBorderColor, WarnTextColor);
+        ApplyToggleAppearance(ToggleErrorButton, "Error", ShowError, ErrorFillColor, ErrorBorderColor, ErrorTextColor);
+        ApplyToggleAppearance(ToggleDebugButton, "Debug", ShowDebug, DebugFillColor, MutedTextColor, PrimaryTextColor);
     }
 
-    private static void ApplyToggleAppearance(ButtonWidget? Button, string Label, bool Active, UiColor Accent)
+    private static void ApplyToggleAppearance(
+        ButtonWidget? Button,
+        string Label,
+        bool Active,
+        UiColor ActiveBackground,
+        UiColor ActiveBorder,
+        UiColor ActiveText)
     {
         if (Button is null)
         {
             return;
         }
+        Button.IsSelected = Active;
         Button.Text = Active ? Label + " ✓" : Label;
         Button.LocalStyle = Active
             ? new UiLocalStyleOverrides
             {
-                BackgroundColor = new UiColor(28, 38, 52, 255),
-                BorderColor = Accent,
+                BackgroundColor = ActiveBackground,
+                BorderColor = ActiveBorder,
                 BorderThickness = 1.0f,
-                TextColor = new UiColor(228, 236, 245, 255),
+                CornerRadius = 3.0f,
+                TextColor = ActiveText,
+                FontSize = 11.0f,
+                Padding = UiThickness.Symmetric(7.0f, 2.0f),
             }
             : new UiLocalStyleOverrides
             {
-                BackgroundColor = new UiColor(22, 27, 34, 255),
-                BorderColor = new UiColor(48, 54, 61, 255),
+                BackgroundColor = RecessedWellColor,
+                BorderColor = SubtleBorderColor,
                 BorderThickness = 1.0f,
-                TextColor = new UiColor(108, 123, 142, 255),
+                CornerRadius = 3.0f,
+                TextColor = MutedTextColor,
+                FontSize = 11.0f,
+                Padding = UiThickness.Symmetric(7.0f, 2.0f),
             };
     }
 
@@ -372,6 +401,10 @@ public sealed partial class EditorOutputLogController : UiControllerBase
         if (Record is null)
         {
             DetailText.Text = "Select a log record to inspect full details (Right-click for actions, Ctrl+C to copy).";
+            DetailText.LocalStyle = DetailText.LocalStyle with
+            {
+                TextColor = MutedTextColor,
+            };
             return;
         }
         var Ev = Record.Event;
@@ -381,6 +414,10 @@ public sealed partial class EditorOutputLogController : UiControllerBase
             : string.Empty;
         var Ex = string.IsNullOrWhiteSpace(Ev.Exception) ? string.Empty : $"\nException: {Ev.Exception}";
         DetailText.Text = $"{Stamp} · {Ev.LevelName.ToUpperInvariant()} · {Ev.Source} · [{Ev.Category}] · T{Ev.ThreadId}{Props}\n{Ev.Message}{Ex}";
+        DetailText.LocalStyle = DetailText.LocalStyle with
+        {
+            TextColor = PrimaryTextColor,
+        };
     }
 
     private void CopyFilteredOrSelectedLogs()
@@ -460,8 +497,8 @@ public sealed partial class EditorOutputLogController : UiControllerBase
         var RowData = Item as CategoryFilterRow;
         var Label = RowData?.DisplayLabel ?? string.Empty;
         var Color = RowData is not null && string.IsNullOrEmpty(RowData.CategoryKey)
-            ? new UiColor(228, 236, 245, 255)
-            : new UiColor(172, 186, 204, 255);
+            ? PrimaryTextColor
+            : SecondaryTextColor;
         return new TextWidget
         {
             Text = Label,
@@ -472,12 +509,12 @@ public sealed partial class EditorOutputLogController : UiControllerBase
             },
             LocalStyle = new UiLocalStyleOverrides
             {
-                FontSize = 11.5f,
+                FontSize = 11.0f,
                 TextColor = Color,
                 VerticalAlignment = UiVerticalAlignment.Center,
                 TextAlignment = UiTextAlignment.Left,
                 TextOverflow = UiTextOverflow.Ellipsis,
-                Padding = UiThickness.Symmetric(6.0f, 1.0f),
+                Padding = UiThickness.Symmetric(5.0f, 1.0f),
             },
         };
     }
@@ -487,8 +524,8 @@ public sealed partial class EditorOutputLogController : UiControllerBase
         var Record = Item as EditorBuiltInRetainedTools.LogRecordEntry;
         var Row = new HorizontalStackWidget
         {
-            Gap = 6.0f,
-            Padding = UiThickness.Symmetric(6.0f, 1.0f),
+            Gap = 5.0f,
+            Padding = UiThickness.Symmetric(5.0f, 1.0f),
             Slot = new UiLayoutSlot
             {
                 Width = UiAxisSize.Fill(),
@@ -504,10 +541,10 @@ public sealed partial class EditorOutputLogController : UiControllerBase
         var LevelInfo = ResolveLevelBadge(Ev.Level);
         var CategoryLabel = string.IsNullOrWhiteSpace(Ev.Category) ? "[General]" : $"[{Ev.Category}]";
 
-        Row.AddChild(EditorBuiltInRetainedTools.CreateMonoText(Stamp, new UiColor(124, 140, 160, 255), 11.0f, UiSizeMode.Fixed, 78.0f));
-        Row.AddChild(EditorBuiltInRetainedTools.CreateMonoText(LevelInfo.Badge, LevelInfo.Color, 11.0f, UiSizeMode.Fixed, 32.0f));
-        Row.AddChild(EditorBuiltInRetainedTools.CreateMonoText(CategoryLabel, new UiColor(139, 174, 214, 255), 11.0f, UiSizeMode.Fixed, 116.0f));
-        Row.AddChild(EditorBuiltInRetainedTools.CreateMonoText(Ev.Message, LevelInfo.TextColor, 12.0f, UiSizeMode.Fill, 1.0f));
+        Row.AddChild(EditorBuiltInRetainedTools.CreateMonoText(Stamp, MutedTextColor, 11.0f, UiSizeMode.Fixed, 72.0f));
+        Row.AddChild(EditorBuiltInRetainedTools.CreateMonoText(LevelInfo.Badge, LevelInfo.Color, 11.0f, UiSizeMode.Fixed, 30.0f));
+        Row.AddChild(EditorBuiltInRetainedTools.CreateMonoText(CategoryLabel, CategoryTintColor, 11.0f, UiSizeMode.Fixed, 96.0f));
+        Row.AddChild(EditorBuiltInRetainedTools.CreateMonoText(Ev.Message, LevelInfo.TextColor, 11.5f, UiSizeMode.Fill, 1.0f));
         return Row;
     }
 
@@ -515,12 +552,12 @@ public sealed partial class EditorOutputLogController : UiControllerBase
     {
         return Level switch
         {
-            SharpLogLevel.Critical => ("CRT", new UiColor(255, 100, 100, 255), new UiColor(255, 190, 190, 255)),
-            SharpLogLevel.Error => ("ERR", new UiColor(248, 81, 73, 255), new UiColor(250, 198, 194, 255)),
-            SharpLogLevel.Warning => ("WRN", new UiColor(210, 153, 34, 255), new UiColor(244, 224, 178, 255)),
-            SharpLogLevel.Debug => ("DBG", new UiColor(139, 148, 158, 255), new UiColor(168, 178, 192, 255)),
-            SharpLogLevel.Trace => ("TRC", new UiColor(108, 123, 142, 255), new UiColor(150, 162, 176, 255)),
-            _ => ("INF", new UiColor(88, 166, 255, 255), new UiColor(224, 232, 240, 255)),
+            SharpLogLevel.Critical => ("CRT", new UiColor(255, 100, 100, 255), new UiColor(255, 196, 196, 255)),
+            SharpLogLevel.Error => ("ERR", ErrorBorderColor, ErrorTextColor),
+            SharpLogLevel.Warning => ("WRN", WarnBorderColor, WarnTextColor),
+            SharpLogLevel.Debug => ("DBG", MutedTextColor, new UiColor(168, 178, 190, 255)),
+            SharpLogLevel.Trace => ("TRC", new UiColor(110, 118, 129, 255), MutedTextColor),
+            _ => ("INF", AccentBlueBorderColor, PrimaryTextColor),
         };
     }
 }

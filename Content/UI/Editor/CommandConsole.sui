@@ -18,10 +18,10 @@
       "height": 1
     },
     "localStyle": {
-      "backgroundColor": "#11161D",
+      "backgroundColor": "#22262E",
       "borderThickness": 0,
       "cornerRadius": 0,
-      "padding": [8, 8, 8, 8]
+      "padding": [8, 6, 8, 6]
     },
     "children": [
       {
@@ -35,7 +35,7 @@
           "height": 1
         },
         "props": {
-          "gap": 6
+          "gap": 5
         },
         "children": [
           {
@@ -46,10 +46,10 @@
               "widthMode": "Fill",
               "width": 1,
               "heightMode": "Fixed",
-              "height": 26
+              "height": 24
             },
             "props": {
-              "gap": 8
+              "gap": 6
             },
             "children": [
               {
@@ -57,7 +57,8 @@
                 "type": "Text",
                 "name": "Title",
                 "slot": {
-                  "widthMode": "Auto",
+                  "widthMode": "Fill",
+                  "width": 1,
                   "heightMode": "Fill",
                   "height": 1
                 },
@@ -66,27 +67,8 @@
                 },
                 "localStyle": {
                   "fontRole": "Heading",
-                  "fontSize": "md",
-                  "textColor": "#E4ECF5",
-                  "verticalAlignment": "Center"
-                }
-              },
-              {
-                "id": "console-status-text",
-                "type": "Text",
-                "name": "StatusText",
-                "slot": {
-                  "widthMode": "Fill",
-                  "width": 1,
-                  "heightMode": "Fill",
-                  "height": 1
-                },
-                "props": {
-                  "text": "Type help, stat, clear, or any editor command"
-                },
-                "localStyle": {
                   "fontSize": "sm",
-                  "textColor": "#9CADC2",
+                  "textColor": "#E6EDF3",
                   "verticalAlignment": "Center",
                   "textOverflow": "Ellipsis"
                 }
@@ -101,13 +83,18 @@
                   "height": 1
                 },
                 "props": {
-                  "text": "0 commands"
+                  "text": "0 cmds"
                 },
                 "localStyle": {
+                  "backgroundColor": "#1B1F26",
+                  "borderColor": "#2D3440",
+                  "borderThickness": 1,
+                  "cornerRadius": 3,
                   "fontRole": "Mono",
                   "fontSize": "xs",
                   "textColor": "#8B949E",
-                  "verticalAlignment": "Center"
+                  "verticalAlignment": "Center",
+                  "padding": [6, 2, 6, 2]
                 }
               },
               {
@@ -116,15 +103,45 @@
                 "name": "ClearButton",
                 "slot": {
                   "widthMode": "Fixed",
-                  "width": 60,
+                  "width": 50,
                   "heightMode": "Fill",
                   "height": 1
                 },
                 "props": {
                   "text": "Clear"
+                },
+                "localStyle": {
+                  "backgroundColor": "#30353E",
+                  "borderColor": "#2D3440",
+                  "borderThickness": 1,
+                  "cornerRadius": 3,
+                  "textColor": "#E6EDF3",
+                  "fontSize": "xs",
+                  "padding": [6, 2, 6, 2]
                 }
               }
             ]
+          },
+          {
+            "id": "console-status-text",
+            "type": "Text",
+            "name": "StatusText",
+            "slot": {
+              "widthMode": "Fill",
+              "width": 1,
+              "heightMode": "Fixed",
+              "height": 16,
+              "clipContent": true
+            },
+            "props": {
+              "text": "Type help, stat, clear, or any editor command"
+            },
+            "localStyle": {
+              "fontSize": "xs",
+              "textColor": "#8B949E",
+              "verticalAlignment": "Center",
+              "textOverflow": "Ellipsis"
+            }
           },
           {
             "id": "console-split",
@@ -138,9 +155,9 @@
             },
             "props": {
               "orientation": "horizontal",
-              "splitRatio": 0.64,
-              "minFirstSize": 180,
-              "minSecondSize": 150
+              "splitRatio": 0.68,
+              "minFirstSize": 140,
+              "minSecondSize": 108
             },
             "children": [
               {
@@ -162,18 +179,19 @@
                       "widthMode": "Fill",
                       "width": 1,
                       "heightMode": "Fill",
-                      "height": 1
+                      "height": 1,
+                      "clipContent": true
                     },
                     "props": {
-                      "itemHeight": 24,
-                      "gap": 2,
+                      "itemHeight": 22,
+                      "gap": 1,
                       "padding": [4, 4, 4, 4]
                     },
                     "localStyle": {
-                      "backgroundColor": "#0D1117",
-                      "borderColor": "#263140",
+                      "backgroundColor": "#1B1F26",
+                      "borderColor": "#2D3440",
                       "borderThickness": 1,
-                      "cornerRadius": 4
+                      "cornerRadius": 3
                     }
                   }
                 ]
@@ -200,14 +218,15 @@
                       "widthMode": "Fill",
                       "width": 1,
                       "heightMode": "Fixed",
-                      "height": 18
+                      "height": 16,
+                      "clipContent": true
                     },
                     "props": {
-                      "text": "Command Suggestions (Tab / DblClick)"
+                      "text": "Suggestions (Tab)"
                     },
                     "localStyle": {
                       "fontSize": "xs",
-                      "textColor": "#9CADC2",
+                      "textColor": "#8B949E",
                       "verticalAlignment": "Center",
                       "textOverflow": "Ellipsis"
                     }
@@ -220,18 +239,19 @@
                       "widthMode": "Fill",
                       "width": 1,
                       "heightMode": "Fill",
-                      "height": 1
+                      "height": 1,
+                      "clipContent": true
                     },
                     "props": {
-                      "itemHeight": 26,
-                      "gap": 2,
+                      "itemHeight": 22,
+                      "gap": 1,
                       "padding": [4, 4, 4, 4]
                     },
                     "localStyle": {
-                      "backgroundColor": "#0D1117",
-                      "borderColor": "#263140",
+                      "backgroundColor": "#1B1F26",
+                      "borderColor": "#2D3440",
                       "borderThickness": 1,
-                      "cornerRadius": 4
+                      "cornerRadius": 3
                     }
                   }
                 ]
@@ -246,7 +266,7 @@
               "widthMode": "Fill",
               "width": 1,
               "heightMode": "Fixed",
-              "height": 30
+              "height": 28
             },
             "props": {
               "gap": 6
@@ -258,7 +278,7 @@
                 "name": "PromptGlyph",
                 "slot": {
                   "widthMode": "Fixed",
-                  "width": 14,
+                  "width": 12,
                   "heightMode": "Fill",
                   "height": 1
                 },
@@ -267,8 +287,8 @@
                 },
                 "localStyle": {
                   "fontRole": "Mono",
-                  "fontSize": "md",
-                  "textColor": "#3AA78F",
+                  "fontSize": "sm",
+                  "textColor": "#388BFD",
                   "textAlignment": "Center",
                   "verticalAlignment": "Center"
                 }
@@ -287,8 +307,14 @@
                   "placeholder": "Type help, clear, stat, select <entity>, open <asset>, or command id..."
                 },
                 "localStyle": {
+                  "backgroundColor": "#1B1F26",
+                  "borderColor": "#2D3440",
+                  "borderThickness": 1,
+                  "cornerRadius": 3,
+                  "textColor": "#E6EDF3",
                   "fontRole": "Mono",
-                  "fontSize": "sm"
+                  "fontSize": "xs",
+                  "padding": [6, 3, 6, 3]
                 }
               },
               {
@@ -297,7 +323,7 @@
                 "name": "RunButton",
                 "slot": {
                   "widthMode": "Fixed",
-                  "width": 60,
+                  "width": 50,
                   "heightMode": "Fill",
                   "height": 1
                 },
@@ -305,9 +331,13 @@
                   "text": "Run"
                 },
                 "localStyle": {
-                  "backgroundColor": "#1E5248",
-                  "borderColor": "#3AA78F",
-                  "textColor": "#E4ECF5"
+                  "backgroundColor": "#2E5A88",
+                  "borderColor": "#388BFD",
+                  "borderThickness": 1,
+                  "cornerRadius": 3,
+                  "textColor": "#E6EDF3",
+                  "fontSize": "xs",
+                  "padding": [6, 2, 6, 2]
                 }
               }
             ]

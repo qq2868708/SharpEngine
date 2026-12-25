@@ -682,11 +682,24 @@ public class TextInputWidget : UiWidget
         get;
         set;
     }
+    public Func<string, bool>? CommitValidator
+    {
+        get;
+        set;
+    }
     public int MaxLength
     {
         get;
         set;
     } = 4096;
+
+    public bool HasUncommittedDraft
+    {
+        get
+        {
+            return !string.Equals(DraftText, CommittedValue, StringComparison.Ordinal);
+        }
+    }
 
     public string Value
     {
@@ -764,8 +777,22 @@ public class TextInputWidget : UiWidget
         TextChanged?.Invoke(NextDraft);
     }
 
+    public bool CommitPendingDraft()
+    {
+        if (!HasUncommittedDraft)
+        {
+            return true;
+        }
+        return CommitDraft();
+    }
+
     protected virtual bool CommitDraft()
     {
+        if (CommitValidator is not null && !CommitValidator(DraftValue))
+        {
+            InvalidatePaint();
+            return false;
+        }
         CommittedValue = DraftValue;
         OriginalOnFocus = CommittedValue;
         TextCommitted?.Invoke(CommittedValue);
@@ -903,9 +930,12 @@ public class TextInputWidget : UiWidget
 
     internal protected override void OnFocusLost()
     {
-        if (DraftValue != CommittedValue)
+        if (!string.Equals(DraftValue, CommittedValue, StringComparison.Ordinal))
         {
-            CommitDraft();
+            if (!CommitDraft())
+            {
+                DraftValue = CommittedValue;
+            }
         }
         PointerSelecting = false;
         InvalidatePaint();
@@ -1101,11 +1131,13 @@ public class TextInputWidget : UiWidget
         }
         if (KeyCode == 0x0D)
         {
-            CommitDraft();
-            Submitted?.Invoke(CommittedValue);
-            if (!KeepFocusOnSubmit)
+            if (CommitDraft())
             {
-                Host?.Focus(null);
+                Submitted?.Invoke(CommittedValue);
+                if (!KeepFocusOnSubmit)
+                {
+                    Host?.Focus(null);
+                }
             }
             return true;
         }
@@ -1241,7 +1273,10 @@ public sealed class NumberInputWidget : TextInputWidget
             NumericValue = ClampNumber(Parsed);
             DraftText = FormatNumber(NumericValue);
             var Committed = base.CommitDraft();
-            NumberCommitted?.Invoke(NumericValue);
+            if (Committed)
+            {
+                NumberCommitted?.Invoke(NumericValue);
+            }
             return Committed;
         }
         CancelDraft();
@@ -1582,7 +1617,7 @@ public sealed class SelectWidget : UiWidget
             Appearance.FontRole,
             Appearance.FontSize);
         return new UiSize(
-            MathF.Max(140.0f, Measured.Width + 24.0f + Appearance.Padding.Horizontal),
+            MathF.Max(80.0f, Measured.Width + 24.0f + Appearance.Padding.Horizontal),
             MathF.Max(28.0f, Measured.Height + Appearance.Padding.Vertical));
     }
 
@@ -1687,6 +1722,62 @@ public sealed class SelectWidget : UiWidget
         var PopupCorner = DropdownPart?.CornerRadius ?? 6.0f;
         var PopupShadow = Theme.ResolveColor("shadow.card", new UiColor(0, 0, 0, 140));
 
+        var OptionTextColor = Theme.ResolveColor("text.primary", Fallback["text.primary"]);
+        var OptionHoverBg = Theme.ResolveColor("bg.hover", Fallback["bg.hover"]);
+        var OptionPressedBg = Theme.ResolveColor("bg.pressed", Fallback["bg.pressed"]);
+        var SelectedBg = Theme.ResolveColor("accent.pressed", Fallback["accent.pressed"]);
+        var SelectedHoverBg = Theme.ResolveColor("accent.primary", Fallback["accent.primary"]);
+        var OptionStyle = new UiInteractiveStyle
+        {
+            StyleId = "select.option",
+            TargetKind = "Button",
+            Normal = new UiVisualStateStyle(
+                Background: UiBrush.None,
+                BorderColor: UiColor.Transparent,
+                TextColor: OptionTextColor),
+            Hovered = new UiVisualStateStyle(
+                Background: UiBrush.Solid(OptionHoverBg),
+                BorderColor: UiColor.Transparent,
+                TextColor: OptionTextColor),
+            Pressed = new UiVisualStateStyle(
+                Background: UiBrush.Solid(OptionPressedBg),
+                BorderColor: UiColor.Transparent,
+                TextColor: OptionTextColor),
+            Padding = UiThickness.Symmetric(10.0f, 4.0f),
+            CornerRadius = 4.0f,
+            BorderThickness = 0.0f,
+            FontRole = UiFontRole.Regular,
+            FontSize = 12.5f,
+            TransitionSeconds = 0.06f,
+        };
+        var SelectedOptionStyle = new UiInteractiveStyle
+        {
+            StyleId = "select.option.selected",
+            TargetKind = "Button",
+            Normal = new UiVisualStateStyle(
+                Background: UiBrush.Solid(SelectedBg),
+                BorderColor: UiColor.Transparent,
+                TextColor: UiColor.White),
+            Selected = new UiVisualStateStyle(
+                Background: UiBrush.Solid(SelectedBg),
+                BorderColor: UiColor.Transparent,
+                TextColor: UiColor.White),
+            Hovered = new UiVisualStateStyle(
+                Background: UiBrush.Solid(SelectedHoverBg),
+                BorderColor: UiColor.Transparent,
+                TextColor: UiColor.White),
+            Pressed = new UiVisualStateStyle(
+                Background: UiBrush.Solid(SelectedBg),
+                BorderColor: UiColor.Transparent,
+                TextColor: UiColor.White),
+            Padding = UiThickness.Symmetric(10.0f, 4.0f),
+            CornerRadius = 4.0f,
+            BorderThickness = 0.0f,
+            FontRole = UiFontRole.Regular,
+            FontSize = 12.5f,
+            TransitionSeconds = 0.06f,
+        };
+
         var Stack = new VerticalStackWidget
         {
             Id = (string.IsNullOrEmpty(Id) ? "select" : Id) + "-popup",
@@ -1709,6 +1800,8 @@ public sealed class SelectWidget : UiWidget
             {
                 Id = (string.IsNullOrEmpty(Id) ? "select" : Id) + "-option-" + I,
                 Text = Option.Label,
+                IsSelected = Selected,
+                Style = Selected ? SelectedOptionStyle : OptionStyle,
                 Slot = new UiLayoutSlot
                 {
                     Width = UiAxisSize.Fill(),
@@ -1716,13 +1809,7 @@ public sealed class SelectWidget : UiWidget
                 },
                 LocalStyle = new UiLocalStyleOverrides
                 {
-                    BackgroundColor = Selected
-                        ? Theme.ResolveColor("accent.pressed", Fallback["accent.pressed"])
-                        : Theme.ResolveColor("bg.panel", Fallback["bg.panel"]),
-                    BorderThickness = 0.0f,
-                    CornerRadius = 4.0f,
                     TextAlignment = UiTextAlignment.Left,
-                    Padding = UiThickness.Symmetric(8.0f, 3.0f),
                 },
             };
             ItemBtn.Clicked += () =>
@@ -1971,6 +2058,7 @@ public sealed class SliderWidget : UiWidget
             return false;
         }
         Dragging = false;
+        Host?.ReleasePointerCapture(this);
         CurrentValue = OriginalDragValue;
         ValueChanged?.Invoke(CurrentValue);
         InvalidatePaint();

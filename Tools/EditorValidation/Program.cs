@@ -274,6 +274,10 @@ try
         dockMarkup.Contains("id=\"builtinPaneCanvas-logs\"", StringComparison.Ordinal) &&
         dockMarkup.Contains("data-native-ui-canvas=\"builtin.pane.logs\"", StringComparison.Ordinal),
         "Console and Logs must be separate dock panes backed by distinct built-in retained UI canvas slots");
+    Require(dockMarkup.Contains("data-pane-id=\"inspector\"", StringComparison.Ordinal) &&
+        dockMarkup.Contains("id=\"builtinPaneCanvas-inspector\"", StringComparison.Ordinal) &&
+        dockMarkup.Contains("data-native-ui-canvas=\"builtin.pane.inspector\"", StringComparison.Ordinal),
+        "Inspector must be backed by its built-in retained UI canvas slot");
     Require(runtime.CustomBars.RegisteredSurfaces.Any(surface =>
             surface.Id == EditorCustomBarRegistry.ViewportSurfaceId) &&
         runtime.CustomBars.BuildMarkup(EditorCustomBarRegistry.ViewportSurfaceId)
