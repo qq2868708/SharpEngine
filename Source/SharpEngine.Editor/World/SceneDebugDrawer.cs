@@ -1,0 +1,684 @@
+using System.Numerics;
+using System.Text.Json;
+using System.Text.Json.Nodes;
+using SharpEngine.Components;
+using SharpEngine.Rendering;
+using SharpEngine.Spatial;
+using SharpEngine.UI;
+
+using static SharpEngine.World.SceneRenderer;
+
+namespace SharpEngine.World;
+
+/// <summary>Transient editor scene viewport debug visualization toggles.
+/// Never serialized into .sworld / SceneData or Undo history.</summary>
+public readonly record struct SceneDebugDrawOptions(
+    bool ShowColliders = false,
+    bool ShowLights = false,
+    bool ShowNavigation = false,
+    bool ShowAudio = false)
+{
+    public bool AnyEnabled
+    {
+        get
+        {
+            return ShowColliders || ShowLights || ShowNavigation || ShowAudio;
+        }
+    }
+}
+
+/// <summary>Generates deterministic 3D wireframe overlay line primitives for editor debug visualization
+/// of colliders, lights, navigation surfaces/agents, and spatial audio sources.</summary>
+public static class SceneDebugDrawer
+{
+    private const int CircleSegments = 24;
+    private const int ArcSegments = 12;
+    private const int MaxNavigationGridLinesPerAxis = 64;
+
+    private static readonly Vector4 SolidColliderColor = new(0.22f, 0.90f, 0.36f, 1.0f);
+    private static readonly Vector4 TriggerColliderColor = new(1.00f, 0.78f, 0.16f, 1.0f);
+    private static readonly Vector4 DirectionalLightColor = new(1.00f, 0.86f, 0.25f, 1.0f);
+    private static readonly Vector4 PointLightColor = new(1.00f, 0.78f, 0.30f, 1.0f);
+    private static readonly Vector4 SpotLightOuterColor = new(1.00f, 0.82f, 0.35f, 1.0f);
+    private static readonly Vector4 SpotLightInnerColor = new(1.00f, 0.94f, 0.55f, 1.0f);
+    private static readonly Vector4 NavSurfaceBorderColor = new(0.24f, 0.95f, 0.88f, 1.0f);
+    private static readonly Vector4 NavSurfaceGridColor = new(0.14f, 0.62f, 0.60f, 1.0f);
+    private static readonly Vector4 NavAgentColor = new(0.20f, 0.88f, 1.00f, 1.0f);
+    private static readonly Vector4 NavPathColor = new(0.95f, 0.30f, 0.88f, 1.0f);
+    private static readonly Vector4 AudioMinDistanceColor = new(0.28f, 0.68f, 1.00f, 1.0f);
+    private static readonly Vector4 AudioMaxDistanceColor = new(0.20f, 0.42f, 0.72f, 1.0f);
+
+    public static void AppendOverlayLines(
+        List<ViewportVertex> Lines,
+        WorldDocument World,
+        UiRect Bounds,
+        Matrix4x4 ViewProjection,
+        SceneDebugDrawOptions Options,
+        NavigationSnapshot? LiveNavigation = null)
+    {
+        ArgumentNullException.ThrowIfNull(Lines);
+        ArgumentNullException.ThrowIfNull(World);
+
+        if (!Options.AnyEnabled || Bounds.Width <= 0 || Bounds.Height <= 0)
+        {
+            return;
+        }
+
+        Dictionary<string, NavAgentObservation>? LiveAgentsByComponentId = null;
+        if (Options.ShowNavigation && LiveNavigation is not null && LiveNavigation.Agents.Count > 0)
+        {
+            LiveAgentsByComponentId = new Dictionary<string, NavAgentObservation>(StringComparer.Ordinal);
+            foreach (var Agent in LiveNavigation.Agents)
+            {
+                LiveAgentsByComponentId[Agent.ComponentId] = Agent;
+            }
+        }
+
+        foreach (var Entity in World.Entities)
+        {
+            if (!Entity.ActiveInHierarchy)
+            {
+                continue;
+            }
+
+            var Components = Entity.Components;
+            if (Components.Count == 0)
+            {
+                continue;
+            }
+
+            var HasMatrix = false;
+            var WorldMatrix = Matrix4x4.Identity;
+
+            var OrderedComponents = Components
+                .Where(Component => Component.Enabled)
+                .OrderBy(Component => Component.ComponentId, StringComparer.Ordinal);
+
+            foreach (var Component in OrderedComponents)
+            {
+                if (Options.ShowColliders)
+                {
+                    if (Component.TypeId == "engine.box-collider")
+                    {
+                        EnsureWorldMatrix(World, Entity, ref HasMatrix, ref WorldMatrix);
+                        DrawBoxCollider(Lines, Component.State, WorldMatrix, ViewProjection, Bounds);
+                        continue;
+                    }
+                    if (Component.TypeId == "engine.sphere-collider")
+                    {
+                        EnsureWorldMatrix(World, Entity, ref HasMatrix, ref WorldMatrix);
+                        DrawSphereCollider(Lines, Component.State, WorldMatrix, ViewProjection, Bounds);
+                        continue;
+                    }
+                    if (Component.TypeId == "engine.capsule-collider")
+                    {
+                        EnsureWorldMatrix(World, Entity, ref HasMatrix, ref WorldMatrix);
+                        DrawCapsuleCollider(Lines, Component.State, WorldMatrix, ViewProjection, Bounds);
+                        continue;
+                    }
+                }
+
+                if (Options.ShowLights)
+                {
+                    if (Component.TypeId == "engine.directional-light")
+                    {
+                        EnsureWorldMatrix(World, Entity, ref HasMatrix, ref WorldMatrix);
+                        DrawDirectionalLight(Lines, World, Entity, WorldMatrix, ViewProjection, Bounds);
+                        continue;
+                    }
+                    if (Component.TypeId == "engine.point-light")
+                    {
+                        EnsureWorldMatrix(World, Entity, ref HasMatrix, ref WorldMatrix);
+                        DrawPointLight(Lines, Component.State, WorldMatrix, ViewProjection, Bounds);
+                        continue;
+                    }
+                    if (Component.TypeId == "engine.spot-light")
+                    {
+                        EnsureWorldMatrix(World, Entity, ref HasMatrix, ref WorldMatrix);
+                        DrawSpotLight(Lines, World, Entity, Component.State, WorldMatrix, ViewProjection, Bounds);
+                        continue;
+                    }
+                }
+
+                if (Options.ShowNavigation)
+                {
+                    if (Component.TypeId == "engine.nav-surface")
+                    {
+                        EnsureWorldMatrix(World, Entity, ref HasMatrix, ref WorldMatrix);
+                        DrawNavSurface(Lines, Component.State, WorldMatrix, ViewProjection, Bounds);
+                        continue;
+                    }
+                    if (Component.TypeId == "engine.nav-agent")
+                    {
+                        EnsureWorldMatrix(World, Entity, ref HasMatrix, ref WorldMatrix);
+                        NavAgentObservation? LiveAgent = null;
+                        if (LiveAgentsByComponentId is not null)
+                        {
+                            var Found = LiveAgentsByComponentId.TryGetValue(Component.ComponentId, out var Matched);
+                            if (Found)
+                            {
+                                LiveAgent = Matched;
+                            }
+                        }
+                        DrawNavAgent(Lines, Component.State, WorldMatrix, ViewProjection, Bounds, LiveAgent);
+                        continue;
+                    }
+                }
+
+                if (Options.ShowAudio && Component.TypeId == "engine.audio-source")
+                {
+                    EnsureWorldMatrix(World, Entity, ref HasMatrix, ref WorldMatrix);
+                    DrawAudioSource(Lines, Component.State, WorldMatrix, ViewProjection, Bounds);
+                }
+            }
+        }
+    }
+
+    private static void EnsureWorldMatrix(WorldDocument World, WorldEntity Entity, ref bool HasMatrix, ref Matrix4x4 WorldMatrix)
+    {
+        if (!HasMatrix)
+        {
+            WorldMatrix = World.WorldMatrix(Entity);
+            HasMatrix = true;
+        }
+    }
+
+    private static void DrawBoxCollider(
+        List<ViewportVertex> Lines,
+        JsonObject State,
+        Matrix4x4 WorldMatrix,
+        Matrix4x4 ViewProjection,
+        UiRect Bounds)
+    {
+        var Center = ReadVector3(State, "Center", Vector3.Zero);
+        var Size = ReadVector3(State, "Size", Vector3.One);
+        if (Size.X <= 0.0f || Size.Y <= 0.0f || Size.Z <= 0.0f)
+        {
+            return;
+        }
+
+        var IsTrigger = ReadBool(State, "IsTrigger", false);
+        var Color = IsTrigger ? TriggerColliderColor : SolidColliderColor;
+        var Half = Size * 0.5f;
+
+        var Corners = new Vector3[8];
+        Corners[0] = Vector3.Transform(Center + new Vector3(-Half.X, -Half.Y, -Half.Z), WorldMatrix);
+        Corners[1] = Vector3.Transform(Center + new Vector3(Half.X, -Half.Y, -Half.Z), WorldMatrix);
+        Corners[2] = Vector3.Transform(Center + new Vector3(Half.X, Half.Y, -Half.Z), WorldMatrix);
+        Corners[3] = Vector3.Transform(Center + new Vector3(-Half.X, Half.Y, -Half.Z), WorldMatrix);
+        Corners[4] = Vector3.Transform(Center + new Vector3(-Half.X, -Half.Y, Half.Z), WorldMatrix);
+        Corners[5] = Vector3.Transform(Center + new Vector3(Half.X, -Half.Y, Half.Z), WorldMatrix);
+        Corners[6] = Vector3.Transform(Center + new Vector3(Half.X, Half.Y, Half.Z), WorldMatrix);
+        Corners[7] = Vector3.Transform(Center + new Vector3(-Half.X, Half.Y, Half.Z), WorldMatrix);
+
+        AddLine(Lines, Corners[0], Corners[1], ViewProjection, Bounds, Color);
+        AddLine(Lines, Corners[1], Corners[2], ViewProjection, Bounds, Color);
+        AddLine(Lines, Corners[2], Corners[3], ViewProjection, Bounds, Color);
+        AddLine(Lines, Corners[3], Corners[0], ViewProjection, Bounds, Color);
+
+        AddLine(Lines, Corners[4], Corners[5], ViewProjection, Bounds, Color);
+        AddLine(Lines, Corners[5], Corners[6], ViewProjection, Bounds, Color);
+        AddLine(Lines, Corners[6], Corners[7], ViewProjection, Bounds, Color);
+        AddLine(Lines, Corners[7], Corners[4], ViewProjection, Bounds, Color);
+
+        AddLine(Lines, Corners[0], Corners[4], ViewProjection, Bounds, Color);
+        AddLine(Lines, Corners[1], Corners[5], ViewProjection, Bounds, Color);
+        AddLine(Lines, Corners[2], Corners[6], ViewProjection, Bounds, Color);
+        AddLine(Lines, Corners[3], Corners[7], ViewProjection, Bounds, Color);
+    }
+
+    private static void DrawSphereCollider(
+        List<ViewportVertex> Lines,
+        JsonObject State,
+        Matrix4x4 WorldMatrix,
+        Matrix4x4 ViewProjection,
+        UiRect Bounds)
+    {
+        var Center = ReadVector3(State, "Center", Vector3.Zero);
+        var Radius = ReadFloat(State, "Radius", 0.5f);
+        if (!float.IsFinite(Radius) || Radius <= 0.0f)
+        {
+            return;
+        }
+
+        var IsTrigger = ReadBool(State, "IsTrigger", false);
+        var Color = IsTrigger ? TriggerColliderColor : SolidColliderColor;
+
+        DrawTransformedCircle(Lines, Center, Vector3.UnitX * Radius, Vector3.UnitY * Radius, WorldMatrix, ViewProjection, Bounds, Color);
+        DrawTransformedCircle(Lines, Center, Vector3.UnitX * Radius, Vector3.UnitZ * Radius, WorldMatrix, ViewProjection, Bounds, Color);
+        DrawTransformedCircle(Lines, Center, Vector3.UnitY * Radius, Vector3.UnitZ * Radius, WorldMatrix, ViewProjection, Bounds, Color);
+    }
+
+    private static void DrawCapsuleCollider(
+        List<ViewportVertex> Lines,
+        JsonObject State,
+        Matrix4x4 WorldMatrix,
+        Matrix4x4 ViewProjection,
+        UiRect Bounds)
+    {
+        var Center = ReadVector3(State, "Center", Vector3.Zero);
+        var Radius = ReadFloat(State, "Radius", 0.5f);
+        var Height = ReadFloat(State, "Height", 2.0f);
+        if (!float.IsFinite(Radius) || !float.IsFinite(Height) || Radius <= 0.0f || Height < 2.0f * Radius)
+        {
+            return;
+        }
+
+        var IsTrigger = ReadBool(State, "IsTrigger", false);
+        var Color = IsTrigger ? TriggerColliderColor : SolidColliderColor;
+        DrawTransformedCapsule(Lines, Center, Radius, Height, WorldMatrix, ViewProjection, Bounds, Color);
+    }
+
+    private static void DrawDirectionalLight(
+        List<ViewportVertex> Lines,
+        WorldDocument World,
+        WorldEntity Entity,
+        Matrix4x4 WorldMatrix,
+        Matrix4x4 ViewProjection,
+        UiRect Bounds)
+    {
+        var Origin = WorldMatrix.Translation;
+        var Forward = NormalizeOrDefault(WorldDirection(World, Entity, -Vector3.UnitZ), -Vector3.UnitZ);
+        var Right = NormalizeOrDefault(WorldDirection(World, Entity, Vector3.UnitX), Vector3.UnitX);
+        var Up = NormalizeOrDefault(WorldDirection(World, Entity, Vector3.UnitY), Vector3.UnitY);
+
+        var StarRadius = 0.45f;
+        AddLine(Lines, Origin - Right * StarRadius, Origin + Right * StarRadius, ViewProjection, Bounds, DirectionalLightColor);
+        AddLine(Lines, Origin - Up * StarRadius, Origin + Up * StarRadius, ViewProjection, Bounds, DirectionalLightColor);
+        AddLine(Lines, Origin - Forward * StarRadius, Origin + Forward * StarRadius, ViewProjection, Bounds, DirectionalLightColor);
+
+        var DiagA = Vector3.Normalize(Right + Up) * (StarRadius * 0.7f);
+        var DiagB = Vector3.Normalize(Right - Up) * (StarRadius * 0.7f);
+        AddLine(Lines, Origin - DiagA, Origin + DiagA, ViewProjection, Bounds, DirectionalLightColor);
+        AddLine(Lines, Origin - DiagB, Origin + DiagB, ViewProjection, Bounds, DirectionalLightColor);
+
+        var Tip = Origin + Forward * 2.5f;
+        AddLine(Lines, Origin, Tip, ViewProjection, Bounds, DirectionalLightColor);
+
+        var BarbBack = Tip - Forward * 0.4f;
+        var BarbSpread = 0.22f;
+        AddLine(Lines, Tip, BarbBack + Right * BarbSpread, ViewProjection, Bounds, DirectionalLightColor);
+        AddLine(Lines, Tip, BarbBack - Right * BarbSpread, ViewProjection, Bounds, DirectionalLightColor);
+        AddLine(Lines, Tip, BarbBack + Up * BarbSpread, ViewProjection, Bounds, DirectionalLightColor);
+        AddLine(Lines, Tip, BarbBack - Up * BarbSpread, ViewProjection, Bounds, DirectionalLightColor);
+    }
+
+    private static void DrawPointLight(
+        List<ViewportVertex> Lines,
+        JsonObject State,
+        Matrix4x4 WorldMatrix,
+        Matrix4x4 ViewProjection,
+        UiRect Bounds)
+    {
+        var Range = ReadFloat(State, "Range", 10.0f);
+        if (!float.IsFinite(Range) || Range <= 0.0f)
+        {
+            return;
+        }
+
+        var Origin = WorldMatrix.Translation;
+        var CrossSize = 0.35f;
+        AddLine(Lines, Origin - Vector3.UnitX * CrossSize, Origin + Vector3.UnitX * CrossSize, ViewProjection, Bounds, PointLightColor);
+        AddLine(Lines, Origin - Vector3.UnitY * CrossSize, Origin + Vector3.UnitY * CrossSize, ViewProjection, Bounds, PointLightColor);
+        AddLine(Lines, Origin - Vector3.UnitZ * CrossSize, Origin + Vector3.UnitZ * CrossSize, ViewProjection, Bounds, PointLightColor);
+
+        DrawWorldCircle(Lines, Origin, Vector3.UnitX * Range, Vector3.UnitY * Range, ViewProjection, Bounds, PointLightColor);
+        DrawWorldCircle(Lines, Origin, Vector3.UnitX * Range, Vector3.UnitZ * Range, ViewProjection, Bounds, PointLightColor);
+        DrawWorldCircle(Lines, Origin, Vector3.UnitY * Range, Vector3.UnitZ * Range, ViewProjection, Bounds, PointLightColor);
+    }
+
+    private static void DrawSpotLight(
+        List<ViewportVertex> Lines,
+        WorldDocument World,
+        WorldEntity Entity,
+        JsonObject State,
+        Matrix4x4 WorldMatrix,
+        Matrix4x4 ViewProjection,
+        UiRect Bounds)
+    {
+        var Range = ReadFloat(State, "Range", 15.0f);
+        var InnerAngle = Math.Clamp(ReadFloat(State, "InnerConeAngle", 20.0f), 0.0f, 89.0f);
+        var OuterAngle = Math.Clamp(ReadFloat(State, "OuterConeAngle", 35.0f), 0.1f, 89.5f);
+        if (!float.IsFinite(Range) || Range <= 0.0f)
+        {
+            return;
+        }
+
+        var Origin = WorldMatrix.Translation;
+        var Forward = NormalizeOrDefault(WorldDirection(World, Entity, -Vector3.UnitZ), -Vector3.UnitZ);
+        var Right = NormalizeOrDefault(WorldDirection(World, Entity, Vector3.UnitX), Vector3.UnitX);
+        var Up = NormalizeOrDefault(WorldDirection(World, Entity, Vector3.UnitY), Vector3.UnitY);
+
+        var BaseCenter = Origin + Forward * Range;
+        var OuterRadius = Range * MathF.Tan(OuterAngle * (MathF.PI / 180.0f));
+        var InnerRadius = Range * MathF.Tan(MathF.Min(InnerAngle, OuterAngle) * (MathF.PI / 180.0f));
+
+        AddLine(Lines, Origin, BaseCenter + Right * OuterRadius, ViewProjection, Bounds, SpotLightOuterColor);
+        AddLine(Lines, Origin, BaseCenter - Right * OuterRadius, ViewProjection, Bounds, SpotLightOuterColor);
+        AddLine(Lines, Origin, BaseCenter + Up * OuterRadius, ViewProjection, Bounds, SpotLightOuterColor);
+        AddLine(Lines, Origin, BaseCenter - Up * OuterRadius, ViewProjection, Bounds, SpotLightOuterColor);
+
+        DrawWorldCircle(Lines, BaseCenter, Right * OuterRadius, Up * OuterRadius, ViewProjection, Bounds, SpotLightOuterColor);
+        if (InnerRadius > 1e-4f)
+        {
+            DrawWorldCircle(Lines, BaseCenter, Right * InnerRadius, Up * InnerRadius, ViewProjection, Bounds, SpotLightInnerColor);
+        }
+    }
+
+    private static void DrawNavSurface(
+        List<ViewportVertex> Lines,
+        JsonObject State,
+        Matrix4x4 WorldMatrix,
+        Matrix4x4 ViewProjection,
+        UiRect Bounds)
+    {
+        var Size = ReadVector2(State, "Size", new Vector2(20.0f, 20.0f));
+        var CellSize = ReadFloat(State, "CellSize", 1.0f);
+        if (!float.IsFinite(Size.X) || !float.IsFinite(Size.Y) || !float.IsFinite(CellSize) ||
+            Size.X <= 0.0f || Size.Y <= 0.0f || CellSize <= 0.0f)
+        {
+            return;
+        }
+
+        var HalfX = Size.X * 0.5f;
+        var HalfZ = Size.Y * 0.5f;
+        var LiftY = 0.02f;
+
+        var Corner00 = Vector3.Transform(new Vector3(-HalfX, LiftY, -HalfZ), WorldMatrix);
+        var Corner10 = Vector3.Transform(new Vector3(HalfX, LiftY, -HalfZ), WorldMatrix);
+        var Corner11 = Vector3.Transform(new Vector3(HalfX, LiftY, HalfZ), WorldMatrix);
+        var Corner01 = Vector3.Transform(new Vector3(-HalfX, LiftY, HalfZ), WorldMatrix);
+
+        AddLine(Lines, Corner00, Corner10, ViewProjection, Bounds, NavSurfaceBorderColor);
+        AddLine(Lines, Corner10, Corner11, ViewProjection, Bounds, NavSurfaceBorderColor);
+        AddLine(Lines, Corner11, Corner01, ViewProjection, Bounds, NavSurfaceBorderColor);
+        AddLine(Lines, Corner01, Corner00, ViewProjection, Bounds, NavSurfaceBorderColor);
+
+        var Columns = (int)MathF.Ceiling(Size.X / CellSize);
+        var Rows = (int)MathF.Ceiling(Size.Y / CellSize);
+        var StepX = Columns > MaxNavigationGridLinesPerAxis
+            ? Size.X / MaxNavigationGridLinesPerAxis
+            : CellSize;
+        var StepZ = Rows > MaxNavigationGridLinesPerAxis
+            ? Size.Y / MaxNavigationGridLinesPerAxis
+            : CellSize;
+
+        var LinesX = 0;
+        for (var LocalX = -HalfX + StepX; LocalX < HalfX - 1e-4f && LinesX < MaxNavigationGridLinesPerAxis; LocalX += StepX)
+        {
+            var Start = Vector3.Transform(new Vector3(LocalX, LiftY, -HalfZ), WorldMatrix);
+            var End = Vector3.Transform(new Vector3(LocalX, LiftY, HalfZ), WorldMatrix);
+            AddLine(Lines, Start, End, ViewProjection, Bounds, NavSurfaceGridColor);
+            LinesX++;
+        }
+
+        var LinesZ = 0;
+        for (var LocalZ = -HalfZ + StepZ; LocalZ < HalfZ - 1e-4f && LinesZ < MaxNavigationGridLinesPerAxis; LocalZ += StepZ)
+        {
+            var Start = Vector3.Transform(new Vector3(-HalfX, LiftY, LocalZ), WorldMatrix);
+            var End = Vector3.Transform(new Vector3(HalfX, LiftY, LocalZ), WorldMatrix);
+            AddLine(Lines, Start, End, ViewProjection, Bounds, NavSurfaceGridColor);
+            LinesZ++;
+        }
+    }
+
+    private static void DrawNavAgent(
+        List<ViewportVertex> Lines,
+        JsonObject State,
+        Matrix4x4 WorldMatrix,
+        Matrix4x4 ViewProjection,
+        UiRect Bounds,
+        NavAgentObservation? LiveAgent)
+    {
+        var Radius = ReadFloat(State, "Radius", 0.3f);
+        var Height = ReadFloat(State, "Height", 1.8f);
+        if (!float.IsFinite(Radius) || !float.IsFinite(Height) || Radius <= 0.0f || Height < 2.0f * Radius)
+        {
+            return;
+        }
+
+        var FeetPosition = LiveAgent?.Position ?? WorldMatrix.Translation;
+        var Center = FeetPosition + Vector3.UnitY * (Height * 0.5f);
+        DrawTransformedCapsule(Lines, Center, Radius, Height, Matrix4x4.Identity, ViewProjection, Bounds, NavAgentColor);
+
+        var PathLift = new Vector3(0.0f, 0.05f, 0.0f);
+        if (LiveAgent is not null && LiveAgent.Path.Count >= 2)
+        {
+            for (var Index = 0; Index + 1 < LiveAgent.Path.Count; Index++)
+            {
+                AddLine(Lines, LiveAgent.Path[Index] + PathLift, LiveAgent.Path[Index + 1] + PathLift, ViewProjection, Bounds, NavPathColor);
+            }
+            return;
+        }
+
+        var HasDestination = ReadBool(State, "HasDestination", false);
+        if (HasDestination)
+        {
+            var Destination = ReadVector3(State, "Destination", Vector3.Zero);
+            AddLine(Lines, FeetPosition + PathLift, Destination + PathLift, ViewProjection, Bounds, NavPathColor);
+            var Marker = 0.25f;
+            var DestTop = Destination + PathLift;
+            AddLine(Lines, DestTop - Vector3.UnitX * Marker, DestTop + Vector3.UnitX * Marker, ViewProjection, Bounds, NavPathColor);
+            AddLine(Lines, DestTop - Vector3.UnitZ * Marker, DestTop + Vector3.UnitZ * Marker, ViewProjection, Bounds, NavPathColor);
+        }
+    }
+
+    private static void DrawAudioSource(
+        List<ViewportVertex> Lines,
+        JsonObject State,
+        Matrix4x4 WorldMatrix,
+        Matrix4x4 ViewProjection,
+        UiRect Bounds)
+    {
+        var Spatial = ReadBool(State, "Spatial", false);
+        if (!Spatial)
+        {
+            return;
+        }
+
+        var MinDistance = ReadFloat(State, "MinDistance", 1.0f);
+        var MaxDistance = ReadFloat(State, "MaxDistance", 50.0f);
+        var Origin = WorldMatrix.Translation;
+
+        if (float.IsFinite(MinDistance) && MinDistance > 0.0f)
+        {
+            DrawWorldCircle(Lines, Origin, Vector3.UnitX * MinDistance, Vector3.UnitY * MinDistance, ViewProjection, Bounds, AudioMinDistanceColor);
+            DrawWorldCircle(Lines, Origin, Vector3.UnitX * MinDistance, Vector3.UnitZ * MinDistance, ViewProjection, Bounds, AudioMinDistanceColor);
+            DrawWorldCircle(Lines, Origin, Vector3.UnitY * MinDistance, Vector3.UnitZ * MinDistance, ViewProjection, Bounds, AudioMinDistanceColor);
+        }
+
+        if (float.IsFinite(MaxDistance) && MaxDistance > 0.0f)
+        {
+            DrawWorldCircle(Lines, Origin, Vector3.UnitX * MaxDistance, Vector3.UnitY * MaxDistance, ViewProjection, Bounds, AudioMaxDistanceColor);
+            DrawWorldCircle(Lines, Origin, Vector3.UnitX * MaxDistance, Vector3.UnitZ * MaxDistance, ViewProjection, Bounds, AudioMaxDistanceColor);
+            DrawWorldCircle(Lines, Origin, Vector3.UnitY * MaxDistance, Vector3.UnitZ * MaxDistance, ViewProjection, Bounds, AudioMaxDistanceColor);
+        }
+    }
+
+    private static void DrawTransformedCapsule(
+        List<ViewportVertex> Lines,
+        Vector3 Center,
+        float Radius,
+        float Height,
+        Matrix4x4 WorldMatrix,
+        Matrix4x4 ViewProjection,
+        UiRect Bounds,
+        Vector4 Color)
+    {
+        var HalfCylinder = MathF.Max(0.0f, Height * 0.5f - Radius);
+        var TopCap = Center + Vector3.UnitY * HalfCylinder;
+        var BottomCap = Center - Vector3.UnitY * HalfCylinder;
+
+        DrawTransformedCircle(Lines, TopCap, Vector3.UnitX * Radius, Vector3.UnitZ * Radius, WorldMatrix, ViewProjection, Bounds, Color);
+        DrawTransformedCircle(Lines, BottomCap, Vector3.UnitX * Radius, Vector3.UnitZ * Radius, WorldMatrix, ViewProjection, Bounds, Color);
+
+        var TopPosX = Vector3.Transform(TopCap + Vector3.UnitX * Radius, WorldMatrix);
+        var BotPosX = Vector3.Transform(BottomCap + Vector3.UnitX * Radius, WorldMatrix);
+        var TopNegX = Vector3.Transform(TopCap - Vector3.UnitX * Radius, WorldMatrix);
+        var BotNegX = Vector3.Transform(BottomCap - Vector3.UnitX * Radius, WorldMatrix);
+        var TopPosZ = Vector3.Transform(TopCap + Vector3.UnitZ * Radius, WorldMatrix);
+        var BotPosZ = Vector3.Transform(BottomCap + Vector3.UnitZ * Radius, WorldMatrix);
+        var TopNegZ = Vector3.Transform(TopCap - Vector3.UnitZ * Radius, WorldMatrix);
+        var BotNegZ = Vector3.Transform(BottomCap - Vector3.UnitZ * Radius, WorldMatrix);
+
+        AddLine(Lines, BotPosX, TopPosX, ViewProjection, Bounds, Color);
+        AddLine(Lines, BotNegX, TopNegX, ViewProjection, Bounds, Color);
+        AddLine(Lines, BotPosZ, TopPosZ, ViewProjection, Bounds, Color);
+        AddLine(Lines, BotNegZ, TopNegZ, ViewProjection, Bounds, Color);
+
+        DrawTransformedArc(Lines, TopCap, Vector3.UnitX * Radius, Vector3.UnitY * Radius, 0.0f, MathF.PI, WorldMatrix, ViewProjection, Bounds, Color);
+        DrawTransformedArc(Lines, TopCap, Vector3.UnitZ * Radius, Vector3.UnitY * Radius, 0.0f, MathF.PI, WorldMatrix, ViewProjection, Bounds, Color);
+        DrawTransformedArc(Lines, BottomCap, Vector3.UnitX * Radius, -Vector3.UnitY * Radius, 0.0f, MathF.PI, WorldMatrix, ViewProjection, Bounds, Color);
+        DrawTransformedArc(Lines, BottomCap, Vector3.UnitZ * Radius, -Vector3.UnitY * Radius, 0.0f, MathF.PI, WorldMatrix, ViewProjection, Bounds, Color);
+    }
+
+    private static void DrawTransformedCircle(
+        List<ViewportVertex> Lines,
+        Vector3 Center,
+        Vector3 AxisA,
+        Vector3 AxisB,
+        Matrix4x4 WorldMatrix,
+        Matrix4x4 ViewProjection,
+        UiRect Bounds,
+        Vector4 Color)
+    {
+        var Step = MathF.Tau / CircleSegments;
+        var Previous = Vector3.Transform(Center + AxisA, WorldMatrix);
+        for (var Segment = 1; Segment <= CircleSegments; Segment++)
+        {
+            var Angle = Segment * Step;
+            var Current = Vector3.Transform(Center + AxisA * MathF.Cos(Angle) + AxisB * MathF.Sin(Angle), WorldMatrix);
+            AddLine(Lines, Previous, Current, ViewProjection, Bounds, Color);
+            Previous = Current;
+        }
+    }
+
+    private static void DrawTransformedArc(
+        List<ViewportVertex> Lines,
+        Vector3 Center,
+        Vector3 AxisA,
+        Vector3 AxisB,
+        float StartAngle,
+        float EndAngle,
+        Matrix4x4 WorldMatrix,
+        Matrix4x4 ViewProjection,
+        UiRect Bounds,
+        Vector4 Color)
+    {
+        var Step = (EndAngle - StartAngle) / ArcSegments;
+        var Previous = Vector3.Transform(Center + AxisA * MathF.Cos(StartAngle) + AxisB * MathF.Sin(StartAngle), WorldMatrix);
+        for (var Segment = 1; Segment <= ArcSegments; Segment++)
+        {
+            var Angle = StartAngle + Segment * Step;
+            var Current = Vector3.Transform(Center + AxisA * MathF.Cos(Angle) + AxisB * MathF.Sin(Angle), WorldMatrix);
+            AddLine(Lines, Previous, Current, ViewProjection, Bounds, Color);
+            Previous = Current;
+        }
+    }
+
+    private static void DrawWorldCircle(
+        List<ViewportVertex> Lines,
+        Vector3 Center,
+        Vector3 AxisA,
+        Vector3 AxisB,
+        Matrix4x4 ViewProjection,
+        UiRect Bounds,
+        Vector4 Color)
+    {
+        var Step = MathF.Tau / CircleSegments;
+        var Previous = Center + AxisA;
+        for (var Segment = 1; Segment <= CircleSegments; Segment++)
+        {
+            var Angle = Segment * Step;
+            var Current = Center + AxisA * MathF.Cos(Angle) + AxisB * MathF.Sin(Angle);
+            AddLine(Lines, Previous, Current, ViewProjection, Bounds, Color);
+            Previous = Current;
+        }
+    }
+
+    private static Vector3 NormalizeOrDefault(Vector3 Value, Vector3 Fallback)
+    {
+        var LengthSquared = Value.LengthSquared();
+        if (!float.IsFinite(LengthSquared) || LengthSquared < 1e-8f)
+        {
+            return Fallback;
+        }
+        return Vector3.Normalize(Value);
+    }
+
+    private static bool ReadBool(JsonObject State, string FieldName, bool DefaultValue)
+    {
+        var Node = State[FieldName] as JsonValue;
+        if (Node is null)
+        {
+            return DefaultValue;
+        }
+        var Kind = Node.GetValueKind();
+        if (Kind == JsonValueKind.True)
+        {
+            return true;
+        }
+        if (Kind == JsonValueKind.False)
+        {
+            return false;
+        }
+        return DefaultValue;
+    }
+
+    private static float ReadFloat(JsonObject State, string FieldName, float DefaultValue)
+    {
+        var Node = State[FieldName] as JsonValue;
+        if (Node is null || Node.GetValueKind() != JsonValueKind.Number)
+        {
+            return DefaultValue;
+        }
+        var Parsed = Node.TryGetValue<float>(out var Value);
+        return Parsed && float.IsFinite(Value) ? Value : DefaultValue;
+    }
+
+    private static Vector2 ReadVector2(JsonObject State, string FieldName, Vector2 DefaultValue)
+    {
+        var ArrayNode = State[FieldName] as JsonArray;
+        if (ArrayNode is null || ArrayNode.Count != 2)
+        {
+            return DefaultValue;
+        }
+        var XNode = ArrayNode[0] as JsonValue;
+        var YNode = ArrayNode[1] as JsonValue;
+        if (XNode is null || YNode is null)
+        {
+            return DefaultValue;
+        }
+        var ParsedX = XNode.TryGetValue<float>(out var X);
+        var ParsedY = YNode.TryGetValue<float>(out var Y);
+        if (!ParsedX || !ParsedY || !float.IsFinite(X) || !float.IsFinite(Y))
+        {
+            return DefaultValue;
+        }
+        return new Vector2(X, Y);
+    }
+
+    private static Vector3 ReadVector3(JsonObject State, string FieldName, Vector3 DefaultValue)
+    {
+        var ArrayNode = State[FieldName] as JsonArray;
+        if (ArrayNode is null || ArrayNode.Count != 3)
+        {
+            return DefaultValue;
+        }
+        var XNode = ArrayNode[0] as JsonValue;
+        var YNode = ArrayNode[1] as JsonValue;
+        var ZNode = ArrayNode[2] as JsonValue;
+        if (XNode is null || YNode is null || ZNode is null)
+        {
+            return DefaultValue;
+        }
+        var ParsedX = XNode.TryGetValue<float>(out var X);
+        var ParsedY = YNode.TryGetValue<float>(out var Y);
+        var ParsedZ = ZNode.TryGetValue<float>(out var Z);
+        if (!ParsedX || !ParsedY || !ParsedZ || !float.IsFinite(X) || !float.IsFinite(Y) || !float.IsFinite(Z))
+        {
+            return DefaultValue;
+        }
+        return new Vector3(X, Y, Z);
+    }
+}

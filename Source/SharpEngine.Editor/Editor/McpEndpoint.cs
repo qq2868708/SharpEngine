@@ -212,6 +212,36 @@ public static class McpEndpoint
         return new(JsonSerializer.Serialize(Result, JsonOptions), !Result.Success);
     }
 
+    private static ToolCall ImportGltf(EditorRuntime Runtime, JsonElement Request)
+    {
+        var Arguments = Request.GetProperty("params").GetProperty("arguments");
+        string[] Expected = ["schemaVersion", "sourcePath", "folder", "namePrefix", "expectedRevision"];
+        if (Arguments.EnumerateObject().Any(Field => !Expected.Contains(Field.Name, StringComparer.Ordinal)))
+        {
+            var ErrorResult = new ImportGltfAssetResult(
+                1,
+                false,
+                "GLTF_IMPORT_SCHEMA",
+                "Unknown glTF import request field.",
+                Array.Empty<Assets.GltfImportAssetEntry>(),
+                Array.Empty<string>());
+            return new ToolCall(JsonSerializer.Serialize(ErrorResult, JsonOptions), true);
+        }
+
+        var SchemaVersion = RequiredInt(Arguments, "schemaVersion");
+        var SourcePath = RequiredString(Arguments, "sourcePath");
+        var Folder = RequiredString(Arguments, "folder");
+        var NamePrefix = OptionalString(Arguments, "namePrefix");
+        var ExpectedRevision = OptionalString(Arguments, "expectedRevision");
+        var Result = Runtime.ImportGltfAsset(new ImportGltfAssetRequest(
+            SchemaVersion,
+            SourcePath,
+            Folder,
+            NamePrefix,
+            ExpectedRevision));
+        return new ToolCall(JsonSerializer.Serialize(Result, JsonOptions), !Result.Success);
+    }
+
     private static ToolCall ComponentEdit(EditorRuntime runtime, JsonElement request)
     {
         var result = runtime.EditComponent(JsonNode.Parse(request.GetProperty("params").GetProperty("arguments").GetRawText())!.AsObject());
@@ -261,6 +291,7 @@ public static class McpEndpoint
             "components.describe" => new ToolCall(runtime.DescribeComponentsJson(), false),
             "components.edit" => ComponentEdit(runtime, request),
             "assets.describe" => new ToolCall(runtime.DescribeAssetsJson(), false),
+            "assets.import-gltf" => ImportGltf(runtime, request),
             "content.describe" => new ToolCall(runtime.DescribeContentJson(), false),
             "content.create" => CreateContent(runtime, request),
             "editor.describe" => new ToolCall(runtime.DescribeEditorJson(), false),

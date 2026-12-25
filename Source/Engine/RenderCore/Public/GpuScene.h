@@ -96,6 +96,21 @@ struct GpuSpotLight
     float OuterConeCos;
 };
 
+inline constexpr uint32_t MaterialFlagHasAlbedo = 1u << 0;
+inline constexpr uint32_t MaterialFlagHasNormal = 1u << 1;
+inline constexpr uint32_t MaterialFlagHasMetallicRoughness = 1u << 2;
+inline constexpr uint32_t MaterialFlagCastShadow = 1u << 3;
+inline constexpr uint32_t MaterialFlagBlendShift = 4u;
+inline constexpr uint32_t MaterialFlagBlendMask = 3u << 4;
+inline constexpr uint32_t MaterialFlagUnlit = 1u << 6;
+
+inline constexpr uint32_t MaterialBlendOpaque = 0u;
+inline constexpr uint32_t MaterialBlendAlphaBlend = 1u;
+inline constexpr uint32_t MaterialBlendAdditive = 2u;
+
+inline constexpr uint32_t EnvironmentFlagRenderSkyDome = 1u << 0;
+inline constexpr uint32_t EnvironmentFlagFogEnabled = 1u << 1;
+
 struct GpuSceneDraw
 {
     GpuResourceId Resource;
@@ -138,7 +153,15 @@ struct GpuSceneFrame
     uint32_t SkinMatrixCount;
     uint32_t ShadowEnabled;
     float ShadowNormalBias;
-    uint32_t Padding;
+    uint32_t EnvironmentFlags;
+    float SkyZenithColor[3];
+    float FogStart;
+    float SkyHorizonColor[3];
+    float FogDensity;
+    float SkyGroundColor[3];
+    float ReservedEnv0;
+    float FogColor[3];
+    uint32_t ReservedEnv1;
 };
 
 class GpuSceneFrameStorage
@@ -251,7 +274,7 @@ static_assert(offsetof(GpuSceneDraw, Model) == 96);
 static_assert(offsetof(GpuSceneDraw, Color) == 160);
 static_assert(offsetof(GpuSceneDraw, Metallic) == 176);
 static_assert(offsetof(GpuSceneDraw, SkinMatrixOffset) == 192);
-static_assert(sizeof(GpuSceneFrame) == 248);
+static_assert(sizeof(GpuSceneFrame) == 312);
 static_assert(offsetof(GpuSceneFrame, SkyRadiance) == 20);
 static_assert(offsetof(GpuSceneFrame, CameraPosition) == 32);
 static_assert(offsetof(GpuSceneFrame, ShadowMapSize) == 44);
@@ -264,3 +287,12 @@ static_assert(offsetof(GpuSceneFrame, Draws) == 216);
 static_assert(offsetof(GpuSceneFrame, SkinMatrices) == 224);
 static_assert(offsetof(GpuSceneFrame, ShadowEnabled) == 236);
 static_assert(offsetof(GpuSceneFrame, ShadowNormalBias) == 240);
+static_assert(offsetof(GpuSceneFrame, EnvironmentFlags) == 244);
+static_assert(offsetof(GpuSceneFrame, SkyZenithColor) == 248);
+static_assert(offsetof(GpuSceneFrame, FogStart) == 260);
+static_assert(offsetof(GpuSceneFrame, SkyHorizonColor) == 264);
+static_assert(offsetof(GpuSceneFrame, FogDensity) == 276);
+static_assert(offsetof(GpuSceneFrame, SkyGroundColor) == 280);
+static_assert(offsetof(GpuSceneFrame, ReservedEnv0) == 292);
+static_assert(offsetof(GpuSceneFrame, FogColor) == 296);
+static_assert(offsetof(GpuSceneFrame, ReservedEnv1) == 308);

@@ -213,12 +213,20 @@ void RenderBackend_Offscreen::PutPixel(int x, int y, float depth, float r,
 {
     if (x < 0 || y < 0 || x >= static_cast<int>(Width) ||
         y >= static_cast<int>(Height) || !std::isfinite(depth))
+    {
         return;
+    }
     const auto index = static_cast<size_t>(y) * Width + static_cast<size_t>(x);
-    if (depth > Depth[index]) return;
-    Depth[index] = depth;
-    const auto pixel = index * 4;
+    if (depth > Depth[index])
+    {
+        return;
+    }
     const float alpha = std::clamp(std::isfinite(a) ? a : 1.0f, 0.0f, 1.0f);
+    if (alpha >= 0.999f)
+    {
+        Depth[index] = depth;
+    }
+    const auto pixel = index * 4;
     const float inverse = 1.0f - alpha;
     Pixels[pixel + 0] = ToByte(r * alpha + Pixels[pixel + 0] / 255.0f * inverse);
     Pixels[pixel + 1] = ToByte(g * alpha + Pixels[pixel + 1] / 255.0f * inverse);

@@ -16,7 +16,8 @@ public readonly record struct ViewportGpuContribution(
     Matrix4x4 ShadowViewProjection = default,
     bool ShadowEnabled = false,
     uint ShadowMapSize = 2048u,
-    float ShadowNormalBias = 0.02f);
+    float ShadowNormalBias = 0.02f,
+    GpuEnvironmentSettings Environment = default);
 
 public interface IViewport3DContent
 {

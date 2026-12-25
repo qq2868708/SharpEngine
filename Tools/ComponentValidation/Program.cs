@@ -15,27 +15,54 @@ var cycleRegistry = ComponentRegistry.CreateBuiltin();
 cycleRegistry.Register(new("test.a", 1, typeof(Other), "", false, [typeof(Fault)], [], () => new Other(), _ => new()), "test", "test");
 cycleRegistry.Register(new("test.b", 1, typeof(Fault), "", false, [typeof(Other)], [], () => new Fault(), _ => new()), "test", "test");
 Reject(() => cycleRegistry.ValidateRegistrations(), "dependency cycles rejected before instantiation");
-Check(registry.Types.Count == 28, "built-in and generated project descriptors register");
+Check(registry.Types.Count == 29, "built-in and generated project descriptors register");
 var SkyLightType = registry.Get(typeof(SkyLightComponent));
 var SkyLightDefaults = SkyLightType.CreateDefaultState(registry);
-Check(SkyLightDefaults.Count == 2 &&
+Check(SkyLightType.SchemaVersion == 2 &&
+    SkyLightDefaults.Count == 10 &&
     SkyLightDefaults["Color"]!.AsArray().Select(Value => Value!.GetValue<float>())
         .SequenceEqual(new[] { 1f, 1f, 1f, 1f }) &&
-    SkyLightDefaults["Intensity"]!.GetValue<float>() == 1,
-    "Sky Light schema v1 explicitly serializes default color and intensity");
-Check(SkyLightType.Schema(registry)["properties"]!["Intensity"] is not null,
+    SkyLightDefaults["Intensity"]!.GetValue<float>() == 1 &&
+    !SkyLightDefaults["RenderSkyDome"]!.GetValue<bool>() &&
+    !SkyLightDefaults["FogEnabled"]!.GetValue<bool>() &&
+    Math.Abs(SkyLightDefaults["FogStart"]!.GetValue<float>() - 20.0f) < 0.0001f &&
+    Math.Abs(SkyLightDefaults["FogDensity"]!.GetValue<float>() - 0.015f) < 0.0001f,
+    "Sky Light schema v2 explicitly serializes default sky dome and fog fields");
+Check(SkyLightType.Schema(registry)["properties"]!["Intensity"] is not null &&
+    SkyLightType.Schema(registry)["properties"]!["RenderSkyDome"] is not null &&
+    SkyLightType.Schema(registry)["properties"]!["FogDensity"] is not null,
     "Sky Light publishes discoverable JSON schema fields");
-Reject(() => registry.ValidateState(SkyLightType, new JsonObject
-{
-    ["Color"] = new JsonArray(1, 1, 1, 1),
-    ["Intensity"] = -0.01f,
-}), "Sky Light rejects negative intensity");
+var InvalidSkyIntensity = (JsonObject)SkyLightDefaults.DeepClone();
+InvalidSkyIntensity["Intensity"] = -0.01f;
+Reject(() => registry.ValidateState(SkyLightType, InvalidSkyIntensity), "Sky Light rejects negative intensity");
+var InvalidSkyFogStart = (JsonObject)SkyLightDefaults.DeepClone();
+InvalidSkyFogStart["FogStart"] = -1.0f;
+Reject(() => registry.ValidateState(SkyLightType, InvalidSkyFogStart), "Sky Light rejects negative FogStart");
+var InvalidSkyFogDensity = (JsonObject)SkyLightDefaults.DeepClone();
+InvalidSkyFogDensity["FogDensity"] = 1.5f;
+Reject(() => registry.ValidateState(SkyLightType, InvalidSkyFogDensity), "Sky Light rejects FogDensity above 1");
+var LegacySkyLightJson = "{\"schemaVersion\":3,\"kind\":\"world\",\"worldId\":\"sky-mig\",\"name\":\"SkyMig\",\"activeCameraId\":null,\"entities\":[{\"entityId\":\"sky\",\"name\":\"Sky\",\"parentId\":null,\"activeSelf\":true,\"components\":[{\"componentId\":\"sky-transform\",\"typeId\":\"engine.transform\",\"schemaVersion\":1,\"enabled\":true,\"state\":{\"Position\":[0,0,0],\"Rotation\":[0,0,0],\"Scale\":[1,1,1]}},{\"componentId\":\"sky-light\",\"typeId\":\"engine.sky-light\",\"schemaVersion\":1,\"enabled\":true,\"state\":{\"Color\":[0.5,0.6,0.7,1],\"Intensity\":0.3}}]}]}";
+var MigratedSkyScene = SceneData.Parse(LegacySkyLightJson, registry);
+var MigratedSkyComp = MigratedSkyScene.Entities.Single().Components.Single(C => C.TypeId == "engine.sky-light");
+Check(MigratedSkyComp.SchemaVersion == 2 &&
+    !MigratedSkyComp.State["RenderSkyDome"]!.GetValue<bool>() &&
+    !MigratedSkyComp.State["FogEnabled"]!.GetValue<bool>() &&
+    Math.Abs(MigratedSkyComp.State["Intensity"]!.GetValue<float>() - 0.3f) < 0.0001f &&
+    Math.Abs(MigratedSkyComp.State["FogStart"]!.GetValue<float>() - 20.0f) < 0.0001f,
+    "Sky Light v1 migrates cleanly to v2 with default SkyDome/Fog disabled");
+var IncompleteSkyLightJson = "{\"schemaVersion\":3,\"kind\":\"world\",\"worldId\":\"sky-mig-bad\",\"name\":\"SkyMigBad\",\"activeCameraId\":null,\"entities\":[{\"entityId\":\"sky\",\"name\":\"Sky\",\"parentId\":null,\"activeSelf\":true,\"components\":[{\"componentId\":\"sky-transform\",\"typeId\":\"engine.transform\",\"schemaVersion\":1,\"enabled\":true,\"state\":{\"Position\":[0,0,0],\"Rotation\":[0,0,0],\"Scale\":[1,1,1]}},{\"componentId\":\"sky-light\",\"typeId\":\"engine.sky-light\",\"schemaVersion\":1,\"enabled\":true,\"state\":{\"Color\":[0.5,0.6,0.7,1]}}]}]}";
+Reject(() => SceneData.Parse(IncompleteSkyLightJson, registry), "Sky Light v1 migration rejects incomplete v1 state");
 var SkyLightScene = new SceneData { Name = "Sky Light" };
 var SkyLightEntity = SkyLightScene.CreateEntity(registry, "Sky Light");
 var SkyLightRecord = SkyLightScene.AddComponent(registry, SkyLightEntity.EntityId,
     SkyLightType.TypeId).Last();
 SkyLightRecord.State["Color"] = new JsonArray(0.25f, 0.5f, 0.75f, 1f);
 SkyLightRecord.State["Intensity"] = 0.4f;
+SkyLightRecord.State["RenderSkyDome"] = true;
+SkyLightRecord.State["ZenithColor"] = new JsonArray(0.1f, 0.2f, 0.5f, 1f);
+SkyLightRecord.State["FogEnabled"] = true;
+SkyLightRecord.State["FogStart"] = 12.0f;
+SkyLightRecord.State["FogDensity"] = 0.04f;
 SkyLightScene.Validate(registry);
 var SkyLightSerialized = SkyLightScene.Serialize();
 Check(SceneData.Parse(SkyLightSerialized, registry).Serialize() == SkyLightSerialized,
@@ -45,8 +72,12 @@ using (var SkyLightRuntime = new RuntimeWorld(SkyLightScene, registry))
     var LiveSkyLight = (SkyLightComponent)SkyLightRuntime.FindComponent(
         SkyLightRecord.ComponentId)!;
     Check(LiveSkyLight.Color == new Color(0.25f, 0.5f, 0.75f, 1f) &&
-        Math.Abs(LiveSkyLight.Intensity - 0.4f) < 0.0001f,
-        "Authoring Sky Light state reconstructs in Runtime");
+        Math.Abs(LiveSkyLight.Intensity - 0.4f) < 0.0001f &&
+        LiveSkyLight.RenderSkyDome &&
+        LiveSkyLight.FogEnabled &&
+        Math.Abs(LiveSkyLight.FogStart - 12.0f) < 0.0001f &&
+        Math.Abs(LiveSkyLight.FogDensity - 0.04f) < 0.0001f,
+        "Authoring Sky Light v2 state reconstructs in Runtime");
 }
 var SkyLightDocument = new WorldDocument(SkyLightScene.Clone(), registry);
 var SkyLightAuthoring = new WorldAuthoringSession(SkyLightDocument);
@@ -58,6 +89,54 @@ Check(SkyLightPatch.Success && SkyLightAuthoring.IsDirty &&
     Math.Abs(SkyLightDocument.Data.Entities.Single().Components.Last()
         .State["Intensity"]!.GetValue<float>() - 0.4f) < 0.0001f,
     "Sky Light authoring patches participate in revision, dirty, and Undo");
+
+var ParticleType = registry.Get(typeof(ParticleSystemComponent));
+var ParticleDefaults = ParticleType.CreateDefaultState(registry);
+Check(ParticleType.TypeId == "engine.particle-system" &&
+    ParticleType.SchemaVersion == 1 &&
+    ParticleDefaults.Count == 16 &&
+    ParticleDefaults["MaxParticles"]!.GetValue<int>() == 128 &&
+    Math.Abs(ParticleDefaults["EmissionRate"]!.GetValue<float>() - 20.0f) < 0.0001f &&
+    ParticleDefaults["Shape"]!.GetValue<string>() == nameof(ParticleEmissionShape.Cone) &&
+    ParticleDefaults["BlendMode"]!.GetValue<string>() == nameof(ParticleBlendMode.AlphaBlend),
+    "Particle System schema v1 registers with all 16 default fields");
+var InvalidParticleMax = (JsonObject)ParticleDefaults.DeepClone();
+InvalidParticleMax["MaxParticles"] = 0;
+Reject(() => registry.ValidateState(ParticleType, InvalidParticleMax), "Particle System rejects MaxParticles < 1");
+var InvalidParticleCone = (JsonObject)ParticleDefaults.DeepClone();
+InvalidParticleCone["ConeAngle"] = 90.0f;
+Reject(() => registry.ValidateState(ParticleType, InvalidParticleCone), "Particle System rejects ConeAngle > 89");
+var InvalidParticleShape = (JsonObject)ParticleDefaults.DeepClone();
+InvalidParticleShape["Shape"] = "Cylinder";
+Reject(() => registry.ValidateState(ParticleType, InvalidParticleShape), "Particle System rejects invalid emission shape");
+var ParticleScene = new SceneData
+{
+    Name = "Particle System",
+};
+var ParticleEnt = ParticleScene.CreateEntity(registry, "Emitter");
+var ParticleRec = ParticleScene.AddComponent(registry, ParticleEnt.EntityId, ParticleType.TypeId).Last();
+ParticleRec.State["MaxParticles"] = 64;
+ParticleRec.State["EmissionRate"] = 15.0f;
+ParticleRec.State["BurstCount"] = 10;
+ParticleRec.State["Lifetime"] = 1.5f;
+ParticleRec.State["StartSpeed"] = 4.5f;
+ParticleRec.State["GravityScale"] = 0.5f;
+ParticleRec.State["Shape"] = nameof(ParticleEmissionShape.Sphere);
+ParticleRec.State["BlendMode"] = nameof(ParticleBlendMode.Additive);
+ParticleScene.Validate(registry);
+var ParticleSerialized = ParticleScene.Serialize();
+Check(SceneData.Parse(ParticleSerialized, registry).Serialize() == ParticleSerialized,
+    "Particle System non-default state round trips deterministically");
+using (var ParticleRuntime = new RuntimeWorld(ParticleScene, registry))
+{
+    var LiveParticle = (ParticleSystemComponent)ParticleRuntime.FindComponent(ParticleRec.ComponentId)!;
+    Check(LiveParticle.MaxParticles == 64 &&
+        LiveParticle.BurstCount == 10 &&
+        LiveParticle.Shape == ParticleEmissionShape.Sphere &&
+        LiveParticle.BlendMode == ParticleBlendMode.Additive &&
+        LiveParticle.IsPlaying,
+        "Authoring Particle System state reconstructs in Runtime");
+}
 
 var DirectionalLightType = registry.Get(typeof(DirectionalLightComponent));
 var DirectionalDefaults = DirectionalLightType.CreateDefaultState(registry);

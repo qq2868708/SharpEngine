@@ -204,6 +204,7 @@ internal sealed class MaterialAssetEditorInstance : IAssetEditorInstance
             ["normalMap"] = Material.NormalMap,
             ["metallicRoughnessMap"] = Material.MetallicRoughnessMap,
             ["normalScale"] = Material.NormalScale,
+            ["blendMode"] = Material.BlendMode.ToString(),
         };
     }
 
@@ -228,6 +229,25 @@ internal sealed class MaterialAssetEditorInstance : IAssetEditorInstance
         {
             Root["shader"] = Value;
             return;
+        }
+        if (Field == "blendMode")
+        {
+            if (string.Equals(Value, nameof(MaterialBlendMode.Opaque), StringComparison.OrdinalIgnoreCase))
+            {
+                Root["blendMode"] = nameof(MaterialBlendMode.Opaque);
+                return;
+            }
+            if (string.Equals(Value, nameof(MaterialBlendMode.AlphaBlend), StringComparison.OrdinalIgnoreCase))
+            {
+                Root["blendMode"] = nameof(MaterialBlendMode.AlphaBlend);
+                return;
+            }
+            if (string.Equals(Value, nameof(MaterialBlendMode.Additive), StringComparison.OrdinalIgnoreCase))
+            {
+                Root["blendMode"] = nameof(MaterialBlendMode.Additive);
+                return;
+            }
+            throw new InvalidDataException($"Unsupported Material blendMode '{Value}'");
         }
         if (Field is "albedoMap" or "normalMap" or "metallicRoughnessMap")
         {
@@ -287,6 +307,19 @@ internal sealed class MaterialAssetEditorInstance : IAssetEditorInstance
                 Component.Item3.ToString("0.###", CultureInfo.InvariantCulture),
                 $"editor.material-field:{Component.Item2}:", IsReadOnly, Component.Item4));
         }
+        var BlendModeOptions = new (string Id, string Label)[]
+        {
+            (nameof(MaterialBlendMode.Opaque), nameof(MaterialBlendMode.Opaque)),
+            (nameof(MaterialBlendMode.AlphaBlend), nameof(MaterialBlendMode.AlphaBlend)),
+            (nameof(MaterialBlendMode.Additive), nameof(MaterialBlendMode.Additive)),
+        };
+        Markup.Append(SharpEngine.UI.UiValueEditors.Choice(
+            "Blend Mode",
+            "material-blend-mode",
+            Material.BlendMode.ToString(),
+            BlendModeOptions,
+            "editor.material-field:blendMode:",
+            IsReadOnly));
         Markup.Append(SharpEngine.UI.UiValueEditors.Reference(
             "Albedo Map",
             "material-albedo-map",

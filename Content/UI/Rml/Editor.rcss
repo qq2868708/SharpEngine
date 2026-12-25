@@ -89,6 +89,8 @@ input:focus { border-color: #5d94d2; }
 .custom-bar-button .icon { width: 16px; height: 16px; }
 .custom-bar-button:hover { background-color: #3a4859; }
 .custom-bar-button.checked { background-color: #315f8b; border-color: #6a9ed1; color: #ffffff; }
+.viewport-debug-bar { margin-left: 6px; }
+.viewport-debug-bar .custom-bar-button { width: auto; padding: 4px 8px; white-space: nowrap; }
 .timeline-custom-bar { display: flex; flex-grow: 1; align-items: center; }
 .timeline-custom-bar .custom-bar-surface { width: 100%; }
 .timeline-custom-bar .custom-bar-group { width: 100%; border-width: 0px; padding: 0px; background-color: transparent; }

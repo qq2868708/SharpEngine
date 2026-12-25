@@ -74,13 +74,19 @@ internal sealed class MaterialPreviewContent : IViewport3DContent
                 AlbedoTexture: AlbedoTexture,
                 NormalTexture: NormalTexture,
                 MetallicRoughnessTexture: MetallicRoughnessTexture,
-                CastShadow: false),
+                CastShadow: false,
+                BlendMode: Material.BlendMode),
         };
         var Overlay = new ViewportFrame(Context.Bounds, [], [])
         {
             Diagnostics = Diagnostics.AsReadOnly(),
         };
-        Contribution = new ViewportGpuContribution(new Vector3(0.22f), Lights, Draws, Overlay);
+        Contribution = new ViewportGpuContribution(
+            new Vector3(0.22f),
+            Lights,
+            Draws,
+            Overlay,
+            Environment: GpuEnvironmentSettings.Default);
         return true;
     }
 

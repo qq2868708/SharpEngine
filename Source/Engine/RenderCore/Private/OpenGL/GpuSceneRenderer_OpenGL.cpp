@@ -4,6 +4,7 @@
 #include <SceneShaders.generated.h>
 #include <algorithm>
 #include <array>
+#include <cmath>
 #include <cstddef>
 #include <cstring>
 #include <string>
@@ -18,10 +19,175 @@ namespace
     constexpr uint32_t MaximumBones = 256;
     constexpr uint32_t MaximumTextureDimension = 8192;
     constexpr uint64_t TextureEvictionFrames = 180;
-    constexpr uint32_t MaterialFlagHasAlbedo = 1u << 0;
-    constexpr uint32_t MaterialFlagHasNormal = 1u << 1;
-    constexpr uint32_t MaterialFlagHasMetallicRoughness = 1u << 2;
-    constexpr uint32_t MaterialFlagCastShadow = 1u << 3;
+
+    uint32_t GetBlendMode(uint32_t MaterialFlags)
+    {
+        return (MaterialFlags & MaterialFlagBlendMask) >> MaterialFlagBlendShift;
+    }
+
+    bool IsTransparentBlendMode(uint32_t BlendMode)
+    {
+        return BlendMode == MaterialBlendAlphaBlend ||
+            BlendMode == MaterialBlendAdditive;
+    }
+
+    void SetIdentityMatrix(float Out[16])
+    {
+        std::memset(Out, 0, sizeof(float) * 16);
+        Out[0] = 1.0f;
+        Out[5] = 1.0f;
+        Out[10] = 1.0f;
+        Out[15] = 1.0f;
+    }
+
+    bool InvertMatrix4x4(const float Source[16], float Out[16])
+    {
+        double M[16]{};
+        for (int Index = 0; Index < 16; ++Index)
+        {
+            if (!std::isfinite(Source[Index]))
+            {
+                SetIdentityMatrix(Out);
+                return false;
+            }
+            M[Index] = static_cast<double>(Source[Index]);
+        }
+
+        double Inv[16]{};
+        Inv[0] = M[5] * M[10] * M[15] -
+            M[5] * M[11] * M[14] -
+            M[9] * M[6] * M[15] +
+            M[9] * M[7] * M[14] +
+            M[13] * M[6] * M[11] -
+            M[13] * M[7] * M[10];
+
+        Inv[4] = -M[4] * M[10] * M[15] +
+            M[4] * M[11] * M[14] +
+            M[8] * M[6] * M[15] -
+            M[8] * M[7] * M[14] -
+            M[12] * M[6] * M[11] +
+            M[12] * M[7] * M[10];
+
+        Inv[8] = M[4] * M[9] * M[15] -
+            M[4] * M[11] * M[13] -
+            M[8] * M[5] * M[15] +
+            M[8] * M[7] * M[13] +
+            M[12] * M[5] * M[11] -
+            M[12] * M[7] * M[9];
+
+        Inv[12] = -M[4] * M[9] * M[14] +
+            M[4] * M[10] * M[13] +
+            M[8] * M[5] * M[14] -
+            M[8] * M[6] * M[13] -
+            M[12] * M[5] * M[10] +
+            M[12] * M[6] * M[9];
+
+        Inv[1] = -M[1] * M[10] * M[15] +
+            M[1] * M[11] * M[14] +
+            M[9] * M[2] * M[15] -
+            M[9] * M[3] * M[14] -
+            M[13] * M[2] * M[11] +
+            M[13] * M[3] * M[10];
+
+        Inv[5] = M[0] * M[10] * M[15] -
+            M[0] * M[11] * M[14] -
+            M[8] * M[2] * M[15] +
+            M[8] * M[3] * M[14] +
+            M[12] * M[2] * M[11] -
+            M[12] * M[3] * M[10];
+
+        Inv[9] = -M[0] * M[9] * M[15] +
+            M[0] * M[11] * M[13] +
+            M[8] * M[1] * M[15] -
+            M[8] * M[3] * M[13] -
+            M[12] * M[1] * M[11] +
+            M[12] * M[3] * M[9];
+
+        Inv[13] = M[0] * M[9] * M[14] -
+            M[0] * M[10] * M[13] -
+            M[8] * M[1] * M[14] +
+            M[8] * M[2] * M[13] +
+            M[12] * M[1] * M[10] -
+            M[12] * M[2] * M[9];
+
+        Inv[2] = M[1] * M[6] * M[15] -
+            M[1] * M[7] * M[14] -
+            M[5] * M[2] * M[15] +
+            M[5] * M[3] * M[14] +
+            M[13] * M[2] * M[7] -
+            M[13] * M[3] * M[6];
+
+        Inv[6] = -M[0] * M[6] * M[15] +
+            M[0] * M[7] * M[14] +
+            M[4] * M[2] * M[15] -
+            M[4] * M[3] * M[14] -
+            M[12] * M[2] * M[7] +
+            M[12] * M[3] * M[6];
+
+        Inv[10] = M[0] * M[5] * M[15] -
+            M[0] * M[7] * M[13] -
+            M[4] * M[1] * M[15] +
+            M[4] * M[3] * M[13] +
+            M[12] * M[1] * M[7] -
+            M[12] * M[3] * M[5];
+
+        Inv[14] = -M[0] * M[5] * M[14] +
+            M[0] * M[6] * M[13] +
+            M[4] * M[1] * M[14] -
+            M[4] * M[2] * M[13] -
+            M[12] * M[1] * M[6] +
+            M[12] * M[2] * M[5];
+
+        Inv[3] = -M[1] * M[6] * M[11] +
+            M[1] * M[7] * M[10] +
+            M[5] * M[2] * M[11] -
+            M[5] * M[3] * M[10] -
+            M[9] * M[2] * M[7] +
+            M[9] * M[3] * M[6];
+
+        Inv[7] = M[0] * M[6] * M[11] -
+            M[0] * M[7] * M[10] -
+            M[4] * M[2] * M[11] +
+            M[4] * M[3] * M[10] +
+            M[8] * M[2] * M[7] -
+            M[8] * M[3] * M[6];
+
+        Inv[11] = -M[0] * M[5] * M[11] +
+            M[0] * M[7] * M[9] +
+            M[4] * M[1] * M[11] -
+            M[4] * M[3] * M[9] -
+            M[8] * M[1] * M[7] +
+            M[8] * M[3] * M[5];
+
+        Inv[15] = M[0] * M[5] * M[10] -
+            M[0] * M[6] * M[9] -
+            M[4] * M[1] * M[10] +
+            M[4] * M[2] * M[9] +
+            M[8] * M[1] * M[6] -
+            M[8] * M[2] * M[5];
+
+        const double Det = M[0] * Inv[0] + M[1] * Inv[4] + M[2] * Inv[8] + M[3] * Inv[12];
+        if (!std::isfinite(Det) || std::abs(Det) <= 1e-12)
+        {
+            SetIdentityMatrix(Out);
+            return false;
+        }
+        const double InvDet = 1.0 / Det;
+        for (int Index = 0; Index < 16; ++Index)
+        {
+            Out[Index] = static_cast<float>(Inv[Index] * InvDet);
+        }
+        return true;
+    }
+
+    struct TransparentDrawItem
+    {
+        const GpuSceneDraw* Draw = nullptr;
+        uint32_t OriginalIndex = 0;
+        uint32_t BlendMode = MaterialBlendOpaque;
+        float DistanceSq = 0.0f;
+        bool Skinned = false;
+    };
 
     struct ResourceHash
     {
@@ -78,6 +244,11 @@ namespace
         float SpotLightPosRange[MaximumSpotLights][4];
         float SpotLightDirInner[MaximumSpotLights][4];
         float SpotLightRadOuter[MaximumSpotLights][4];
+        float InverseViewProjection[16];
+        float SkyZenith[4];
+        float SkyHorizon[4];
+        float SkyGround[4];
+        float FogColorDensity[4];
     };
 
     struct InstanceData
@@ -87,7 +258,7 @@ namespace
         float Material[4];
     };
 
-    static_assert(sizeof(FrameData) == 2240);
+    static_assert(sizeof(FrameData) == 2368);
     static_assert(sizeof(InstanceData) == 96);
 
     GLenum ToGlWrap(uint32_t Wrap)
@@ -272,6 +443,8 @@ struct GpuSceneRenderer_OpenGL::Impl
     GLuint SkinnedProgram = 0;
     GLuint ShadowStaticProgram = 0;
     GLuint ShadowSkinnedProgram = 0;
+    GLuint SkyProgram = 0;
+    GLuint SkyVao = 0;
     GLuint InstanceBuffer = 0;
     GLuint BoneBuffer = 0;
     GLuint FrameBuffer = 0;
@@ -462,8 +635,10 @@ bool GpuSceneRenderer_OpenGL::Initialize()
     State->SkinnedProgram = LinkProgram(OpenGLSceneSkinnedVert, OpenGLSceneFrag);
     State->ShadowStaticProgram = LinkProgram(OpenGLShadowStaticVert, OpenGLShadowFrag);
     State->ShadowSkinnedProgram = LinkProgram(OpenGLShadowSkinnedVert, OpenGLShadowFrag);
+    State->SkyProgram = LinkProgram(OpenGLSkyDomeVert, OpenGLSkyDomeFrag);
     if (!State->StaticProgram || !State->SkinnedProgram ||
-        !State->ShadowStaticProgram || !State->ShadowSkinnedProgram)
+        !State->ShadowStaticProgram || !State->ShadowSkinnedProgram ||
+        !State->SkyProgram)
     {
         Shutdown();
         glUseProgram(static_cast<GLuint>(PreviousProgram));
@@ -474,6 +649,7 @@ bool GpuSceneRenderer_OpenGL::Initialize()
         return false;
     }
 
+    glGenVertexArrays(1, &State->SkyVao);
     glGenBuffers(1, &State->InstanceBuffer);
     glGenBuffers(1, &State->BoneBuffer);
     glGenBuffers(1, &State->FrameBuffer);
@@ -489,7 +665,8 @@ bool GpuSceneRenderer_OpenGL::Initialize()
         BindUniformBlock(State->SkinnedProgram, "BonePalette", 0) &&
         BindUniformBlock(State->ShadowStaticProgram, "FrameData", 1) &&
         BindUniformBlock(State->ShadowSkinnedProgram, "FrameData", 1) &&
-        BindUniformBlock(State->ShadowSkinnedProgram, "BonePalette", 0);
+        BindUniformBlock(State->ShadowSkinnedProgram, "BonePalette", 0) &&
+        BindUniformBlock(State->SkyProgram, "FrameData", 1);
 
     ConfigureProgramSamplers(State->StaticProgram);
     ConfigureProgramSamplers(State->SkinnedProgram);
@@ -510,6 +687,7 @@ bool GpuSceneRenderer_OpenGL::Initialize()
     glPixelStorei(GL_UNPACK_ALIGNMENT, PreviousUnpackAlignment);
 
     const bool Ready = BlocksBound &&
+        State->SkyVao != 0 &&
         State->InstanceBuffer != 0 &&
         State->BoneBuffer != 0 &&
         State->FrameBuffer != 0 &&
@@ -589,6 +767,14 @@ void GpuSceneRenderer_OpenGL::Shutdown()
     {
         glDeleteProgram(State->ShadowSkinnedProgram);
     }
+    if (State->SkyProgram)
+    {
+        glDeleteProgram(State->SkyProgram);
+    }
+    if (State->SkyVao)
+    {
+        glDeleteVertexArrays(1, &State->SkyVao);
+    }
     State->DefaultWhiteTexture = 0;
     State->DefaultNormalTexture = 0;
     State->DefaultMetallicRoughnessTexture = 0;
@@ -600,6 +786,8 @@ void GpuSceneRenderer_OpenGL::Shutdown()
     State->SkinnedProgram = 0;
     State->ShadowStaticProgram = 0;
     State->ShadowSkinnedProgram = 0;
+    State->SkyProgram = 0;
+    State->SkyVao = 0;
 }
 
 void GpuSceneRenderer_OpenGL::BeginFrame()
@@ -832,6 +1020,12 @@ bool GpuSceneRenderer_OpenGL::Render(const GpuSceneFrame* Frame)
     GLint PreviousViewport[4]{};
     GLint PreviousScissor[4]{};
     GLboolean PreviousDepthMask = GL_TRUE;
+    GLint PreviousBlendSrcRgb = GL_ONE;
+    GLint PreviousBlendDstRgb = GL_ZERO;
+    GLint PreviousBlendSrcAlpha = GL_ONE;
+    GLint PreviousBlendDstAlpha = GL_ZERO;
+    GLint PreviousBlendEqRgb = GL_FUNC_ADD;
+    GLint PreviousBlendEqAlpha = GL_FUNC_ADD;
     glGetIntegerv(GL_CURRENT_PROGRAM, &PreviousProgram);
     glGetIntegerv(GL_VERTEX_ARRAY_BINDING, &PreviousVertexArray);
     glGetIntegerv(GL_ARRAY_BUFFER_BINDING, &PreviousArrayBuffer);
@@ -847,6 +1041,12 @@ bool GpuSceneRenderer_OpenGL::Render(const GpuSceneFrame* Frame)
     glGetIntegerv(GL_VIEWPORT, PreviousViewport);
     glGetIntegerv(GL_SCISSOR_BOX, PreviousScissor);
     glGetBooleanv(GL_DEPTH_WRITEMASK, &PreviousDepthMask);
+    glGetIntegerv(GL_BLEND_SRC_RGB, &PreviousBlendSrcRgb);
+    glGetIntegerv(GL_BLEND_DST_RGB, &PreviousBlendDstRgb);
+    glGetIntegerv(GL_BLEND_SRC_ALPHA, &PreviousBlendSrcAlpha);
+    glGetIntegerv(GL_BLEND_DST_ALPHA, &PreviousBlendDstAlpha);
+    glGetIntegerv(GL_BLEND_EQUATION_RGB, &PreviousBlendEqRgb);
+    glGetIntegerv(GL_BLEND_EQUATION_ALPHA, &PreviousBlendEqAlpha);
     const GLboolean DepthEnabled = glIsEnabled(GL_DEPTH_TEST);
     const GLboolean BlendEnabled = glIsEnabled(GL_BLEND);
     const GLboolean StencilEnabled = glIsEnabled(GL_STENCIL_TEST);
@@ -923,6 +1123,17 @@ bool GpuSceneRenderer_OpenGL::Render(const GpuSceneFrame* Frame)
     UniformFrame.Counts[1] = static_cast<int32_t>(PointCount);
     UniformFrame.Counts[2] = static_cast<int32_t>(SpotCount);
     UniformFrame.Counts[3] = ShadowLightIndex;
+    InvertMatrix4x4(Frame->ViewProjection, UniformFrame.InverseViewProjection);
+    const bool RenderSkyDome = (Frame->EnvironmentFlags & EnvironmentFlagRenderSkyDome) != 0;
+    const bool FogEnabled = (Frame->EnvironmentFlags & EnvironmentFlagFogEnabled) != 0;
+    std::memcpy(UniformFrame.SkyZenith, Frame->SkyZenithColor, sizeof(float) * 3);
+    UniformFrame.SkyZenith[3] = RenderSkyDome ? 1.0f : 0.0f;
+    std::memcpy(UniformFrame.SkyHorizon, Frame->SkyHorizonColor, sizeof(float) * 3);
+    UniformFrame.SkyHorizon[3] = FogEnabled ? 1.0f : 0.0f;
+    std::memcpy(UniformFrame.SkyGround, Frame->SkyGroundColor, sizeof(float) * 3);
+    UniformFrame.SkyGround[3] = Frame->FogStart;
+    std::memcpy(UniformFrame.FogColorDensity, Frame->FogColor, sizeof(float) * 3);
+    UniformFrame.FogColorDensity[3] = Frame->FogDensity;
 
     glBindBuffer(GL_UNIFORM_BUFFER, State->FrameBuffer);
     glBufferSubData(GL_UNIFORM_BUFFER, 0, sizeof(FrameData), &UniformFrame);
@@ -933,11 +1144,27 @@ bool GpuSceneRenderer_OpenGL::Render(const GpuSceneFrame* Frame)
     std::unordered_map<GpuResourceId, std::vector<const GpuSceneDraw*>, ResourceHash>
         ShadowStaticDraws;
     std::vector<const GpuSceneDraw*> SkinnedDraws;
+    std::vector<TransparentDrawItem> TransparentDraws;
     for (uint32_t Index = 0; Index < Frame->DrawCount; ++Index)
     {
         const auto& Draw = Frame->Draws[Index];
         auto& Mesh = State->Meshes.at(Draw.Resource);
         Mesh.LastUsedFrame = State->FrameNumber;
+        const uint32_t BlendMode = GetBlendMode(Draw.MaterialFlags);
+        if (IsTransparentBlendMode(BlendMode))
+        {
+            const float Dx = Draw.Model[12] - Frame->CameraPosition[0];
+            const float Dy = Draw.Model[13] - Frame->CameraPosition[1];
+            const float Dz = Draw.Model[14] - Frame->CameraPosition[2];
+            TransparentDrawItem Item{};
+            Item.Draw = &Draw;
+            Item.OriginalIndex = Index;
+            Item.BlendMode = BlendMode;
+            Item.DistanceSq = Dx * Dx + Dy * Dy + Dz * Dz;
+            Item.Skinned = Mesh.Skinned;
+            TransparentDraws.push_back(Item);
+            continue;
+        }
         if (Mesh.Skinned)
         {
             SkinnedDraws.push_back(&Draw);
@@ -958,6 +1185,15 @@ bool GpuSceneRenderer_OpenGL::Render(const GpuSceneFrame* Frame)
             }
         }
     }
+    std::sort(TransparentDraws.begin(), TransparentDraws.end(),
+        [](const TransparentDrawItem& Left, const TransparentDrawItem& Right)
+        {
+            if (Left.DistanceSq != Right.DistanceSq)
+            {
+                return Left.DistanceSq > Right.DistanceSq;
+            }
+            return Left.OriginalIndex < Right.OriginalIndex;
+        });
 
     if (ShadowActive)
     {
@@ -1049,12 +1285,26 @@ bool GpuSceneRenderer_OpenGL::Render(const GpuSceneFrame* Frame)
     glClearColor(0.055f, 0.065f, 0.08f, 1.0f);
     glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
 
+    if (RenderSkyDome)
+    {
+        glDisable(GL_DEPTH_TEST);
+        glDepthMask(GL_FALSE);
+        glDisable(GL_BLEND);
+        glUseProgram(State->SkyProgram);
+        glBindVertexArray(State->SkyVao);
+        glDrawArrays(GL_TRIANGLES, 0, 3);
+        glEnable(GL_DEPTH_TEST);
+        glDepthMask(GL_TRUE);
+        glDepthFunc(GL_LEQUAL);
+    }
+
     glActiveTexture(GL_TEXTURE3);
     glBindTexture(GL_TEXTURE_2D,
         ShadowActive ? State->ShadowDepthTexture : State->DefaultShadowTexture);
 
+    const GLint StaticSelectionLoc = glGetUniformLocation(State->StaticProgram, "SelectionPass");
     glUseProgram(State->StaticProgram);
-    glUniform1i(glGetUniformLocation(State->StaticProgram, "SelectionPass"), 0);
+    glUniform1i(StaticSelectionLoc, 0);
     for (const auto& Pair : StaticDraws)
     {
         const auto& Mesh = State->Meshes.at(Pair.first.Mesh);
@@ -1124,6 +1374,138 @@ bool GpuSceneRenderer_OpenGL::Render(const GpuSceneFrame* Frame)
             glBindBufferBase(GL_UNIFORM_BUFFER, 0, State->BoneBuffer);
         }
         glDrawArrays(GL_TRIANGLES, 0, static_cast<GLsizei>(Mesh.VertexCount));
+    }
+
+    if (!TransparentDraws.empty())
+    {
+        glEnable(GL_DEPTH_TEST);
+        glDepthMask(GL_FALSE);
+        glDepthFunc(GL_LEQUAL);
+        glEnable(GL_BLEND);
+        glBlendEquationSeparate(GL_FUNC_ADD, GL_FUNC_ADD);
+        uint32_t ActiveBlendMode = MaterialBlendOpaque;
+        const GLint SkinnedSelectionLoc = glGetUniformLocation(
+            State->SkinnedProgram, "SelectionPass");
+        size_t TransparentIndex = 0;
+        while (TransparentIndex < TransparentDraws.size())
+        {
+            const auto& FirstItem = TransparentDraws[TransparentIndex];
+            if (FirstItem.BlendMode != ActiveBlendMode)
+            {
+                ActiveBlendMode = FirstItem.BlendMode;
+                if (ActiveBlendMode == MaterialBlendAdditive)
+                {
+                    glBlendFuncSeparate(GL_SRC_ALPHA, GL_ONE, GL_ZERO, GL_ONE);
+                }
+                else
+                {
+                    glBlendFuncSeparate(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA,
+                        GL_ONE, GL_ONE_MINUS_SRC_ALPHA);
+                }
+            }
+
+            if (!FirstItem.Skinned)
+            {
+                const StaticBatchKey BatchKey
+                {
+                    FirstItem.Draw->Resource,
+                    FirstItem.Draw->AlbedoTexture,
+                    FirstItem.Draw->NormalTexture,
+                    FirstItem.Draw->MetallicRoughnessTexture
+                };
+                size_t BatchEnd = TransparentIndex + 1;
+                while (BatchEnd < TransparentDraws.size())
+                {
+                    const auto& Candidate = TransparentDraws[BatchEnd];
+                    if (Candidate.Skinned || Candidate.BlendMode != FirstItem.BlendMode)
+                    {
+                        break;
+                    }
+                    const StaticBatchKey CandidateKey
+                    {
+                        Candidate.Draw->Resource,
+                        Candidate.Draw->AlbedoTexture,
+                        Candidate.Draw->NormalTexture,
+                        Candidate.Draw->MetallicRoughnessTexture
+                    };
+                    if (!(CandidateKey == BatchKey))
+                    {
+                        break;
+                    }
+                    ++BatchEnd;
+                }
+
+                const auto& Mesh = State->Meshes.at(FirstItem.Draw->Resource);
+                GLuint AlbedoHandle = State->DefaultWhiteTexture;
+                GLuint NormalHandle = State->DefaultNormalTexture;
+                GLuint MrHandle = State->DefaultMetallicRoughnessTexture;
+                std::vector<InstanceData> Instances;
+                Instances.reserve(BatchEnd - TransparentIndex);
+                for (size_t RunIndex = TransparentIndex; RunIndex < BatchEnd; ++RunIndex)
+                {
+                    const auto* Draw = TransparentDraws[RunIndex].Draw;
+                    const uint32_t EffectiveFlags = State->ComputeEffectiveMaterialFlags(
+                        *Draw, AlbedoHandle, NormalHandle, MrHandle);
+                    InstanceData Instance{};
+                    std::memcpy(Instance.Model, Draw->Model, sizeof(Instance.Model));
+                    std::memcpy(Instance.Color, Draw->Color, sizeof(Instance.Color));
+                    Instance.Material[0] = Draw->Metallic;
+                    Instance.Material[1] = Draw->Roughness;
+                    Instance.Material[2] = Draw->NormalScale;
+                    Instance.Material[3] = static_cast<float>(EffectiveFlags);
+                    Instances.push_back(Instance);
+                }
+                glUseProgram(State->StaticProgram);
+                glUniform1i(StaticSelectionLoc, 0);
+                State->BindMaterialTextures(AlbedoHandle, NormalHandle, MrHandle);
+                glBindVertexArray(Mesh.VertexArray);
+                glBindBuffer(GL_ARRAY_BUFFER, State->InstanceBuffer);
+                glBufferData(GL_ARRAY_BUFFER,
+                    static_cast<GLsizeiptr>(Instances.size() * sizeof(InstanceData)),
+                    Instances.data(), GL_STREAM_DRAW);
+                State->ConfigureInstanceAttributes();
+                glDrawArraysInstanced(GL_TRIANGLES, 0,
+                    static_cast<GLsizei>(Mesh.VertexCount),
+                    static_cast<GLsizei>(Instances.size()));
+                TransparentIndex = BatchEnd;
+            }
+            else
+            {
+                const auto* Draw = FirstItem.Draw;
+                const auto& Mesh = State->Meshes.at(Draw->Resource);
+                GLuint AlbedoHandle = State->DefaultWhiteTexture;
+                GLuint NormalHandle = State->DefaultNormalTexture;
+                GLuint MrHandle = State->DefaultMetallicRoughnessTexture;
+                const uint32_t EffectiveFlags = State->ComputeEffectiveMaterialFlags(
+                    *Draw, AlbedoHandle, NormalHandle, MrHandle);
+                glUseProgram(State->SkinnedProgram);
+                glUniform1i(SkinnedSelectionLoc, 0);
+                State->BindMaterialTextures(AlbedoHandle, NormalHandle, MrHandle);
+                glBindVertexArray(Mesh.VertexArray);
+                glUniformMatrix4fv(SkinnedModelLoc, 1, GL_FALSE, Draw->Model);
+                glUniform4fv(SkinnedColorLoc, 1, Draw->Color);
+                const float MaterialVector[4] =
+                {
+                    Draw->Metallic,
+                    Draw->Roughness,
+                    Draw->NormalScale,
+                    static_cast<float>(EffectiveFlags)
+                };
+                glUniform4fv(SkinnedMaterialLoc, 1, MaterialVector);
+                glUniform1i(SkinnedHasBonesLoc, Draw->SkinMatrixCount > 0 ? 1 : 0);
+                if (Draw->SkinMatrixCount > 0)
+                {
+                    glBindBuffer(GL_UNIFORM_BUFFER, State->BoneBuffer);
+                    glBufferSubData(GL_UNIFORM_BUFFER, 0,
+                        static_cast<GLsizeiptr>(Draw->SkinMatrixCount * sizeof(float) * 16),
+                        Frame->SkinMatrices + static_cast<size_t>(Draw->SkinMatrixOffset) * 16);
+                    glBindBufferBase(GL_UNIFORM_BUFFER, 0, State->BoneBuffer);
+                }
+                glDrawArrays(GL_TRIANGLES, 0, static_cast<GLsizei>(Mesh.VertexCount));
+                ++TransparentIndex;
+            }
+        }
+        glDisable(GL_BLEND);
     }
 
     const std::array<float, 4> SelectionColor{1.0f, 0.68f, 0.18f, 1.0f};
@@ -1200,6 +1582,12 @@ bool GpuSceneRenderer_OpenGL::Render(const GpuSceneFrame* Frame)
     glScissor(PreviousScissor[0], PreviousScissor[1], PreviousScissor[2],
         PreviousScissor[3]);
     glDepthMask(PreviousDepthMask);
+    glBlendFuncSeparate(static_cast<GLenum>(PreviousBlendSrcRgb),
+        static_cast<GLenum>(PreviousBlendDstRgb),
+        static_cast<GLenum>(PreviousBlendSrcAlpha),
+        static_cast<GLenum>(PreviousBlendDstAlpha));
+    glBlendEquationSeparate(static_cast<GLenum>(PreviousBlendEqRgb),
+        static_cast<GLenum>(PreviousBlendEqAlpha));
     if (DepthEnabled)
     {
         glEnable(GL_DEPTH_TEST);
@@ -1258,6 +1646,8 @@ bool GpuSceneRenderer_OpenGL::IsReady() const
         State->SkinnedProgram &&
         State->ShadowStaticProgram &&
         State->ShadowSkinnedProgram &&
+        State->SkyProgram &&
+        State->SkyVao &&
         State->InstanceBuffer &&
         State->BoneBuffer &&
         State->FrameBuffer &&

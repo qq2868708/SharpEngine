@@ -128,6 +128,8 @@ public sealed class Viewport3D : IUiLayoutPart, IUiActionHandler
         var ShadowEnabled = false;
         var ShadowMapSize = 2048u;
         var ShadowNormalBias = 0.02f;
+        var Environment = GpuEnvironmentSettings.Default;
+        var HasEnvironment = false;
         foreach (var Content in Contents)
         {
             var Rendered = Content.TryRenderGpu(Context, out var Contribution);
@@ -152,6 +154,11 @@ public sealed class Viewport3D : IUiLayoutPart, IUiActionHandler
                 ShadowMapSize = Contribution.ShadowMapSize == 0 ? 2048u : Contribution.ShadowMapSize;
                 ShadowNormalBias = Contribution.ShadowNormalBias;
             }
+            if (!HasEnvironment && (Contribution.Environment.RenderSkyDome || Contribution.Environment.FogEnabled))
+            {
+                Environment = Contribution.Environment;
+                HasEnvironment = true;
+            }
             Draws.AddRange(Contribution.Draws);
             OverlayLines.AddRange(Contribution.Overlay.Lines);
             Diagnostics.AddRange(Contribution.Overlay.Diagnostics);
@@ -169,7 +176,8 @@ public sealed class Viewport3D : IUiLayoutPart, IUiActionHandler
             ShadowViewProjection,
             ShadowEnabled,
             ShadowMapSize,
-            ShadowNormalBias);
+            ShadowNormalBias,
+            Environment);
         if (!Host.TrySubmitViewportGpuScene(Kind, Scene))
         {
             return false;

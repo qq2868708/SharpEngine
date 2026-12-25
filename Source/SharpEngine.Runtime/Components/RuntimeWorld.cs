@@ -24,6 +24,7 @@ public sealed partial class RuntimeWorld : IDisposable
     private readonly PhysicsDomainExecutor PhysicsDomain;
     private readonly AnimationMovementDomainExecutor AnimationMovementDomain;
     private readonly AudioDomainExecutor AudioDomain;
+    private readonly ParticleDomainExecutor ParticleDomain;
     private readonly IRuntimeWorldDomainExecutor[] DomainExecutors;
     public RuntimeInstance Instance
     {
@@ -87,6 +88,7 @@ public sealed partial class RuntimeWorld : IDisposable
         PhysicsDomain = new PhysicsDomainExecutor(DomainHost);
         AnimationMovementDomain = new AnimationMovementDomainExecutor(DomainHost);
         AudioDomain = new AudioDomainExecutor(DomainHost);
+        ParticleDomain = new ParticleDomainExecutor(DomainHost);
         DomainExecutors =
         [
             ControlDomain,
@@ -94,6 +96,7 @@ public sealed partial class RuntimeWorld : IDisposable
             PhysicsDomain,
             AnimationMovementDomain,
             AudioDomain,
+            ParticleDomain,
         ];
         try
         {

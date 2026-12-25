@@ -9,6 +9,8 @@ using System.Text.Json;
 using System.Text.Json.Nodes;
 using SharpEngine.Assets;
 using SharpEngine.Animation;
+using SharpEngine.Components;
+using SharpEngine.Particles;
 using SharpEngine.UI;
 
 namespace SharpEngine.World;
@@ -22,7 +24,14 @@ public static class SceneRenderer
     private sealed record MeshGeometry(Vector3[] Positions, int[] Indices,
         Vector4 BaseColor, float Metallic = 0.0f, float Roughness = 0.7f,
         Vector2[]? Uvs = null, DecodedTextureAsset? AlbedoTexture = null,
-        string? Error = null);
+        string? Error = null,
+        MaterialBlendMode BlendMode = MaterialBlendMode.Opaque);
+    private readonly record struct TransparentTriangle(
+        float DistanceSq,
+        int Order,
+        ViewportVertex First,
+        ViewportVertex Second,
+        ViewportVertex Third);
     private enum TriangleClipState
     {
         Outside,
@@ -68,14 +77,20 @@ public static class SceneRenderer
         var ViewProjection = ViewCamera?.ViewProjection(bounds.Width / bounds.Height) ??
             CameraMatrix(world, Camera!, bounds.Width / bounds.Height);
         Vector3 CameraPosition;
+        Vector3 CameraRight;
+        Vector3 CameraUp;
         if (ViewCamera is not null)
         {
             CameraPosition = ViewCamera.Position;
+            CameraRight = ViewCamera.Right;
+            CameraUp = ViewCamera.Up;
         }
         else
         {
             var CamWorld = world.WorldMatrix(Camera!);
             CameraPosition = new Vector3(CamWorld.M41, CamWorld.M42, CamWorld.M43);
+            CameraRight = WorldDirection(world, Camera!, Vector3.UnitX);
+            CameraUp = WorldDirection(world, Camera!, Vector3.UnitY);
         }
         var Lights = world.Entities.SelectMany(Entity => Entity.RenderViews("engine.directional-light"))
             .Where(Entity => Entity.HasEnabledComponent("engine.directional-light") && Entity.Intensity > 0)
@@ -120,6 +135,13 @@ public static class SceneRenderer
             .Where(Light => Light.Range > 0.0f)
             .ToArray();
         var SkyRadiance = ResolveSkyRadiance(world);
+        var Environment = GpuSceneBuilder.ResolveEnvironmentSettings(world);
+        if (Environment.RenderSkyDome)
+        {
+            AppendSkyDomeStrips(Triangles, bounds, ViewProjection, CameraPosition, Environment);
+        }
+        var TransparentTriangles = new List<TransparentTriangle>();
+        var TransparentOrder = 0;
         Span<Vector4> ClippedPolygon = stackalloc Vector4[12];
         Span<Vector4> ClipScratch = stackalloc Vector4[12];
 
@@ -241,11 +263,25 @@ public static class SceneRenderer
                     Shaded += EvaluatePbrLight(Normal, ViewDir, LightDir, Spot.Radiance * Attenuation,
                         DiffuseTint, F0, Roughness, UseSpecular);
                 }
+                if (Environment.FogEnabled && Environment.FogDensity > 0.0f)
+                {
+                    var FogDist = MathF.Max(Vector3.Distance(WorldCentroid, CameraPosition) - Environment.FogStart, 0.0f);
+                    var FogFactor = Math.Clamp(1.0f - MathF.Exp(-FogDist * Environment.FogDensity), 0.0f, 1.0f);
+                    if (Geometry.BlendMode == MaterialBlendMode.Additive)
+                    {
+                        Shaded *= 1.0f - FogFactor;
+                    }
+                    else
+                    {
+                        Shaded = Vector3.Lerp(Shaded, Environment.FogColor, FogFactor);
+                    }
+                }
                 var Color = new Vector4(
                     Math.Clamp(Shaded.X, 0, 1),
                     Math.Clamp(Shaded.Y, 0, 1),
                     Math.Clamp(Shaded.Z, 0, 1),
                     Geometry.BaseColor.W);
+                var IsTransparent = Geometry.BlendMode != MaterialBlendMode.Opaque || Color.W < 0.999f;
                 var ClipFirst = ClipPositions[FirstIndex];
                 var ClipSecond = ClipPositions[SecondIndex];
                 var ClipThird = ClipPositions[ThirdIndex];
@@ -256,18 +292,40 @@ public static class SceneRenderer
                 }
                 if (ClipState == TriangleClipState.Inside)
                 {
-                    Triangles.Add(ToVertex(ClipFirst, bounds, Color));
-                    Triangles.Add(ToVertex(ClipSecond, bounds, Color));
-                    Triangles.Add(ToVertex(ClipThird, bounds, Color));
+                    var Vertex0 = ToVertex(ClipFirst, bounds, Color);
+                    var Vertex1 = ToVertex(ClipSecond, bounds, Color);
+                    var Vertex2 = ToVertex(ClipThird, bounds, Color);
+                    if (IsTransparent)
+                    {
+                        var DistanceSq = Vector3.DistanceSquared(CameraPosition, WorldCentroid);
+                        TransparentTriangles.Add(new TransparentTriangle(DistanceSq, TransparentOrder++, Vertex0, Vertex1, Vertex2));
+                    }
+                    else
+                    {
+                        Triangles.Add(Vertex0);
+                        Triangles.Add(Vertex1);
+                        Triangles.Add(Vertex2);
+                    }
                     continue;
                 }
                 var ClippedCount = ClipTriangle(ClipFirst, ClipSecond, ClipThird,
                     ClippedPolygon, ClipScratch);
+                var ClippedDistanceSq = IsTransparent ? Vector3.DistanceSquared(CameraPosition, WorldCentroid) : 0.0f;
                 for (var Fan = 1; Fan + 1 < ClippedCount; Fan++)
                 {
-                    Triangles.Add(ToVertex(ClippedPolygon[0], bounds, Color));
-                    Triangles.Add(ToVertex(ClippedPolygon[Fan], bounds, Color));
-                    Triangles.Add(ToVertex(ClippedPolygon[Fan + 1], bounds, Color));
+                    var Vertex0 = ToVertex(ClippedPolygon[0], bounds, Color);
+                    var Vertex1 = ToVertex(ClippedPolygon[Fan], bounds, Color);
+                    var Vertex2 = ToVertex(ClippedPolygon[Fan + 1], bounds, Color);
+                    if (IsTransparent)
+                    {
+                        TransparentTriangles.Add(new TransparentTriangle(ClippedDistanceSq, TransparentOrder++, Vertex0, Vertex1, Vertex2));
+                    }
+                    else
+                    {
+                        Triangles.Add(Vertex0);
+                        Triangles.Add(Vertex1);
+                        Triangles.Add(Vertex2);
+                    }
                 }
             }
 
@@ -282,9 +340,244 @@ public static class SceneRenderer
             }
         }
 
+        AppendParticleBillboards(
+            world,
+            bounds,
+            ViewProjection,
+            CameraPosition,
+            CameraRight,
+            CameraUp,
+            Environment,
+            TransparentTriangles,
+            ref TransparentOrder,
+            ClippedPolygon,
+            ClipScratch);
+
+        if (TransparentTriangles.Count > 0)
+        {
+            TransparentTriangles.Sort((Left, Right) =>
+            {
+                var DistanceComparison = Right.DistanceSq.CompareTo(Left.DistanceSq);
+                if (DistanceComparison != 0)
+                {
+                    return DistanceComparison;
+                }
+                return Left.Order.CompareTo(Right.Order);
+            });
+            Triangles.EnsureCapacity(Triangles.Count + TransparentTriangles.Count * 3);
+            for (var Index = 0; Index < TransparentTriangles.Count; Index++)
+            {
+                var Triangle = TransparentTriangles[Index];
+                Triangles.Add(Triangle.First);
+                Triangles.Add(Triangle.Second);
+                Triangles.Add(Triangle.Third);
+            }
+        }
+
         return new WorldViewportFrame(bounds, Triangles.ToArray(), Lines.ToArray(),
             world.Entities.Count, world.MeshCount, ViewCamera is null ? Camera!.Id : "viewport-observer")
         { Diagnostics = Diagnostics.AsReadOnly() };
+    }
+
+    private static void AppendSkyDomeStrips(
+        List<ViewportVertex> Triangles,
+        UiRect Bounds,
+        Matrix4x4 ViewProjection,
+        Vector3 CameraPosition,
+        GpuEnvironmentSettings Environment)
+    {
+        const int StripCount = 24;
+        const float FarDepth = 0.9999f;
+        var Invertible = Matrix4x4.Invert(ViewProjection, out var InverseViewProjection);
+        var RowColors = new Vector3[StripCount + 1];
+        for (var Row = 0; Row <= StripCount; Row++)
+        {
+            var V = Row / (float)StripCount;
+            var NdcY = 1.0f - 2.0f * V;
+            Vector3 RayDir;
+            if (Invertible)
+            {
+                var WorldPoint4 = Vector4.Transform(new Vector4(0.0f, NdcY, 1.0f, 1.0f), InverseViewProjection);
+                if (IsFinite(WorldPoint4) && MathF.Abs(WorldPoint4.W) > 1e-6f)
+                {
+                    var WorldPoint = new Vector3(WorldPoint4.X, WorldPoint4.Y, WorldPoint4.Z) / WorldPoint4.W;
+                    var Candidate = Vector3.Normalize(WorldPoint - CameraPosition);
+                    RayDir = IsFinite(Candidate) ? Candidate : Vector3.Normalize(new Vector3(0.0f, NdcY, -1.0f));
+                }
+                else
+                {
+                    RayDir = Vector3.Normalize(new Vector3(0.0f, NdcY, -1.0f));
+                }
+            }
+            else
+            {
+                RayDir = Vector3.Normalize(new Vector3(0.0f, NdcY, -1.0f));
+            }
+
+            Vector3 SkyColor;
+            if (RayDir.Y >= 0.0f)
+            {
+                var Factor = MathF.Pow(Math.Clamp(RayDir.Y, 0.0f, 1.0f), 0.55f);
+                SkyColor = Vector3.Lerp(Environment.SkyHorizonColor, Environment.SkyZenithColor, Factor);
+            }
+            else
+            {
+                var Factor = MathF.Pow(Math.Clamp(-RayDir.Y, 0.0f, 1.0f), 0.45f);
+                SkyColor = Vector3.Lerp(Environment.SkyHorizonColor, Environment.SkyGroundColor, Factor);
+            }
+            if (Environment.FogEnabled && Environment.FogDensity > 0.0f)
+            {
+                var HorizonHaze = MathF.Exp(-MathF.Abs(RayDir.Y) * 8.0f) *
+                    Math.Clamp(Environment.FogDensity * 20.0f, 0.0f, 0.75f);
+                SkyColor = Vector3.Lerp(SkyColor, Environment.FogColor, HorizonHaze);
+            }
+            RowColors[Row] = new Vector3(
+                Math.Clamp(SkyColor.X, 0.0f, 1.0f),
+                Math.Clamp(SkyColor.Y, 0.0f, 1.0f),
+                Math.Clamp(SkyColor.Z, 0.0f, 1.0f));
+        }
+
+        Triangles.EnsureCapacity(Triangles.Count + StripCount * 6);
+        for (var Row = 0; Row < StripCount; Row++)
+        {
+            var TopY = (Row / (float)StripCount) * Bounds.Height;
+            var BottomY = ((Row + 1) / (float)StripCount) * Bounds.Height;
+            var TopColor = RowColors[Row];
+            var BottomColor = RowColors[Row + 1];
+            var TopLeft = new ViewportVertex(0.0f, TopY, FarDepth, TopColor.X, TopColor.Y, TopColor.Z, 1.0f);
+            var BottomLeft = new ViewportVertex(0.0f, BottomY, FarDepth, BottomColor.X, BottomColor.Y, BottomColor.Z, 1.0f);
+            var BottomRight = new ViewportVertex(Bounds.Width, BottomY, FarDepth, BottomColor.X, BottomColor.Y, BottomColor.Z, 1.0f);
+            var TopRight = new ViewportVertex(Bounds.Width, TopY, FarDepth, TopColor.X, TopColor.Y, TopColor.Z, 1.0f);
+            Triangles.Add(TopLeft);
+            Triangles.Add(BottomLeft);
+            Triangles.Add(BottomRight);
+            Triangles.Add(TopLeft);
+            Triangles.Add(BottomRight);
+            Triangles.Add(TopRight);
+        }
+    }
+
+    private static void AppendParticleBillboards(
+        WorldDocument World,
+        UiRect Bounds,
+        Matrix4x4 ViewProjection,
+        Vector3 CameraPosition,
+        Vector3 CameraRight,
+        Vector3 CameraUp,
+        GpuEnvironmentSettings Environment,
+        List<TransparentTriangle> TransparentTriangles,
+        ref int TransparentOrder,
+        Span<Vector4> ClippedPolygon,
+        Span<Vector4> ClipScratch)
+    {
+        var Right = IsFinite(CameraRight) && CameraRight.LengthSquared() > 1e-8f
+            ? Vector3.Normalize(CameraRight)
+            : Vector3.UnitX;
+        var Up = IsFinite(CameraUp) && CameraUp.LengthSquared() > 1e-8f
+            ? Vector3.Normalize(CameraUp)
+            : Vector3.UnitY;
+
+        foreach (var Entity in World.Entities)
+        {
+            if (!Entity.ActiveInHierarchy)
+            {
+                continue;
+            }
+            var ParticleComponents = Entity.Record.Components
+                .Where(Component => Component.TypeId == "engine.particle-system" && Component.Enabled)
+                .OrderBy(Component => Component.ComponentId, StringComparer.Ordinal);
+            foreach (var Component in ParticleComponents)
+            {
+                var RenderState = World.RenderStates.GetValueOrDefault(Component.ComponentId) as ParticleFrameState;
+                if (RenderState is null || RenderState.Particles.Count == 0)
+                {
+                    continue;
+                }
+                var IsAdditive = RenderState.BlendMode == ParticleBlendMode.Additive;
+                for (var Index = 0; Index < RenderState.Particles.Count; Index++)
+                {
+                    var Item = RenderState.Particles[Index];
+                    if (!IsFinite(Item.Position) || !float.IsFinite(Item.Size) || Item.Size <= 0.0f ||
+                        !float.IsFinite(Item.Color.W) || Item.Color.W <= 0.0f)
+                    {
+                        continue;
+                    }
+                    var Rgb = new Vector3(Item.Color.X, Item.Color.Y, Item.Color.Z);
+                    if (Environment.FogEnabled && Environment.FogDensity > 0.0f)
+                    {
+                        var FogDist = MathF.Max(Vector3.Distance(Item.Position, CameraPosition) - Environment.FogStart, 0.0f);
+                        var FogFactor = Math.Clamp(1.0f - MathF.Exp(-FogDist * Environment.FogDensity), 0.0f, 1.0f);
+                        if (IsAdditive)
+                        {
+                            Rgb *= 1.0f - FogFactor;
+                        }
+                        else
+                        {
+                            Rgb = Vector3.Lerp(Rgb, Environment.FogColor, FogFactor);
+                        }
+                    }
+                    var ParticleColor = new Vector4(
+                        Math.Clamp(Rgb.X, 0.0f, 1.0f),
+                        Math.Clamp(Rgb.Y, 0.0f, 1.0f),
+                        Math.Clamp(Rgb.Z, 0.0f, 1.0f),
+                        Math.Clamp(Item.Color.W, 0.0f, 1.0f));
+                    var HalfRight = Right * (Item.Size * 0.5f);
+                    var HalfUp = Up * (Item.Size * 0.5f);
+                    var Clip0 = Vector4.Transform(new Vector4(Item.Position - HalfRight - HalfUp, 1.0f), ViewProjection);
+                    var Clip1 = Vector4.Transform(new Vector4(Item.Position + HalfRight - HalfUp, 1.0f), ViewProjection);
+                    var Clip2 = Vector4.Transform(new Vector4(Item.Position + HalfRight + HalfUp, 1.0f), ViewProjection);
+                    var Clip3 = Vector4.Transform(new Vector4(Item.Position - HalfRight + HalfUp, 1.0f), ViewProjection);
+                    var DistanceSq = Vector3.DistanceSquared(CameraPosition, Item.Position);
+                    EmitClippedTransparentTriangle(
+                        Clip0, Clip1, Clip2,
+                        Bounds, ParticleColor, DistanceSq,
+                        TransparentTriangles, ref TransparentOrder, ClippedPolygon, ClipScratch);
+                    EmitClippedTransparentTriangle(
+                        Clip0, Clip2, Clip3,
+                        Bounds, ParticleColor, DistanceSq,
+                        TransparentTriangles, ref TransparentOrder, ClippedPolygon, ClipScratch);
+                }
+            }
+        }
+    }
+
+    private static void EmitClippedTransparentTriangle(
+        Vector4 ClipFirst,
+        Vector4 ClipSecond,
+        Vector4 ClipThird,
+        UiRect Bounds,
+        Vector4 Color,
+        float DistanceSq,
+        List<TransparentTriangle> TransparentTriangles,
+        ref int TransparentOrder,
+        Span<Vector4> ClippedPolygon,
+        Span<Vector4> ClipScratch)
+    {
+        var ClipState = ClassifyTriangle(ClipFirst, ClipSecond, ClipThird);
+        if (ClipState == TriangleClipState.Outside)
+        {
+            return;
+        }
+        if (ClipState == TriangleClipState.Inside)
+        {
+            TransparentTriangles.Add(new TransparentTriangle(
+                DistanceSq,
+                TransparentOrder++,
+                ToVertex(ClipFirst, Bounds, Color),
+                ToVertex(ClipSecond, Bounds, Color),
+                ToVertex(ClipThird, Bounds, Color)));
+            return;
+        }
+        var ClippedCount = ClipTriangle(ClipFirst, ClipSecond, ClipThird, ClippedPolygon, ClipScratch);
+        for (var Fan = 1; Fan + 1 < ClippedCount; Fan++)
+        {
+            TransparentTriangles.Add(new TransparentTriangle(
+                DistanceSq,
+                TransparentOrder++,
+                ToVertex(ClippedPolygon[0], Bounds, Color),
+                ToVertex(ClippedPolygon[Fan], Bounds, Color),
+                ToVertex(ClippedPolygon[Fan + 1], Bounds, Color)));
+        }
     }
 
     public static bool TryPick(WorldDocument world, UiRect bounds, float x,
@@ -592,6 +885,7 @@ public static class SceneRenderer
                 var baseColor = Vector4.One;
                 var metallic = 0.0f;
                 var roughness = 0.7f;
+                var blendMode = MaterialBlendMode.Opaque;
                 DecodedTextureAsset? albedoTexture = null;
                 if (!string.IsNullOrWhiteSpace(resolvedMaterial))
                 {
@@ -600,6 +894,7 @@ public static class SceneRenderer
                         material.BaseColor.B, material.BaseColor.A);
                     metallic = material.Metallic;
                     roughness = material.Roughness;
+                    blendMode = material.BlendMode;
                     if (!string.IsNullOrWhiteSpace(material.AlbedoMap))
                     {
                         try
@@ -622,7 +917,7 @@ public static class SceneRenderer
                 {
                     uvs = uvsProperty.Cast<object>().Select(ReadVector2).ToArray();
                 }
-                return new MeshGeometry(positions, indices, baseColor, metallic, roughness, uvs, albedoTexture);
+                return new MeshGeometry(positions, indices, baseColor, metallic, roughness, uvs, albedoTexture, BlendMode: blendMode);
             }
             catch (Exception exception) when (exception is KeyNotFoundException or
                 IOException or InvalidDataException or JsonException or

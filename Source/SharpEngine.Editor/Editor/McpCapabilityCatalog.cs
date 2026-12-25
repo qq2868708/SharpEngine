@@ -61,6 +61,10 @@ internal sealed record McpCapabilityDescriptor(
         {
             return (false, McpCapabilityCatalog.Unavailable("CONTENT_CREATE_UNAVAILABLE", "Open a project and stop Play before creating content"));
         }
+        if (Id == "assets.import-gltf" && (runtime.ProjectManifest is null || runtime.PlayState != EditorPlayState.Stopped))
+        {
+            return (false, McpCapabilityCatalog.Unavailable("GLTF_IMPORT_UNAVAILABLE", "Open a project and stop Play before importing glTF assets"));
+        }
         if (Id is "source.create" or "source.modules" && runtime.ProjectManifest is null)
             return (false, McpCapabilityCatalog.Unavailable("PROJECT_UNAVAILABLE", "Open a project before creating C# source"));
         if (RequiresLiveUi && !runtime.HasLiveUi)
@@ -113,6 +117,14 @@ internal static class McpCapabilityCatalog
                     ["required"] = new JsonArray("context", "expectedRevision", "operation"), ["additionalProperties"] = false },
                 ObjectOutput(), RevisionPrecondition: "context revision"),
             Read("assets.describe", "Return the engine and project asset registry with source and importer metadata."),
+            new("assets.import-gltf", 1, "Import a glTF 2.0 (.glb or .gltf) model into project Content, emitting canonical SharpEngine meshes, skeletons, animations, textures, and materials and updating assets.json atomically. Separate from World Undo.", "external",
+                JsonNode.Parse("""
+                    {"$schema":"https://json-schema.org/draft/2020-12/schema","type":"object","additionalProperties":false,
+                     "required":["schemaVersion","sourcePath","folder"],"properties":{
+                     "schemaVersion":{"const":1},"sourcePath":{"type":"string","minLength":1},
+                     "folder":{"type":"string"},"namePrefix":{"type":["string","null"]},
+                     "expectedRevision":{"type":["string","null"]}}}
+                    """)!.AsObject(), ObjectOutput(), RevisionPrecondition: "optional content.describe.creation.revision"),
             Read("content.describe", "Return all four independent content managers, their queries, filters, selections, Tile/List modes, and active routing target (schema v2)."),
             new("content.create", 1, "Create a folder or a registered source asset inside project Content. Commits the source and asset manifest to disk; separate from World Undo and startup configuration.", "external",
                 JsonNode.Parse("""

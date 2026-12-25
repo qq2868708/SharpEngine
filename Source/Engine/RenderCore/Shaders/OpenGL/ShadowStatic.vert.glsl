@@ -21,6 +21,11 @@ layout(std140) uniform FrameData
     vec4 SpotLightPosRange[16];
     vec4 SpotLightDirInner[16];
     vec4 SpotLightRadOuter[16];
+    mat4 InverseViewProjection;
+    vec4 SkyZenith;
+    vec4 SkyHorizon;
+    vec4 SkyGround;
+    vec4 FogColorDensity;
 } Frame;
 
 void main()

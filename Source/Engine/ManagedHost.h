@@ -146,7 +146,7 @@ using ManagedAudioClearFn = void(__cdecl*)();
 
 struct ManagedHostApi
 {
-    uint32_t Version = 25;
+    uint32_t Version = 26;
     ManagedSetWindowTitleFn SetWindowTitle = nullptr;
     ManagedBeginUiFn BeginUi = nullptr;
     ManagedUiPanelFn UiPanel = nullptr;
@@ -221,6 +221,8 @@ struct ManagedHostApi
     ManagedAudioGetStatusFn AudioGetStatus = nullptr;
     ManagedAudioSubmitSamplesFn AudioSubmitSamples = nullptr;
     ManagedAudioClearFn AudioClear = nullptr;
+    // Version 26 extends GpuSceneFrame with sky dome and fog environment fields
+    // and adds blend/unlit MaterialFlags.
 };
 
 // Resolved from a root .sharpproject manifest. User Module loading remains in

@@ -22,10 +22,173 @@ namespace
     constexpr uint32_t MaximumTextureDimension = 8192;
     constexpr uint32_t FrameSlotCount = 3;
     constexpr uint64_t TextureEvictionFrames = 180;
-    constexpr uint32_t MaterialFlagHasAlbedo = 1u << 0;
-    constexpr uint32_t MaterialFlagHasNormal = 1u << 1;
-    constexpr uint32_t MaterialFlagHasMetallicRoughness = 1u << 2;
-    constexpr uint32_t MaterialFlagCastShadow = 1u << 3;
+
+    enum class PipelineBlendKind
+    {
+        Opaque,
+        AlphaBlend,
+        Additive
+    };
+
+    uint32_t GetBlendMode(uint32_t MaterialFlags)
+    {
+        return (MaterialFlags & MaterialFlagBlendMask) >> MaterialFlagBlendShift;
+    }
+
+    bool IsTransparentBlendMode(uint32_t BlendMode)
+    {
+        return BlendMode == MaterialBlendAlphaBlend ||
+            BlendMode == MaterialBlendAdditive;
+    }
+
+    void SetIdentityMatrix(float Out[16])
+    {
+        std::memset(Out, 0, sizeof(float) * 16);
+        Out[0] = 1.0f;
+        Out[5] = 1.0f;
+        Out[10] = 1.0f;
+        Out[15] = 1.0f;
+    }
+
+    bool InvertMatrix4x4(const float Source[16], float Out[16])
+    {
+        double M[16]{};
+        for (int Index = 0; Index < 16; ++Index)
+        {
+            if (!std::isfinite(Source[Index]))
+            {
+                SetIdentityMatrix(Out);
+                return false;
+            }
+            M[Index] = static_cast<double>(Source[Index]);
+        }
+
+        double Inv[16]{};
+        Inv[0] = M[5] * M[10] * M[15] -
+            M[5] * M[11] * M[14] -
+            M[9] * M[6] * M[15] +
+            M[9] * M[7] * M[14] +
+            M[13] * M[6] * M[11] -
+            M[13] * M[7] * M[10];
+
+        Inv[4] = -M[4] * M[10] * M[15] +
+            M[4] * M[11] * M[14] +
+            M[8] * M[6] * M[15] -
+            M[8] * M[7] * M[14] -
+            M[12] * M[6] * M[11] +
+            M[12] * M[7] * M[10];
+
+        Inv[8] = M[4] * M[9] * M[15] -
+            M[4] * M[11] * M[13] -
+            M[8] * M[5] * M[15] +
+            M[8] * M[7] * M[13] +
+            M[12] * M[5] * M[11] -
+            M[12] * M[7] * M[9];
+
+        Inv[12] = -M[4] * M[9] * M[14] +
+            M[4] * M[10] * M[13] +
+            M[8] * M[5] * M[14] -
+            M[8] * M[6] * M[13] -
+            M[12] * M[5] * M[10] +
+            M[12] * M[6] * M[9];
+
+        Inv[1] = -M[1] * M[10] * M[15] +
+            M[1] * M[11] * M[14] +
+            M[9] * M[2] * M[15] -
+            M[9] * M[3] * M[14] -
+            M[13] * M[2] * M[11] +
+            M[13] * M[3] * M[10];
+
+        Inv[5] = M[0] * M[10] * M[15] -
+            M[0] * M[11] * M[14] -
+            M[8] * M[2] * M[15] +
+            M[8] * M[3] * M[14] +
+            M[12] * M[2] * M[11] -
+            M[12] * M[3] * M[10];
+
+        Inv[9] = -M[0] * M[9] * M[15] +
+            M[0] * M[11] * M[13] +
+            M[8] * M[1] * M[15] -
+            M[8] * M[3] * M[13] -
+            M[12] * M[1] * M[11] +
+            M[12] * M[3] * M[9];
+
+        Inv[13] = M[0] * M[9] * M[14] -
+            M[0] * M[10] * M[13] -
+            M[8] * M[1] * M[14] +
+            M[8] * M[2] * M[13] +
+            M[12] * M[1] * M[10] -
+            M[12] * M[2] * M[9];
+
+        Inv[2] = M[1] * M[6] * M[15] -
+            M[1] * M[7] * M[14] -
+            M[5] * M[2] * M[15] +
+            M[5] * M[3] * M[14] +
+            M[13] * M[2] * M[7] -
+            M[13] * M[3] * M[6];
+
+        Inv[6] = -M[0] * M[6] * M[15] +
+            M[0] * M[7] * M[14] +
+            M[4] * M[2] * M[15] -
+            M[4] * M[3] * M[14] -
+            M[12] * M[2] * M[7] +
+            M[12] * M[3] * M[6];
+
+        Inv[10] = M[0] * M[5] * M[15] -
+            M[0] * M[7] * M[13] -
+            M[4] * M[1] * M[15] +
+            M[4] * M[3] * M[13] +
+            M[12] * M[1] * M[7] -
+            M[12] * M[3] * M[5];
+
+        Inv[14] = -M[0] * M[5] * M[14] +
+            M[0] * M[6] * M[13] +
+            M[4] * M[1] * M[14] -
+            M[4] * M[2] * M[13] -
+            M[12] * M[1] * M[6] +
+            M[12] * M[2] * M[5];
+
+        Inv[3] = -M[1] * M[6] * M[11] +
+            M[1] * M[7] * M[10] +
+            M[5] * M[2] * M[11] -
+            M[5] * M[3] * M[10] -
+            M[9] * M[2] * M[7] +
+            M[9] * M[3] * M[6];
+
+        Inv[7] = M[0] * M[6] * M[11] -
+            M[0] * M[7] * M[10] -
+            M[4] * M[2] * M[11] +
+            M[4] * M[3] * M[10] +
+            M[8] * M[2] * M[7] -
+            M[8] * M[3] * M[6];
+
+        Inv[11] = -M[0] * M[5] * M[11] +
+            M[0] * M[7] * M[9] +
+            M[4] * M[1] * M[11] -
+            M[4] * M[3] * M[9] -
+            M[8] * M[1] * M[7] +
+            M[8] * M[3] * M[5];
+
+        Inv[15] = M[0] * M[5] * M[10] -
+            M[0] * M[6] * M[9] -
+            M[4] * M[1] * M[10] +
+            M[4] * M[2] * M[9] +
+            M[8] * M[1] * M[6] -
+            M[8] * M[2] * M[5];
+
+        const double Det = M[0] * Inv[0] + M[1] * Inv[4] + M[2] * Inv[8] + M[3] * Inv[12];
+        if (!std::isfinite(Det) || std::abs(Det) <= 1e-12)
+        {
+            SetIdentityMatrix(Out);
+            return false;
+        }
+        const double InvDet = 1.0 / Det;
+        for (int Index = 0; Index < 16; ++Index)
+        {
+            Out[Index] = static_cast<float>(Inv[Index] * InvDet);
+        }
+        return true;
+    }
 
     struct ResourceHash
     {
@@ -120,6 +283,11 @@ namespace
         float SpotLightPosRange[MaximumSpotLights][4];
         float SpotLightDirInner[MaximumSpotLights][4];
         float SpotLightRadOuter[MaximumSpotLights][4];
+        float InverseViewProjection[16];
+        float SkyZenith[4];
+        float SkyHorizon[4];
+        float SkyGround[4];
+        float FogColorDensity[4];
     };
 
     struct alignas(16) InstanceData
@@ -148,10 +316,22 @@ namespace
         MaterialKey Material{};
         const GpuSceneDraw* Draw = nullptr;
         uint32_t InstanceIndex = 0;
+        uint32_t BlendMode = MaterialBlendOpaque;
         bool Skinned = false;
     };
 
-    static_assert(sizeof(FrameData) == 2240);
+    struct TransparentSortRecord
+    {
+        GpuResourceId Resource{};
+        MaterialKey Material{};
+        const GpuSceneDraw* Draw = nullptr;
+        uint32_t OriginalIndex = 0;
+        uint32_t BlendMode = MaterialBlendOpaque;
+        float DistanceSq = 0.0f;
+        bool Skinned = false;
+    };
+
+    static_assert(sizeof(FrameData) == 2368);
     static_assert(sizeof(InstanceData) == 112);
 
     bool ResultSucceeded(VkResult Result, const char* Operation)
@@ -394,12 +574,18 @@ struct GpuSceneRenderer_Vulkan::Impl
     std::vector<VkDescriptorPool> MaterialDescriptorPools;
     VkPipelineLayout PipelineLayout = VK_NULL_HANDLE;
     VkPipelineLayout ShadowPipelineLayout = VK_NULL_HANDLE;
+    VkPipelineLayout SkyPipelineLayout = VK_NULL_HANDLE;
     VkRenderPass ShadowRenderPass = VK_NULL_HANDLE;
     VkFormat ShadowDepthFormat = VK_FORMAT_UNDEFINED;
     VkPipeline StaticPipeline = VK_NULL_HANDLE;
     VkPipeline SkinnedPipeline = VK_NULL_HANDLE;
     VkPipeline StaticSelectionPipeline = VK_NULL_HANDLE;
     VkPipeline SkinnedSelectionPipeline = VK_NULL_HANDLE;
+    VkPipeline SkyDomePipeline = VK_NULL_HANDLE;
+    VkPipeline StaticAlphaBlendPipeline = VK_NULL_HANDLE;
+    VkPipeline SkinnedAlphaBlendPipeline = VK_NULL_HANDLE;
+    VkPipeline StaticAdditivePipeline = VK_NULL_HANDLE;
+    VkPipeline SkinnedAdditivePipeline = VK_NULL_HANDLE;
     VkPipeline ShadowStaticPipeline = VK_NULL_HANDLE;
     VkPipeline ShadowSkinnedPipeline = VK_NULL_HANDLE;
 
@@ -940,7 +1126,7 @@ struct GpuSceneRenderer_Vulkan::Impl
         {
             return DescriptorSetLayout && MaterialDescriptorSetLayout &&
                 ShadowDescriptorSetLayout && PipelineLayout &&
-                ShadowPipelineLayout && ShadowRenderPass &&
+                ShadowPipelineLayout && SkyPipelineLayout && ShadowRenderPass &&
                 DefaultWhiteTexture.View && DefaultShadowView;
         }
         if (Device)
@@ -1087,6 +1273,16 @@ struct GpuSceneRenderer_Vulkan::Impl
         ShadowPipelineLayoutInfo.pSetLayouts = &ShadowDescriptorSetLayout;
         if (!ResultSucceeded(vkCreatePipelineLayout(Device, &ShadowPipelineLayoutInfo,
             nullptr, &ShadowPipelineLayout), "shadow pipeline layout creation"))
+        {
+            return false;
+        }
+
+        VkPipelineLayoutCreateInfo SkyPipelineLayoutInfo{};
+        SkyPipelineLayoutInfo.sType = VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO;
+        SkyPipelineLayoutInfo.setLayoutCount = 1;
+        SkyPipelineLayoutInfo.pSetLayouts = &DescriptorSetLayout;
+        if (!ResultSucceeded(vkCreatePipelineLayout(Device, &SkyPipelineLayoutInfo,
+            nullptr, &SkyPipelineLayout), "sky pipeline layout creation"))
         {
             return false;
         }
@@ -1306,10 +1502,35 @@ struct GpuSceneRenderer_Vulkan::Impl
         {
             vkDestroyPipeline(Device, SkinnedSelectionPipeline, nullptr);
         }
+        if (SkyDomePipeline)
+        {
+            vkDestroyPipeline(Device, SkyDomePipeline, nullptr);
+        }
+        if (StaticAlphaBlendPipeline)
+        {
+            vkDestroyPipeline(Device, StaticAlphaBlendPipeline, nullptr);
+        }
+        if (SkinnedAlphaBlendPipeline)
+        {
+            vkDestroyPipeline(Device, SkinnedAlphaBlendPipeline, nullptr);
+        }
+        if (StaticAdditivePipeline)
+        {
+            vkDestroyPipeline(Device, StaticAdditivePipeline, nullptr);
+        }
+        if (SkinnedAdditivePipeline)
+        {
+            vkDestroyPipeline(Device, SkinnedAdditivePipeline, nullptr);
+        }
         StaticPipeline = VK_NULL_HANDLE;
         SkinnedPipeline = VK_NULL_HANDLE;
         StaticSelectionPipeline = VK_NULL_HANDLE;
         SkinnedSelectionPipeline = VK_NULL_HANDLE;
+        SkyDomePipeline = VK_NULL_HANDLE;
+        StaticAlphaBlendPipeline = VK_NULL_HANDLE;
+        SkinnedAlphaBlendPipeline = VK_NULL_HANDLE;
+        StaticAdditivePipeline = VK_NULL_HANDLE;
+        SkinnedAdditivePipeline = VK_NULL_HANDLE;
     }
 
     void DestroyShadowPipelines()
@@ -1328,7 +1549,7 @@ struct GpuSceneRenderer_Vulkan::Impl
 
     bool CreatePipeline(const RmlUiVulkanFrameContext& Context,
         VkShaderModule VertexShader, VkShaderModule FragmentShader,
-        bool Wireframe, VkPipeline& Result)
+        bool Wireframe, PipelineBlendKind BlendKind, VkPipeline& Result)
     {
         std::array<VkPipelineShaderStageCreateInfo, 2> ShaderStages{};
         ShaderStages[0].sType =
@@ -1405,12 +1626,37 @@ struct GpuSceneRenderer_Vulkan::Impl
         DepthStencil.sType =
             VK_STRUCTURE_TYPE_PIPELINE_DEPTH_STENCIL_STATE_CREATE_INFO;
         DepthStencil.depthTestEnable = VK_TRUE;
-        DepthStencil.depthWriteEnable = Wireframe ? VK_FALSE : VK_TRUE;
+        DepthStencil.depthWriteEnable =
+            (Wireframe || BlendKind != PipelineBlendKind::Opaque) ? VK_FALSE : VK_TRUE;
         DepthStencil.depthCompareOp = VK_COMPARE_OP_LESS_OR_EQUAL;
         VkPipelineColorBlendAttachmentState BlendAttachment{};
         BlendAttachment.colorWriteMask = VK_COLOR_COMPONENT_R_BIT |
             VK_COLOR_COMPONENT_G_BIT | VK_COLOR_COMPONENT_B_BIT |
             VK_COLOR_COMPONENT_A_BIT;
+        if (BlendKind == PipelineBlendKind::AlphaBlend)
+        {
+            BlendAttachment.blendEnable = VK_TRUE;
+            BlendAttachment.srcColorBlendFactor = VK_BLEND_FACTOR_SRC_ALPHA;
+            BlendAttachment.dstColorBlendFactor = VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA;
+            BlendAttachment.colorBlendOp = VK_BLEND_OP_ADD;
+            BlendAttachment.srcAlphaBlendFactor = VK_BLEND_FACTOR_ONE;
+            BlendAttachment.dstAlphaBlendFactor = VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA;
+            BlendAttachment.alphaBlendOp = VK_BLEND_OP_ADD;
+        }
+        else if (BlendKind == PipelineBlendKind::Additive)
+        {
+            BlendAttachment.blendEnable = VK_TRUE;
+            BlendAttachment.srcColorBlendFactor = VK_BLEND_FACTOR_SRC_ALPHA;
+            BlendAttachment.dstColorBlendFactor = VK_BLEND_FACTOR_ONE;
+            BlendAttachment.colorBlendOp = VK_BLEND_OP_ADD;
+            BlendAttachment.srcAlphaBlendFactor = VK_BLEND_FACTOR_ZERO;
+            BlendAttachment.dstAlphaBlendFactor = VK_BLEND_FACTOR_ONE;
+            BlendAttachment.alphaBlendOp = VK_BLEND_OP_ADD;
+        }
+        else
+        {
+            BlendAttachment.blendEnable = VK_FALSE;
+        }
         VkPipelineColorBlendStateCreateInfo Blend{};
         Blend.sType = VK_STRUCTURE_TYPE_PIPELINE_COLOR_BLEND_STATE_CREATE_INFO;
         Blend.attachmentCount = 1;
@@ -1443,6 +1689,95 @@ struct GpuSceneRenderer_Vulkan::Impl
         return ResultSucceeded(vkCreateGraphicsPipelines(Device, VK_NULL_HANDLE,
             1, &PipelineInfo, nullptr, &Result),
             "scene graphics pipeline creation");
+    }
+
+    bool CreateSkyDomePipeline(const RmlUiVulkanFrameContext& Context,
+        VkShaderModule VertexShader, VkShaderModule FragmentShader,
+        VkPipeline& Result)
+    {
+        std::array<VkPipelineShaderStageCreateInfo, 2> ShaderStages{};
+        ShaderStages[0].sType =
+            VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO;
+        ShaderStages[0].stage = VK_SHADER_STAGE_VERTEX_BIT;
+        ShaderStages[0].module = VertexShader;
+        ShaderStages[0].pName = "main";
+        ShaderStages[1].sType =
+            VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO;
+        ShaderStages[1].stage = VK_SHADER_STAGE_FRAGMENT_BIT;
+        ShaderStages[1].module = FragmentShader;
+        ShaderStages[1].pName = "main";
+
+        VkPipelineVertexInputStateCreateInfo VertexInput{};
+        VertexInput.sType = VK_STRUCTURE_TYPE_PIPELINE_VERTEX_INPUT_STATE_CREATE_INFO;
+        VertexInput.vertexBindingDescriptionCount = 0;
+        VertexInput.pVertexBindingDescriptions = nullptr;
+        VertexInput.vertexAttributeDescriptionCount = 0;
+        VertexInput.pVertexAttributeDescriptions = nullptr;
+
+        VkPipelineInputAssemblyStateCreateInfo InputAssembly{};
+        InputAssembly.sType =
+            VK_STRUCTURE_TYPE_PIPELINE_INPUT_ASSEMBLY_STATE_CREATE_INFO;
+        InputAssembly.topology = VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST;
+        VkPipelineViewportStateCreateInfo ViewportState{};
+        ViewportState.sType = VK_STRUCTURE_TYPE_PIPELINE_VIEWPORT_STATE_CREATE_INFO;
+        ViewportState.viewportCount = 1;
+        ViewportState.scissorCount = 1;
+        VkPipelineRasterizationStateCreateInfo Rasterization{};
+        Rasterization.sType =
+            VK_STRUCTURE_TYPE_PIPELINE_RASTERIZATION_STATE_CREATE_INFO;
+        Rasterization.depthClampEnable = VK_FALSE;
+        Rasterization.polygonMode = VK_POLYGON_MODE_FILL;
+        Rasterization.cullMode = VK_CULL_MODE_NONE;
+        Rasterization.frontFace = VK_FRONT_FACE_COUNTER_CLOCKWISE;
+        Rasterization.lineWidth = 1.0f;
+        Rasterization.depthBiasEnable = VK_FALSE;
+        VkPipelineMultisampleStateCreateInfo Multisample{};
+        Multisample.sType =
+            VK_STRUCTURE_TYPE_PIPELINE_MULTISAMPLE_STATE_CREATE_INFO;
+        Multisample.rasterizationSamples = VK_SAMPLE_COUNT_1_BIT;
+        VkPipelineDepthStencilStateCreateInfo DepthStencil{};
+        DepthStencil.sType =
+            VK_STRUCTURE_TYPE_PIPELINE_DEPTH_STENCIL_STATE_CREATE_INFO;
+        DepthStencil.depthTestEnable = VK_FALSE;
+        DepthStencil.depthWriteEnable = VK_FALSE;
+        DepthStencil.depthCompareOp = VK_COMPARE_OP_ALWAYS;
+        VkPipelineColorBlendAttachmentState BlendAttachment{};
+        BlendAttachment.blendEnable = VK_FALSE;
+        BlendAttachment.colorWriteMask = VK_COLOR_COMPONENT_R_BIT |
+            VK_COLOR_COMPONENT_G_BIT | VK_COLOR_COMPONENT_B_BIT |
+            VK_COLOR_COMPONENT_A_BIT;
+        VkPipelineColorBlendStateCreateInfo Blend{};
+        Blend.sType = VK_STRUCTURE_TYPE_PIPELINE_COLOR_BLEND_STATE_CREATE_INFO;
+        Blend.attachmentCount = 1;
+        Blend.pAttachments = &BlendAttachment;
+        const std::array<VkDynamicState, 2> DynamicStates
+        {{
+            VK_DYNAMIC_STATE_VIEWPORT,
+            VK_DYNAMIC_STATE_SCISSOR,
+        }};
+        VkPipelineDynamicStateCreateInfo Dynamic{};
+        Dynamic.sType = VK_STRUCTURE_TYPE_PIPELINE_DYNAMIC_STATE_CREATE_INFO;
+        Dynamic.dynamicStateCount = static_cast<uint32_t>(DynamicStates.size());
+        Dynamic.pDynamicStates = DynamicStates.data();
+
+        VkGraphicsPipelineCreateInfo PipelineInfo{};
+        PipelineInfo.sType = VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO;
+        PipelineInfo.stageCount = static_cast<uint32_t>(ShaderStages.size());
+        PipelineInfo.pStages = ShaderStages.data();
+        PipelineInfo.pVertexInputState = &VertexInput;
+        PipelineInfo.pInputAssemblyState = &InputAssembly;
+        PipelineInfo.pViewportState = &ViewportState;
+        PipelineInfo.pRasterizationState = &Rasterization;
+        PipelineInfo.pMultisampleState = &Multisample;
+        PipelineInfo.pDepthStencilState = &DepthStencil;
+        PipelineInfo.pColorBlendState = &Blend;
+        PipelineInfo.pDynamicState = &Dynamic;
+        PipelineInfo.layout = SkyPipelineLayout;
+        PipelineInfo.renderPass = Context.render_pass;
+        PipelineInfo.subpass = 0;
+        return ResultSucceeded(vkCreateGraphicsPipelines(Device, VK_NULL_HANDLE,
+            1, &PipelineInfo, nullptr, &Result),
+            "sky dome graphics pipeline creation");
     }
 
     bool CreateShadowPipeline(VkShaderModule VertexShader, bool Skinned,
@@ -1578,7 +1913,9 @@ struct GpuSceneRenderer_Vulkan::Impl
         const bool Current =
             PipelineGeneration == Context.render_pass_generation &&
             StaticPipeline && SkinnedPipeline && StaticSelectionPipeline &&
-            SkinnedSelectionPipeline;
+            SkinnedSelectionPipeline && SkyDomePipeline &&
+            StaticAlphaBlendPipeline && SkinnedAlphaBlendPipeline &&
+            StaticAdditivePipeline && SkinnedAdditivePipeline;
         if (Current)
         {
             return true;
@@ -1590,16 +1927,31 @@ struct GpuSceneRenderer_Vulkan::Impl
             SceneSkinnedVert, sizeof(SceneSkinnedVert));
         const VkShaderModule FragmentShader = CreateShaderModule(Device,
             SceneFrag, sizeof(SceneFrag));
-        const bool ShadersReady = StaticShader && SkinnedShader && FragmentShader;
+        const VkShaderModule SkyVertShader = CreateShaderModule(Device,
+            SkyDomeVert, sizeof(SkyDomeVert));
+        const VkShaderModule SkyFragShader = CreateShaderModule(Device,
+            SkyDomeFrag, sizeof(SkyDomeFrag));
+        const bool ShadersReady = StaticShader && SkinnedShader && FragmentShader &&
+            SkyVertShader && SkyFragShader;
         const bool PipelinesReady = ShadersReady &&
             CreatePipeline(Context, StaticShader, FragmentShader, false,
-                StaticPipeline) &&
+                PipelineBlendKind::Opaque, StaticPipeline) &&
             CreatePipeline(Context, SkinnedShader, FragmentShader, false,
-                SkinnedPipeline) &&
+                PipelineBlendKind::Opaque, SkinnedPipeline) &&
             CreatePipeline(Context, StaticShader, FragmentShader, true,
-                StaticSelectionPipeline) &&
+                PipelineBlendKind::Opaque, StaticSelectionPipeline) &&
             CreatePipeline(Context, SkinnedShader, FragmentShader, true,
-                SkinnedSelectionPipeline);
+                PipelineBlendKind::Opaque, SkinnedSelectionPipeline) &&
+            CreateSkyDomePipeline(Context, SkyVertShader, SkyFragShader,
+                SkyDomePipeline) &&
+            CreatePipeline(Context, StaticShader, FragmentShader, false,
+                PipelineBlendKind::AlphaBlend, StaticAlphaBlendPipeline) &&
+            CreatePipeline(Context, SkinnedShader, FragmentShader, false,
+                PipelineBlendKind::AlphaBlend, SkinnedAlphaBlendPipeline) &&
+            CreatePipeline(Context, StaticShader, FragmentShader, false,
+                PipelineBlendKind::Additive, StaticAdditivePipeline) &&
+            CreatePipeline(Context, SkinnedShader, FragmentShader, false,
+                PipelineBlendKind::Additive, SkinnedAdditivePipeline);
         if (StaticShader)
         {
             vkDestroyShaderModule(Device, StaticShader, nullptr);
@@ -1611,6 +1963,14 @@ struct GpuSceneRenderer_Vulkan::Impl
         if (FragmentShader)
         {
             vkDestroyShaderModule(Device, FragmentShader, nullptr);
+        }
+        if (SkyVertShader)
+        {
+            vkDestroyShaderModule(Device, SkyVertShader, nullptr);
+        }
+        if (SkyFragShader)
+        {
+            vkDestroyShaderModule(Device, SkyFragShader, nullptr);
         }
         if (!PipelinesReady)
         {
@@ -1833,7 +2193,9 @@ struct GpuSceneRenderer_Vulkan::Impl
             VK_PIPELINE_BIND_POINT_GRAPHICS, ShadowSkinnedPipeline);
         for (const DrawRecord& Record : DrawRecords)
         {
-            if (!Record.Skinned || (Record.Draw->MaterialFlags & MaterialFlagCastShadow) == 0)
+            if (!Record.Skinned ||
+                Record.BlendMode != MaterialBlendOpaque ||
+                (Record.Draw->MaterialFlags & MaterialFlagCastShadow) == 0)
             {
                 continue;
             }
@@ -2031,6 +2393,7 @@ bool GpuSceneRenderer_Vulkan::Render(
     std::vector<StaticBatch> StaticBatches;
     std::unordered_map<StaticBatchKey, size_t, StaticBatchKeyHash> StaticBatchIndices;
     std::vector<DrawRecord> SkinnedRecords;
+    std::vector<TransparentSortRecord> TransparentItems;
     for (uint32_t Index = 0; Index < Frame->DrawCount; ++Index)
     {
         const GpuSceneDraw& Draw = Frame->Draws[Index];
@@ -2041,9 +2404,26 @@ bool GpuSceneRenderer_Vulkan::Render(
             Draw.NormalTexture,
             Draw.MetallicRoughnessTexture
         };
+        const uint32_t BlendMode = GetBlendMode(Draw.MaterialFlags);
+        if (IsTransparentBlendMode(BlendMode))
+        {
+            const float Dx = Draw.Model[12] - Frame->CameraPosition[0];
+            const float Dy = Draw.Model[13] - Frame->CameraPosition[1];
+            const float Dz = Draw.Model[14] - Frame->CameraPosition[2];
+            TransparentSortRecord Item{};
+            Item.Resource = Draw.Resource;
+            Item.Material = MatKey;
+            Item.Draw = &Draw;
+            Item.OriginalIndex = Index;
+            Item.BlendMode = BlendMode;
+            Item.DistanceSq = Dx * Dx + Dy * Dy + Dz * Dz;
+            Item.Skinned = Mesh.Skinned;
+            TransparentItems.push_back(Item);
+            continue;
+        }
         if (Mesh.Skinned)
         {
-            SkinnedRecords.push_back({Draw.Resource, MatKey, &Draw, 0, true});
+            SkinnedRecords.push_back({Draw.Resource, MatKey, &Draw, 0, MaterialBlendOpaque, true});
             continue;
         }
         const StaticBatchKey BatchKey{Draw.Resource, MatKey};
@@ -2057,13 +2437,25 @@ bool GpuSceneRenderer_Vulkan::Render(
         }
         StaticBatches[Iterator->second].Draws.push_back(&Draw);
     }
+    std::sort(TransparentItems.begin(), TransparentItems.end(),
+        [](const TransparentSortRecord& Left, const TransparentSortRecord& Right)
+        {
+            if (Left.DistanceSq != Right.DistanceSq)
+            {
+                return Left.DistanceSq > Right.DistanceSq;
+            }
+            return Left.OriginalIndex < Right.OriginalIndex;
+        });
 
     std::vector<InstanceData> Instances;
     Instances.reserve(Frame->DrawCount);
     std::vector<DrawRecord> DrawRecords;
     DrawRecords.reserve(Frame->DrawCount);
+    std::vector<DrawRecord> TransparentRecords;
+    TransparentRecords.reserve(TransparentItems.size());
     const auto AppendInstance = [&](const GpuSceneDraw& Draw,
-        const GpuResourceId& Resource, const MaterialKey& MatKey, bool Skinned)
+        const GpuResourceId& Resource, const MaterialKey& MatKey,
+        uint32_t BlendMode, bool Skinned) -> uint32_t
     {
         InstanceData Instance{};
         std::memcpy(Instance.Model, Draw.Model, sizeof(Instance.Model));
@@ -2078,7 +2470,8 @@ bool GpuSceneRenderer_Vulkan::Render(
         Instance.MaterialFlags = State->ComputeEffectiveMaterialFlags(Draw);
         const uint32_t InstanceIndex = static_cast<uint32_t>(Instances.size());
         Instances.push_back(Instance);
-        DrawRecords.push_back({Resource, MatKey, &Draw, InstanceIndex, Skinned});
+        DrawRecords.push_back({Resource, MatKey, &Draw, InstanceIndex, BlendMode, Skinned});
+        return InstanceIndex;
     };
 
     for (StaticBatch& Batch : StaticBatches)
@@ -2089,7 +2482,8 @@ bool GpuSceneRenderer_Vulkan::Render(
         {
             if ((Draw->MaterialFlags & MaterialFlagCastShadow) != 0)
             {
-                AppendInstance(*Draw, Batch.Resource, Batch.Material, false);
+                AppendInstance(*Draw, Batch.Resource, Batch.Material,
+                    MaterialBlendOpaque, false);
                 ++Batch.ShadowCount;
             }
         }
@@ -2097,13 +2491,22 @@ bool GpuSceneRenderer_Vulkan::Render(
         {
             if ((Draw->MaterialFlags & MaterialFlagCastShadow) == 0)
             {
-                AppendInstance(*Draw, Batch.Resource, Batch.Material, false);
+                AppendInstance(*Draw, Batch.Resource, Batch.Material,
+                    MaterialBlendOpaque, false);
             }
         }
     }
     for (DrawRecord& Record : SkinnedRecords)
     {
-        AppendInstance(*Record.Draw, Record.Resource, Record.Material, true);
+        AppendInstance(*Record.Draw, Record.Resource, Record.Material,
+            MaterialBlendOpaque, true);
+    }
+    for (const TransparentSortRecord& Item : TransparentItems)
+    {
+        const uint32_t InstanceIndex = AppendInstance(*Item.Draw, Item.Resource,
+            Item.Material, Item.BlendMode, Item.Skinned);
+        TransparentRecords.push_back({Item.Resource, Item.Material, Item.Draw,
+            InstanceIndex, Item.BlendMode, Item.Skinned});
     }
 
     FrameData Data{};
@@ -2159,6 +2562,17 @@ bool GpuSceneRenderer_Vulkan::Render(
     Data.Counts[1] = static_cast<int32_t>(PointCount);
     Data.Counts[2] = static_cast<int32_t>(SpotCount);
     Data.Counts[3] = ShadowLightIndex;
+    InvertMatrix4x4(Frame->ViewProjection, Data.InverseViewProjection);
+    const bool RenderSkyDome = (Frame->EnvironmentFlags & EnvironmentFlagRenderSkyDome) != 0;
+    const bool FogEnabled = (Frame->EnvironmentFlags & EnvironmentFlagFogEnabled) != 0;
+    std::memcpy(Data.SkyZenith, Frame->SkyZenithColor, sizeof(float) * 3);
+    Data.SkyZenith[3] = RenderSkyDome ? 1.0f : 0.0f;
+    std::memcpy(Data.SkyHorizon, Frame->SkyHorizonColor, sizeof(float) * 3);
+    Data.SkyHorizon[3] = FogEnabled ? 1.0f : 0.0f;
+    std::memcpy(Data.SkyGround, Frame->SkyGroundColor, sizeof(float) * 3);
+    Data.SkyGround[3] = Frame->FogStart;
+    std::memcpy(Data.FogColorDensity, Frame->FogColor, sizeof(float) * 3);
+    Data.FogColorDensity[3] = Frame->FogDensity;
 
     Impl::PassResources* Pass = State->AcquirePassResources(Context);
     if (!Pass)
@@ -2253,6 +2667,16 @@ bool GpuSceneRenderer_Vulkan::Render(
     vkCmdSetScissor(Context.command_buffer, 0, 1, &Scissor);
 
     const Impl::PassResources& Resources = *Pass;
+    if (RenderSkyDome)
+    {
+        vkCmdBindPipeline(Context.command_buffer, VK_PIPELINE_BIND_POINT_GRAPHICS,
+            State->SkyDomePipeline);
+        vkCmdBindDescriptorSets(Context.command_buffer,
+            VK_PIPELINE_BIND_POINT_GRAPHICS, State->SkyPipelineLayout, 0, 1,
+            &Resources.DescriptorSet, 0, nullptr);
+        vkCmdDraw(Context.command_buffer, 3, 1, 0, 0);
+    }
+
     vkCmdBindDescriptorSets(Context.command_buffer,
         VK_PIPELINE_BIND_POINT_GRAPHICS, State->PipelineLayout, 0, 1,
         &Resources.DescriptorSet, 0, nullptr);
@@ -2284,7 +2708,7 @@ bool GpuSceneRenderer_Vulkan::Render(
         State->SkinnedPipeline);
     for (const DrawRecord& Record : DrawRecords)
     {
-        if (!Record.Skinned)
+        if (!Record.Skinned || Record.BlendMode != MaterialBlendOpaque)
         {
             continue;
         }
@@ -2302,6 +2726,69 @@ bool GpuSceneRenderer_Vulkan::Render(
             &Mesh.VertexBuffer.Handle, &Offset);
         vkCmdDraw(Context.command_buffer, Mesh.VertexCount, 1, 0,
             Record.InstanceIndex);
+    }
+
+    if (!TransparentRecords.empty())
+    {
+        VkPipeline BoundPipeline = VK_NULL_HANDLE;
+        size_t TransparentIndex = 0;
+        while (TransparentIndex < TransparentRecords.size())
+        {
+            const DrawRecord& First = TransparentRecords[TransparentIndex];
+            VkPipeline TargetPipeline = VK_NULL_HANDLE;
+            if (First.BlendMode == MaterialBlendAdditive)
+            {
+                TargetPipeline = First.Skinned
+                    ? State->SkinnedAdditivePipeline
+                    : State->StaticAdditivePipeline;
+            }
+            else
+            {
+                TargetPipeline = First.Skinned
+                    ? State->SkinnedAlphaBlendPipeline
+                    : State->StaticAlphaBlendPipeline;
+            }
+            if (TargetPipeline != BoundPipeline)
+            {
+                vkCmdBindPipeline(Context.command_buffer,
+                    VK_PIPELINE_BIND_POINT_GRAPHICS, TargetPipeline);
+                BoundPipeline = TargetPipeline;
+            }
+            const VkDescriptorSet MatSet = GetMaterialSet(First.Material);
+            if (MatSet == VK_NULL_HANDLE)
+            {
+                return false;
+            }
+            vkCmdBindDescriptorSets(Context.command_buffer,
+                VK_PIPELINE_BIND_POINT_GRAPHICS, State->PipelineLayout, 1, 1,
+                &MatSet, 0, nullptr);
+            const auto& Mesh = State->Meshes.at(First.Resource);
+            const VkDeviceSize Offset = 0;
+            vkCmdBindVertexBuffers(Context.command_buffer, 0, 1,
+                &Mesh.VertexBuffer.Handle, &Offset);
+
+            size_t RunEnd = TransparentIndex + 1;
+            if (!First.Skinned)
+            {
+                while (RunEnd < TransparentRecords.size())
+                {
+                    const DrawRecord& Candidate = TransparentRecords[RunEnd];
+                    if (Candidate.Skinned ||
+                        Candidate.BlendMode != First.BlendMode ||
+                        !(Candidate.Resource == First.Resource) ||
+                        !(Candidate.Material == First.Material) ||
+                        Candidate.InstanceIndex != First.InstanceIndex + static_cast<uint32_t>(RunEnd - TransparentIndex))
+                    {
+                        break;
+                    }
+                    ++RunEnd;
+                }
+            }
+            vkCmdDraw(Context.command_buffer, Mesh.VertexCount,
+                static_cast<uint32_t>(RunEnd - TransparentIndex), 0,
+                First.InstanceIndex);
+            TransparentIndex = RunEnd;
+        }
     }
 
     const uint32_t SelectionPass = 1;
@@ -2431,6 +2918,10 @@ void GpuSceneRenderer_Vulkan::Shutdown()
     if (State->ShadowPipelineLayout)
     {
         vkDestroyPipelineLayout(State->Device, State->ShadowPipelineLayout, nullptr);
+    }
+    if (State->SkyPipelineLayout)
+    {
+        vkDestroyPipelineLayout(State->Device, State->SkyPipelineLayout, nullptr);
     }
     if (State->DescriptorSetLayout)
     {

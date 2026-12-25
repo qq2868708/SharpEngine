@@ -5,6 +5,7 @@ using System.Runtime.CompilerServices;
 using System.Collections.Concurrent;
 using System.Text.Json;
 using SharpEngine.Assets;
+using SharpEngine.Spatial;
 using SharpEngine.UI;
 
 using static SharpEngine.World.SceneRenderer;
@@ -17,19 +18,21 @@ namespace SharpEngine.World;
 public static class WorldViewportRenderer
 {
     public static WorldViewportFrame BuildFrame(WorldDocument world, UiRect bounds,
-        string? selectedEntityId = null, AssetRegistry? assets = null, string transformTool = "move")
+        string? selectedEntityId = null, AssetRegistry? assets = null, string transformTool = "move",
+        SceneDebugDrawOptions DebugDraw = default, NavigationSnapshot? LiveNavigation = null)
     {
         var frame = SceneRenderer.BuildFrame(world, bounds, assets, selectedEntityId);
         var Overlay = BuildOverlayFrame(world, bounds, selectedEntityId,
-            transformTool);
+            transformTool, DebugDraw, LiveNavigation);
         return frame with { Lines = frame.Lines.Concat(Overlay.Lines).ToArray() };
     }
 
     public static WorldViewportFrame BuildPreviewFrame(WorldDocument World, UiRect Bounds,
-        Camera3D Camera, AssetRegistry? Assets = null)
+        Camera3D Camera, AssetRegistry? Assets = null,
+        SceneDebugDrawOptions DebugDraw = default, NavigationSnapshot? LiveNavigation = null)
     {
         var Frame = SceneRenderer.BuildFrame(World, Bounds, Assets, ViewCamera: Camera);
-        var Overlay = BuildPreviewOverlayFrame(World, Bounds, Camera);
+        var Overlay = BuildPreviewOverlayFrame(World, Bounds, Camera, DebugDraw, LiveNavigation);
         return Overlay.Lines.Length == 0 ? Frame : Frame with
         {
             Lines = Frame.Lines.Concat(Overlay.Lines).ToArray(),
@@ -37,7 +40,8 @@ public static class WorldViewportRenderer
     }
 
     public static WorldViewportFrame BuildPreviewOverlayFrame(WorldDocument World,
-        UiRect Bounds, Camera3D Camera)
+        UiRect Bounds, Camera3D Camera,
+        SceneDebugDrawOptions DebugDraw = default, NavigationSnapshot? LiveNavigation = null)
     {
         if (Bounds.Width <= 0 || Bounds.Height <= 0)
         {
@@ -45,8 +49,13 @@ public static class WorldViewportRenderer
                 "viewport-observer");
         }
         var Lines = new List<ViewportVertex>();
-        AddNavigationOverlay(Lines, Camera.ViewProjection(Bounds.Width / Bounds.Height),
+        var ViewProjection = Camera.ViewProjection(Bounds.Width / Bounds.Height);
+        AddNavigationOverlay(Lines, ViewProjection,
             Camera.Right, Camera.Up, Camera.Forward, Bounds);
+        if (DebugDraw.AnyEnabled)
+        {
+            SceneDebugDrawer.AppendOverlayLines(Lines, World, Bounds, ViewProjection, DebugDraw, LiveNavigation);
+        }
         return new(Bounds, [], Lines.ToArray(), World.Entities.Count, World.MeshCount,
             "viewport-observer");
     }
@@ -68,7 +77,8 @@ public static class WorldViewportRenderer
     }
 
     public static WorldViewportFrame BuildOverlayFrame(WorldDocument world,
-        UiRect bounds, string? selectedEntityId = null, string transformTool = "move")
+        UiRect bounds, string? selectedEntityId = null, string transformTool = "move",
+        SceneDebugDrawOptions DebugDraw = default, NavigationSnapshot? LiveNavigation = null)
     {
         var camera = world.ActiveCamera;
         if (camera is null || bounds.Width <= 0 || bounds.Height <= 0)
@@ -87,6 +97,10 @@ public static class WorldViewportRenderer
 
         AddNavigationOverlay(lines, viewProjection, WorldDirection(world, camera, Vector3.UnitX),
             WorldDirection(world, camera, Vector3.UnitY), WorldDirection(world, camera, -Vector3.UnitZ), bounds);
+        if (DebugDraw.AnyEnabled)
+        {
+            SceneDebugDrawer.AppendOverlayLines(lines, world, bounds, viewProjection, DebugDraw, LiveNavigation);
+        }
         return new(bounds, [], lines.ToArray(), world.Entities.Count,
             world.MeshCount, camera.Id);
     }

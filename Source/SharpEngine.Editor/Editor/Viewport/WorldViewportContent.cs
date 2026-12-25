@@ -96,7 +96,9 @@ public sealed class WorldViewportContent : IViewport3DContent
                 Instance.AlbedoTexture,
                 Instance.NormalTexture,
                 Instance.MetallicRoughnessTexture,
-                Instance.CastShadow);
+                Instance.CastShadow,
+                Instance.BlendMode,
+                Instance.Unlit);
         }
         Contribution = new ViewportGpuContribution(
             GpuFrame.SkyRadiance,
@@ -108,7 +110,8 @@ public sealed class WorldViewportContent : IViewport3DContent
             GpuFrame.ShadowViewProjection,
             GpuFrame.ShadowEnabled,
             GpuFrame.ShadowMapSize,
-            GpuFrame.ShadowNormalBias);
+            GpuFrame.ShadowNormalBias,
+            GpuFrame.Environment);
         return true;
     }
 }

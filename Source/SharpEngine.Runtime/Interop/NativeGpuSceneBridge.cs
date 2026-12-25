@@ -1,6 +1,7 @@
 using System.Numerics;
 using System.Runtime.InteropServices;
 using System.Text;
+using SharpEngine.Assets;
 using SharpEngine.World;
 
 namespace SharpEngine.Interop;
@@ -111,13 +112,21 @@ internal unsafe struct NativeGpuSceneFrame
     public uint SkinMatrixCount;
     public uint ShadowEnabled;
     public float ShadowNormalBias;
-    public uint Padding;
+    public uint EnvironmentFlags;
+    public Vector3 SkyZenithColor;
+    public float FogStart;
+    public Vector3 SkyHorizonColor;
+    public float FogDensity;
+    public Vector3 SkyGroundColor;
+    public float ReservedEnv0;
+    public Vector3 FogColor;
+    public uint ReservedEnv1;
 }
 
 /// <summary>Blittable ABI sizes and offsets exposed for automated contract validation.</summary>
 public static class NativeGpuSceneAbi
 {
-    public const uint MinimumApiVersion = 24;
+    public const uint MinimumApiVersion = 26;
 
     public static int VertexSize
     {
@@ -214,6 +223,62 @@ public static class NativeGpuSceneAbi
             return (int)Marshal.OffsetOf<NativeGpuSceneFrame>(nameof(NativeGpuSceneFrame.ShadowNormalBias));
         }
     }
+
+    public static int FrameEnvironmentFlagsOffset
+    {
+        get
+        {
+            return (int)Marshal.OffsetOf<NativeGpuSceneFrame>(nameof(NativeGpuSceneFrame.EnvironmentFlags));
+        }
+    }
+
+    public static int FrameSkyZenithColorOffset
+    {
+        get
+        {
+            return (int)Marshal.OffsetOf<NativeGpuSceneFrame>(nameof(NativeGpuSceneFrame.SkyZenithColor));
+        }
+    }
+
+    public static int FrameFogStartOffset
+    {
+        get
+        {
+            return (int)Marshal.OffsetOf<NativeGpuSceneFrame>(nameof(NativeGpuSceneFrame.FogStart));
+        }
+    }
+
+    public static int FrameSkyHorizonColorOffset
+    {
+        get
+        {
+            return (int)Marshal.OffsetOf<NativeGpuSceneFrame>(nameof(NativeGpuSceneFrame.SkyHorizonColor));
+        }
+    }
+
+    public static int FrameFogDensityOffset
+    {
+        get
+        {
+            return (int)Marshal.OffsetOf<NativeGpuSceneFrame>(nameof(NativeGpuSceneFrame.FogDensity));
+        }
+    }
+
+    public static int FrameSkyGroundColorOffset
+    {
+        get
+        {
+            return (int)Marshal.OffsetOf<NativeGpuSceneFrame>(nameof(NativeGpuSceneFrame.SkyGroundColor));
+        }
+    }
+
+    public static int FrameFogColorOffset
+    {
+        get
+        {
+            return (int)Marshal.OffsetOf<NativeGpuSceneFrame>(nameof(NativeGpuSceneFrame.FogColor));
+        }
+    }
 }
 
 public sealed unsafe class NativeGpuSceneBridge
@@ -222,6 +287,11 @@ public sealed unsafe class NativeGpuSceneBridge
     private const uint MaterialFlagNormalMap = 1u << 1;
     private const uint MaterialFlagMetallicRoughnessMap = 1u << 2;
     private const uint MaterialFlagCastShadow = 1u << 3;
+    private const int MaterialFlagBlendShift = 4;
+    private const uint MaterialFlagBlendMask = 3u << 4;
+    private const uint MaterialFlagUnlit = 1u << 6;
+    private const uint EnvironmentFlagRenderSkyDome = 1u << 0;
+    private const uint EnvironmentFlagFogEnabled = 1u << 1;
 
     private readonly delegate* unmanaged[Cdecl]<NativeGpuMeshUpload*, byte>
         EnsureGpuMeshFunction;
@@ -298,6 +368,8 @@ public sealed unsafe class NativeGpuSceneBridge
                 Instance.NormalTexture,
                 Instance.MetallicRoughnessTexture,
                 Instance.CastShadow,
+                Instance.BlendMode,
+                Instance.Unlit,
                 Instance.SkinMatrices,
                 Instance.Selected);
         }
@@ -339,6 +411,7 @@ public sealed unsafe class NativeGpuSceneBridge
             Frame.ShadowEnabled,
             Frame.ShadowMapSize,
             Frame.ShadowNormalBias,
+            Frame.Environment,
             Lights,
             PointLights,
             SpotLights,
@@ -375,6 +448,8 @@ public sealed unsafe class NativeGpuSceneBridge
                 Draw.NormalTexture,
                 Draw.MetallicRoughnessTexture,
                 Draw.CastShadow,
+                Draw.BlendMode,
+                Draw.Unlit,
                 Draw.SkinMatrices ?? Array.Empty<Matrix4x4>(),
                 Draw.Selected);
         }
@@ -423,6 +498,7 @@ public sealed unsafe class NativeGpuSceneBridge
                 Scene.ShadowEnabled,
                 Scene.ShadowMapSize,
                 Scene.ShadowNormalBias,
+                Scene.Environment,
                 Lights,
                 PointLights,
                 SpotLights,
@@ -444,6 +520,8 @@ public sealed unsafe class NativeGpuSceneBridge
         GpuTexturePayload? NormalTexture,
         GpuTexturePayload? MetallicRoughnessTexture,
         bool CastShadow,
+        MaterialBlendMode BlendMode,
+        bool Unlit,
         IReadOnlyList<Matrix4x4> SkinMatrices,
         bool Selected);
 
@@ -457,6 +535,7 @@ public sealed unsafe class NativeGpuSceneBridge
         bool ShadowEnabled,
         uint ShadowMapSize,
         float ShadowNormalBias,
+        GpuEnvironmentSettings Environment,
         NativeGpuDirectionalLight[] Lights,
         NativeGpuPointLight[] PointLights,
         NativeGpuSpotLight[] SpotLights,
@@ -527,9 +606,14 @@ public sealed unsafe class NativeGpuSceneBridge
                 MaterialFlags |= MaterialFlagMetallicRoughnessMap;
                 MetallicRoughnessId = TextureResourceId(Instance.MetallicRoughnessTexture);
             }
-            if (Instance.CastShadow)
+            if (Instance.CastShadow && Instance.BlendMode == MaterialBlendMode.Opaque)
             {
                 MaterialFlags |= MaterialFlagCastShadow;
+            }
+            MaterialFlags |= (((uint)Instance.BlendMode) << MaterialFlagBlendShift) & MaterialFlagBlendMask;
+            if (Instance.Unlit)
+            {
+                MaterialFlags |= MaterialFlagUnlit;
             }
 
             var Sections = Instance.Mesh.SectionSpan;
@@ -582,6 +666,15 @@ public sealed unsafe class NativeGpuSceneBridge
         fixed (NativeGpuDraw* DrawPointer = DrawArray)
         fixed (Matrix4x4* SkinPointer = SkinArray)
         {
+            var EnvironmentFlags = 0u;
+            if (Environment.RenderSkyDome)
+            {
+                EnvironmentFlags |= EnvironmentFlagRenderSkyDome;
+            }
+            if (Environment.FogEnabled)
+            {
+                EnvironmentFlags |= EnvironmentFlagFogEnabled;
+            }
             var NativeFrame = new NativeGpuSceneFrame
             {
                 ViewportX = Bounds.X,
@@ -606,7 +699,15 @@ public sealed unsafe class NativeGpuSceneBridge
                 SkinMatrixCount = checked((uint)SkinArray.Length),
                 ShadowEnabled = ShadowEnabled ? 1u : 0u,
                 ShadowNormalBias = ShadowNormalBias,
-                Padding = 0u,
+                EnvironmentFlags = EnvironmentFlags,
+                SkyZenithColor = Environment.SkyZenithColor,
+                FogStart = Environment.FogStart,
+                SkyHorizonColor = Environment.SkyHorizonColor,
+                FogDensity = Environment.FogDensity,
+                SkyGroundColor = Environment.SkyGroundColor,
+                ReservedEnv0 = 0.0f,
+                FogColor = Environment.FogColor,
+                ReservedEnv1 = 0u,
             };
             return SubmitSceneCallback((IntPtr)(&NativeFrame));
         }

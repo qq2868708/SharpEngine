@@ -121,7 +121,7 @@ Check(CameraMatrices.Distinct().Count() == 4,
 Check(GpuSceneBuilder.DescribeCache(Assets).Rebuilds == PreviewBefore.Rebuilds,
     "Multi-viewport observer rendering reuses cached GpuMeshPayload instances without rebuilding");
 
-Check(NativeGpuSceneAbi.MinimumApiVersion == 24, "GPU scene ABI requires NativeEngineApiTable v24");
+Check(NativeGpuSceneAbi.MinimumApiVersion == 26, "GPU scene ABI requires NativeEngineApiTable v26");
 Check(NativeGpuSceneAbi.ResourceIdSize == 24, "GpuResourceId ABI must be 24 bytes");
 Check(NativeGpuSceneAbi.VertexSize == 144, "GpuSceneVertex ABI must be 144 bytes");
 Check(NativeGpuSceneAbi.TextureUploadSize == 64 &&
@@ -133,9 +133,19 @@ Check(NativeGpuSceneAbi.DirectionalLightSize == 32, "GpuDirectionalLight ABI mus
 Check(NativeGpuSceneAbi.PointLightSize == 32, "GpuPointLight ABI must be 32 bytes");
 Check(NativeGpuSceneAbi.SpotLightSize == 48, "GpuSpotLight ABI must be 48 bytes");
 Check(NativeGpuSceneAbi.DrawSize == 208, "GpuSceneDraw ABI must be 208 bytes");
-Check(NativeGpuSceneAbi.FrameSize == 248 && NativeGpuSceneAbi.FrameShadowNormalBiasOffset == 240,
-    "GpuSceneFrame ABI must be 248 bytes with ShadowNormalBias at offset 240");
+Check(NativeGpuSceneAbi.FrameSize == 312 &&
+    NativeGpuSceneAbi.FrameShadowNormalBiasOffset == 240 &&
+    NativeGpuSceneAbi.FrameEnvironmentFlagsOffset == 244 &&
+    NativeGpuSceneAbi.FrameSkyZenithColorOffset == 248 &&
+    NativeGpuSceneAbi.FrameFogStartOffset == 260 &&
+    NativeGpuSceneAbi.FrameSkyHorizonColorOffset == 264 &&
+    NativeGpuSceneAbi.FrameFogDensityOffset == 276 &&
+    NativeGpuSceneAbi.FrameSkyGroundColorOffset == 280 &&
+    NativeGpuSceneAbi.FrameFogColorOffset == 296,
+    "GpuSceneFrame ABI must be 312 bytes with exact SkyDome and Fog field offsets");
 Check(GpuSceneBuilder.PayloadVersion == 4, "GPU mesh payload cache version must be 4");
+Check(!Frame.Environment.RenderSkyDome && !Frame.Environment.FogEnabled,
+    "Migrated v1 SkyLight in Main.sworld must keep RenderSkyDome and FogEnabled false");
 
 Check(Frame.ShadowEnabled && Frame.ShadowMapSize == 2048u &&
     Frame.ShadowViewProjection != Matrix4x4.Identity,
@@ -237,8 +247,131 @@ try
     var LoadedMaterial = AssetContent.LoadMaterial(TempRegistry, "project://materials/pbr");
     Check(LoadedMaterial.AlbedoMap == "project://textures/checker" &&
         MathF.Abs(LoadedMaterial.NormalScale - 1.5f) < 0.0001f &&
-        MathF.Abs(LoadedMaterial.Metallic - 0.25f) < 0.0001f,
-        "Material v2 schema must load PBR texture maps and normalScale cleanly");
+        MathF.Abs(LoadedMaterial.Metallic - 0.25f) < 0.0001f &&
+        LoadedMaterial.BlendMode == MaterialBlendMode.Opaque,
+        "Material v2 schema must load PBR texture maps, normalScale, and default Opaque blendMode cleanly");
+
+    var V1Material = AssetContent.ParseMaterial("""
+        {
+          "schemaVersion": 1,
+          "name": "LegacyV1",
+          "shader": "Standard",
+          "baseColor": [1, 1, 1, 1],
+          "metallic": 0.0,
+          "roughness": 0.5
+        }
+        """, "v1-test");
+    Check(V1Material.BlendMode == MaterialBlendMode.Opaque,
+        "Material v1 without blendMode must default to Opaque");
+    var AlphaMaterial = AssetContent.ParseMaterial("""
+        {
+          "schemaVersion": 2,
+          "name": "Glass",
+          "shader": "Standard",
+          "baseColor": [0.7, 0.85, 1.0, 0.35],
+          "metallic": 0.0,
+          "roughness": 0.1,
+          "blendMode": "AlphaBlend"
+        }
+        """, "alpha-test");
+    Check(AlphaMaterial.BlendMode == MaterialBlendMode.AlphaBlend,
+        "Material v2 must parse AlphaBlend blendMode");
+    var AdditiveMaterial = AssetContent.ParseMaterial("""
+        {
+          "schemaVersion": 2,
+          "name": "Glow",
+          "shader": "Standard",
+          "baseColor": [1.0, 0.6, 0.2, 0.8],
+          "metallic": 0.0,
+          "roughness": 1.0,
+          "blendMode": "Additive"
+        }
+        """, "add-test");
+    Check(AdditiveMaterial.BlendMode == MaterialBlendMode.Additive,
+        "Material v2 must parse Additive blendMode");
+    var InvalidBlendRejected = false;
+    try
+    {
+        _ = AssetContent.ParseMaterial("""
+            {
+              "schemaVersion": 2,
+              "name": "BadBlend",
+              "shader": "Standard",
+              "baseColor": [1, 1, 1, 1],
+              "metallic": 0.0,
+              "roughness": 0.5,
+              "blendMode": "Multiply"
+            }
+            """, "bad-blend");
+    }
+    catch (InvalidDataException)
+    {
+        InvalidBlendRejected = true;
+    }
+    Check(InvalidBlendRejected, "Material parser must reject unsupported blendMode values");
+
+    File.WriteAllText(Path.Combine(MaterialDir.FullName, "Glass.smaterial"), """
+        {
+          "schemaVersion": 2,
+          "name": "Glass",
+          "shader": "Standard",
+          "baseColor": [0.7, 0.85, 1.0, 0.35],
+          "metallic": 0.0,
+          "roughness": 0.1,
+          "blendMode": "AlphaBlend"
+        }
+        """);
+    File.WriteAllText(Path.Combine(AssetsDir.FullName, "assets.json"), """
+        {
+          "schemaVersion": 2,
+          "assets": [
+            {"id":"textures/checker","type":"Texture","name":"Checker","path":"Textures/Checker.stexture","importer":"SharpEngine.TextureJson"},
+            {"id":"materials/pbr","type":"Material","name":"Pbr","path":"Materials/Pbr.smaterial","importer":"SharpEngine.MaterialJson"},
+            {"id":"materials/glass","type":"Material","name":"Glass","path":"Materials/Glass.smaterial","importer":"SharpEngine.MaterialJson"}
+          ]
+        }
+        """);
+    var BlendRegistry = AssetRegistry.LoadFromManifests(Path.Combine(Root, "engine.json"), ProjectManifest);
+    var EnvScene = World.Data.Clone();
+    var SkyComp = EnvScene.Entities.SelectMany(E => E.Components).Single(C => C.TypeId == "engine.sky-light");
+    SkyComp.State["RenderSkyDome"] = true;
+    SkyComp.State["ZenithColor"] = new System.Text.Json.Nodes.JsonArray(0.11f, 0.22f, 0.55f, 1.0f);
+    SkyComp.State["HorizonColor"] = new System.Text.Json.Nodes.JsonArray(0.65f, 0.78f, 0.92f, 1.0f);
+    SkyComp.State["GroundColor"] = new System.Text.Json.Nodes.JsonArray(0.20f, 0.19f, 0.17f, 1.0f);
+    SkyComp.State["FogEnabled"] = true;
+    SkyComp.State["FogColor"] = new System.Text.Json.Nodes.JsonArray(0.60f, 0.72f, 0.84f, 1.0f);
+    SkyComp.State["FogStart"] = 15.0f;
+    SkyComp.State["FogDensity"] = 0.03f;
+    var GlassEntity = EnvScene.CreateEntity(World.Registry, "GlassCube");
+    var GlassMesh = EnvScene.AddComponent(World.Registry, GlassEntity.EntityId, "engine.mesh-renderer").Last();
+    GlassMesh.State["Mesh"] = "engine://meshes/cube";
+    GlassMesh.State["Material"] = "project://materials/glass";
+    var EnvWorld = new WorldDocument(EnvScene, World.Registry);
+    SceneRenderPreparation.Prepare(EnvWorld, BlendRegistry);
+    var EnvFrame = GpuSceneBuilder.BuildFrame(EnvWorld, Bounds, BlendRegistry);
+    Check(EnvFrame.Environment.RenderSkyDome &&
+        EnvFrame.Environment.FogEnabled &&
+        Vector3.Distance(EnvFrame.Environment.SkyZenithColor, new Vector3(0.11f, 0.22f, 0.55f)) < 0.0001f &&
+        Vector3.Distance(EnvFrame.Environment.SkyHorizonColor, new Vector3(0.65f, 0.78f, 0.92f)) < 0.0001f &&
+        Vector3.Distance(EnvFrame.Environment.SkyGroundColor, new Vector3(0.20f, 0.19f, 0.17f)) < 0.0001f &&
+        Vector3.Distance(EnvFrame.Environment.FogColor, new Vector3(0.60f, 0.72f, 0.84f)) < 0.0001f &&
+        MathF.Abs(EnvFrame.Environment.FogStart - 15.0f) < 0.0001f &&
+        MathF.Abs(EnvFrame.Environment.FogDensity - 0.03f) < 0.0001f,
+        "GpuSceneFrame must extract SkyLightComponent v2 SkyDome and Fog environment settings");
+    var GlassInstance = EnvFrame.Instances.Single(I => I.EntityId == GlassEntity.EntityId);
+    Check(GlassInstance.BlendMode == MaterialBlendMode.AlphaBlend && !GlassInstance.CastShadow,
+        "Non-opaque AlphaBlend mesh must set BlendMode=AlphaBlend and skip shadow casting");
+
+    var EnvHost = new MultiViewportGpuHost();
+    var EnvViewport = new Viewport3D("env-preview", "env-preview");
+    EnvViewport.Frame([new Vector3(-1), new Vector3(1)]);
+    EnvViewport.AddContent(new WorldGpuPreviewContent(EnvWorld, BlendRegistry));
+    EnvViewport.Render(EnvHost);
+    Check(EnvHost.LastScene is not null &&
+        EnvHost.LastScene.Environment.RenderSkyDome &&
+        EnvHost.LastScene.Environment.FogEnabled &&
+        MathF.Abs(EnvHost.LastScene.Environment.FogDensity - 0.03f) < 0.0001f,
+        "Viewport3D must propagate GpuEnvironmentSettings into ViewportGpuScene");
 }
 finally
 {
@@ -271,9 +404,10 @@ sealed class WorldGpuPreviewContent(WorldDocument World, AssetRegistry Assets) :
             new ViewportGpuLight(Light.Direction, Light.Radiance)).ToArray();
         var Draws = Frame.Instances.Select(Instance =>
             new ViewportGpuDraw(ViewportGpuMesh.FromPayload(Instance.Mesh),
-                Instance.Model, Instance.Color, Instance.SkinMatrices, Instance.Selected)).ToArray();
+                Instance.Model, Instance.Color, Instance.SkinMatrices, Instance.Selected,
+                CastShadow: Instance.CastShadow, BlendMode: Instance.BlendMode, Unlit: Instance.Unlit)).ToArray();
         Contribution = new ViewportGpuContribution(Frame.SkyRadiance, Lights, Draws,
-            new ViewportFrame(Context.Bounds, [], []));
+            new ViewportFrame(Context.Bounds, [], []), Environment: Frame.Environment);
         return true;
     }
 }

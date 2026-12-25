@@ -20,6 +20,13 @@ public sealed record MeshAssetDescription(
     string? DefaultMaterial,
     IReadOnlyList<AssetVector2>? Uvs = null);
 
+public enum MaterialBlendMode : uint
+{
+    Opaque = 0,
+    AlphaBlend = 1,
+    Additive = 2,
+}
+
 public sealed record MaterialAssetDescription(
     string Name,
     string Shader,
@@ -29,7 +36,8 @@ public sealed record MaterialAssetDescription(
     string? AlbedoMap = null,
     string? NormalMap = null,
     string? MetallicRoughnessMap = null,
-    float NormalScale = 1.0f);
+    float NormalScale = 1.0f,
+    MaterialBlendMode BlendMode = MaterialBlendMode.Opaque);
 
 /// <summary>Loads the data-only engine mesh/material formats through the registry.</summary>
 public static class AssetContent
@@ -202,6 +210,8 @@ public static class AssetContent
             }
         }
 
+        var BlendMode = GetOptionalBlendMode(Root, Id);
+
         return new MaterialAssetDescription(
             Name,
             Shader,
@@ -211,7 +221,8 @@ public static class AssetContent
             AlbedoMap,
             NormalMap,
             MetallicRoughnessMap,
-            NormalScale);
+            NormalScale,
+            BlendMode);
     }
 
     public static TextureAsset LoadTexture(AssetRegistry Registry, string Id)
@@ -340,7 +351,36 @@ public static class AssetContent
         "normalMap",
         "metallicRoughnessMap",
         "normalScale",
+        "blendMode",
     };
+
+    private static MaterialBlendMode GetOptionalBlendMode(JsonElement Root, string Id)
+    {
+        var HasBlendMode = Root.TryGetProperty("blendMode", out var BlendModeElement);
+        if (!HasBlendMode || BlendModeElement.ValueKind == JsonValueKind.Null)
+        {
+            return MaterialBlendMode.Opaque;
+        }
+        if (BlendModeElement.ValueKind != JsonValueKind.String)
+        {
+            throw new InvalidDataException($"Material '{Id}' blendMode must be a string or null");
+        }
+        var RawText = BlendModeElement.GetString();
+        var Text = RawText is null ? string.Empty : RawText.Trim();
+        if (string.Equals(Text, nameof(MaterialBlendMode.Opaque), StringComparison.OrdinalIgnoreCase))
+        {
+            return MaterialBlendMode.Opaque;
+        }
+        if (string.Equals(Text, nameof(MaterialBlendMode.AlphaBlend), StringComparison.OrdinalIgnoreCase))
+        {
+            return MaterialBlendMode.AlphaBlend;
+        }
+        if (string.Equals(Text, nameof(MaterialBlendMode.Additive), StringComparison.OrdinalIgnoreCase))
+        {
+            return MaterialBlendMode.Additive;
+        }
+        throw new InvalidDataException($"Material '{Id}' has unsupported blendMode '{Text}'");
+    }
 
     private static string GetRequiredMaterialString(JsonElement Root, string Name, string Id)
     {

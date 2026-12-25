@@ -5,6 +5,8 @@ using System.Security.Cryptography;
 using System.Text;
 using SharpEngine.Animation;
 using SharpEngine.Assets;
+using SharpEngine.Components;
+using SharpEngine.Particles;
 using SharpEngine.UI;
 
 namespace SharpEngine.World;
@@ -323,6 +325,33 @@ public readonly record struct GpuSpotLight(
     Vector3 Radiance,
     float OuterConeCos);
 
+public readonly record struct GpuEnvironmentSettings(
+    bool RenderSkyDome = false,
+    Vector3 SkyZenithColor = default,
+    Vector3 SkyHorizonColor = default,
+    Vector3 SkyGroundColor = default,
+    bool FogEnabled = false,
+    Vector3 FogColor = default,
+    float FogStart = 20.0f,
+    float FogDensity = 0.015f)
+{
+    public static GpuEnvironmentSettings Default
+    {
+        get
+        {
+            return new GpuEnvironmentSettings(
+                RenderSkyDome: false,
+                SkyZenithColor: new Vector3(0.16f, 0.34f, 0.68f),
+                SkyHorizonColor: new Vector3(0.62f, 0.76f, 0.90f),
+                SkyGroundColor: new Vector3(0.18f, 0.17f, 0.16f),
+                FogEnabled: false,
+                FogColor: new Vector3(0.62f, 0.76f, 0.90f),
+                FogStart: 20.0f,
+                FogDensity: 0.015f);
+        }
+    }
+}
+
 public sealed record GpuSceneInstance(
     string EntityId,
     string ComponentId,
@@ -337,7 +366,9 @@ public sealed record GpuSceneInstance(
     GpuTexturePayload? AlbedoTexture = null,
     GpuTexturePayload? NormalTexture = null,
     GpuTexturePayload? MetallicRoughnessTexture = null,
-    bool CastShadow = true);
+    bool CastShadow = true,
+    MaterialBlendMode BlendMode = MaterialBlendMode.Opaque,
+    bool Unlit = false);
 
 public sealed record GpuSceneFrame(
     UiRect Bounds,
@@ -354,7 +385,8 @@ public sealed record GpuSceneFrame(
     Matrix4x4 ShadowViewProjection = default,
     bool ShadowEnabled = false,
     uint ShadowMapSize = 2048u,
-    float ShadowNormalBias = 0.02f)
+    float ShadowNormalBias = 0.02f,
+    GpuEnvironmentSettings Environment = default)
 {
     public IReadOnlyList<GpuPointLight> PointLights
     {
@@ -744,6 +776,24 @@ public static class GpuSceneBuilder
     }
 
     private static readonly ConditionalWeakTable<AssetRegistry, PayloadStore> Stores = new();
+    private static readonly GpuMeshPayload UnitQuadPayload = CreateProceduralStaticPayload(
+        "engine://procedural/unit-quad",
+        [
+            new Vector3(-0.5f, -0.5f, 0.0f),
+            new Vector3(0.5f, -0.5f, 0.0f),
+            new Vector3(0.5f, 0.5f, 0.0f),
+            new Vector3(-0.5f, 0.5f, 0.0f),
+        ],
+        [
+            0, 1, 2,
+            0, 2, 3,
+        ],
+        [
+            new Vector2(0.0f, 1.0f),
+            new Vector2(1.0f, 1.0f),
+            new Vector2(1.0f, 0.0f),
+            new Vector2(0.0f, 0.0f),
+        ]);
 
     public static GpuSceneFrame BuildFrame(WorldDocument World, UiRect Bounds,
         AssetRegistry Assets, string? SelectedEntityId = null)
@@ -754,12 +804,15 @@ public static class GpuSceneBuilder
         if (Camera is null || Bounds.Width <= 0 || Bounds.Height <= 0)
         {
             return new GpuSceneFrame(Bounds, Matrix4x4.Identity, Vector3.Zero, [], [], World.Entities.Count,
-                Camera?.Id ?? string.Empty, []);
+                Camera?.Id ?? string.Empty, [], Environment: GpuEnvironmentSettings.Default);
         }
         var ViewProjection = SceneRenderer.CameraMatrix(World, Camera, Bounds.Width / Bounds.Height);
         var CameraMatrix = World.WorldMatrix(Camera);
         var CameraPosition = new Vector3(CameraMatrix.M41, CameraMatrix.M42, CameraMatrix.M43);
-        return BuildSceneFrame(World, Bounds, ViewProjection, CameraPosition, Camera.Id, Assets, SelectedEntityId);
+        var CameraRight = SceneRenderer.WorldDirection(World, Camera, Vector3.UnitX);
+        var CameraUp = SceneRenderer.WorldDirection(World, Camera, Vector3.UnitY);
+        return BuildSceneFrame(World, Bounds, ViewProjection, CameraPosition, CameraRight, CameraUp,
+            Camera.Id, Assets, SelectedEntityId);
     }
 
     public static GpuSceneFrame BuildPreviewFrame(WorldDocument World, UiRect Bounds,
@@ -770,10 +823,53 @@ public static class GpuSceneBuilder
         if (Bounds.Width <= 0 || Bounds.Height <= 0)
         {
             return new GpuSceneFrame(Bounds, Matrix4x4.Identity, Vector3.Zero, [], [], World.Entities.Count,
-                "viewport-observer", []);
+                "viewport-observer", [], Environment: GpuEnvironmentSettings.Default);
         }
         var ViewProjection = Camera.ViewProjection(Bounds.Width / Bounds.Height);
-        return BuildSceneFrame(World, Bounds, ViewProjection, Camera.Position, "viewport-observer", Assets, SelectedEntityId);
+        return BuildSceneFrame(World, Bounds, ViewProjection, Camera.Position, Camera.Right, Camera.Up,
+            "viewport-observer", Assets, SelectedEntityId);
+    }
+
+    public static GpuEnvironmentSettings ResolveEnvironmentSettings(WorldDocument World)
+    {
+        ArgumentNullException.ThrowIfNull(World);
+        var Defaults = GpuEnvironmentSettings.Default;
+        foreach (var Entity in World.Entities)
+        {
+            if (!Entity.ActiveInHierarchy)
+            {
+                continue;
+            }
+            var SkyLights = Entity.Record.Components
+                .Where(Component => Component.TypeId == "engine.sky-light" && Component.Enabled)
+                .OrderBy(Component => Component.ComponentId, StringComparer.Ordinal);
+            foreach (var Component in SkyLights)
+            {
+                var State = Component.State;
+                var RenderSkyDome = ReadOptionalBool(State, "RenderSkyDome", false);
+                var FogEnabled = ReadOptionalBool(State, "FogEnabled", false);
+                if (!RenderSkyDome && !FogEnabled)
+                {
+                    continue;
+                }
+                var ZenithColor = ReadOptionalColor3(State, "ZenithColor", Defaults.SkyZenithColor);
+                var HorizonColor = ReadOptionalColor3(State, "HorizonColor", Defaults.SkyHorizonColor);
+                var GroundColor = ReadOptionalColor3(State, "GroundColor", Defaults.SkyGroundColor);
+                var FogColor = ReadOptionalColor3(State, "FogColor", Defaults.FogColor);
+                var FogStart = ReadOptionalFloat(State, "FogStart", Defaults.FogStart);
+                var FogDensity = ReadOptionalFloat(State, "FogDensity", Defaults.FogDensity);
+                return new GpuEnvironmentSettings(
+                    RenderSkyDome,
+                    ZenithColor,
+                    HorizonColor,
+                    GroundColor,
+                    FogEnabled,
+                    FogColor,
+                    FogStart,
+                    FogDensity);
+            }
+        }
+        return Defaults;
     }
 
     public static GpuTexturePayload ResolveTexture(AssetRegistry Assets, string AssetId)
@@ -873,8 +969,8 @@ public static class GpuSceneBuilder
     }
 
     private static GpuSceneFrame BuildSceneFrame(WorldDocument World, UiRect Bounds,
-        Matrix4x4 ViewProjection, Vector3 CameraPosition, string CameraId,
-        AssetRegistry Assets, string? SelectedEntityId)
+        Matrix4x4 ViewProjection, Vector3 CameraPosition, Vector3 CameraRight, Vector3 CameraUp,
+        string CameraId, AssetRegistry Assets, string? SelectedEntityId)
     {
         var Store = Stores.GetValue(Assets, Registry => new PayloadStore(Registry));
         var Diagnostics = new List<string>();
@@ -905,6 +1001,7 @@ public static class GpuSceneBuilder
                     {
                         SkinMatrices = Skeleton.SkinMatrices.ToArray();
                     }
+                    var CastShadow = ResolvedMaterial.BlendMode == MaterialBlendMode.Opaque;
                     Instances.Add(new GpuSceneInstance(
                         Entity.Id,
                         Component.ComponentId,
@@ -919,7 +1016,9 @@ public static class GpuSceneBuilder
                         ResolvedMaterial.AlbedoTexture,
                         ResolvedMaterial.NormalTexture,
                         ResolvedMaterial.MetallicRoughnessTexture,
-                        CastShadow: true));
+                        CastShadow: CastShadow,
+                        BlendMode: ResolvedMaterial.BlendMode,
+                        Unlit: false));
                 }
                 catch (Exception Exception) when (Exception is IOException or
                     InvalidDataException or KeyNotFoundException or ArgumentException or
@@ -930,6 +1029,8 @@ public static class GpuSceneBuilder
                 }
             }
         }
+
+        AppendParticleBillboardInstances(World, CameraRight, CameraUp, Instances);
 
         var DirectionalLights = new List<GpuDirectionalLight>();
         var PointLights = new List<GpuPointLight>();
@@ -1001,13 +1102,14 @@ public static class GpuSceneBuilder
             }
         }
 
+        var HasShadowCasters = Instances.Any(Instance => Instance.CastShadow);
         var ShadowEnabled = false;
         var ShadowViewProjection = Matrix4x4.Identity;
         var ActiveShadowNormalBias = 0.02f;
         for (var Index = 0; Index < DirectionalLights.Count; Index++)
         {
             var Light = DirectionalLights[Index];
-            if (Light.CastShadows && Light.Radiance.LengthSquared() > 0.0f && Instances.Count > 0)
+            if (Light.CastShadows && Light.Radiance.LengthSquared() > 0.0f && HasShadowCasters)
             {
                 ShadowEnabled = true;
                 ShadowViewProjection = ComputeDirectionalShadowMatrix(Light.Direction, Instances);
@@ -1015,6 +1117,8 @@ public static class GpuSceneBuilder
                 break;
             }
         }
+
+        var Environment = ResolveEnvironmentSettings(World);
 
         return new GpuSceneFrame(
             Bounds,
@@ -1031,7 +1135,90 @@ public static class GpuSceneBuilder
             ShadowViewProjection,
             ShadowEnabled,
             DefaultShadowMapSize,
-            ActiveShadowNormalBias);
+            ActiveShadowNormalBias,
+            Environment);
+    }
+
+    private static void AppendParticleBillboardInstances(
+        WorldDocument World,
+        Vector3 CameraRight,
+        Vector3 CameraUp,
+        List<GpuSceneInstance> Instances)
+    {
+        var Right = IsFinite(CameraRight) && CameraRight.LengthSquared() > 1e-8f
+            ? Vector3.Normalize(CameraRight)
+            : Vector3.UnitX;
+        var Up = IsFinite(CameraUp) && CameraUp.LengthSquared() > 1e-8f
+            ? Vector3.Normalize(CameraUp)
+            : Vector3.UnitY;
+        var Forward = Vector3.Cross(Right, Up);
+        if (!IsFinite(Forward) || Forward.LengthSquared() < 1e-8f)
+        {
+            Forward = Vector3.UnitZ;
+            Right = Vector3.UnitX;
+            Up = Vector3.UnitY;
+        }
+        else
+        {
+            Forward = Vector3.Normalize(Forward);
+            Up = Vector3.Normalize(Vector3.Cross(Forward, Right));
+        }
+
+        foreach (var Entity in World.Entities)
+        {
+            if (!Entity.ActiveInHierarchy)
+            {
+                continue;
+            }
+            var ParticleComponents = Entity.Record.Components
+                .Where(Component => Component.TypeId == "engine.particle-system" && Component.Enabled)
+                .OrderBy(Component => Component.ComponentId, StringComparer.Ordinal);
+            foreach (var Component in ParticleComponents)
+            {
+                var RenderState = World.RenderStates.GetValueOrDefault(Component.ComponentId) as ParticleFrameState;
+                if (RenderState is null || RenderState.Particles.Count == 0)
+                {
+                    continue;
+                }
+                var BlendMode = RenderState.BlendMode == ParticleBlendMode.Additive
+                    ? MaterialBlendMode.Additive
+                    : MaterialBlendMode.AlphaBlend;
+                for (var Index = 0; Index < RenderState.Particles.Count; Index++)
+                {
+                    var Item = RenderState.Particles[Index];
+                    if (!IsFinite(Item.Position) || !float.IsFinite(Item.Size) || Item.Size <= 0.0f ||
+                        !float.IsFinite(Item.Color.W) || Item.Color.W <= 0.0f)
+                    {
+                        continue;
+                    }
+                    var ScaledRight = Right * Item.Size;
+                    var ScaledUp = Up * Item.Size;
+                    var ScaledForward = Forward * Item.Size;
+                    var Model = new Matrix4x4(
+                        ScaledRight.X, ScaledRight.Y, ScaledRight.Z, 0.0f,
+                        ScaledUp.X, ScaledUp.Y, ScaledUp.Z, 0.0f,
+                        ScaledForward.X, ScaledForward.Y, ScaledForward.Z, 0.0f,
+                        Item.Position.X, Item.Position.Y, Item.Position.Z, 1.0f);
+                    Instances.Add(new GpuSceneInstance(
+                        Entity.Id,
+                        Component.ComponentId,
+                        UnitQuadPayload,
+                        Model,
+                        Item.Color,
+                        Array.Empty<Matrix4x4>(),
+                        Selected: false,
+                        Metallic: 0.0f,
+                        Roughness: 1.0f,
+                        NormalScale: 1.0f,
+                        AlbedoTexture: null,
+                        NormalTexture: null,
+                        MetallicRoughnessTexture: null,
+                        CastShadow: false,
+                        BlendMode: BlendMode,
+                        Unlit: true));
+                }
+            }
+        }
     }
 
     internal static GpuMeshPayload CreateProceduralStaticPayload(string ResourceKey,
@@ -1087,7 +1274,8 @@ public static class GpuSceneBuilder
         float NormalScale,
         GpuTexturePayload? AlbedoTexture,
         GpuTexturePayload? NormalTexture,
-        GpuTexturePayload? MetallicRoughnessTexture);
+        GpuTexturePayload? MetallicRoughnessTexture,
+        MaterialBlendMode BlendMode);
 
     private static ResolvedMaterialData ResolveMaterial(
         AssetRegistry Assets,
@@ -1109,6 +1297,7 @@ public static class GpuSceneBuilder
         var Metallic = Material?.Metallic ?? 0.0f;
         var Roughness = Material?.Roughness ?? 0.7f;
         var NormalScale = Material?.NormalScale ?? 1.0f;
+        var BlendMode = Material?.BlendMode ?? MaterialBlendMode.Opaque;
         var AlbedoTexture = TryLoadTextureSlot(Store, Material?.AlbedoMap, Entity.Id, "albedoMap", Diagnostics);
         var NormalTexture = TryLoadTextureSlot(Store, Material?.NormalMap, Entity.Id, "normalMap", Diagnostics);
         var MetallicRoughnessTexture = TryLoadTextureSlot(Store, Material?.MetallicRoughnessMap, Entity.Id,
@@ -1120,7 +1309,8 @@ public static class GpuSceneBuilder
             NormalScale,
             AlbedoTexture,
             NormalTexture,
-            MetallicRoughnessTexture);
+            MetallicRoughnessTexture,
+            BlendMode);
     }
 
     private static GpuTexturePayload? TryLoadTextureSlot(
@@ -1430,6 +1620,23 @@ public static class GpuSceneBuilder
             return DefaultValue;
         }
         return Node.GetValue<float>();
+    }
+
+    private static Vector3 ReadOptionalColor3(System.Text.Json.Nodes.JsonObject? State, string Key, Vector3 DefaultValue)
+    {
+        var Array = State?[Key] as System.Text.Json.Nodes.JsonArray;
+        if (Array is null || Array.Count < 3 || Array[0] is null || Array[1] is null || Array[2] is null)
+        {
+            return DefaultValue;
+        }
+        var R = Array[0]!.GetValue<float>();
+        var G = Array[1]!.GetValue<float>();
+        var B = Array[2]!.GetValue<float>();
+        if (!float.IsFinite(R) || !float.IsFinite(G) || !float.IsFinite(B))
+        {
+            return DefaultValue;
+        }
+        return new Vector3(R, G, B);
     }
 
     private static string HashStatic(StaticMeshAsset Mesh) => Hash(

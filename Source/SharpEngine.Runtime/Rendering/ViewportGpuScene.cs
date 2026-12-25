@@ -1,4 +1,5 @@
 using System.Numerics;
+using SharpEngine.Assets;
 using SharpEngine.UI;
 using SharpEngine.World;
 
@@ -128,7 +129,9 @@ public sealed record ViewportGpuDraw(
     GpuTexturePayload? AlbedoTexture = null,
     GpuTexturePayload? NormalTexture = null,
     GpuTexturePayload? MetallicRoughnessTexture = null,
-    bool CastShadow = true);
+    bool CastShadow = true,
+    MaterialBlendMode BlendMode = MaterialBlendMode.Opaque,
+    bool Unlit = false);
 
 /// <summary>World-free retained GPU scene frame submitted by a Viewport3D host.</summary>
 public sealed record ViewportGpuScene(
@@ -143,4 +146,5 @@ public sealed record ViewportGpuScene(
     Matrix4x4 ShadowViewProjection = default,
     bool ShadowEnabled = false,
     uint ShadowMapSize = 2048u,
-    float ShadowNormalBias = 0.02f);
+    float ShadowNormalBias = 0.02f,
+    GpuEnvironmentSettings Environment = default);

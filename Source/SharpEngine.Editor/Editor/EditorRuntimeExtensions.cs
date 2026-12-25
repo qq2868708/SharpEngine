@@ -156,6 +156,22 @@ public sealed partial class EditorRuntime
         _commands.Register(new EditorCommand("core.viewport-scale", "Scale",
             _ => InvokeUiAction("editor.tool-scale"),
             getChecked: _ => _viewportTool == "scale"));
+        _commands.Register(new EditorCommand("core.viewport-debug-colliders", "Colliders",
+            _ => InvokeUiAction("editor.debug-draw:colliders:toggle"),
+            tooltip: "Toggle collider wireframe debug overlay",
+            getChecked: _ => ShowColliders));
+        _commands.Register(new EditorCommand("core.viewport-debug-lights", "Lights",
+            _ => InvokeUiAction("editor.debug-draw:lights:toggle"),
+            tooltip: "Toggle light gizmos and range debug overlay",
+            getChecked: _ => ShowLights));
+        _commands.Register(new EditorCommand("core.viewport-debug-navigation", "Navigation",
+            _ => InvokeUiAction("editor.debug-draw:navigation:toggle"),
+            tooltip: "Toggle navigation surface grid and agent path debug overlay",
+            getChecked: _ => ShowNavigation));
+        _commands.Register(new EditorCommand("core.viewport-debug-audio", "Audio",
+            _ => InvokeUiAction("editor.debug-draw:audio:toggle"),
+            tooltip: "Toggle spatial audio distance sphere debug overlay",
+            getChecked: _ => ShowAudio));
 
         foreach (var menu in new[]
         {
@@ -223,6 +239,7 @@ public sealed partial class EditorRuntime
             ["core.mcp-settings"], 100, "Configure the MCP port and restart the server",
             getLabel: _ => McpToolbarLabel()));
         CustomBarRegistry.Register(new ViewportTransformCustomBar());
+        CustomBarRegistry.Register(new ViewportDebugDrawCustomBar());
         BuiltInRetainedTools.Initialize();
     }
 

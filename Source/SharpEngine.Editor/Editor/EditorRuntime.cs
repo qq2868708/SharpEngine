@@ -424,6 +424,7 @@ public sealed partial class EditorRuntime
             navigation = new[] { "WASD move", "QE vertical move", "RMB orbit", "MMB pan", "wheel zoom" },
             sceneDirectionalLightCount = _world?.Entities.Count(entity =>
                 entity.Kind == WorldEntityKind.Light) ?? 0,
+            debugDraw = DescribeDebugDraw(),
         },
         customBars = CustomBarRegistry.Describe(),
         assetTools = AssetOpeners.Describe(),
@@ -776,7 +777,7 @@ public sealed partial class EditorRuntime
             if (GpuSubmitted)
             {
                 frame = WorldViewportRenderer.BuildOverlayFrame(_world, viewport,
-                    SelectedEntityId, _viewportTool) with
+                    SelectedEntityId, _viewportTool, DebugDrawOptions, _runtimeWorld?.Navigation) with
                 {
                     Diagnostics = GpuFrame!.Diagnostics,
                 };
@@ -784,7 +785,7 @@ public sealed partial class EditorRuntime
             else
             {
                 frame = WorldViewportRenderer.BuildFrame(_world, viewport,
-                    SelectedEntityId, _assets, _viewportTool);
+                    SelectedEntityId, _assets, _viewportTool, DebugDrawOptions, _runtimeWorld?.Navigation);
                 TriangleCount = frame.TriangleCount;
             }
             _nativeApi.SubmitViewportFrame(frame);
@@ -1101,6 +1102,10 @@ public sealed partial class EditorRuntime
             return;
         }
         MarkExtensionUiDirty();
+        if (HandleDebugDrawAction(action))
+        {
+            return;
+        }
         if (_commands.TryExecute(action, _commandContext)) return;
         foreach (var Handler in _extensions.Keys.OfType<IEditorExtensionActionHandler>().ToArray())
         {
