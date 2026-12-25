@@ -5,6 +5,23 @@ using SharpEngine.Interop;
 
 namespace SharpEngine.UI;
 
+public enum UiPointerEventKind : uint
+{
+    Move = 0,
+    Down = 1,
+    Up = 2,
+    Cancel = 3,
+    Wheel = 4,
+    Leave = 5,
+}
+
+public enum UiKeyEventKind : uint
+{
+    Down = 0,
+    Up = 1,
+    TextInput = 2,
+}
+
 public sealed class UiHost
 {
     private readonly Dictionary<string, (int TextureId, int Width, int Height)> TextureCache = new(StringComparer.Ordinal);
@@ -120,6 +137,7 @@ public sealed class UiHost
         set;
     }
     public event Action<string>? ActionTriggered;
+    public event Action<UiThemeTokens>? ThemeChanged;
 
     public UiThemeTokens Theme
     {
@@ -129,9 +147,17 @@ public sealed class UiHost
         }
         set
         {
-            ThemeValue = value ?? UiThemeTokens.DefaultDark;
-            MarkLayoutDirty();
+            SetTheme(value ?? UiThemeTokens.DefaultDark);
         }
+    }
+
+    public void SetTheme(UiThemeTokens NewTheme)
+    {
+        ThemeValue = NewTheme ?? UiThemeTokens.DefaultDark;
+        RootValue?.ReapplyThemeRecursive(ThemeValue);
+        ActivePopupValue?.ReapplyThemeRecursive(ThemeValue);
+        ThemeChanged?.Invoke(ThemeValue);
+        MarkLayoutDirty();
     }
 
     public UiSize? ReferenceSize
@@ -202,12 +228,30 @@ public sealed class UiHost
         }
     }
 
-    internal UiWidget? ActivePopup
+    public UiWidget? ActivePopup
     {
         get
         {
             return ActivePopupValue;
         }
+    }
+
+    public int LastDrawCommandCount
+    {
+        get;
+        private set;
+    }
+
+    public int LastVertexCount
+    {
+        get;
+        private set;
+    }
+
+    public int LastIndexCount
+    {
+        get;
+        private set;
     }
 
     public UiWidget? Focused
@@ -393,6 +437,78 @@ public sealed class UiHost
             return null;
         }
         return FindRecursive(RootValue, Id) ?? FindRecursive(ActivePopupValue, Id);
+    }
+
+    public bool SimulatePointer(
+        UiPointerEventKind Kind,
+        int X,
+        int Y,
+        uint Button = 0,
+        uint Buttons = 0,
+        uint Modifiers = 0,
+        float WheelX = 0.0f,
+        float WheelY = 0.0f)
+    {
+        bool Handled;
+        string Fragment;
+        var Accepted = DispatchPointer(
+            (uint)Kind,
+            X,
+            Y,
+            Button,
+            Buttons,
+            Modifiers,
+            WheelX,
+            WheelY,
+            string.Empty,
+            out Handled,
+            out Fragment);
+        return Accepted && Handled;
+    }
+
+    public bool SimulateKey(
+        UiKeyEventKind Kind,
+        uint KeyCode = 0,
+        uint Modifiers = 0,
+        string Text = "")
+    {
+        bool Handled;
+        string Fragment;
+        var Accepted = DispatchKey(
+            (uint)Kind,
+            KeyCode,
+            Modifiers,
+            Text ?? string.Empty,
+            out Handled,
+            out Fragment);
+        return Accepted && Handled;
+    }
+
+    public void ForceLayoutAndPaint(float Width, float Height, out double LayoutMs, out double PaintMs)
+    {
+        LayoutMs = 0.0;
+        PaintMs = 0.0;
+        if (Width <= 0.0f || Height <= 0.0f)
+        {
+            return;
+        }
+        LastWidth = Width;
+        LastHeight = Height;
+        CurrentScale = ComputeScale(Width, Height);
+
+        var LayoutStart = Stopwatch.GetTimestamp();
+        PerformLayout(Width / CurrentScale, Height / CurrentScale);
+        var LayoutEnd = Stopwatch.GetTimestamp();
+        LayoutDirty = false;
+
+        var PaintStart = Stopwatch.GetTimestamp();
+        RenderAndSubmit(Width, Height);
+        var PaintEnd = Stopwatch.GetTimestamp();
+        PaintDirty = false;
+        SubmittedOnce = true;
+
+        LayoutMs = (LayoutEnd - LayoutStart) * 1000.0 / Stopwatch.Frequency;
+        PaintMs = (PaintEnd - PaintStart) * 1000.0 / Stopwatch.Frequency;
     }
 
     internal bool DispatchPointer(
@@ -851,6 +967,9 @@ public sealed class UiHost
             DrawList.PopTransform();
         }
         DrawList.PinAndSubmit(HostId, SlotId, Width, Height);
+        LastDrawCommandCount = DrawList.CommandCount;
+        LastVertexCount = DrawList.VertexCount;
+        LastIndexCount = DrawList.IndexCount;
 
         var Snapshot = string.Equals(HostId, "game", StringComparison.Ordinal)
             ? DescribeHostJson("runtime")
@@ -1416,19 +1535,24 @@ public sealed class UiHost
         var Y = Math.Clamp(DragCursorY + 12.0f, 4.0f, MathF.Max(4.0f, LogicalBounds.Height - BoxH - 4.0f));
         var Rect = new UiRect(X, Y, BoxW, BoxH);
         var Radius = UiCornerRadius.All(6.0f);
-        var Accent = PreviewPayload.AccentColor ?? ThemeValue.Colors["accent.primary"];
+        var FallbackColors = UiThemeTokens.DefaultDark.Colors;
+        var Accent = PreviewPayload.AccentColor ?? ThemeValue.ResolveColor("accent.primary", FallbackColors["accent.primary"]);
+        var SuccessColor = ThemeValue.ResolveColor("success", FallbackColors["success"]);
         var BorderColor = (CurrentDropTargetWidget is not null || CurrentDropTargetBehavior is not null) && CurrentDropTargetCanAccept
-            ? new UiColor(72, 199, 142, 255)
+            ? SuccessColor
             : Accent;
-        DrawList.AddShadow(Rect, Radius, new UiShadowSpec(0.0f, 4.0f, 10.0f, new UiColor(0, 0, 0, 140)));
-        DrawList.AddRoundedRectFilled(Rect, new UiColor(26, 33, 45, 236), Radius);
+        var SurfaceColor = ThemeValue.ResolveColor("bg.elevated", FallbackColors["bg.elevated"]).MultiplyAlpha(0.94f);
+        var ShadowColor = ThemeValue.ResolveColor("shadow.card", new UiColor(0, 0, 0, 140));
+        var TextColor = ThemeValue.ResolveColor("text.primary", FallbackColors["text.primary"]);
+        DrawList.AddShadow(Rect, Radius, new UiShadowSpec(0.0f, 4.0f, 10.0f, ShadowColor));
+        DrawList.AddRoundedRectFilled(Rect, SurfaceColor, Radius);
         DrawList.AddRoundedRectBorder(Rect, new UiBorderSpec(1.5f, BorderColor), Radius);
         DrawList.AddText(
             Rect,
             Label,
             UiFontRole.Bold,
             13.0f,
-            ThemeValue.Colors["text.primary"],
+            TextColor,
             UiTextAlignment.Center,
             UiVerticalAlignment.Center,
             UiTextOverflow.Ellipsis);

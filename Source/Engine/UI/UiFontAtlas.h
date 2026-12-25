@@ -41,16 +41,22 @@ public:
         float* OutLineHeight,
         float* OutAscender);
 
+    static constexpr int DefaultAtlasDimension = 2048;
+    static constexpr int WhiteBlockSize = 3;
+    static constexpr float WhitePixelUv = 1.5f / 2048.0f;
+
     uint64_t Revision() const { return CurrentRevision; }
     int AtlasWidth() const { return WidthValue; }
     int AtlasHeight() const { return HeightValue; }
     const std::vector<uint8_t>& Pixels() const { return AtlasPixels; }
 
 private:
+    static void WriteWhiteBlock(std::vector<uint8_t>& Pixels);
+
     struct Impl;
     std::unique_ptr<Impl> State;
-    uint64_t CurrentRevision = 0;
-    int WidthValue = 2048;
-    int HeightValue = 2048;
+    uint64_t CurrentRevision = 1;
+    int WidthValue = DefaultAtlasDimension;
+    int HeightValue = DefaultAtlasDimension;
     std::vector<uint8_t> AtlasPixels;
 };

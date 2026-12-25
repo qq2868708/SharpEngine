@@ -762,6 +762,21 @@ internal static class ProjectCookPipeline
                     {
                         AddStyleStateDependencies(Preset.Focused, Dependencies);
                     }
+                    if (Preset.Checked is not null)
+                    {
+                        AddStyleStateDependencies(Preset.Checked, Dependencies);
+                    }
+                    if (Preset.Selected is not null)
+                    {
+                        AddStyleStateDependencies(Preset.Selected, Dependencies);
+                    }
+                    if (Preset.Parts is not null)
+                    {
+                        foreach (var Part in Preset.Parts.Values)
+                        {
+                            AddStylePartDependencies(Part, Dependencies);
+                        }
+                    }
                 }
                 return (NormalizeUtf8Lf(Style.Serialize()), Descriptor.Type, RelativePath, Dependencies);
             }
@@ -957,6 +972,16 @@ internal static class ProjectCookPipeline
              State.ImageAsset.StartsWith("project://", StringComparison.OrdinalIgnoreCase)))
         {
             Dependencies.Add(State.ImageAsset.Trim());
+        }
+    }
+
+    private static void AddStylePartDependencies(UiStylePartData Part, List<string> Dependencies)
+    {
+        if (!string.IsNullOrWhiteSpace(Part.ImageAsset) &&
+            (Part.ImageAsset.StartsWith("engine://", StringComparison.OrdinalIgnoreCase) ||
+             Part.ImageAsset.StartsWith("project://", StringComparison.OrdinalIgnoreCase)))
+        {
+            Dependencies.Add(Part.ImageAsset.Trim());
         }
     }
 

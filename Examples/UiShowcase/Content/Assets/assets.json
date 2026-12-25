@@ -1,0 +1,86 @@
+{
+  "$schema": "https://sharpengine.dev/schemas/assets-v2.json",
+  "schemaVersion": 2,
+  "assets": [
+    {
+      "id": "worlds/showcase",
+      "type": "World",
+      "name": "UI Showcase Studio World",
+      "path": "Worlds/Showcase.sworld",
+      "importer": "SharpEngine.WorldJson",
+      "tags": ["world", "ui-showcase"]
+    },
+    {
+      "id": "materials/studio-floor",
+      "type": "Material",
+      "name": "Studio Floor Material",
+      "path": "Materials/StudioFloor.smaterial",
+      "importer": "SharpEngine.MaterialJson",
+      "tags": ["material", "studio"]
+    },
+    {
+      "id": "materials/studio-pedestal",
+      "type": "Material",
+      "name": "Studio Pedestal Material",
+      "path": "Materials/StudioPedestal.smaterial",
+      "importer": "SharpEngine.MaterialJson",
+      "tags": ["material", "studio"]
+    },
+    {
+      "id": "materials/studio-accent",
+      "type": "Material",
+      "name": "Studio Accent Material",
+      "path": "Materials/StudioAccent.smaterial",
+      "importer": "SharpEngine.MaterialJson",
+      "tags": ["material", "studio"]
+    },
+    {
+      "id": "ui/showcase-dark-theme",
+      "type": "UiTheme",
+      "name": "Showcase Cyber Dark Theme",
+      "path": "UI/ShowcaseDark.suitheme",
+      "importer": "SharpEngine.UiThemeJson",
+      "tags": ["ui", "theme", "dark"]
+    },
+    {
+      "id": "ui/showcase-light-theme",
+      "type": "UiTheme",
+      "name": "Showcase Daylight Paper Theme",
+      "path": "UI/ShowcaseLight.suitheme",
+      "importer": "SharpEngine.UiThemeJson",
+      "tags": ["ui", "theme", "light"]
+    },
+    {
+      "id": "ui/showcase-styles",
+      "type": "UiStyle",
+      "name": "Showcase Dashboard Styles",
+      "path": "UI/ShowcaseStyles.suistyle",
+      "importer": "SharpEngine.UiStyleJson",
+      "tags": ["ui", "style"]
+    },
+    {
+      "id": "ui/stat-card",
+      "type": "UiDocument",
+      "name": "Reusable Stat Card Component",
+      "path": "UI/StatCard.sui",
+      "importer": "SharpEngine.UiDocumentJson",
+      "tags": ["ui", "component"]
+    },
+    {
+      "id": "ui/showcase-dashboard",
+      "type": "UiDocument",
+      "name": "Aether Command UI Showcase",
+      "path": "UI/ShowcaseDashboard.sui",
+      "importer": "SharpEngine.UiDocumentJson",
+      "tags": ["ui", "dashboard", "showcase"]
+    },
+    {
+      "id": "ui/confirm-modal",
+      "type": "UiDocument",
+      "name": "Deploy Loadout Confirmation Modal",
+      "path": "UI/ConfirmModal.sui",
+      "importer": "SharpEngine.UiDocumentJson",
+      "tags": ["ui", "modal"]
+    }
+  ]
+}

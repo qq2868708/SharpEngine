@@ -1,0 +1,246 @@
+{
+  "$schema": "https://sharpengine.dev/schemas/ui-document-v2.json",
+  "schemaVersion": 2,
+  "name": "Deploy Loadout Confirmation Modal",
+  "referenceSize": {
+    "width": 1280,
+    "height": 720
+  },
+  "theme": "project://ui/showcase-dark-theme",
+  "styles": [
+    "project://ui/showcase-styles"
+  ],
+  "viewModelContract": "showcase.confirm-modal@1",
+  "controller": "showcase.confirm-modal-ctrl",
+  "designSamples": {
+    "Default": {
+      "title": "CONFIRM LOADOUT DEPLOYMENT",
+      "summary": "Lock current weapon, armor, and reactor calibration for orbital drop?",
+      "loadoutDetail": "Power: 1,420 • Reactor: 74% • Arc Rifle Mk.II"
+    }
+  },
+  "animations": [
+    {
+      "name": "modal-enter",
+      "duration": 0.28,
+      "loop": false,
+      "autoPlay": true,
+      "tracks": [
+        {
+          "targetId": "modal-card",
+          "property": "Opacity",
+          "keyframes": [
+            { "time": 0.0, "value": 0.0, "easing": "Linear" },
+            { "time": 0.28, "value": 1.0, "easing": "EaseOut" }
+          ]
+        },
+        {
+          "targetId": "modal-card",
+          "property": "OffsetY",
+          "keyframes": [
+            { "time": 0.0, "value": 24.0, "easing": "Linear" },
+            { "time": 0.28, "value": 0.0, "easing": "BackOut" }
+          ]
+        },
+        {
+          "targetId": "modal-card",
+          "property": "Scale",
+          "keyframes": [
+            { "time": 0.0, "value": 0.94, "easing": "Linear" },
+            { "time": 0.28, "value": 1.0, "easing": "BackOut" }
+          ]
+        }
+      ]
+    }
+  ],
+  "root": {
+    "id": "modal-overlay",
+    "type": "Overlay",
+    "name": "ModalOverlay",
+    "slot": {
+      "widthMode": "Fill",
+      "width": 1,
+      "heightMode": "Fill",
+      "height": 1
+    },
+    "children": [
+      {
+        "id": "modal-card",
+        "type": "Panel",
+        "name": "ModalCard",
+        "styleId": "showcase-modal-card",
+        "slot": {
+          "widthMode": "Fixed",
+          "width": 460,
+          "heightMode": "Auto",
+          "horizontalAlignment": "Center",
+          "verticalAlignment": "Center"
+        },
+        "children": [
+          {
+            "id": "modal-stack",
+            "type": "VerticalStack",
+            "name": "ModalStack",
+            "slot": {
+              "widthMode": "Fill",
+              "width": 1,
+              "heightMode": "Auto"
+            },
+            "props": {
+              "gap": 12
+            },
+            "children": [
+              {
+                "id": "modal-badge",
+                "type": "Text",
+                "name": "ModalBadge",
+                "styleId": "showcase-pill-accent",
+                "slot": {
+                  "widthMode": "Auto",
+                  "heightMode": "Auto",
+                  "horizontalAlignment": "Start"
+                },
+                "props": {
+                  "text": "ORBITAL DROP PROTOCOL"
+                }
+              },
+              {
+                "id": "modal-title",
+                "type": "Text",
+                "name": "ModalTitle",
+                "styleId": "showcase-brand-title",
+                "props": {
+                  "text": "CONFIRM LOADOUT DEPLOYMENT"
+                },
+                "bindings": {
+                  "text": {
+                    "path": "title",
+                    "mode": "OneWay"
+                  }
+                }
+              },
+              {
+                "id": "modal-summary",
+                "type": "Text",
+                "name": "ModalSummary",
+                "styleId": "showcase-body-text",
+                "localStyle": {
+                  "textOverflow": "Wrap"
+                },
+                "props": {
+                  "text": "Lock current weapon, armor, and reactor calibration for orbital drop?"
+                },
+                "bindings": {
+                  "text": {
+                    "path": "summary",
+                    "mode": "OneWay"
+                  }
+                }
+              },
+              {
+                "id": "modal-detail-box",
+                "type": "Panel",
+                "name": "ModalDetailBox",
+                "styleId": "showcase-subcard",
+                "slot": {
+                  "widthMode": "Fill",
+                  "width": 1,
+                  "heightMode": "Auto"
+                },
+                "children": [
+                  {
+                    "id": "modal-detail-text",
+                    "type": "Text",
+                    "name": "ModalDetailText",
+                    "styleId": "showcase-slot-tag",
+                    "props": {
+                      "text": "Combat Power: 1,420 • Reactor: 74%"
+                    },
+                    "bindings": {
+                      "text": {
+                        "path": "loadoutDetail",
+                        "mode": "OneWay"
+                      }
+                    }
+                  }
+                ]
+              },
+              {
+                "id": "modal-actions",
+                "type": "HorizontalStack",
+                "name": "ModalActions",
+                "slot": {
+                  "widthMode": "Fill",
+                  "width": 1,
+                  "heightMode": "Fixed",
+                  "height": 34
+                },
+                "props": {
+                  "gap": 10
+                },
+                "children": [
+                  {
+                    "id": "btn-modal-cancel",
+                    "type": "Button",
+                    "name": "CancelModalButton",
+                    "styleId": "showcase-btn-secondary",
+                    "slot": {
+                      "widthMode": "Fill",
+                      "width": 1,
+                      "heightMode": "Fill",
+                      "height": 1
+                    },
+                    "props": {
+                      "text": "Cancel"
+                    },
+                    "command": {
+                      "name": "cancelDeploy"
+                    },
+                    "behaviors": [
+                      {
+                        "type": "showcase.interactive-accent",
+                        "props": {
+                          "hoverScale": "1.02",
+                          "pressScale": "0.97",
+                          "enablePulse": "false"
+                        }
+                      }
+                    ]
+                  },
+                  {
+                    "id": "btn-modal-confirm",
+                    "type": "Button",
+                    "name": "ConfirmModalButton",
+                    "styleId": "showcase-btn-primary",
+                    "slot": {
+                      "widthMode": "Fill",
+                      "width": 1,
+                      "heightMode": "Fill",
+                      "height": 1
+                    },
+                    "props": {
+                      "text": "Confirm Deploy"
+                    },
+                    "command": {
+                      "name": "confirmDeploy"
+                    },
+                    "behaviors": [
+                      {
+                        "type": "showcase.interactive-accent",
+                        "props": {
+                          "hoverScale": "1.03",
+                          "pressScale": "0.97",
+                          "accentHex": "#10B981FF"
+                        }
+                      }
+                    ]
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      }
+    ]
+  }
+}

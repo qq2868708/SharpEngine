@@ -335,7 +335,7 @@ public sealed class OverlayWidget : UiWidget
 
 public sealed class ScrollViewWidget : UiWidget
 {
-    private const float ScrollbarWidth = 8.0f;
+    private const float DefaultScrollbarWidth = 8.0f;
     private float ScrollXValue;
     private float ScrollYValue;
     private float ExtentWidth;
@@ -442,13 +442,22 @@ public sealed class ScrollViewWidget : UiWidget
             MathF.Min(Available.Height, MaxH));
     }
 
+    private float ResolveScrollbarWidth()
+    {
+        var TrackPart = ResolvePartStyle("scrollbarTrack");
+        var ThumbPart = ResolvePartStyle("scrollbarThumb");
+        var Size = TrackPart?.Size ?? ThumbPart?.Size ?? DefaultScrollbarWidth;
+        return Math.Clamp(Size, 4.0f, 24.0f);
+    }
+
     protected override void ArrangeCore(UiRect Bounds, UiRect ChildClip)
     {
         ScrollXValue = ClampScrollX(ScrollXValue);
         ScrollYValue = ClampScrollY(ScrollYValue);
 
         var HasVScroll = AllowVertical && ExtentHeight > Bounds.Height + 0.5f;
-        var ContentW = HasVScroll ? MathF.Max(0.0f, Bounds.Width - ScrollbarWidth - 2.0f) : Bounds.Width;
+        var BarWidth = ResolveScrollbarWidth();
+        var ContentW = HasVScroll ? MathF.Max(0.0f, Bounds.Width - BarWidth - 2.0f) : Bounds.Width;
         var VirtualW = AllowHorizontal ? MathF.Max(ContentW, ExtentWidth) : ContentW;
         var VirtualH = AllowVertical ? MathF.Max(Bounds.Height, ExtentHeight) : Bounds.Height;
 
@@ -475,15 +484,68 @@ public sealed class ScrollViewWidget : UiWidget
         base.PaintChildren(DrawList, CurrentClip);
         if (AllowVertical && ExtentHeight > ArrangedBounds.Height + 0.5f && ArrangedBounds.Height > 16.0f)
         {
+            var Theme = Host?.Theme ?? UiThemeTokens.DefaultDark;
+            var Fallback = UiThemeTokens.DefaultDark.Colors;
+            var Appearance = ResolveAppearance();
+            var TrackPart = ResolvePartStyle("scrollbarTrack");
+            var ThumbPart = ResolvePartStyle("scrollbarThumb");
+            var BarWidth = ResolveScrollbarWidth();
             var TrackRect = new UiRect(
-                ArrangedBounds.Right - ScrollbarWidth - 1.0f,
+                ArrangedBounds.Right - BarWidth - 1.0f,
                 ArrangedBounds.Y + 2.0f,
-                ScrollbarWidth,
+                BarWidth,
                 ArrangedBounds.Height - 4.0f);
-            DrawList.AddRoundedRectFilled(TrackRect, new UiColor(20, 26, 34, 160), UiCornerRadius.All(4.0f));
+            var DefaultTrackColor = Theme.ResolveColor("bg.input", Fallback["bg.input"]).MultiplyAlpha(0.75f);
+            PaintPartBox(
+                DrawList,
+                TrackRect,
+                TrackPart,
+                UiBrush.Solid(DefaultTrackColor),
+                UiColor.Transparent,
+                0.0f,
+                BarWidth * 0.5f,
+                Appearance.Opacity,
+                Host?.TextureResolver);
+
             var ThumbRect = ComputeVerticalThumbRect(TrackRect);
-            var ThumbColor = DraggingVerticalThumb ? new UiColor(115, 145, 178, 230) : new UiColor(84, 106, 132, 200);
-            DrawList.AddRoundedRectFilled(ThumbRect, ThumbColor, UiCornerRadius.All(4.0f));
+            var DefaultThumbColor = DraggingVerticalThumb
+                ? Theme.ResolveColor("accent.primary", Fallback["accent.primary"]).MultiplyAlpha(0.92f)
+                : Theme.ResolveColor("border.subtle", Fallback["border.subtle"]).MultiplyAlpha(0.88f);
+            if (ThumbPart is not null && DraggingVerticalThumb && ThumbPart.Background.HasValue)
+            {
+                var AccentColor = Theme.ResolveColor("accent.primary", Fallback["accent.primary"]);
+                var ActiveThumb = ThumbPart with
+                {
+                    Background = ThumbPart.Background.Value with
+                    {
+                        Color = UiColorUtilities.Lerp(ThumbPart.Background.Value.Color, AccentColor, 0.35f),
+                        EndColor = UiColorUtilities.Lerp(ThumbPart.Background.Value.EndColor, AccentColor, 0.35f),
+                    },
+                };
+                PaintPartBox(
+                    DrawList,
+                    ThumbRect,
+                    ActiveThumb,
+                    UiBrush.Solid(DefaultThumbColor),
+                    UiColor.Transparent,
+                    0.0f,
+                    BarWidth * 0.5f,
+                    Appearance.Opacity,
+                    Host?.TextureResolver);
+            }
+            else
+            {
+                PaintPartBox(
+                    DrawList,
+                    ThumbRect,
+                    ThumbPart,
+                    UiBrush.Solid(DefaultThumbColor),
+                    UiColor.Transparent,
+                    0.0f,
+                    BarWidth * 0.5f,
+                    Appearance.Opacity,
+                    Host?.TextureResolver);
+            }
         }
     }
 
@@ -508,10 +570,11 @@ public sealed class ScrollViewWidget : UiWidget
         {
             return false;
         }
+        var BarWidth = ResolveScrollbarWidth();
         var TrackRect = new UiRect(
-            ArrangedBounds.Right - ScrollbarWidth - 1.0f,
+            ArrangedBounds.Right - BarWidth - 1.0f,
             ArrangedBounds.Y + 2.0f,
-            ScrollbarWidth,
+            BarWidth,
             ArrangedBounds.Height - 4.0f);
         if (!TrackRect.Contains(X, Y))
         {
@@ -1005,18 +1068,19 @@ public sealed class SplitPanelWidget : UiWidget
         var PaneSizes = ComputePaneSizes(AxisTotal);
         HasActiveSplitter = true;
 
+        var EffectiveThickness = ResolveSplitterThickness();
         UiRect FirstRect;
         UiRect SecondRect;
         if (VerticalValue)
         {
             FirstRect = new UiRect(Content.X, Content.Y, Content.Width, PaneSizes.First);
-            SplitterRectValue = new UiRect(Content.X, Content.Y + PaneSizes.First, Content.Width, SplitterThicknessValue);
+            SplitterRectValue = new UiRect(Content.X, Content.Y + PaneSizes.First, Content.Width, EffectiveThickness);
             SecondRect = new UiRect(Content.X, SplitterRectValue.Bottom, Content.Width, PaneSizes.Second);
         }
         else
         {
             FirstRect = new UiRect(Content.X, Content.Y, PaneSizes.First, Content.Height);
-            SplitterRectValue = new UiRect(Content.X + PaneSizes.First, Content.Y, SplitterThicknessValue, Content.Height);
+            SplitterRectValue = new UiRect(Content.X + PaneSizes.First, Content.Y, EffectiveThickness, Content.Height);
             SecondRect = new UiRect(SplitterRectValue.Right, Content.Y, PaneSizes.Second, Content.Height);
         }
 
@@ -1033,43 +1097,88 @@ public sealed class SplitPanelWidget : UiWidget
             return;
         }
         var Theme = Host?.Theme ?? UiThemeTokens.DefaultDark;
-        UiColor BarColor;
-        if (DraggingSplitter || SplitterHovered)
+        var Fallback = UiThemeTokens.DefaultDark.Colors;
+        var BaseStyle = ResolveInteractiveStyle();
+        var SplitterPart = BaseStyle.GetPart("splitter");
+        var GripPart = BaseStyle.GetPart("grip");
+
+        UiBrush DefaultBarBrush;
+        if (DraggingSplitter)
         {
-            BarColor = Theme.Colors.TryGetValue("accent.primary", out var AccentColor)
-                ? AccentColor.MultiplyAlpha(0.75f)
-                : new UiColor(58, 167, 143, 190);
+            DefaultBarBrush = BaseStyle.Pressed?.Background
+                ?? UiBrush.Solid(Theme.ResolveColor("accent.primary", Fallback["accent.primary"]).MultiplyAlpha(0.85f));
+        }
+        else if (SplitterHovered)
+        {
+            DefaultBarBrush = BaseStyle.Hovered?.Background
+                ?? UiBrush.Solid(Theme.ResolveColor("accent.primary", Fallback["accent.primary"]).MultiplyAlpha(0.75f));
         }
         else
         {
-            BarColor = Theme.Colors.TryGetValue("border.subtle", out var SubtleColor)
-                ? SubtleColor.MultiplyAlpha(0.7f)
-                : new UiColor(55, 69, 86, 180);
+            DefaultBarBrush = UiBrush.Solid(Theme.ResolveColor("border.subtle", Fallback["border.subtle"]).MultiplyAlpha(0.7f));
         }
-        DrawList.AddRectFilled(SplitterRectValue, BarColor);
 
-        UiColor GripColor = Theme.Colors.TryGetValue("text.muted", out var MutedColor)
-            ? MutedColor
-            : new UiColor(132, 148, 166, 220);
+        var EffectiveSplitterPart = (DraggingSplitter || SplitterHovered) && SplitterPart is not null
+            ? SplitterPart with
+            {
+                Background = DraggingSplitter
+                    ? BaseStyle.Pressed?.Background ?? UiBrush.Solid(Theme.ResolveColor("accent.primary", Fallback["accent.primary"]).MultiplyAlpha(0.85f))
+                    : BaseStyle.Hovered?.Background ?? UiBrush.Solid(Theme.ResolveColor("accent.primary", Fallback["accent.primary"]).MultiplyAlpha(0.75f)),
+            }
+            : SplitterPart;
+        PaintPartBox(
+            DrawList,
+            SplitterRectValue,
+            EffectiveSplitterPart,
+            DefaultBarBrush,
+            UiColor.Transparent,
+            0.0f,
+            0.0f,
+            Appearance.Opacity,
+            Host?.TextureResolver);
+
+        var DefaultGripColor = Theme.ResolveColor("text.muted", Fallback["text.muted"]);
+        var GripThickness = Math.Clamp(
+            GripPart?.Size ?? 2.0f,
+            1.0f,
+            MathF.Max(1.0f, MathF.Min(SplitterRectValue.Width, SplitterRectValue.Height)));
         if (VerticalValue && SplitterRectValue.Width > 32.0f)
         {
             var GripW = MathF.Min(42.0f, SplitterRectValue.Width * 0.25f);
             var GripRect = new UiRect(
                 SplitterRectValue.X + (SplitterRectValue.Width - GripW) * 0.5f,
-                SplitterRectValue.Y + (SplitterRectValue.Height - 2.0f) * 0.5f,
+                SplitterRectValue.Y + (SplitterRectValue.Height - GripThickness) * 0.5f,
                 GripW,
-                2.0f);
-            DrawList.AddRoundedRectFilled(GripRect, GripColor, UiCornerRadius.All(1.0f));
+                GripThickness);
+            PaintPartBox(
+                DrawList,
+                GripRect,
+                GripPart,
+                UiBrush.Solid(DefaultGripColor),
+                UiColor.Transparent,
+                0.0f,
+                GripThickness * 0.5f,
+                Appearance.Opacity,
+                Host?.TextureResolver);
         }
         else if (!VerticalValue && SplitterRectValue.Height > 32.0f)
         {
             var GripH = MathF.Min(42.0f, SplitterRectValue.Height * 0.25f);
             var GripRect = new UiRect(
-                SplitterRectValue.X + (SplitterRectValue.Width - 2.0f) * 0.5f,
+                SplitterRectValue.X + (SplitterRectValue.Width - GripThickness) * 0.5f,
                 SplitterRectValue.Y + (SplitterRectValue.Height - GripH) * 0.5f,
-                2.0f,
+                GripThickness,
                 GripH);
-            DrawList.AddRoundedRectFilled(GripRect, GripColor, UiCornerRadius.All(1.0f));
+            PaintPartBox(
+                DrawList,
+                GripRect,
+                GripPart,
+                UiBrush.Solid(DefaultGripColor),
+                UiColor.Transparent,
+                0.0f,
+                GripThickness * 0.5f,
+                Appearance.Opacity,
+                Host?.TextureResolver);
         }
     }
 
@@ -1095,7 +1204,7 @@ public sealed class SplitPanelWidget : UiWidget
         }
         var Content = ArrangedBounds.Deflate(Padding);
         var AxisTotal = VerticalValue ? Content.Height : Content.Width;
-        DragUsableAxis = MathF.Max(1.0f, AxisTotal - SplitterThicknessValue);
+        DragUsableAxis = MathF.Max(1.0f, AxisTotal - ResolveSplitterThickness());
         DragStartAxis = VerticalValue ? Y : X;
         DragStartRatio = SplitRatioValue;
         DraggingSplitter = true;
@@ -1114,7 +1223,7 @@ public sealed class SplitPanelWidget : UiWidget
         var Delta = CurrentAxis - DragStartAxis;
         var Content = ArrangedBounds.Deflate(Padding);
         var AxisTotal = VerticalValue ? Content.Height : Content.Width;
-        var Usable = MathF.Max(1.0f, AxisTotal - SplitterThicknessValue);
+        var Usable = MathF.Max(1.0f, AxisTotal - ResolveSplitterThickness());
         var MinFirst = MathF.Min(MinFirstSizeValue, Usable);
         var MaxFirst = MathF.Max(MinFirst, Usable - MathF.Min(MinSecondSizeValue, Usable));
         var TargetFirst = Math.Clamp(DragStartRatio * Usable + Delta, MinFirst, MaxFirst);
@@ -1166,9 +1275,19 @@ public sealed class SplitPanelWidget : UiWidget
         return (First, Second);
     }
 
+    private float ResolveSplitterThickness()
+    {
+        var SplitterPart = ResolvePartStyle("splitter");
+        if (SplitterPart?.Size.HasValue == true)
+        {
+            return Math.Clamp(SplitterPart.Size.Value, 2.0f, 24.0f);
+        }
+        return SplitterThicknessValue;
+    }
+
     private (float First, float Second) ComputePaneSizes(float AxisTotal)
     {
-        var Usable = MathF.Max(0.0f, AxisTotal - SplitterThicknessValue);
+        var Usable = MathF.Max(0.0f, AxisTotal - ResolveSplitterThickness());
         var MinFirst = MathF.Min(MinFirstSizeValue, Usable);
         var MaxFirst = MathF.Max(MinFirst, Usable - MathF.Min(MinSecondSizeValue, Usable));
         var First = Math.Clamp(Usable * SplitRatioValue, MinFirst, MaxFirst);
@@ -1178,15 +1297,16 @@ public sealed class SplitPanelWidget : UiWidget
 
     private UiSize CombineMeasuredSizes(UiSize FirstSize, UiSize SecondSize)
     {
+        var Thickness = ResolveSplitterThickness();
         if (VerticalValue)
         {
             var Width = MathF.Max(FirstSize.Width, SecondSize.Width) + Padding.Horizontal;
-            var Height = FirstSize.Height + SecondSize.Height + SplitterThicknessValue + Padding.Vertical;
+            var Height = FirstSize.Height + SecondSize.Height + Thickness + Padding.Vertical;
             return new UiSize(Width, Height);
         }
         else
         {
-            var Width = FirstSize.Width + SecondSize.Width + SplitterThicknessValue + Padding.Horizontal;
+            var Width = FirstSize.Width + SecondSize.Width + Thickness + Padding.Horizontal;
             var Height = MathF.Max(FirstSize.Height, SecondSize.Height) + Padding.Vertical;
             return new UiSize(Width, Height);
         }

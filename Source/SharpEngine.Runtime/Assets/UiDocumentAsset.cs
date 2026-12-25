@@ -1092,7 +1092,7 @@ public sealed class UiDocumentAsset
             ParamOverrides = new Dictionary<string, string>(StringComparer.Ordinal);
             foreach (var Pair in OvObj)
             {
-                ParamOverrides[Pair.Key] = (Pair.Value as JsonValue)?.ToJsonString().Trim('"') ?? string.Empty;
+                ParamOverrides[Pair.Key] = ExtractScalarString(Pair.Value);
             }
         }
         var Min = (Obj["min"] as JsonValue)?.GetValue<double?>();

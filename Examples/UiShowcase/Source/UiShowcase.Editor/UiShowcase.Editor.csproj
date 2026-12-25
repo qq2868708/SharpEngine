@@ -1,0 +1,29 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net8.0</TargetFramework>
+    <AssemblyName>UiShowcase.Editor</AssemblyName>
+    <RootNamespace>UiShowcase.Editor</RootNamespace>
+    <SharpEngineModuleId>UiShowcase.Editor</SharpEngineModuleId>
+    <SharpEngineModuleType>Editor</SharpEngineModuleType>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+  </PropertyGroup>
+  <ItemGroup>
+    <Reference Include="SharpEngine.Runtime">
+      <HintPath>$(SharpEngineRuntimeApi)</HintPath>
+      <Private>false</Private>
+    </Reference>
+    <Reference Include="SharpEngine.Editor">
+      <HintPath>$(SharpEngineEditorApi)</HintPath>
+      <Private>false</Private>
+    </Reference>
+    <ProjectReference Include="..\UiShowcase.Runtime\UiShowcase.Runtime.csproj" />
+  </ItemGroup>
+  <Target Name="ValidateSharpEngineModule" BeforeTargets="PrepareForBuild"
+          Condition="'$(DesignTimeBuild)' != 'true'">
+    <Error Condition="'$(SharpEngineUnifiedBuild)' != 'true'"
+           Text="Direct Module builds are unsupported. Use Tools/SharpEngineProject.ps1 -Command Build." />
+    <Error Condition="'$(SharpEngineEditorApi)' == '' or !Exists('$(SharpEngineEditorApi)') or '$(SharpEngineRuntimeApi)' == '' or !Exists('$(SharpEngineRuntimeApi)')"
+           Text="SharpEngine managed APIs are missing. Use the SharpEngine project build command." />
+  </Target>
+</Project>

@@ -67,8 +67,8 @@ struct UiFontAtlas::Impl
     std::vector<FT_Face> FallbackFaces;
     std::unordered_map<uint64_t, NativeUiGlyphMetric> Glyphs;
     std::unordered_map<uint32_t, LineInfo> LineMetrics;
-    int CursorX = 2;
-    int CursorY = 2;
+    int CursorX = 4;
+    int CursorY = 4;
     int ShelfHeight = 0;
     bool Initialized = false;
 
@@ -155,8 +155,9 @@ struct UiFontAtlas::Impl
     {
         Glyphs.clear();
         std::fill(Pixels.begin(), Pixels.end(), 0);
-        CursorX = 2;
-        CursorY = 2;
+        UiFontAtlas::WriteWhiteBlock(Pixels);
+        CursorX = 4;
+        CursorY = 4;
         ShelfHeight = 0;
         ++Revision;
     }
@@ -203,7 +204,7 @@ struct UiFontAtlas::Impl
         {
             if (CursorX + GlyphW + 2 > AtlasDimension)
             {
-                CursorX = 2;
+                CursorX = 4;
                 CursorY += ShelfHeight + 2;
                 ShelfHeight = 0;
             }
@@ -258,12 +259,34 @@ UiFontAtlas& UiFontAtlas::Shared()
     return Instance;
 }
 
+void UiFontAtlas::WriteWhiteBlock(std::vector<uint8_t>& Pixels)
+{
+    const size_t RequiredBytes = static_cast<size_t>(AtlasDimension) * static_cast<size_t>(AtlasDimension) * 4;
+    if (Pixels.size() < RequiredBytes)
+    {
+        return;
+    }
+    for (int Row = 0; Row < WhiteBlockSize; ++Row)
+    {
+        for (int Col = 0; Col < WhiteBlockSize; ++Col)
+        {
+            const size_t Offset = (static_cast<size_t>(Row) * static_cast<size_t>(AtlasDimension) + static_cast<size_t>(Col)) * 4;
+            Pixels[Offset + 0] = 255;
+            Pixels[Offset + 1] = 255;
+            Pixels[Offset + 2] = 255;
+            Pixels[Offset + 3] = 255;
+        }
+    }
+}
+
 UiFontAtlas::UiFontAtlas()
 {
     State = std::make_unique<Impl>();
     WidthValue = AtlasDimension;
     HeightValue = AtlasDimension;
     AtlasPixels.resize(static_cast<size_t>(WidthValue) * HeightValue * 4, 0);
+    WriteWhiteBlock(AtlasPixels);
+    CurrentRevision = 1;
 }
 
 UiFontAtlas::~UiFontAtlas()

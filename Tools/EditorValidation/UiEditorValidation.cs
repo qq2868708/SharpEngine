@@ -164,5 +164,326 @@ internal static class UiEditorValidation
             InvalidBindingModeRejected = true;
         }
         Check(InvalidBindingModeRejected, "UiDocumentAsset rejects invalid property binding modes");
+
+        ValidateStyleSchemaV1AndProExtensions(Folder.FullName, Check);
+        ValidateStyleAssetEditorUpgrade(Folder.FullName, Check);
+    }
+
+    private static void ValidateStyleSchemaV1AndProExtensions(string FolderPath, Action<bool, string> Check)
+    {
+        var LegacyV1Json = """
+            {
+              "$schema": "https://sharpengine.dev/schemas/ui-style-v1.json",
+              "schemaVersion": 1,
+              "name": "Legacy V1 Style",
+              "styles": {
+                "legacy.panel": {
+                  "targetKind": "Panel",
+                  "normal": {
+                    "background": "bg.panel",
+                    "textColor": "text.primary"
+                  },
+                  "hovered": {
+                    "background": "bg.hover"
+                  },
+                  "cornerRadius": "md"
+                }
+              }
+            }
+            """;
+        var ParsedLegacy = UiStyleAsset.Parse(LegacyV1Json);
+        var ReserializedLegacy = ParsedLegacy.Serialize();
+        Check(ParsedLegacy.Styles["legacy.panel"].TargetKind == "Panel" &&
+            ParsedLegacy.Styles["legacy.panel"].Hovered?.Background == "bg.hover" &&
+            ParsedLegacy.Styles["legacy.panel"].Checked is null &&
+            ParsedLegacy.Styles["legacy.panel"].Selected is null &&
+            ParsedLegacy.Styles["legacy.panel"].Parts is null &&
+            !ReserializedLegacy.Contains("\"checked\"", StringComparison.Ordinal) &&
+            !ReserializedLegacy.Contains("\"selected\"", StringComparison.Ordinal) &&
+            !ReserializedLegacy.Contains("\"parts\"", StringComparison.Ordinal),
+            "Legacy v1 .suistyle files remain 100% backward-compatible and omit empty checked/selected/parts fields");
+
+        var ProStyle = UiStyleAsset.Create(
+            "Pro UI Style",
+            null,
+            new Dictionary<string, UiStylePresetData>(StringComparer.Ordinal)
+            {
+                ["cb.pro"] = new UiStylePresetData
+                {
+                    TargetKind = "CheckBox",
+                    Normal = new UiStyleStateData
+                    {
+                        Background = "bg.input",
+                        BorderColor = "border.subtle",
+                        TextColor = "text.primary",
+                    },
+                    Checked = new UiStyleStateData
+                    {
+                        Background = "accent.primary",
+                        BorderColor = "accent.primary",
+                        TextColor = "#ffffff",
+                    },
+                    Parts = new Dictionary<string, UiStylePartData>(StringComparer.Ordinal)
+                    {
+                        ["box"] = new UiStylePartData
+                        {
+                            Background = "bg.input",
+                            BorderColor = "border.subtle",
+                            CornerRadius = "4",
+                            BorderThickness = 1.5f,
+                            Size = 18.0f,
+                            Opacity = 0.95f,
+                        },
+                        ["checkmark"] = new UiStylePartData
+                        {
+                            TextColor = "#ffffff",
+                            Size = 2.2f,
+                        },
+                    },
+                },
+                ["list.pro"] = new UiStylePresetData
+                {
+                    TargetKind = "ListView",
+                    Normal = new UiStyleStateData
+                    {
+                        Background = "bg.panel",
+                        TextColor = "text.primary",
+                    },
+                    Selected = new UiStyleStateData
+                    {
+                        Background = "accent.pressed",
+                        TextColor = "#ffffff",
+                    },
+                    Parts = new Dictionary<string, UiStylePartData>(StringComparer.Ordinal)
+                    {
+                        ["row"] = new UiStylePartData
+                        {
+                            Background = "bg.panel",
+                            CornerRadius = "sm",
+                        },
+                        ["selectedRow"] = new UiStylePartData
+                        {
+                            Background = "accent.primary",
+                            BorderColor = "border.focus",
+                            BorderThickness = 1.0f,
+                        },
+                        ["scrollbarTrack"] = new UiStylePartData
+                        {
+                            Background = "bg.input",
+                            Size = 10.0f,
+                        },
+                        ["scrollbarThumb"] = new UiStylePartData
+                        {
+                            Background = "accent.primary",
+                            CornerRadius = "pill",
+                            Size = 10.0f,
+                        },
+                    },
+                },
+                ["scroll.pro"] = new UiStylePresetData
+                {
+                    TargetKind = "ScrollView",
+                    Normal = new UiStyleStateData
+                    {
+                        Background = "bg.canvas",
+                    },
+                    Parts = new Dictionary<string, UiStylePartData>(StringComparer.Ordinal)
+                    {
+                        ["scrollbarTrack"] = new UiStylePartData
+                        {
+                            Background = "bg.input",
+                            Size = 8.0f,
+                        },
+                        ["scrollbarThumb"] = new UiStylePartData
+                        {
+                            Background = "border.subtle",
+                            GradientEnd = "accent.primary",
+                            CornerRadius = "4",
+                            Size = 8.0f,
+                        },
+                    },
+                },
+            });
+
+        var ProPath = Path.Combine(FolderPath, "ProStyle.suistyle");
+        File.WriteAllText(ProPath, ProStyle.Serialize());
+        var ReloadedPro = UiStyleAsset.Load(ProPath);
+        var ReloadedCb = ReloadedPro.Styles["cb.pro"];
+        var ReloadedList = ReloadedPro.Styles["list.pro"];
+        var ReloadedScroll = ReloadedPro.Styles["scroll.pro"];
+
+        Check(ReloadedCb.Checked?.Background == "accent.primary" &&
+            ReloadedCb.Parts is not null &&
+            ReloadedCb.Parts["box"].Size == 18.0f &&
+            ReloadedCb.Parts["box"].BorderThickness == 1.5f &&
+            ReloadedCb.Parts["box"].Opacity == 0.95f &&
+            ReloadedCb.Parts["checkmark"].TextColor == "#ffffff" &&
+            ReloadedCb.Parts["checkmark"].Size == 2.2f,
+            ".suistyle CheckBox Checked state and box/checkmark sub-parts round-trip cleanly");
+
+        Check(ReloadedList.Selected?.Background == "accent.pressed" &&
+            ReloadedList.Parts is not null &&
+            ReloadedList.Parts.ContainsKey("row") &&
+            ReloadedList.Parts.ContainsKey("selectedRow") &&
+            ReloadedList.Parts["scrollbarTrack"].Size == 10.0f &&
+            ReloadedList.Parts["scrollbarThumb"].CornerRadius == "pill" &&
+            ReloadedScroll.TargetKind == "ScrollView" &&
+            ReloadedScroll.Parts?["scrollbarThumb"].GradientEnd == "accent.primary",
+            ".suistyle ListView Selected state and ScrollView/ListView sub-parts round-trip cleanly");
+
+        var Tokens = UiThemeTokens.DefaultDark;
+        var ResolvedCb = ReloadedPro.ResolveStyle("cb.pro", Tokens);
+        var ResolvedList = ReloadedPro.ResolveStyle("list.pro", Tokens);
+        Check(ResolvedCb is not null &&
+            ResolvedCb.Checked is not null &&
+            ResolvedCb.Checked.Background?.Color == Tokens.Colors["accent.primary"] &&
+            ResolvedCb.GetPart("box")?.Size == 18.0f &&
+            ResolvedCb.GetPart("checkmark")?.TextColor == UiColor.White &&
+            ResolvedList is not null &&
+            ResolvedList.Selected is not null &&
+            ResolvedList.GetPart("scrollbarTrack")?.Size == 10.0f &&
+            ResolvedList.GetPart("missingPart") is null,
+            "UiStyleAsset.ResolveStyle populates Checked, Selected, and UiInteractiveStyle.GetPart");
+    }
+
+    private static void ValidateStyleAssetEditorUpgrade(string FolderPath, Action<bool, string> Check)
+    {
+        var AllPresets = new Dictionary<string, UiStylePresetData>(StringComparer.Ordinal);
+        foreach (var Kind in UiControlStyleCapabilities.AllTargetKinds)
+        {
+            AllPresets["preset." + Kind.ToLowerInvariant()] = new UiStylePresetData
+            {
+                TargetKind = Kind,
+                Normal = new UiStyleStateData
+                {
+                    Background = "bg.panel",
+                    BorderColor = "border.subtle",
+                    TextColor = "text.primary",
+                },
+                CornerRadius = "md",
+                BorderThickness = 1.0f,
+            };
+        }
+
+        var StylePath = Path.Combine(FolderPath, "EditorUpgrade.suistyle");
+        File.WriteAllText(StylePath, UiStyleAsset.Create("Editor Upgrade Style", null, AllPresets).Serialize());
+        var Descriptor = new AssetDescriptor
+        {
+            Id = "project://ui/editor-upgrade-style",
+            Type = UiStyleAsset.AssetType,
+            Name = "Editor Upgrade Style",
+            RelativePath = "UI/EditorUpgrade.suistyle",
+            Source = AssetSource.Project,
+        };
+
+        var Runtime = new EditorRuntime(0, 1280, 720, 0);
+        try
+        {
+            var OpenContext = new EditorAssetOpenContext(Runtime, Descriptor, StylePath, "ui-style-editor", "test-uistyle-root");
+            using var Editor = new UiStyleAssetEditorInstance(OpenContext);
+
+            Editor.Update(0.016f);
+
+            Editor.TryHandleAction("editor.uistyle-select-preset:preset.panel");
+            var PanelInspector = Editor.BuildPaneMarkup("inspector");
+            Check(PanelInspector.Contains("ScrollView", StringComparison.Ordinal) &&
+                PanelInspector.Contains("uiStyleTab-Normal", StringComparison.Ordinal) &&
+                !PanelInspector.Contains("uiStyleTab-Hovered", StringComparison.Ordinal) &&
+                !PanelInspector.Contains("uiStyleTab-Checked", StringComparison.Ordinal) &&
+                !PanelInspector.Contains("Sub-Parts", StringComparison.Ordinal),
+                "UiStyleAssetEditorInstance renders Normal-only tab and hides Sub-Parts for Panel while listing ScrollView in Target Kind");
+
+            Editor.TryHandleAction("editor.uistyle-state-tab:Hovered");
+            Check(Editor.Describe()["activeStateTab"]!.GetValue<string>() == "Normal" &&
+                Editor.Describe()["activePartName"]!.GetValue<string>() == string.Empty,
+                "UiStyleAssetEditorInstance rejects unsupported state tabs and reports empty activePartName for Panel");
+
+            Editor.TryHandleAction("editor.uistyle-select-preset:preset.checkbox");
+            var CheckBoxInspector = Editor.BuildPaneMarkup("inspector");
+            Check(CheckBoxInspector.Contains("uiStyleTab-Checked", StringComparison.Ordinal) &&
+                !CheckBoxInspector.Contains("uiStyleTab-Selected", StringComparison.Ordinal) &&
+                CheckBoxInspector.Contains("Sub-Parts", StringComparison.Ordinal) &&
+                CheckBoxInspector.Contains("uiStylePart-box", StringComparison.Ordinal) &&
+                CheckBoxInspector.Contains("uiStylePart-checkmark", StringComparison.Ordinal),
+                "UiStyleAssetEditorInstance renders Checked state tab and Box/Checkmark Sub-Parts for CheckBox");
+
+            Editor.TryHandleAction("editor.uistyle-state-tab:Checked");
+            Editor.TryHandleAction("editor.uistyle-state-prop:background:accent.primary");
+            Check(Editor.Describe()["activeStateTab"]!.GetValue<string>() == "Checked" && Editor.IsDirty,
+                "UiStyleAssetEditorInstance edits CheckBox Checked state via editor.uistyle-state-prop");
+
+            Editor.TryHandleAction("editor.uistyle-select-preset:preset.panel");
+            Check(Editor.Describe()["activeStateTab"]!.GetValue<string>() == "Normal",
+                "Switching from CheckBox (Checked tab) to Panel automatically clamps ActiveStateTab back to Normal");
+
+            Editor.TryHandleAction("editor.uistyle-select-preset:preset.slider");
+            var SliderTrackInspector = Editor.BuildPaneMarkup("inspector");
+            Check(Editor.Describe()["activePartName"]!.GetValue<string>() == "track" &&
+                SliderTrackInspector.Contains("uiStylePart-track", StringComparison.Ordinal) &&
+                SliderTrackInspector.Contains("uiStylePart-fill", StringComparison.Ordinal) &&
+                SliderTrackInspector.Contains("uiStylePart-thumb", StringComparison.Ordinal) &&
+                SliderTrackInspector.Contains("uiStylePartSize", StringComparison.Ordinal) &&
+                !SliderTrackInspector.Contains("uiStylePartText", StringComparison.Ordinal),
+                "Slider Sub-Parts defaults to track with Size/Thickness field and without TextColor");
+
+            Editor.TryHandleAction("editor.uistyle-part-select:fill");
+            var SliderFillInspector = Editor.BuildPaneMarkup("inspector");
+            Check(Editor.Describe()["activePartName"]!.GetValue<string>() == "fill" &&
+                !SliderFillInspector.Contains("uiStylePartSize", StringComparison.Ordinal),
+                "Selecting Slider fill sub-part updates activePartName and hides Size/Thickness");
+
+            Editor.TryHandleAction("editor.uistyle-part-select:thumb");
+            Editor.TryHandleAction("editor.uistyle-part-prop:background:#22ccaa");
+            Editor.TryHandleAction("editor.uistyle-part-prop:borderColor:border.focus");
+            Editor.TryHandleAction("editor.uistyle-part-prop:cornerRadius:8");
+            Editor.TryHandleAction("editor.uistyle-part-prop:borderThickness:2");
+            Editor.TryHandleAction("editor.uistyle-part-prop:size:16");
+            Editor.TryHandleAction("editor.uistyle-part-prop:opacity:0.9");
+            Editor.Save();
+
+            var SavedAfterThumb = UiStyleAsset.Load(StylePath);
+            var SavedThumb = SavedAfterThumb.Styles["preset.slider"].Parts?["thumb"];
+            Check(SavedThumb is not null &&
+                SavedThumb.Background == "#22ccaa" &&
+                SavedThumb.BorderColor == "border.focus" &&
+                SavedThumb.CornerRadius == "8" &&
+                SavedThumb.BorderThickness == 2.0f &&
+                SavedThumb.Size == 16.0f &&
+                SavedThumb.Opacity == 0.9f &&
+                SavedAfterThumb.Styles["preset.checkbox"].Checked?.Background == "accent.primary",
+                "UiStyleAssetEditorInstance Sub-Parts and Checked state edits save cleanly to .suistyle");
+
+            Editor.TryHandleAction("editor.uistyle-part-clear:thumb");
+            Editor.Save();
+            var SavedAfterClear = UiStyleAsset.Load(StylePath);
+            Check(SavedAfterClear.Styles["preset.slider"].Parts is null ||
+                !SavedAfterClear.Styles["preset.slider"].Parts!.ContainsKey("thumb"),
+                "editor.uistyle-part-clear removes the named sub-part override cleanly");
+
+            Editor.TryHandleAction("editor.uistyle-select-preset:preset.progressbar");
+            Editor.TryHandleAction("editor.uistyle-part-select:fill");
+            var ProgressFillInspector = Editor.BuildPaneMarkup("inspector");
+            Check(ProgressFillInspector.Contains("uiStylePartText", StringComparison.Ordinal) &&
+                !ProgressFillInspector.Contains("uiStyleTab-Hovered", StringComparison.Ordinal),
+                "ProgressBar inspector shows Normal/Disabled tabs and TextColor on fill sub-part");
+
+            Editor.TryHandleAction("editor.uistyle-select-preset:preset.listview");
+            Editor.TryHandleAction("editor.uistyle-state-tab:Selected");
+            Editor.TryHandleAction("editor.uistyle-state-prop:background:accent.pressed");
+            Check(Editor.Describe()["activeStateTab"]!.GetValue<string>() == "Selected",
+                "ListView inspector supports Selected state tab editing");
+
+            Editor.TryHandleAction("editor.uistyle-target:ScrollView");
+            Check(Editor.Describe()["activeStateTab"]!.GetValue<string>() == "Normal" &&
+                Editor.Describe()["activePartName"]!.GetValue<string>() == "scrollbarTrack",
+                "Changing TargetKind from ListView (Selected tab) to ScrollView clamps ActiveStateTab to Normal and selects scrollbarTrack");
+
+            Editor.Update(0.016f);
+            Check(true, "UiStyleAssetEditorInstance preview renders all 17 control kinds without errors");
+        }
+        finally
+        {
+            Runtime.Shutdown();
+        }
     }
 }

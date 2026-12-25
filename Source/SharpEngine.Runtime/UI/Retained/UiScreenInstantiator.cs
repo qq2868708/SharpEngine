@@ -118,6 +118,51 @@ public sealed class UiScreenInstance : IDisposable
 
 public sealed class UiScreenInstantiator
 {
+    private sealed class StyleCatalog
+    {
+        public Dictionary<string, UiInteractiveStyle> Resolved
+        {
+            get;
+        } = new(StringComparer.Ordinal);
+
+        public Dictionary<string, UiStylePresetData> Presets
+        {
+            get;
+        } = new(StringComparer.Ordinal);
+
+        public StyleCatalog Clone()
+        {
+            var Copy = new StyleCatalog();
+            foreach (var Pair in Resolved)
+            {
+                Copy.Resolved[Pair.Key] = Pair.Value;
+            }
+            foreach (var Pair in Presets)
+            {
+                Copy.Presets[Pair.Key] = Pair.Value;
+            }
+            return Copy;
+        }
+
+        public StyleCatalog ResolveForTheme(UiThemeTokens Theme)
+        {
+            var Rebound = new StyleCatalog();
+            foreach (var Pair in Presets)
+            {
+                Rebound.Presets[Pair.Key] = Pair.Value;
+                Rebound.Resolved[Pair.Key] = UiStyleAsset.ToInteractiveStyle(Pair.Key, Pair.Value, Theme);
+            }
+            foreach (var Pair in Resolved)
+            {
+                if (!Rebound.Resolved.ContainsKey(Pair.Key))
+                {
+                    Rebound.Resolved[Pair.Key] = Pair.Value;
+                }
+            }
+            return Rebound;
+        }
+    }
+
     private sealed class DocumentBuildScope
     {
         public Dictionary<string, UiWidget> LocalWidgetsById
@@ -257,7 +302,7 @@ public sealed class UiScreenInstantiator
     private UiWidget BuildNode(
         UiWidgetNode Node,
         UiThemeTokens Theme,
-        Dictionary<string, UiInteractiveStyle> Styles,
+        StyleCatalog Styles,
         IUiBindingDataSource DataSource,
         UiBindingSession Session,
         IReadOnlyDictionary<string, UiWidget>? WidgetSlots,
@@ -397,7 +442,7 @@ public sealed class UiScreenInstantiator
     private UiWidget InstantiateWidgetUse(
         UiWidgetNode Node,
         UiThemeTokens ParentTheme,
-        Dictionary<string, UiInteractiveStyle> ParentStyles,
+        StyleCatalog ParentStyles,
         IUiBindingDataSource ParentSource,
         UiBindingSession Session,
         IReadOnlyDictionary<string, UiWidget>? WidgetSlots,
@@ -450,10 +495,17 @@ public sealed class UiScreenInstantiator
             var Theme = string.IsNullOrWhiteSpace(ChildDoc.Theme)
                 ? ParentTheme
                 : LoadTheme(ChildDoc.Theme, Diagnostics);
-            var MergedStyles = new Dictionary<string, UiInteractiveStyle>(ParentStyles, StringComparer.Ordinal);
-            foreach (var Pair in LoadStyles(ChildDoc.Styles, Theme, Diagnostics))
+            var MergedStyles = ReferenceEquals(Theme, ParentTheme)
+                ? ParentStyles.Clone()
+                : ParentStyles.ResolveForTheme(Theme);
+            var ChildStyles = LoadStyles(ChildDoc.Styles, Theme, Diagnostics);
+            foreach (var Pair in ChildStyles.Resolved)
             {
-                MergedStyles[Pair.Key] = Pair.Value;
+                MergedStyles.Resolved[Pair.Key] = Pair.Value;
+            }
+            foreach (var Pair in ChildStyles.Presets)
+            {
+                MergedStyles.Presets[Pair.Key] = Pair.Value;
             }
 
             var MergedParams = new Dictionary<string, string>(
@@ -688,7 +740,7 @@ public sealed class UiScreenInstantiator
     private UiWidget InstantiateIf(
         UiWidgetNode Node,
         UiThemeTokens Theme,
-        Dictionary<string, UiInteractiveStyle> Styles,
+        StyleCatalog Styles,
         IUiBindingDataSource DataSource,
         UiBindingSession Session,
         IReadOnlyDictionary<string, UiWidget>? WidgetSlots,
@@ -748,7 +800,7 @@ public sealed class UiScreenInstantiator
     private UiWidget InstantiateRepeat(
         UiWidgetNode Node,
         UiThemeTokens Theme,
-        Dictionary<string, UiInteractiveStyle> Styles,
+        StyleCatalog Styles,
         IUiBindingDataSource DataSource,
         UiBindingSession Session,
         IReadOnlyDictionary<string, UiWidget>? WidgetSlots,
@@ -798,6 +850,10 @@ public sealed class UiScreenInstantiator
             {
                 return;
             }
+            var ActiveTheme = HostStack.Host?.Theme ?? Theme;
+            var ActiveStyles = ReferenceEquals(ActiveTheme, Theme)
+                ? Styles
+                : Styles.ResolveForTheme(ActiveTheme);
             var Index = 0;
             foreach (var Item in Sequence)
             {
@@ -806,8 +862,8 @@ public sealed class UiScreenInstantiator
                 {
                     var Child = BuildNode(
                         Node.Children[C],
-                        Theme,
-                        Styles,
+                        ActiveTheme,
+                        ActiveStyles,
                         ItemSource,
                         Session,
                         WidgetSlots,
@@ -836,7 +892,7 @@ public sealed class UiScreenInstantiator
     private UiWidget InstantiateListView(
         UiWidgetNode Node,
         UiThemeTokens Theme,
-        Dictionary<string, UiInteractiveStyle> Styles,
+        StyleCatalog Styles,
         IUiBindingDataSource DataSource,
         UiBindingSession Session,
         IReadOnlyDictionary<string, UiWidget>? WidgetSlots,
@@ -867,12 +923,16 @@ public sealed class UiScreenInstantiator
             var TemplateNode = Node.Children[0];
             ListWidget.ItemFactory = (Index, Item) =>
             {
+                var ActiveTheme = ListWidget.Host?.Theme ?? Theme;
+                var ActiveStyles = ReferenceEquals(ActiveTheme, Theme)
+                    ? Styles
+                    : Styles.ResolveForTheme(ActiveTheme);
                 var ItemSource = new UiItemDataSource(DataSource, Item, Index);
                 using var RowSession = new UiBindingSession(null, ItemSource);
                 var RowWidget = BuildNode(
                     TemplateNode,
-                    Theme,
-                    Styles,
+                    ActiveTheme,
+                    ActiveStyles,
                     ItemSource,
                     RowSession,
                     WidgetSlots,
@@ -1173,7 +1233,7 @@ public sealed class UiScreenInstantiator
         UiWidget Widget,
         UiWidgetNode Node,
         UiThemeTokens Theme,
-        Dictionary<string, UiInteractiveStyle> Styles,
+        StyleCatalog Styles,
         List<UiInstantiationDiagnostic> Diagnostics)
     {
         Widget.Id = Node.Id;
@@ -1193,9 +1253,17 @@ public sealed class UiScreenInstantiator
         if (!string.IsNullOrWhiteSpace(Node.StyleId))
         {
             UiInteractiveStyle? ResolvedStyle;
-            if (Styles.TryGetValue(Node.StyleId, out ResolvedStyle))
+            if (Styles.Resolved.TryGetValue(Node.StyleId, out ResolvedStyle))
             {
-                Widget.Style = ResolvedStyle;
+                UiStylePresetData? RawPreset;
+                if (Styles.Presets.TryGetValue(Node.StyleId, out RawPreset) && RawPreset is not null)
+                {
+                    Widget.SetBoundStyle(Node.StyleId, RawPreset, ResolvedStyle, Theme);
+                }
+                else
+                {
+                    Widget.Style = ResolvedStyle;
+                }
             }
             else
             {
@@ -1208,7 +1276,7 @@ public sealed class UiScreenInstantiator
         }
         if (Node.LocalStyle is not null)
         {
-            Widget.LocalStyle = Node.LocalStyle.ToOverrides(Theme);
+            Widget.SetBoundLocalStyle(Node.LocalStyle, Node.LocalStyle.ToOverrides(Theme), Theme);
         }
     }
 
@@ -1737,12 +1805,12 @@ public sealed class UiScreenInstantiator
         }
     }
 
-    private Dictionary<string, UiInteractiveStyle> LoadStyles(
+    private StyleCatalog LoadStyles(
         IReadOnlyList<string> StyleIds,
         UiThemeTokens Theme,
         List<UiInstantiationDiagnostic> Diagnostics)
     {
-        var Merged = new Dictionary<string, UiInteractiveStyle>(StringComparer.Ordinal);
+        var Merged = new StyleCatalog();
         for (var I = 0; I < StyleIds.Count; I++)
         {
             var StyleUri = StyleIds[I];
@@ -1770,7 +1838,8 @@ public sealed class UiScreenInstantiator
             }
             foreach (var Pair in Asset.Styles)
             {
-                Merged[Pair.Key] = UiStyleAsset.ToInteractiveStyle(Pair.Key, Pair.Value, Theme);
+                Merged.Presets[Pair.Key] = Pair.Value;
+                Merged.Resolved[Pair.Key] = UiStyleAsset.ToInteractiveStyle(Pair.Key, Pair.Value, Theme);
             }
         }
         return Merged;
@@ -1800,7 +1869,16 @@ public sealed class UiScreenInstantiator
             var P = Doc.Parameters[I];
             if (P.DefaultValue is not null)
             {
-                Map[P.Name] = P.DefaultValue.ToJsonString().Trim('"');
+                var DefaultVal = P.DefaultValue as JsonValue;
+                string? StrVal = null;
+                if (DefaultVal is not null && DefaultVal.TryGetValue<string>(out StrVal) && StrVal is not null)
+                {
+                    Map[P.Name] = StrVal;
+                }
+                else
+                {
+                    Map[P.Name] = P.DefaultValue.ToJsonString().Trim('"');
+                }
             }
         }
         return Map;

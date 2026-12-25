@@ -1,0 +1,57 @@
+{
+  "$schema": "https://sharpengine.dev/schemas/ui-theme-v1.json",
+  "schemaVersion": 1,
+  "name": "Showcase Daylight Paper Theme",
+  "colors": {
+    "bg.canvas": "#E9EFF6EB",
+    "bg.panel": "#F8FAFCF7",
+    "bg.elevated": "#FFFFFFFF",
+    "bg.card": "#FFFFFFFA",
+    "bg.cardEnd": "#F1F5F9FA",
+    "bg.header": "#FFFFFFFF",
+    "bg.headerEnd": "#E8F0F8FF",
+    "bg.input": "#EEF3F9FF",
+    "bg.hover": "#DCE7F4FF",
+    "bg.pressed": "#C8D9EDFF",
+    "bg.disabled": "#E2E8F0CC",
+    "bg.slot": "#F1F6FCFF",
+    "bg.badge": "#E0F2FEFF",
+    "border.subtle": "#C2D1E3FF",
+    "border.accent": "#0284C788",
+    "border.focus": "#0284C7FF",
+    "text.primary": "#0F172AFF",
+    "text.secondary": "#334155FF",
+    "text.muted": "#64748BFF",
+    "text.onAccent": "#FFFFFFFF",
+    "accent.primary": "#0284C7FF",
+    "accent.secondary": "#D97706FF",
+    "accent.hover": "#0369A1FF",
+    "accent.pressed": "#075985FF",
+    "danger": "#E11D48FF",
+    "warning": "#D97706FF",
+    "success": "#059669FF",
+    "shadow.card": "#0F172A2E"
+  },
+  "fontSizes": {
+    "xs": 11.0,
+    "sm": 12.5,
+    "md": 14.0,
+    "lg": 18.0,
+    "xl": 24.0,
+    "2xl": 28.0
+  },
+  "radii": {
+    "none": 0.0,
+    "sm": 4.0,
+    "md": 8.0,
+    "lg": 12.0,
+    "pill": 999.0
+  },
+  "spacing": {
+    "xs": 4.0,
+    "sm": 8.0,
+    "md": 12.0,
+    "lg": 16.0,
+    "xl": 24.0
+  }
+}

@@ -1,0 +1,57 @@
+{
+  "$schema": "https://sharpengine.dev/schemas/ui-theme-v1.json",
+  "schemaVersion": 1,
+  "name": "Showcase Cyber Dark Theme",
+  "colors": {
+    "bg.canvas": "#070C15E6",
+    "bg.panel": "#0F1726F2",
+    "bg.elevated": "#162236FA",
+    "bg.card": "#101B2DF0",
+    "bg.cardEnd": "#0B1320F2",
+    "bg.header": "#132238F5",
+    "bg.headerEnd": "#0C1524F5",
+    "bg.input": "#0A111EFF",
+    "bg.hover": "#1D304AFF",
+    "bg.pressed": "#122136FF",
+    "bg.disabled": "#0D131ECC",
+    "bg.slot": "#0D1829F0",
+    "bg.badge": "#13293EFF",
+    "border.subtle": "#243650FF",
+    "border.accent": "#22D3EE88",
+    "border.focus": "#38BDF8FF",
+    "text.primary": "#F1F5F9FF",
+    "text.secondary": "#A5B8D0FF",
+    "text.muted": "#6E85A3FF",
+    "text.onAccent": "#06111CFF",
+    "accent.primary": "#22D3EEFF",
+    "accent.secondary": "#F59E0BFF",
+    "accent.hover": "#67E8F9FF",
+    "accent.pressed": "#0891B2FF",
+    "danger": "#F43F5EFF",
+    "warning": "#F59E0BFF",
+    "success": "#10B981FF",
+    "shadow.card": "#00000099"
+  },
+  "fontSizes": {
+    "xs": 11.0,
+    "sm": 12.5,
+    "md": 14.0,
+    "lg": 18.0,
+    "xl": 24.0,
+    "2xl": 28.0
+  },
+  "radii": {
+    "none": 0.0,
+    "sm": 4.0,
+    "md": 8.0,
+    "lg": 12.0,
+    "pill": 999.0
+  },
+  "spacing": {
+    "xs": 4.0,
+    "sm": 8.0,
+    "md": 12.0,
+    "lg": 16.0,
+    "xl": 24.0
+  }
+}

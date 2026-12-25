@@ -486,6 +486,8 @@ struct NativeUiCanvasSurface::Impl
         }
 
         std::vector<int> Remapped(Vertices.size(), -1);
+        std::vector<uint32_t> RemapStamp(Vertices.size(), 0);
+        uint32_t CurrentStamp = 0;
         std::vector<Rml::Vertex> SliceVertices;
         std::vector<int> SliceIndices;
         Compiled.reserve(Commands.size());
@@ -499,7 +501,12 @@ struct NativeUiCanvasSurface::Impl
             {
                 SliceVertices.clear();
                 SliceIndices.clear();
-                std::fill(Remapped.begin(), Remapped.end(), -1);
+                ++CurrentStamp;
+                if (CurrentStamp == 0)
+                {
+                    std::fill(RemapStamp.begin(), RemapStamp.end(), 0u);
+                    CurrentStamp = 1;
+                }
                 const size_t End = static_cast<size_t>(Cmd.IndexOffset) + static_cast<size_t>(Cmd.IndexCount);
                 for (size_t Pos = static_cast<size_t>(Cmd.IndexOffset); Pos < End; ++Pos)
                 {
@@ -508,12 +515,18 @@ struct NativeUiCanvasSurface::Impl
                     {
                         continue;
                     }
-                    int Mapped = Remapped[SrcIndex];
-                    if (Mapped < 0)
+                    const size_t SrcPos = static_cast<size_t>(SrcIndex);
+                    int Mapped = -1;
+                    if (RemapStamp[SrcPos] == CurrentStamp)
+                    {
+                        Mapped = Remapped[SrcPos];
+                    }
+                    else
                     {
                         Mapped = static_cast<int>(SliceVertices.size());
-                        Remapped[SrcIndex] = Mapped;
-                        SliceVertices.push_back(Vertices[SrcIndex]);
+                        RemapStamp[SrcPos] = CurrentStamp;
+                        Remapped[SrcPos] = Mapped;
+                        SliceVertices.push_back(Vertices[SrcPos]);
                     }
                     SliceIndices.push_back(Mapped);
                 }

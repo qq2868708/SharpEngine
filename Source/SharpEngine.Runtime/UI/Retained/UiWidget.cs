@@ -1,3 +1,5 @@
+using SharpEngine.Assets;
+
 namespace SharpEngine.UI;
 
 internal readonly record struct UiResolvedAppearance(
@@ -26,6 +28,10 @@ public abstract class UiWidget
     private UiLayoutSlot SlotValue = UiLayoutSlot.Default;
     private UiInteractiveStyle? StyleValue;
     private UiLocalStyleOverrides LocalStyleValue = UiLocalStyleOverrides.Empty;
+    private string? BoundStyleIdValue;
+    private UiStylePresetData? BoundStylePresetValue;
+    private UiWidgetLocalStyleData? BoundLocalStyleSourceValue;
+    private UiThemeTokens? AppliedThemeValue;
 
     protected UiWidget(string Tag, string Role)
     {
@@ -136,6 +142,8 @@ public abstract class UiWidget
         }
         set
         {
+            BoundStyleIdValue = null;
+            BoundStylePresetValue = null;
             if (!Equals(StyleValue, value))
             {
                 StyleValue = value;
@@ -152,6 +160,7 @@ public abstract class UiWidget
         }
         set
         {
+            BoundLocalStyleSourceValue = null;
             var Next = value ?? UiLocalStyleOverrides.Empty;
             if (!Equals(LocalStyleValue, Next))
             {
@@ -159,6 +168,98 @@ public abstract class UiWidget
                 InvalidateLayout();
             }
         }
+    }
+
+    internal string? BoundStyleId
+    {
+        get
+        {
+            return BoundStyleIdValue;
+        }
+    }
+
+    internal UiStylePresetData? BoundStylePreset
+    {
+        get
+        {
+            return BoundStylePresetValue;
+        }
+    }
+
+    internal UiWidgetLocalStyleData? BoundLocalStyleSource
+    {
+        get
+        {
+            return BoundLocalStyleSourceValue;
+        }
+    }
+
+    internal UiThemeTokens? AppliedTheme
+    {
+        get
+        {
+            return AppliedThemeValue;
+        }
+    }
+
+    internal void SetBoundStyle(
+        string StyleId,
+        UiStylePresetData Preset,
+        UiInteractiveStyle Resolved,
+        UiThemeTokens Theme)
+    {
+        BoundStyleIdValue = StyleId;
+        BoundStylePresetValue = Preset;
+        AppliedThemeValue = Theme;
+        if (!Equals(StyleValue, Resolved))
+        {
+            StyleValue = Resolved;
+            InvalidateLayout();
+        }
+    }
+
+    internal void SetBoundLocalStyle(
+        UiWidgetLocalStyleData Source,
+        UiLocalStyleOverrides Resolved,
+        UiThemeTokens Theme)
+    {
+        BoundLocalStyleSourceValue = Source;
+        AppliedThemeValue = Theme;
+        var Next = Resolved ?? UiLocalStyleOverrides.Empty;
+        if (!Equals(LocalStyleValue, Next))
+        {
+            LocalStyleValue = Next;
+            InvalidateLayout();
+        }
+    }
+
+    protected virtual void OnThemeChanged(UiThemeTokens Theme)
+    {
+    }
+
+    internal void ReapplyThemeRecursive(UiThemeTokens Theme)
+    {
+        ArgumentNullException.ThrowIfNull(Theme);
+        ReapplyThemeSelf(Theme);
+        for (var I = 0; I < ChildList.Count; I++)
+        {
+            ChildList[I].ReapplyThemeRecursive(Theme);
+        }
+    }
+
+    private void ReapplyThemeSelf(UiThemeTokens Theme)
+    {
+        if (BoundStylePresetValue is not null)
+        {
+            var StyleId = BoundStyleIdValue ?? StyleValue?.StyleId ?? string.Empty;
+            StyleValue = UiStyleAsset.ToInteractiveStyle(StyleId, BoundStylePresetValue, Theme);
+        }
+        if (BoundLocalStyleSourceValue is not null)
+        {
+            LocalStyleValue = BoundLocalStyleSourceValue.ToOverrides(Theme);
+        }
+        AppliedThemeValue = Theme;
+        OnThemeChanged(Theme);
     }
 
     public IReadOnlyList<string> Classes
@@ -787,20 +888,76 @@ public abstract class UiWidget
         }
     }
 
+    internal virtual bool IsVisualChecked()
+    {
+        return false;
+    }
+
+    internal virtual bool IsVisualSelected()
+    {
+        return false;
+    }
+
+    internal UiPartStyle? ResolvePartStyle(string PartName)
+    {
+        return ResolveInteractiveStyle().GetPart(PartName);
+    }
+
     internal UiInteractiveStyle ResolveInteractiveStyle()
     {
-        return StyleValue ?? UiBuiltInStyles.ResolveForKind(Tag);
+        return StyleValue ?? UiBuiltInStyles.ResolveForKind(Tag, Host?.Theme ?? AppliedThemeValue);
     }
 
     internal UiResolvedAppearance ResolveAppearance()
     {
         var BaseStyle = ResolveInteractiveStyle();
-        var Theme = Host?.Theme ?? UiThemeTokens.DefaultDark;
+        var Theme = Host?.Theme ?? AppliedThemeValue ?? UiThemeTokens.DefaultDark;
+        var FallbackColors = UiThemeTokens.DefaultDark.Colors;
 
         var NormalBg = BaseStyle.Normal.Background ?? UiBrush.None;
         var NormalBorder = BaseStyle.Normal.BorderColor ?? UiColor.Transparent;
-        var NormalText = BaseStyle.Normal.TextColor ?? Theme.Colors["text.primary"];
+        var NormalText = BaseStyle.Normal.TextColor ?? Theme.ResolveColor("text.primary", FallbackColors["text.primary"]);
         var Opacity = BaseStyle.Normal.Opacity ?? 1.0f;
+
+        if (IsVisualChecked() && BaseStyle.Checked is not null)
+        {
+            if (BaseStyle.Checked.Background.HasValue)
+            {
+                NormalBg = BaseStyle.Checked.Background.Value;
+            }
+            if (BaseStyle.Checked.BorderColor.HasValue)
+            {
+                NormalBorder = BaseStyle.Checked.BorderColor.Value;
+            }
+            if (BaseStyle.Checked.TextColor.HasValue)
+            {
+                NormalText = BaseStyle.Checked.TextColor.Value;
+            }
+            if (BaseStyle.Checked.Opacity.HasValue)
+            {
+                Opacity *= BaseStyle.Checked.Opacity.Value;
+            }
+        }
+
+        if (IsVisualSelected() && BaseStyle.Selected is not null)
+        {
+            if (BaseStyle.Selected.Background.HasValue)
+            {
+                NormalBg = BaseStyle.Selected.Background.Value;
+            }
+            if (BaseStyle.Selected.BorderColor.HasValue)
+            {
+                NormalBorder = BaseStyle.Selected.BorderColor.Value;
+            }
+            if (BaseStyle.Selected.TextColor.HasValue)
+            {
+                NormalText = BaseStyle.Selected.TextColor.Value;
+            }
+            if (BaseStyle.Selected.Opacity.HasValue)
+            {
+                Opacity *= BaseStyle.Selected.Opacity.Value;
+            }
+        }
 
         if (HoverBlend > 0.0f && BaseStyle.Hovered is not null)
         {
@@ -918,7 +1075,57 @@ public abstract class UiWidget
             TextAlignment: LocalStyleValue.TextAlignment ?? UiTextAlignment.Left,
             VerticalAlignment: LocalStyleValue.VerticalAlignment ?? UiVerticalAlignment.Center,
             TextOverflow: LocalStyleValue.TextOverflow ?? UiTextOverflow.Ellipsis,
-            AccentColor: LocalStyleValue.AccentColor ?? Theme.Colors["accent.primary"]);
+            AccentColor: LocalStyleValue.AccentColor ?? Theme.ResolveColor("accent.primary", FallbackColors["accent.primary"]));
+    }
+
+    internal static UiBrush MultiplyBrushAlpha(UiBrush Brush, float Alpha)
+    {
+        if (Alpha >= 0.999f || Brush.Kind == UiBrushKind.None)
+        {
+            return Brush;
+        }
+        return Brush with
+        {
+            Color = Brush.Color.MultiplyAlpha(Alpha),
+            EndColor = Brush.EndColor.MultiplyAlpha(Alpha),
+        };
+    }
+
+    internal static void PaintPartBox(
+        UiCanvasDrawList DrawList,
+        UiRect Bounds,
+        UiPartStyle? Part,
+        UiBrush FallbackFill,
+        UiColor FallbackBorderColor,
+        float FallbackBorderThickness,
+        float FallbackCornerRadius,
+        float OpacityMultiplier,
+        Func<string, (int TextureId, int Width, int Height)>? ResolveTexture = null)
+    {
+        if (Bounds.Width <= 0.0f || Bounds.Height <= 0.0f)
+        {
+            return;
+        }
+        var EffectiveOpacity = Math.Clamp(OpacityMultiplier * (Part?.Opacity ?? 1.0f), 0.0f, 1.0f);
+        if (EffectiveOpacity <= 0.001f)
+        {
+            return;
+        }
+        var Radius = UiCornerRadius.All(MathF.Max(0.0f, Part?.CornerRadius ?? FallbackCornerRadius));
+        var Fill = Part?.Background ?? FallbackFill;
+        if (Fill.Kind != UiBrushKind.None)
+        {
+            DrawList.AddBrushFilled(Bounds, MultiplyBrushAlpha(Fill, EffectiveOpacity), Radius, ResolveTexture);
+        }
+        var BorderColor = Part?.BorderColor ?? FallbackBorderColor;
+        var BorderThickness = Part?.BorderThickness ?? (Part?.BorderColor.HasValue == true && FallbackBorderThickness <= 0.0f ? 1.0f : FallbackBorderThickness);
+        if (BorderThickness > 0.0f && BorderColor.A > 0)
+        {
+            DrawList.AddRoundedRectBorder(
+                Bounds,
+                new UiBorderSpec(BorderThickness, BorderColor.MultiplyAlpha(EffectiveOpacity)),
+                Radius);
+        }
     }
 
     internal static void PaintStyledBox(
@@ -976,6 +1183,10 @@ public abstract class UiWidget
         for (var I = 0; I < ChildList.Count; I++)
         {
             ChildList[I].AttachHostRecursive(NewHost);
+        }
+        if (NewHost is not null && !ReferenceEquals(AppliedThemeValue, NewHost.Theme))
+        {
+            ReapplyThemeSelf(NewHost.Theme);
         }
     }
 

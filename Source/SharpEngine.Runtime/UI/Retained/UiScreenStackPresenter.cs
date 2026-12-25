@@ -5,7 +5,7 @@ namespace SharpEngine.UI;
 
 /// <summary>Manages mounted <see cref="UiScreenInstance"/> layers for a <see cref="UiHost"/>
 /// without resetting lower layers when menus, modals, or overlays are pushed or popped.</summary>
-internal sealed class UiScreenStackPresenter : IDisposable
+public sealed class UiScreenStackPresenter : IDisposable
 {
     private sealed class MountedScreenEntry : IDisposable
     {
@@ -174,6 +174,7 @@ internal sealed class UiScreenStackPresenter : IDisposable
         },
     };
     private readonly List<StackLayerSlotWidget> StackLayerWrappers = new();
+    private UiThemeTokens? LastAppliedDocumentTheme;
     private bool ModalBlockingActive;
 
     public UiScreenStackPresenter(UiHost Host)
@@ -318,6 +319,7 @@ internal sealed class UiScreenStackPresenter : IDisposable
     public void Clear()
     {
         ModalBlockingActive = false;
+        LastAppliedDocumentTheme = null;
         DetachCompositionContainers();
         Host.ReferenceSize = null;
         Host.Root = null;
@@ -336,8 +338,14 @@ internal sealed class UiScreenStackPresenter : IDisposable
     private void ComposeHostTree(List<MountedScreenEntry> OrderedMounted)
     {
         var Primary = OrderedMounted[0];
-        var Top = OrderedMounted[OrderedMounted.Count - 1];
-        Host.Theme = Top.Instance.Theme;
+        if (LastAppliedDocumentTheme is null || ReferenceEquals(Host.Theme, LastAppliedDocumentTheme))
+        {
+            if (!ReferenceEquals(Host.Theme, Primary.Instance.Theme))
+            {
+                Host.SetTheme(Primary.Instance.Theme);
+            }
+            LastAppliedDocumentTheme = Primary.Instance.Theme;
+        }
         Host.ReferenceSize = Primary.Document.ReferenceSize;
 
         ModalBlockingActive = false;

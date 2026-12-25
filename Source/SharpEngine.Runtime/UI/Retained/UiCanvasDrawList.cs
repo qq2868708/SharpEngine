@@ -7,12 +7,17 @@ namespace SharpEngine.UI;
 
 public sealed unsafe class UiCanvasDrawList
 {
+    private const int FontAtlasTextureId = -1;
+    private const float WhitePixelUv = 1.5f / 2048.0f;
+
     private readonly record struct CanvasTransform(float OffsetX, float OffsetY, float Scale);
 
     private readonly List<NativeUiVertex> Vertices = new(1024);
     private readonly List<int> Indices = new(2048);
     private readonly List<NativeUiDrawCommand> Commands = new(64);
     private readonly List<string> ViewportSlots = new();
+    private readonly List<Vector2> ScratchOuter = new(64);
+    private readonly List<Vector2> ScratchInner = new(64);
     private readonly Stack<UiRect> ClipStack = new();
     private readonly Stack<CanvasTransform> TransformStack = new();
     private readonly Stack<float> OpacityStack = new();
@@ -86,6 +91,22 @@ public sealed unsafe class UiCanvasDrawList
         }
     }
 
+    internal int VertexCount
+    {
+        get
+        {
+            return Vertices.Count;
+        }
+    }
+
+    internal int IndexCount
+    {
+        get
+        {
+            return Indices.Count;
+        }
+    }
+
     public void PushClip(UiRect ClipRect)
     {
         var Physical = TransformRect(ClipRect);
@@ -127,12 +148,12 @@ public sealed unsafe class UiCanvasDrawList
         {
             return;
         }
-        EnsureDrawCommand(0);
+        EnsureDrawCommand(FontAtlasTextureId);
         var BaseVertex = Vertices.Count;
-        EmitVertex(Rect.X, Rect.Y, 0.0f, 0.0f, Color);
-        EmitVertex(Rect.Right, Rect.Y, 1.0f, 0.0f, Color);
-        EmitVertex(Rect.Right, Rect.Bottom, 1.0f, 1.0f, Color);
-        EmitVertex(Rect.X, Rect.Bottom, 0.0f, 1.0f, Color);
+        EmitVertex(Rect.X, Rect.Y, WhitePixelUv, WhitePixelUv, Color);
+        EmitVertex(Rect.Right, Rect.Y, WhitePixelUv, WhitePixelUv, Color);
+        EmitVertex(Rect.Right, Rect.Bottom, WhitePixelUv, WhitePixelUv, Color);
+        EmitVertex(Rect.X, Rect.Bottom, WhitePixelUv, WhitePixelUv, Color);
         AddQuadIndices(BaseVertex);
     }
 
@@ -195,15 +216,15 @@ public sealed unsafe class UiCanvasDrawList
         var Rbr = Math.Clamp(Radius.BottomRight, 0.0f, HalfMin);
         var Rbl = Math.Clamp(Radius.BottomLeft, 0.0f, HalfMin);
 
-        EnsureDrawCommand(0);
+        EnsureDrawCommand(FontAtlasTextureId);
         const int CornerSegments = 6;
-        var Perimeter = new List<Vector2>(CornerSegments * 4 + 4);
-        AppendCornerArc(Perimeter, Rect.X + Rtl, Rect.Y + Rtl, Rtl, MathF.PI, MathF.PI * 1.5f, CornerSegments);
-        AppendCornerArc(Perimeter, Rect.Right - Rtr, Rect.Y + Rtr, Rtr, MathF.PI * 1.5f, MathF.PI * 2.0f, CornerSegments);
-        AppendCornerArc(Perimeter, Rect.Right - Rbr, Rect.Bottom - Rbr, Rbr, 0.0f, MathF.PI * 0.5f, CornerSegments);
-        AppendCornerArc(Perimeter, Rect.X + Rbl, Rect.Bottom - Rbl, Rbl, MathF.PI * 0.5f, MathF.PI, CornerSegments);
+        ScratchOuter.Clear();
+        AppendCornerArc(ScratchOuter, Rect.X + Rtl, Rect.Y + Rtl, Rtl, MathF.PI, MathF.PI * 1.5f, CornerSegments);
+        AppendCornerArc(ScratchOuter, Rect.Right - Rtr, Rect.Y + Rtr, Rtr, MathF.PI * 1.5f, MathF.PI * 2.0f, CornerSegments);
+        AppendCornerArc(ScratchOuter, Rect.Right - Rbr, Rect.Bottom - Rbr, Rbr, 0.0f, MathF.PI * 0.5f, CornerSegments);
+        AppendCornerArc(ScratchOuter, Rect.X + Rbl, Rect.Bottom - Rbl, Rbl, MathF.PI * 0.5f, MathF.PI, CornerSegments);
 
-        if (Perimeter.Count < 3)
+        if (ScratchOuter.Count < 3)
         {
             return;
         }
@@ -211,20 +232,18 @@ public sealed unsafe class UiCanvasDrawList
         var CenterX = Rect.X + Rect.Width * 0.5f;
         var CenterY = Rect.Y + Rect.Height * 0.5f;
         var CenterIndex = Vertices.Count;
-        EmitVertex(CenterX, CenterY, 0.5f, 0.5f, Color);
+        EmitVertex(CenterX, CenterY, WhitePixelUv, WhitePixelUv, Color);
 
         var FirstPerimeter = Vertices.Count;
-        for (var I = 0; I < Perimeter.Count; I++)
+        for (var I = 0; I < ScratchOuter.Count; I++)
         {
-            var Pt = Perimeter[I];
-            var U = (Pt.X - Rect.X) / Rect.Width;
-            var V = (Pt.Y - Rect.Y) / Rect.Height;
-            EmitVertex(Pt.X, Pt.Y, U, V, Color);
+            var Pt = ScratchOuter[I];
+            EmitVertex(Pt.X, Pt.Y, WhitePixelUv, WhitePixelUv, Color);
         }
 
-        for (var I = 0; I < Perimeter.Count; I++)
+        for (var I = 0; I < ScratchOuter.Count; I++)
         {
-            var Next = (I + 1) % Perimeter.Count;
+            var Next = (I + 1) % ScratchOuter.Count;
             Indices.Add(CenterIndex);
             Indices.Add(FirstPerimeter + I);
             Indices.Add(FirstPerimeter + Next);
@@ -253,14 +272,14 @@ public sealed unsafe class UiCanvasDrawList
             return UiColorUtilities.Lerp(StartColor, EndColor, T);
         }
 
-        EnsureDrawCommand(0);
+        EnsureDrawCommand(FontAtlasTextureId);
         if (Radius.IsZero)
         {
             var Base = Vertices.Count;
-            EmitVertex(Rect.X, Rect.Y, 0.0f, 0.0f, ColorAt(0.0f, 0.0f));
-            EmitVertex(Rect.Right, Rect.Y, 1.0f, 0.0f, ColorAt(1.0f, 0.0f));
-            EmitVertex(Rect.Right, Rect.Bottom, 1.0f, 1.0f, ColorAt(1.0f, 1.0f));
-            EmitVertex(Rect.X, Rect.Bottom, 0.0f, 1.0f, ColorAt(0.0f, 1.0f));
+            EmitVertex(Rect.X, Rect.Y, WhitePixelUv, WhitePixelUv, ColorAt(0.0f, 0.0f));
+            EmitVertex(Rect.Right, Rect.Y, WhitePixelUv, WhitePixelUv, ColorAt(1.0f, 0.0f));
+            EmitVertex(Rect.Right, Rect.Bottom, WhitePixelUv, WhitePixelUv, ColorAt(1.0f, 1.0f));
+            EmitVertex(Rect.X, Rect.Bottom, WhitePixelUv, WhitePixelUv, ColorAt(0.0f, 1.0f));
             AddQuadIndices(Base);
             return;
         }
@@ -272,25 +291,30 @@ public sealed unsafe class UiCanvasDrawList
         var Rbl = Math.Clamp(Radius.BottomLeft, 0.0f, HalfMin);
 
         const int CornerSegments = 6;
-        var Perimeter = new List<Vector2>(CornerSegments * 4 + 4);
-        AppendCornerArc(Perimeter, Rect.X + Rtl, Rect.Y + Rtl, Rtl, MathF.PI, MathF.PI * 1.5f, CornerSegments);
-        AppendCornerArc(Perimeter, Rect.Right - Rtr, Rect.Y + Rtr, Rtr, MathF.PI * 1.5f, MathF.PI * 2.0f, CornerSegments);
-        AppendCornerArc(Perimeter, Rect.Right - Rbr, Rect.Bottom - Rbr, Rbr, 0.0f, MathF.PI * 0.5f, CornerSegments);
-        AppendCornerArc(Perimeter, Rect.X + Rbl, Rect.Bottom - Rbl, Rbl, MathF.PI * 0.5f, MathF.PI, CornerSegments);
+        ScratchOuter.Clear();
+        AppendCornerArc(ScratchOuter, Rect.X + Rtl, Rect.Y + Rtl, Rtl, MathF.PI, MathF.PI * 1.5f, CornerSegments);
+        AppendCornerArc(ScratchOuter, Rect.Right - Rtr, Rect.Y + Rtr, Rtr, MathF.PI * 1.5f, MathF.PI * 2.0f, CornerSegments);
+        AppendCornerArc(ScratchOuter, Rect.Right - Rbr, Rect.Bottom - Rbr, Rbr, 0.0f, MathF.PI * 0.5f, CornerSegments);
+        AppendCornerArc(ScratchOuter, Rect.X + Rbl, Rect.Bottom - Rbl, Rbl, MathF.PI * 0.5f, MathF.PI, CornerSegments);
+
+        if (ScratchOuter.Count < 3)
+        {
+            return;
+        }
 
         var CenterIndex = Vertices.Count;
-        EmitVertex(Rect.X + Rect.Width * 0.5f, Rect.Y + Rect.Height * 0.5f, 0.5f, 0.5f, ColorAt(0.5f, 0.5f));
+        EmitVertex(Rect.X + Rect.Width * 0.5f, Rect.Y + Rect.Height * 0.5f, WhitePixelUv, WhitePixelUv, ColorAt(0.5f, 0.5f));
         var FirstPerimeter = Vertices.Count;
-        for (var I = 0; I < Perimeter.Count; I++)
+        for (var I = 0; I < ScratchOuter.Count; I++)
         {
-            var Pt = Perimeter[I];
-            var U = (Pt.X - Rect.X) / Rect.Width;
-            var V = (Pt.Y - Rect.Y) / Rect.Height;
-            EmitVertex(Pt.X, Pt.Y, U, V, ColorAt(U, V));
+            var Pt = ScratchOuter[I];
+            var Nx = (Pt.X - Rect.X) / Rect.Width;
+            var Ny = (Pt.Y - Rect.Y) / Rect.Height;
+            EmitVertex(Pt.X, Pt.Y, WhitePixelUv, WhitePixelUv, ColorAt(Nx, Ny));
         }
-        for (var I = 0; I < Perimeter.Count; I++)
+        for (var I = 0; I < ScratchOuter.Count; I++)
         {
-            var Next = (I + 1) % Perimeter.Count;
+            var Next = (I + 1) % ScratchOuter.Count;
             Indices.Add(CenterIndex);
             Indices.Add(FirstPerimeter + I);
             Indices.Add(FirstPerimeter + Next);
@@ -332,35 +356,35 @@ public sealed unsafe class UiCanvasDrawList
         var Rbl = Math.Clamp(Radius.BottomLeft, 0.0f, HalfMin);
 
         const int Segments = 6;
-        var Outer = new List<Vector2>(Segments * 4 + 4);
-        AppendCornerArc(Outer, Rect.X + Rtl, Rect.Y + Rtl, Rtl, MathF.PI, MathF.PI * 1.5f, Segments);
-        AppendCornerArc(Outer, Rect.Right - Rtr, Rect.Y + Rtr, Rtr, MathF.PI * 1.5f, MathF.PI * 2.0f, Segments);
-        AppendCornerArc(Outer, Rect.Right - Rbr, Rect.Bottom - Rbr, Rbr, 0.0f, MathF.PI * 0.5f, Segments);
-        AppendCornerArc(Outer, Rect.X + Rbl, Rect.Bottom - Rbl, Rbl, MathF.PI * 0.5f, MathF.PI, Segments);
+        ScratchOuter.Clear();
+        AppendCornerArc(ScratchOuter, Rect.X + Rtl, Rect.Y + Rtl, Rtl, MathF.PI, MathF.PI * 1.5f, Segments);
+        AppendCornerArc(ScratchOuter, Rect.Right - Rtr, Rect.Y + Rtr, Rtr, MathF.PI * 1.5f, MathF.PI * 2.0f, Segments);
+        AppendCornerArc(ScratchOuter, Rect.Right - Rbr, Rect.Bottom - Rbr, Rbr, 0.0f, MathF.PI * 0.5f, Segments);
+        AppendCornerArc(ScratchOuter, Rect.X + Rbl, Rect.Bottom - Rbl, Rbl, MathF.PI * 0.5f, MathF.PI, Segments);
 
-        var Inner = new List<Vector2>(Segments * 4 + 4);
+        ScratchInner.Clear();
         var InnerRect = new UiRect(Rect.X + T, Rect.Y + T, MathF.Max(0.0f, Rect.Width - T * 2.0f), MathF.Max(0.0f, Rect.Height - T * 2.0f));
         var IHalfMin = MathF.Min(InnerRect.Width, InnerRect.Height) * 0.5f;
         var Irtl = Math.Clamp(MathF.Max(0.0f, Rtl - T), 0.0f, IHalfMin);
         var Irtr = Math.Clamp(MathF.Max(0.0f, Rtr - T), 0.0f, IHalfMin);
         var Irbr = Math.Clamp(MathF.Max(0.0f, Rbr - T), 0.0f, IHalfMin);
         var Irbl = Math.Clamp(MathF.Max(0.0f, Rbl - T), 0.0f, IHalfMin);
-        AppendCornerArc(Inner, InnerRect.X + Irtl, InnerRect.Y + Irtl, Irtl, MathF.PI, MathF.PI * 1.5f, Segments);
-        AppendCornerArc(Inner, InnerRect.Right - Irtr, InnerRect.Y + Irtr, Irtr, MathF.PI * 1.5f, MathF.PI * 2.0f, Segments);
-        AppendCornerArc(Inner, InnerRect.Right - Irbr, InnerRect.Bottom - Irbr, Irbr, 0.0f, MathF.PI * 0.5f, Segments);
-        AppendCornerArc(Inner, InnerRect.X + Irbl, InnerRect.Bottom - Irbl, Irbl, MathF.PI * 0.5f, MathF.PI, Segments);
+        AppendCornerArc(ScratchInner, InnerRect.X + Irtl, InnerRect.Y + Irtl, Irtl, MathF.PI, MathF.PI * 1.5f, Segments);
+        AppendCornerArc(ScratchInner, InnerRect.Right - Irtr, InnerRect.Y + Irtr, Irtr, MathF.PI * 1.5f, MathF.PI * 2.0f, Segments);
+        AppendCornerArc(ScratchInner, InnerRect.Right - Irbr, InnerRect.Bottom - Irbr, Irbr, 0.0f, MathF.PI * 0.5f, Segments);
+        AppendCornerArc(ScratchInner, InnerRect.X + Irbl, InnerRect.Bottom - Irbl, Irbl, MathF.PI * 0.5f, MathF.PI, Segments);
 
-        var Count = Math.Min(Outer.Count, Inner.Count);
+        var Count = Math.Min(ScratchOuter.Count, ScratchInner.Count);
         if (Count < 3)
         {
             return;
         }
-        EnsureDrawCommand(0);
+        EnsureDrawCommand(FontAtlasTextureId);
         var Base = Vertices.Count;
         for (var I = 0; I < Count; I++)
         {
-            EmitVertex(Outer[I].X, Outer[I].Y, 0.0f, 0.0f, Border.Color);
-            EmitVertex(Inner[I].X, Inner[I].Y, 0.0f, 0.0f, Border.Color);
+            EmitVertex(ScratchOuter[I].X, ScratchOuter[I].Y, WhitePixelUv, WhitePixelUv, Border.Color);
+            EmitVertex(ScratchInner[I].X, ScratchInner[I].Y, WhitePixelUv, WhitePixelUv, Border.Color);
         }
         for (var I = 0; I < Count; I++)
         {
@@ -486,13 +510,297 @@ public sealed unsafe class UiCanvasDrawList
             return;
         }
         var Normal = new Vector2(-Delta.Y, Delta.X) * (Thickness * 0.5f / Length);
-        EnsureDrawCommand(0);
+        EnsureDrawCommand(FontAtlasTextureId);
         var Base = Vertices.Count;
-        EmitVertex(Start.X + Normal.X, Start.Y + Normal.Y, 0.0f, 0.0f, Color);
-        EmitVertex(End.X + Normal.X, End.Y + Normal.Y, 1.0f, 0.0f, Color);
-        EmitVertex(End.X - Normal.X, End.Y - Normal.Y, 1.0f, 1.0f, Color);
-        EmitVertex(Start.X - Normal.X, Start.Y - Normal.Y, 0.0f, 1.0f, Color);
+        EmitVertex(Start.X + Normal.X, Start.Y + Normal.Y, WhitePixelUv, WhitePixelUv, Color);
+        EmitVertex(End.X + Normal.X, End.Y + Normal.Y, WhitePixelUv, WhitePixelUv, Color);
+        EmitVertex(End.X - Normal.X, End.Y - Normal.Y, WhitePixelUv, WhitePixelUv, Color);
+        EmitVertex(Start.X - Normal.X, Start.Y - Normal.Y, WhitePixelUv, WhitePixelUv, Color);
         AddQuadIndices(Base);
+    }
+
+    public void AddCircleFilled(Vector2 Center, float Radius, UiColor Color, int Segments = 0)
+    {
+        if (!float.IsFinite(Center.X) || !float.IsFinite(Center.Y) || !float.IsFinite(Radius) ||
+            Radius <= 0.0f || Color.A == 0)
+        {
+            return;
+        }
+        var SegmentCount = Segments > 0
+            ? Math.Clamp(Segments, 3, 256)
+            : Math.Clamp((int)MathF.Ceiling(2.0f * MathF.PI * Radius * CurrentTransform.Scale / 3.0f), 12, 96);
+
+        EnsureDrawCommand(FontAtlasTextureId);
+        var CenterIndex = Vertices.Count;
+        EmitVertex(Center.X, Center.Y, WhitePixelUv, WhitePixelUv, Color);
+
+        var FirstRim = Vertices.Count;
+        var AngleStep = (2.0f * MathF.PI) / SegmentCount;
+        for (var I = 0; I < SegmentCount; I++)
+        {
+            var Angle = I * AngleStep;
+            EmitVertex(
+                Center.X + MathF.Cos(Angle) * Radius,
+                Center.Y + MathF.Sin(Angle) * Radius,
+                WhitePixelUv,
+                WhitePixelUv,
+                Color);
+        }
+
+        for (var I = 0; I < SegmentCount; I++)
+        {
+            var Next = (I + 1) % SegmentCount;
+            Indices.Add(CenterIndex);
+            Indices.Add(FirstRim + I);
+            Indices.Add(FirstRim + Next);
+            ActiveCommand.IndexCount += 3;
+        }
+    }
+
+    public void AddArcStroke(
+        Vector2 Center,
+        float Radius,
+        float StartAngleDegrees,
+        float SweepAngleDegrees,
+        float Thickness,
+        UiColor Color,
+        int Segments = 0,
+        bool RoundCaps = false)
+    {
+        if (!float.IsFinite(Center.X) || !float.IsFinite(Center.Y) ||
+            !float.IsFinite(Radius) || !float.IsFinite(StartAngleDegrees) ||
+            !float.IsFinite(SweepAngleDegrees) || !float.IsFinite(Thickness) ||
+            Radius <= 0.0f || Thickness <= 0.0f || MathF.Abs(SweepAngleDegrees) <= 1e-4f || Color.A == 0)
+        {
+            return;
+        }
+
+        var ClampedSweep = Math.Clamp(SweepAngleDegrees, -360.0f, 360.0f);
+        var AbsSweep = MathF.Abs(ClampedSweep);
+        var HalfThickness = Thickness * 0.5f;
+        var InnerR = MathF.Max(0.0f, Radius - HalfThickness);
+        var OuterR = Radius + HalfThickness;
+        if (OuterR <= InnerR + 1e-5f)
+        {
+            return;
+        }
+
+        var StartRad = StartAngleDegrees * (MathF.PI / 180.0f);
+        var SweepRad = ClampedSweep * (MathF.PI / 180.0f);
+        var AbsSweepRad = MathF.Abs(SweepRad);
+        var StepCount = Segments > 0
+            ? Math.Clamp(Segments, 2, 256)
+            : Math.Clamp(
+                (int)MathF.Ceiling(OuterR * AbsSweepRad * CurrentTransform.Scale / 3.0f),
+                Math.Max(4, (int)MathF.Ceiling(AbsSweep / 15.0f)),
+                96);
+
+        EnsureDrawCommand(FontAtlasTextureId);
+        if (InnerR <= 1e-5f)
+        {
+            var CenterIndex = Vertices.Count;
+            EmitVertex(Center.X, Center.Y, WhitePixelUv, WhitePixelUv, Color);
+            var FirstOuter = Vertices.Count;
+            for (var I = 0; I <= StepCount; I++)
+            {
+                var Angle = StartRad + SweepRad * (I / (float)StepCount);
+                EmitVertex(
+                    Center.X + MathF.Cos(Angle) * OuterR,
+                    Center.Y + MathF.Sin(Angle) * OuterR,
+                    WhitePixelUv,
+                    WhitePixelUv,
+                    Color);
+            }
+            for (var I = 0; I < StepCount; I++)
+            {
+                Indices.Add(CenterIndex);
+                if (SweepRad >= 0.0f)
+                {
+                    Indices.Add(FirstOuter + I);
+                    Indices.Add(FirstOuter + I + 1);
+                }
+                else
+                {
+                    Indices.Add(FirstOuter + I + 1);
+                    Indices.Add(FirstOuter + I);
+                }
+                ActiveCommand.IndexCount += 3;
+            }
+        }
+        else
+        {
+            var BaseVertex = Vertices.Count;
+            for (var I = 0; I <= StepCount; I++)
+            {
+                var Angle = StartRad + SweepRad * (I / (float)StepCount);
+                var Cos = MathF.Cos(Angle);
+                var Sin = MathF.Sin(Angle);
+                EmitVertex(Center.X + Cos * OuterR, Center.Y + Sin * OuterR, WhitePixelUv, WhitePixelUv, Color);
+                EmitVertex(Center.X + Cos * InnerR, Center.Y + Sin * InnerR, WhitePixelUv, WhitePixelUv, Color);
+            }
+
+            for (var I = 0; I < StepCount; I++)
+            {
+                var O0 = BaseVertex + I * 2;
+                var I0 = O0 + 1;
+                var O1 = O0 + 2;
+                var I1 = O0 + 3;
+                if (SweepRad >= 0.0f)
+                {
+                    Indices.Add(O0);
+                    Indices.Add(O1);
+                    Indices.Add(I1);
+                    Indices.Add(O0);
+                    Indices.Add(I1);
+                    Indices.Add(I0);
+                }
+                else
+                {
+                    Indices.Add(O0);
+                    Indices.Add(I1);
+                    Indices.Add(O1);
+                    Indices.Add(O0);
+                    Indices.Add(I0);
+                    Indices.Add(I1);
+                }
+                ActiveCommand.IndexCount += 6;
+            }
+        }
+
+        if (RoundCaps && AbsSweep < 359.5f && HalfThickness > 0.25f)
+        {
+            var StartCap = new Vector2(Center.X + MathF.Cos(StartRad) * Radius, Center.Y + MathF.Sin(StartRad) * Radius);
+            var EndRad = StartRad + SweepRad;
+            var EndCap = new Vector2(Center.X + MathF.Cos(EndRad) * Radius, Center.Y + MathF.Sin(EndRad) * Radius);
+            AddCircleFilled(StartCap, HalfThickness, Color);
+            AddCircleFilled(EndCap, HalfThickness, Color);
+        }
+    }
+
+    public void AddSectorFilled(
+        Vector2 Center,
+        float Radius,
+        float StartAngleDegrees,
+        float SweepAngleDegrees,
+        UiColor Color,
+        int Segments = 0)
+    {
+        if (!float.IsFinite(Center.X) || !float.IsFinite(Center.Y) ||
+            !float.IsFinite(Radius) || !float.IsFinite(StartAngleDegrees) ||
+            !float.IsFinite(SweepAngleDegrees) ||
+            Radius <= 0.0f || MathF.Abs(SweepAngleDegrees) <= 1e-4f || Color.A == 0)
+        {
+            return;
+        }
+        var AbsSweep = MathF.Abs(SweepAngleDegrees);
+        if (AbsSweep >= 359.99f)
+        {
+            AddCircleFilled(Center, Radius, Color, Segments);
+            return;
+        }
+
+        var StartRad = StartAngleDegrees * (MathF.PI / 180.0f);
+        var SweepRad = SweepAngleDegrees * (MathF.PI / 180.0f);
+        var AbsSweepRad = MathF.Abs(SweepRad);
+        var StepCount = Segments > 0
+            ? Math.Clamp(Segments, 2, 256)
+            : Math.Clamp(
+                (int)MathF.Ceiling(Radius * AbsSweepRad * CurrentTransform.Scale / 3.0f),
+                Math.Max(4, (int)MathF.Ceiling(AbsSweep / 15.0f)),
+                96);
+
+        EnsureDrawCommand(FontAtlasTextureId);
+        var CenterIndex = Vertices.Count;
+        EmitVertex(Center.X, Center.Y, WhitePixelUv, WhitePixelUv, Color);
+        var FirstRim = Vertices.Count;
+        for (var I = 0; I <= StepCount; I++)
+        {
+            var Angle = StartRad + SweepRad * (I / (float)StepCount);
+            EmitVertex(
+                Center.X + MathF.Cos(Angle) * Radius,
+                Center.Y + MathF.Sin(Angle) * Radius,
+                WhitePixelUv,
+                WhitePixelUv,
+                Color);
+        }
+
+        for (var I = 0; I < StepCount; I++)
+        {
+            Indices.Add(CenterIndex);
+            if (SweepRad >= 0.0f)
+            {
+                Indices.Add(FirstRim + I);
+                Indices.Add(FirstRim + I + 1);
+            }
+            else
+            {
+                Indices.Add(FirstRim + I + 1);
+                Indices.Add(FirstRim + I);
+            }
+            ActiveCommand.IndexCount += 3;
+        }
+    }
+
+    public void AddConvexPolyFilled(ReadOnlySpan<Vector2> Points, UiColor Color)
+    {
+        if (Points.Length < 3 || Color.A == 0)
+        {
+            return;
+        }
+        for (var I = 0; I < Points.Length; I++)
+        {
+            if (!float.IsFinite(Points[I].X) || !float.IsFinite(Points[I].Y))
+            {
+                return;
+            }
+        }
+        var P0 = Points[0];
+        var HasValidTriangle = false;
+        for (var I = 1; I < Points.Length - 1; I++)
+        {
+            var P1 = Points[I];
+            var P2 = Points[I + 1];
+            var Cross = (P1.X - P0.X) * (P2.Y - P0.Y) - (P1.Y - P0.Y) * (P2.X - P0.X);
+            if (MathF.Abs(Cross) >= 1e-5f)
+            {
+                HasValidTriangle = true;
+                break;
+            }
+        }
+        if (!HasValidTriangle)
+        {
+            return;
+        }
+
+        EnsureDrawCommand(FontAtlasTextureId);
+        var BaseVertex = Vertices.Count;
+        for (var I = 0; I < Points.Length; I++)
+        {
+            EmitVertex(Points[I].X, Points[I].Y, WhitePixelUv, WhitePixelUv, Color);
+        }
+
+        for (var I = 1; I < Points.Length - 1; I++)
+        {
+            var P1 = Points[I];
+            var P2 = Points[I + 1];
+            var Cross = (P1.X - P0.X) * (P2.Y - P0.Y) - (P1.Y - P0.Y) * (P2.X - P0.X);
+            if (MathF.Abs(Cross) < 1e-5f)
+            {
+                continue;
+            }
+            Indices.Add(BaseVertex);
+            if (Cross > 0.0f)
+            {
+                Indices.Add(BaseVertex + I);
+                Indices.Add(BaseVertex + I + 1);
+            }
+            else
+            {
+                Indices.Add(BaseVertex + I + 1);
+                Indices.Add(BaseVertex + I);
+            }
+            ActiveCommand.IndexCount += 3;
+        }
     }
 
     public void AddPolyline(ReadOnlySpan<Vector2> Points, UiColor Color, float Thickness = 1.0f, bool Closed = false)
@@ -576,7 +884,7 @@ public sealed unsafe class UiCanvasDrawList
             _ => DrawBounds.Y + (DrawBounds.Height - TotalHeight) * 0.5f,
         };
 
-        EnsureDrawCommand(-1);
+        EnsureDrawCommand(FontAtlasTextureId);
         for (var LineIndex = 0; LineIndex < Layout.Lines.Count; LineIndex++)
         {
             var Line = Layout.Lines[LineIndex];

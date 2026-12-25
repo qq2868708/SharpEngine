@@ -1,0 +1,30 @@
+{
+  "$schema": "https://sharpengine.dev/schemas/project-v3.json",
+  "schemaVersion": 3,
+  "projectId": "ui-showcase",
+  "displayName": "Retained UI Showcase",
+  "renderBackends": "Both",
+  "targets": [
+    "Editor",
+    "Game"
+  ],
+  "engine": {
+    "id": "SharpEngine",
+    "version": "0.2.0-dev",
+    "association": "SharpEngine",
+    "manifest": "engine.json"
+  },
+  "modules": [
+    "Source/UiShowcase.Runtime/UiShowcase.Runtime.csproj",
+    "Source/UiShowcase.Editor/UiShowcase.Editor.csproj"
+  ],
+  "plugins": [],
+  "disabledPlugins": [],
+  "assets": {
+    "manifest": "Content/Assets/assets.json",
+    "root": "Content/Assets"
+  },
+  "world": {
+    "startup": "Content/Worlds/Showcase.sworld"
+  }
+}

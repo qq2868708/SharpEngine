@@ -196,13 +196,17 @@ public sealed class TextWidget : UiWidget
     protected override UiSize MeasureCore(UiSize Available)
     {
         var Appearance = ResolveAppearance();
-        var MaxW = Appearance.TextOverflow == UiTextOverflow.Wrap ? Available.Width : 0.0f;
-        return UiFontEngine.Shared.MeasureText(
+        var Padding = Appearance.Padding;
+        var MaxW = Appearance.TextOverflow == UiTextOverflow.Wrap
+            ? MathF.Max(0.0f, Available.Width - Padding.Horizontal)
+            : 0.0f;
+        var Measured = UiFontEngine.Shared.MeasureText(
             TextValue,
             Appearance.FontRole,
             Appearance.FontSize,
             MaxW,
             Appearance.TextOverflow);
+        return new UiSize(Measured.Width + Padding.Horizontal, Measured.Height + Padding.Vertical);
     }
 
     protected override void Paint(UiCanvasDrawList DrawList)
@@ -451,6 +455,11 @@ public sealed class ButtonWidget : UiWidget
     }
 
     internal override bool DescribeSelected()
+    {
+        return IsSelectedValue;
+    }
+
+    internal override bool IsVisualSelected()
     {
         return IsSelectedValue;
     }
@@ -791,6 +800,12 @@ public class TextInputWidget : UiWidget
         }
 
         DrawList.PushClip(Inner);
+        var Theme = Host?.Theme ?? UiThemeTokens.DefaultDark;
+        var Fallback = UiThemeTokens.DefaultDark.Colors;
+        var SelectionPart = ResolvePartStyle("selection");
+        var CaretPart = ResolvePartStyle("caret");
+        var PlaceholderPart = ResolvePartStyle("placeholder");
+
         var Current = DraftText;
         var Displayed = IsPassword && !string.IsNullOrEmpty(Current)
             ? new string('*', Current.Length)
@@ -802,22 +817,32 @@ public class TextInputWidget : UiWidget
             var SelMax = Math.Max(SelectionAnchor, CaretIndex);
             var X0 = Inner.X + UiFontEngine.Shared.MeasureCaretOffset(Displayed, Appearance.FontRole, Appearance.FontSize, SelMin);
             var X1 = Inner.X + UiFontEngine.Shared.MeasureCaretOffset(Displayed, Appearance.FontRole, Appearance.FontSize, SelMax);
-            DrawList.AddRectFilled(
-                new UiRect(X0, Inner.Y + 1.0f, MathF.Max(2.0f, X1 - X0), Inner.Height - 2.0f),
-                new UiColor(72, 130, 198, 130));
+            var SelRect = new UiRect(X0, Inner.Y + 1.0f, MathF.Max(2.0f, X1 - X0), Inner.Height - 2.0f);
+            var DefaultSelColor = Theme.ResolveColor("accent.primary", Fallback["accent.primary"]).MultiplyAlpha(0.35f);
+            PaintPartBox(
+                DrawList,
+                SelRect,
+                SelectionPart,
+                UiBrush.Solid(DefaultSelColor),
+                UiColor.Transparent,
+                0.0f,
+                0.0f,
+                Appearance.Opacity,
+                Host?.TextureResolver);
         }
 
         if (string.IsNullOrEmpty(Displayed))
         {
             if (!string.IsNullOrEmpty(PlaceholderValue))
             {
-                var Theme = Host?.Theme ?? UiThemeTokens.DefaultDark;
+                var PlaceholderColor = (PlaceholderPart?.TextColor ?? Theme.ResolveColor("text.muted", Fallback["text.muted"]))
+                    .MultiplyAlpha(Appearance.Opacity * (PlaceholderPart?.Opacity ?? 1.0f));
                 DrawList.AddText(
                     Inner,
                     PlaceholderValue,
                     Appearance.FontRole,
                     Appearance.FontSize,
-                    Theme.Colors["text.muted"],
+                    PlaceholderColor,
                     UiTextAlignment.Left,
                     UiVerticalAlignment.Center,
                     UiTextOverflow.Clip);
@@ -839,9 +864,19 @@ public class TextInputWidget : UiWidget
         if (IsFocused && !ReadOnly)
         {
             var CaretX = Inner.X + UiFontEngine.Shared.MeasureCaretOffset(Displayed, Appearance.FontRole, Appearance.FontSize, CaretIndex);
-            DrawList.AddRectFilled(
-                new UiRect(CaretX, Inner.Y + 2.0f, 1.5f, MathF.Max(8.0f, Inner.Height - 4.0f)),
-                Appearance.TextColor);
+            var CaretWidth = Math.Clamp(CaretPart?.Size ?? 1.5f, 1.0f, 6.0f);
+            var CaretRect = new UiRect(CaretX, Inner.Y + 2.0f, CaretWidth, MathF.Max(8.0f, Inner.Height - 4.0f));
+            var DefaultCaretColor = CaretPart?.TextColor ?? CaretPart?.BorderColor ?? Appearance.TextColor;
+            PaintPartBox(
+                DrawList,
+                CaretRect,
+                CaretPart,
+                UiBrush.Solid(DefaultCaretColor),
+                UiColor.Transparent,
+                0.0f,
+                0.0f,
+                Appearance.Opacity,
+                Host?.TextureResolver);
         }
         DrawList.PopClip();
     }
@@ -1297,6 +1332,11 @@ public sealed class CheckBoxWidget : UiWidget
         return CheckedValue;
     }
 
+    internal override bool IsVisualChecked()
+    {
+        return CheckedValue;
+    }
+
     internal override string? DescribeText()
     {
         return LabelValue;
@@ -1305,39 +1345,77 @@ public sealed class CheckBoxWidget : UiWidget
     protected override UiSize MeasureCore(UiSize Available)
     {
         var Appearance = ResolveAppearance();
+        var BoxPart = ResolvePartStyle("box");
+        var BoxSize = Math.Clamp(BoxPart?.Size ?? 16.0f, 10.0f, 32.0f);
         var TextSize = string.IsNullOrEmpty(LabelValue)
-            ? new UiSize(0.0f, 18.0f)
+            ? new UiSize(0.0f, MathF.Max(18.0f, BoxSize))
             : UiFontEngine.Shared.MeasureText(LabelValue, Appearance.FontRole, Appearance.FontSize);
         var LabelGap = string.IsNullOrEmpty(LabelValue) ? 0.0f : 8.0f + TextSize.Width;
-        return new UiSize(18.0f + LabelGap + Appearance.Padding.Horizontal, MathF.Max(22.0f, TextSize.Height + Appearance.Padding.Vertical));
+        return new UiSize(BoxSize + 2.0f + LabelGap + Appearance.Padding.Horizontal, MathF.Max(BoxSize + 6.0f, TextSize.Height + Appearance.Padding.Vertical));
     }
 
     protected override void Paint(UiCanvasDrawList DrawList)
     {
+        var Theme = Host?.Theme ?? UiThemeTokens.DefaultDark;
         var Appearance = ResolveAppearance();
+        var BaseStyle = ResolveInteractiveStyle();
+        var BoxPart = BaseStyle.GetPart("box");
+        var CheckPart = BaseStyle.GetPart("checkmark");
         var Inner = ArrangedBounds.Deflate(Appearance.Padding);
-        var BoxSize = 16.0f;
+        var BoxSize = Math.Clamp(BoxPart?.Size ?? 16.0f, 10.0f, 32.0f);
         var BoxRect = new UiRect(Inner.X, Inner.Y + (Inner.Height - BoxSize) * 0.5f, BoxSize, BoxSize);
-        var BoxRadius = UiCornerRadius.All(Appearance.CornerRadius > 0.0f ? Appearance.CornerRadius : 3.0f);
-
-        var FillBrush = CheckedValue
-            ? UiBrush.Solid(Appearance.AccentColor.MultiplyAlpha(Appearance.Opacity))
-            : Appearance.Background;
-        DrawList.AddBrushFilled(BoxRect, FillBrush, BoxRadius, null);
-        DrawList.AddRoundedRectBorder(
-            BoxRect,
-            new UiBorderSpec(1.5f, CheckedValue ? Appearance.AccentColor : Appearance.BorderColor),
-            BoxRadius);
+        var DefaultCorner = Appearance.CornerRadius > 0.0f ? Appearance.CornerRadius : 3.0f;
+        var DefaultBorderThick = Appearance.BorderThickness > 0.0f ? Appearance.BorderThickness : 1.5f;
 
         if (CheckedValue)
         {
+            var CheckedFill = BaseStyle.Checked?.Background.HasValue == true
+                ? Appearance.Background
+                : UiBrush.Solid(Appearance.AccentColor.MultiplyAlpha(Appearance.Opacity));
+            var CheckedBorder = BaseStyle.Checked?.BorderColor.HasValue == true
+                ? Appearance.BorderColor
+                : Appearance.AccentColor.MultiplyAlpha(Appearance.Opacity);
+            var CheckedBoxPart = BoxPart is null
+                ? null
+                : BoxPart with
+                {
+                    Background = BaseStyle.Checked?.Background.HasValue == true ? Appearance.Background : CheckedFill,
+                    BorderColor = BaseStyle.Checked?.BorderColor.HasValue == true ? Appearance.BorderColor : CheckedBorder,
+                };
+            PaintPartBox(
+                DrawList,
+                BoxRect,
+                CheckedBoxPart,
+                CheckedFill,
+                CheckedBorder,
+                DefaultBorderThick,
+                DefaultCorner,
+                1.0f,
+                Host?.TextureResolver);
+
+            var MarkColor = (CheckPart?.TextColor ?? CheckPart?.BorderColor ?? Theme.ResolveColor("text.onAccent", UiColor.White))
+                .MultiplyAlpha(Appearance.Opacity * (CheckPart?.Opacity ?? 1.0f));
+            var MarkThickness = Math.Clamp(CheckPart?.Size ?? 2.0f, 1.0f, 6.0f);
             Span<Vector2> CheckPts =
             [
                 new Vector2(BoxRect.X + BoxSize * 0.22f, BoxRect.Y + BoxSize * 0.52f),
                 new Vector2(BoxRect.X + BoxSize * 0.43f, BoxRect.Y + BoxSize * 0.74f),
                 new Vector2(BoxRect.X + BoxSize * 0.80f, BoxRect.Y + BoxSize * 0.28f),
             ];
-            DrawList.AddPolyline(CheckPts, UiColor.White.MultiplyAlpha(Appearance.Opacity), 2.0f);
+            DrawList.AddPolyline(CheckPts, MarkColor, MarkThickness);
+        }
+        else
+        {
+            PaintPartBox(
+                DrawList,
+                BoxRect,
+                BoxPart,
+                Appearance.Background,
+                Appearance.BorderColor,
+                DefaultBorderThick,
+                DefaultCorner,
+                Appearance.Opacity,
+                Host?.TextureResolver);
         }
 
         if (!string.IsNullOrEmpty(LabelValue))
@@ -1499,13 +1577,15 @@ public sealed class SelectWidget : UiWidget
 
     protected override void Paint(UiCanvasDrawList DrawList)
     {
+        var Theme = Host?.Theme ?? UiThemeTokens.DefaultDark;
+        var Fallback = UiThemeTokens.DefaultDark.Colors;
         var Appearance = ResolveAppearance();
         PaintStyledBox(DrawList, ArrangedBounds, Appearance, Host?.TextureResolver);
         var Inner = ArrangedBounds.Deflate(Appearance.Padding);
         var LabelRect = new UiRect(Inner.X, Inner.Y, MathF.Max(0.0f, Inner.Width - 18.0f), Inner.Height);
         var Display = ResolveDisplayLabel();
         var Color = string.IsNullOrEmpty(Display)
-            ? (Host?.Theme ?? UiThemeTokens.DefaultDark).Colors["text.muted"]
+            ? Theme.ResolveColor("text.muted", Fallback["text.muted"])
             : Appearance.TextColor;
         DrawList.AddText(
             LabelRect,
@@ -1517,15 +1597,23 @@ public sealed class SelectWidget : UiWidget
             UiVerticalAlignment.Center,
             UiTextOverflow.Ellipsis);
 
-        var ArrowCx = Inner.Right - 8.0f;
+        var ArrowPart = ResolvePartStyle("arrow");
+        var ArrowColor = (ArrowPart?.TextColor ?? ArrowPart?.BorderColor ?? Appearance.TextColor)
+            .MultiplyAlpha(ArrowPart?.Opacity ?? 1.0f);
+        var ArrowScale = ArrowPart?.Size.HasValue == true
+            ? Math.Clamp(ArrowPart.Size.Value / 8.0f, 0.5f, 2.5f)
+            : 1.0f;
+        var HalfW = 4.0f * ArrowScale;
+        var HalfH = 2.25f * ArrowScale;
+        var ArrowCx = Inner.Right - MathF.Max(8.0f, HalfW + 4.0f);
         var ArrowCy = Inner.Y + Inner.Height * 0.5f;
         Span<Vector2> Chevron =
         [
-            new Vector2(ArrowCx - 4.0f, ArrowCy - 2.0f),
-            new Vector2(ArrowCx, ArrowCy + 2.5f),
-            new Vector2(ArrowCx + 4.0f, ArrowCy - 2.0f),
+            new Vector2(ArrowCx - HalfW, ArrowCy - HalfH),
+            new Vector2(ArrowCx, ArrowCy + HalfH),
+            new Vector2(ArrowCx + HalfW, ArrowCy - HalfH),
         ];
-        DrawList.AddPolyline(Chevron, Appearance.TextColor, 1.5f);
+        DrawList.AddPolyline(Chevron, ArrowColor, Math.Clamp(1.5f * ArrowScale, 1.0f, 3.5f));
     }
 
     internal protected override bool OnPointerDown(float X, float Y, uint Button, uint Modifiers)
@@ -1577,6 +1665,17 @@ public sealed class SelectWidget : UiWidget
             return;
         }
 
+        var Theme = Host.Theme;
+        var Fallback = UiThemeTokens.DefaultDark.Colors;
+        var DropdownPart = ResolvePartStyle("dropdown");
+        var PopupBg = DropdownPart?.Background.HasValue == true && DropdownPart.Background.Value.Kind != UiBrushKind.None
+            ? DropdownPart.Background.Value.Color
+            : Theme.ResolveColor("bg.elevated", Fallback["bg.elevated"]);
+        var PopupBorder = DropdownPart?.BorderColor ?? Theme.ResolveColor("border.focus", Fallback["border.focus"]);
+        var PopupBorderThick = DropdownPart?.BorderThickness ?? 1.0f;
+        var PopupCorner = DropdownPart?.CornerRadius ?? 6.0f;
+        var PopupShadow = Theme.ResolveColor("shadow.card", new UiColor(0, 0, 0, 140));
+
         var Stack = new VerticalStackWidget
         {
             Id = (string.IsNullOrEmpty(Id) ? "select" : Id) + "-popup",
@@ -1584,11 +1683,11 @@ public sealed class SelectWidget : UiWidget
             Padding = UiThickness.All(4.0f),
             LocalStyle = new UiLocalStyleOverrides
             {
-                BackgroundColor = Host.Theme.Colors["bg.elevated"],
-                BorderColor = Host.Theme.Colors["border.focus"],
-                BorderThickness = 1.0f,
-                CornerRadius = 6.0f,
-                Shadow = new UiShadowSpec(0.0f, 4.0f, 8.0f, new UiColor(0, 0, 0, 140)),
+                BackgroundColor = PopupBg,
+                BorderColor = PopupBorder,
+                BorderThickness = PopupBorderThick,
+                CornerRadius = PopupCorner,
+                Shadow = new UiShadowSpec(0.0f, 4.0f, 8.0f, PopupShadow),
             },
         };
         for (var I = 0; I < OptionList.Count; I++)
@@ -1606,7 +1705,9 @@ public sealed class SelectWidget : UiWidget
                 },
                 LocalStyle = new UiLocalStyleOverrides
                 {
-                    BackgroundColor = Selected ? Host.Theme.Colors["accent.pressed"] : Host.Theme.Colors["bg.panel"],
+                    BackgroundColor = Selected
+                        ? Theme.ResolveColor("accent.pressed", Fallback["accent.pressed"])
+                        : Theme.ResolveColor("bg.panel", Fallback["bg.panel"]),
                     BorderThickness = 0.0f,
                     CornerRadius = 4.0f,
                     TextAlignment = UiTextAlignment.Left,
@@ -1736,25 +1837,65 @@ public sealed class SliderWidget : UiWidget
 
     protected override void Paint(UiCanvasDrawList DrawList)
     {
+        var Theme = Host?.Theme ?? UiThemeTokens.DefaultDark;
+        var Fallback = UiThemeTokens.DefaultDark.Colors;
         var Appearance = ResolveAppearance();
+        var TrackPart = ResolvePartStyle("track");
+        var FillPart = ResolvePartStyle("fill");
+        var ThumbPart = ResolvePartStyle("thumb");
+
         var TextAreaW = ShowValueText ? 46.0f : 0.0f;
         var TrackW = MathF.Max(24.0f, ArrangedBounds.Width - TextAreaW - (ShowValueText ? 6.0f : 0.0f));
-        var TrackH = 6.0f;
+        var TrackH = Math.Clamp(TrackPart?.Size ?? 6.0f, 2.0f, MathF.Max(2.0f, ArrangedBounds.Height - 4.0f));
         var TrackY = ArrangedBounds.Y + (ArrangedBounds.Height - TrackH) * 0.5f;
         var TrackRect = new UiRect(ArrangedBounds.X + 4.0f, TrackY, MathF.Max(8.0f, TrackW - 8.0f), TrackH);
-
-        DrawList.AddRoundedRectFilled(TrackRect, Appearance.Background.Color, UiCornerRadius.All(3.0f));
+        var DefaultTrackFill = Appearance.Background.Kind != UiBrushKind.None
+            ? Appearance.Background
+            : UiBrush.Solid(Theme.ResolveColor("bg.input", Fallback["bg.input"]));
+        PaintPartBox(
+            DrawList,
+            TrackRect,
+            TrackPart,
+            DefaultTrackFill,
+            UiColor.Transparent,
+            0.0f,
+            TrackH * 0.5f,
+            Appearance.Opacity,
+            Host?.TextureResolver);
 
         var Range = Math.Max(1e-6, MaxValue - MinValue);
         var Normalized = (float)Math.Clamp((CurrentValue - MinValue) / Range, 0.0, 1.0);
         var FillRect = new UiRect(TrackRect.X, TrackRect.Y, TrackRect.Width * Normalized, TrackH);
-        DrawList.AddRoundedRectFilled(FillRect, Appearance.AccentColor.MultiplyAlpha(Appearance.Opacity), UiCornerRadius.All(3.0f));
+        PaintPartBox(
+            DrawList,
+            FillRect,
+            FillPart,
+            UiBrush.Solid(Appearance.AccentColor),
+            UiColor.Transparent,
+            0.0f,
+            TrackPart?.CornerRadius ?? TrackH * 0.5f,
+            Appearance.Opacity,
+            Host?.TextureResolver);
 
-        var ThumbSize = Dragging || IsHovered ? 14.0f : 12.0f;
+        var BaseThumbSize = Math.Clamp(ThumbPart?.Size ?? 14.0f, 8.0f, 32.0f);
+        var ThumbSize = Dragging || IsHovered ? BaseThumbSize + 2.0f : BaseThumbSize;
         var ThumbX = TrackRect.X + TrackRect.Width * Normalized - ThumbSize * 0.5f;
         var ThumbY = ArrangedBounds.Y + (ArrangedBounds.Height - ThumbSize) * 0.5f;
-        var ThumbColor = IsFocused ? Host?.Theme.Colors["border.focus"] ?? UiColor.White : UiColor.White;
-        DrawList.AddRoundedRectFilled(new UiRect(ThumbX, ThumbY, ThumbSize, ThumbSize), ThumbColor, UiCornerRadius.All(ThumbSize * 0.5f));
+        var ThumbRect = new UiRect(ThumbX, ThumbY, ThumbSize, ThumbSize);
+        var DefaultThumbFill = UiBrush.Solid(Theme.ResolveColor("bg.elevated", Fallback["bg.elevated"]));
+        var DefaultThumbBorder = IsFocused
+            ? Theme.ResolveColor("border.focus", Fallback["border.focus"])
+            : Theme.ResolveColor("accent.primary", Fallback["accent.primary"]);
+        PaintPartBox(
+            DrawList,
+            ThumbRect,
+            ThumbPart,
+            DefaultThumbFill,
+            DefaultThumbBorder,
+            2.0f,
+            ThumbSize * 0.5f,
+            Appearance.Opacity,
+            Host?.TextureResolver);
 
         if (ShowValueText)
         {
@@ -1972,25 +2113,58 @@ public sealed class ProgressBarWidget : UiWidget
     protected override void Paint(UiCanvasDrawList DrawList)
     {
         var Appearance = ResolveAppearance();
-        PaintStyledBox(DrawList, ArrangedBounds, Appearance, Host?.TextureResolver);
+        var TrackPart = ResolvePartStyle("track");
+        var FillPart = ResolvePartStyle("fill");
+        var TrackCorner = TrackPart?.CornerRadius ?? Appearance.CornerRadius;
+        var TrackBorderThick = TrackPart?.BorderThickness ?? Appearance.BorderThickness;
+
+        if (TrackPart is not null)
+        {
+            if (Appearance.Shadow.Color.A > 0)
+            {
+                DrawList.AddShadow(ArrangedBounds, UiCornerRadius.All(TrackCorner), Appearance.Shadow);
+            }
+            PaintPartBox(
+                DrawList,
+                ArrangedBounds,
+                TrackPart,
+                Appearance.Background,
+                Appearance.BorderColor,
+                Appearance.BorderThickness,
+                Appearance.CornerRadius,
+                Appearance.Opacity,
+                Host?.TextureResolver);
+        }
+        else
+        {
+            PaintStyledBox(DrawList, ArrangedBounds, Appearance, Host?.TextureResolver);
+        }
+
         var Range = Math.Max(1e-6, MaxValue - MinValue);
         var Ratio = (float)Math.Clamp((ValueNumber - MinValue) / Range, 0.0, 1.0);
-        var Inner = ArrangedBounds.Deflate(UiThickness.All(Appearance.BorderThickness));
+        var Inner = ArrangedBounds.Deflate(UiThickness.All(TrackBorderThick));
         var FillRect = new UiRect(Inner.X, Inner.Y, Inner.Width * Ratio, Inner.Height);
-        DrawList.AddRoundedRectFilled(
+        PaintPartBox(
+            DrawList,
             FillRect,
-            Appearance.AccentColor.MultiplyAlpha(Appearance.Opacity),
-            UiCornerRadius.All(MathF.Max(0.0f, Appearance.CornerRadius - Appearance.BorderThickness)));
+            FillPart,
+            UiBrush.Solid(Appearance.AccentColor),
+            UiColor.Transparent,
+            0.0f,
+            MathF.Max(0.0f, TrackCorner - TrackBorderThick),
+            Appearance.Opacity,
+            Host?.TextureResolver);
 
         if (ShowPercentage)
         {
             var Label = $"{MathF.Round(Ratio * 100.0f)}%";
+            var PercentColor = (FillPart?.TextColor ?? Appearance.TextColor).MultiplyAlpha(FillPart?.Opacity ?? 1.0f);
             DrawList.AddText(
                 Inner,
                 Label,
                 Appearance.FontRole,
                 11.0f,
-                UiColor.White,
+                PercentColor,
                 UiTextAlignment.Center,
                 UiVerticalAlignment.Center,
                 UiTextOverflow.Clip);
@@ -2054,10 +2228,17 @@ public sealed class ColorPickerWidget : UiWidget
         var Appearance = ResolveAppearance();
         PaintStyledBox(DrawList, ArrangedBounds, Appearance, Host?.TextureResolver);
         var Inner = ArrangedBounds.Deflate(Appearance.Padding);
+        var SwatchPart = ResolvePartStyle("swatch");
         var SwatchSize = MathF.Min(18.0f, Inner.Height);
         var SwatchRect = new UiRect(Inner.X, Inner.Y + (Inner.Height - SwatchSize) * 0.5f, SwatchSize + 8.0f, SwatchSize);
-        DrawList.AddRoundedRectFilled(SwatchRect, SelectedColor, UiCornerRadius.All(3.0f));
-        DrawList.AddRoundedRectBorder(SwatchRect, new UiBorderSpec(1.0f, Appearance.BorderColor), UiCornerRadius.All(3.0f));
+        var SwatchRadius = UiCornerRadius.All(SwatchPart?.CornerRadius ?? 3.0f);
+        var SwatchBorderColor = SwatchPart?.BorderColor ?? Appearance.BorderColor;
+        var SwatchBorderThickness = SwatchPart?.BorderThickness ?? 1.0f;
+        DrawList.AddRoundedRectFilled(SwatchRect, SelectedColor.MultiplyAlpha(Appearance.Opacity * (SwatchPart?.Opacity ?? 1.0f)), SwatchRadius);
+        if (SwatchBorderThickness > 0.0f && SwatchBorderColor.A > 0)
+        {
+            DrawList.AddRoundedRectBorder(SwatchRect, new UiBorderSpec(SwatchBorderThickness, SwatchBorderColor), SwatchRadius);
+        }
 
         var TextRect = new UiRect(SwatchRect.Right + 8.0f, Inner.Y, MathF.Max(0.0f, Inner.Right - (SwatchRect.Right + 8.0f)), Inner.Height);
         DrawList.AddText(
@@ -2113,6 +2294,17 @@ public sealed class ColorPickerWidget : UiWidget
         UiColorUtilities.ToHsv(DraftColor, out var Hue, out var Saturation, out var Value);
         var Alpha = DraftColor.A / 255.0f;
 
+        var Theme = Host.Theme;
+        var Fallback = UiThemeTokens.DefaultDark.Colors;
+        var DropdownPart = ResolvePartStyle("dropdown");
+        var PopupBg = DropdownPart?.Background.HasValue == true && DropdownPart.Background.Value.Kind != UiBrushKind.None
+            ? DropdownPart.Background.Value.Color
+            : Theme.ResolveColor("bg.elevated", Fallback["bg.elevated"]);
+        var PopupBorder = DropdownPart?.BorderColor ?? Theme.ResolveColor("border.focus", Fallback["border.focus"]);
+        var PopupBorderThick = DropdownPart?.BorderThickness ?? 1.0f;
+        var PopupCorner = DropdownPart?.CornerRadius ?? 6.0f;
+        var PopupShadow = Theme.ResolveColor("shadow.card", new UiColor(0, 0, 0, 150));
+
         var Container = new VerticalStackWidget
         {
             Id = (string.IsNullOrEmpty(Id) ? "color-picker" : Id) + "-popup",
@@ -2125,11 +2317,11 @@ public sealed class ColorPickerWidget : UiWidget
             },
             LocalStyle = new UiLocalStyleOverrides
             {
-                BackgroundColor = Host.Theme.Colors["bg.elevated"],
-                BorderColor = Host.Theme.Colors["border.focus"],
-                BorderThickness = 1.0f,
-                CornerRadius = 6.0f,
-                Shadow = new UiShadowSpec(0.0f, 4.0f, 10.0f, new UiColor(0, 0, 0, 150)),
+                BackgroundColor = PopupBg,
+                BorderColor = PopupBorder,
+                BorderThickness = PopupBorderThick,
+                CornerRadius = PopupCorner,
+                Shadow = new UiShadowSpec(0.0f, 4.0f, 10.0f, PopupShadow),
             },
         };
 
@@ -2298,8 +2490,8 @@ public sealed class ColorPickerWidget : UiWidget
             },
             LocalStyle = new UiLocalStyleOverrides
             {
-                BackgroundColor = Host.Theme.Colors["accent.primary"],
-                TextColor = UiColor.White,
+                BackgroundColor = Theme.ResolveColor("accent.primary", Fallback["accent.primary"]),
+                TextColor = Theme.ResolveColor("text.onAccent", UiColor.White),
             },
         };
         ApplyBtn.Clicked += () =>
@@ -2374,7 +2566,25 @@ public sealed class TreeViewWidget : UiWidget
             return;
         }
         var Theme = Host?.Theme ?? UiThemeTokens.DefaultDark;
-        DrawList.PushClip(ArrangedBounds);
+        var Fallback = UiThemeTokens.DefaultDark.Colors;
+        var BaseStyle = ResolveInteractiveStyle();
+        var RowPart = BaseStyle.GetPart("row");
+        var SelectedRowPart = BaseStyle.GetPart("selectedRow");
+        var ChevronPart = BaseStyle.GetPart("chevron");
+
+        var NeedClip = !Slot.ClipContent;
+        if (NeedClip)
+        {
+            DrawList.PushClip(ArrangedBounds);
+        }
+
+        var DefaultSelectedBg = BaseStyle.Selected?.Background
+            ?? UiBrush.Solid(Theme.ResolveColor("accent.pressed", Fallback["accent.pressed"]).MultiplyAlpha(0.75f));
+        var DefaultSelectedBorder = BaseStyle.Selected?.BorderColor ?? UiColor.Transparent;
+        var ChevronColor = (ChevronPart?.TextColor ?? ChevronPart?.BorderColor ?? Theme.ResolveColor("text.secondary", Fallback["text.secondary"]))
+            .MultiplyAlpha(Appearance.Opacity * (ChevronPart?.Opacity ?? 1.0f));
+        var ChevronThickness = Math.Clamp(ChevronPart?.Size ?? 1.5f, 1.0f, 4.0f);
+
         var FirstIndex = Math.Max(0, (int)MathF.Floor(ScrollYValue / RowHeight));
         var LastIndex = Math.Min(RowList.Count - 1, (int)MathF.Ceiling((ScrollYValue + ArrangedBounds.Height) / RowHeight));
         for (var Index = FirstIndex; Index <= LastIndex; Index++)
@@ -2384,8 +2594,31 @@ public sealed class TreeViewWidget : UiWidget
             var RowRect = new UiRect(ArrangedBounds.X, Y, ArrangedBounds.Width, RowHeight);
             if (Row.Selected)
             {
-                DrawList.AddRectFilled(RowRect, Theme.Colors["accent.pressed"].MultiplyAlpha(0.75f));
+                PaintPartBox(
+                    DrawList,
+                    RowRect,
+                    SelectedRowPart,
+                    DefaultSelectedBg,
+                    DefaultSelectedBorder,
+                    0.0f,
+                    0.0f,
+                    Appearance.Opacity,
+                    Host?.TextureResolver);
             }
+            else if (RowPart is not null)
+            {
+                PaintPartBox(
+                    DrawList,
+                    RowRect,
+                    RowPart,
+                    UiBrush.None,
+                    UiColor.Transparent,
+                    0.0f,
+                    0.0f,
+                    Appearance.Opacity,
+                    Host?.TextureResolver);
+            }
+
             var Indent = 6.0f + Math.Max(0, Row.Depth) * 16.0f;
             if (Row.HasChildren)
             {
@@ -2399,7 +2632,7 @@ public sealed class TreeViewWidget : UiWidget
                         new Vector2(Cx, Cy + 2.5f),
                         new Vector2(Cx + 3.5f, Cy - 2.0f),
                     ];
-                    DrawList.AddPolyline(Down, Theme.Colors["text.secondary"], 1.5f);
+                    DrawList.AddPolyline(Down, ChevronColor, ChevronThickness);
                 }
                 else
                 {
@@ -2409,15 +2642,40 @@ public sealed class TreeViewWidget : UiWidget
                         new Vector2(Cx + 2.5f, Cy),
                         new Vector2(Cx - 2.0f, Cy + 3.5f),
                     ];
-                    DrawList.AddPolyline(Right, Theme.Colors["text.secondary"], 1.5f);
+                    DrawList.AddPolyline(Right, ChevronColor, ChevronThickness);
                 }
             }
 
             var NameRect = new UiRect(ArrangedBounds.X + Indent + 18.0f, Y, MathF.Max(0.0f, ArrangedBounds.Width - Indent - 24.0f), RowHeight);
-            var TextColor = Row.Enabled ? Theme.Colors["text.primary"] : Theme.Colors["text.muted"];
-            DrawList.AddText(NameRect, Row.Name, UiFontRole.Regular, 13.0f, TextColor, UiTextAlignment.Left, UiVerticalAlignment.Center, UiTextOverflow.Ellipsis);
+            UiColor TextColor;
+            if (!Row.Enabled)
+            {
+                TextColor = Theme.ResolveColor("text.muted", Fallback["text.muted"]);
+            }
+            else if (Row.Selected)
+            {
+                TextColor = SelectedRowPart?.TextColor
+                    ?? BaseStyle.Selected?.TextColor
+                    ?? Theme.ResolveColor("text.primary", Fallback["text.primary"]);
+            }
+            else
+            {
+                TextColor = RowPart?.TextColor ?? Appearance.TextColor;
+            }
+            DrawList.AddText(
+                NameRect,
+                Row.Name,
+                Appearance.FontRole,
+                Appearance.FontSize > 0.0f ? Appearance.FontSize : 13.0f,
+                TextColor.MultiplyAlpha(Appearance.Opacity),
+                UiTextAlignment.Left,
+                UiVerticalAlignment.Center,
+                UiTextOverflow.Ellipsis);
         }
-        DrawList.PopClip();
+        if (NeedClip)
+        {
+            DrawList.PopClip();
+        }
     }
 
     internal protected override bool OnPointerDown(float X, float Y, uint Button, uint Modifiers)
@@ -2549,7 +2807,7 @@ public sealed class CustomPaintWidget : UiWidget
 
 public sealed class ListViewWidget : UiWidget, IUiCommandWidget
 {
-    private const float ScrollbarWidth = 8.0f;
+    private const float DefaultScrollbarWidth = 8.0f;
     private IReadOnlyList<object?> ItemsValue = Array.Empty<object?>();
     private float ItemHeightValue = 32.0f;
     private float GapValue = 2.0f;
@@ -2718,6 +2976,19 @@ public sealed class ListViewWidget : UiWidget, IUiCommandWidget
         ForceInvalidateWindow();
     }
 
+    protected override void OnThemeChanged(UiThemeTokens Theme)
+    {
+        RefreshItems();
+    }
+
+    private float ResolveScrollbarWidth()
+    {
+        var TrackPart = ResolvePartStyle("scrollbarTrack");
+        var ThumbPart = ResolvePartStyle("scrollbarThumb");
+        var Size = TrackPart?.Size ?? ThumbPart?.Size ?? DefaultScrollbarWidth;
+        return Math.Clamp(Size, 4.0f, 24.0f);
+    }
+
     public void ScrollToEnd()
     {
         PendingScrollToEnd = true;
@@ -2803,8 +3074,9 @@ public sealed class ListViewWidget : UiWidget, IUiCommandWidget
         }
 
         var HasVScroll = ExtentHeight > Bounds.Height + 0.5f;
+        var BarWidth = ResolveScrollbarWidth();
         var Content = Bounds.Deflate(Padding);
-        var RowWidth = MathF.Max(0.0f, Content.Width - (HasVScroll ? ScrollbarWidth + 4.0f : 0.0f));
+        var RowWidth = MathF.Max(0.0f, Content.Width - (HasVScroll ? BarWidth + 4.0f : 0.0f));
         var InnerClip = Bounds.Intersect(ChildClip);
 
         if (Count == 0 || RowWidth <= 0.0f)
@@ -2888,40 +3160,87 @@ public sealed class ListViewWidget : UiWidget, IUiCommandWidget
             return;
         }
         var Theme = Host?.Theme ?? UiThemeTokens.DefaultDark;
+        var Fallback = UiThemeTokens.DefaultDark.Colors;
+        var BaseStyle = ResolveInteractiveStyle();
+        var RowPart = BaseStyle.GetPart("row");
+        var SelectedRowPart = BaseStyle.GetPart("selectedRow");
         var Stride = MathF.Max(1.0f, ItemHeightValue + GapValue);
         var Content = ArrangedBounds.Deflate(Padding);
         var HasVScroll = ExtentHeight > ArrangedBounds.Height + 0.5f;
-        var RowWidth = MathF.Max(0.0f, Content.Width - (HasVScroll ? ScrollbarWidth + 4.0f : 0.0f));
-        DrawList.PushClip(ArrangedBounds);
+        var BarWidth = ResolveScrollbarWidth();
+        var RowWidth = MathF.Max(0.0f, Content.Width - (HasVScroll ? BarWidth + 4.0f : 0.0f));
+
+        var DefaultSelectedBrush = BaseStyle.Selected?.Background
+            ?? UiBrush.Solid(Theme.ResolveColor("accent.pressed", Fallback["accent.pressed"]).MultiplyAlpha(0.7f));
+        var DefaultSelectedBorder = BaseStyle.Selected?.BorderColor ?? UiColor.Transparent;
+        var DefaultHoverBrush = BaseStyle.Hovered?.Background
+            ?? UiBrush.Solid(Theme.ResolveColor("bg.hover", Fallback["bg.hover"]).MultiplyAlpha(0.55f));
+        var DefaultZebraBrush = UiBrush.Solid(Theme.ResolveColor("bg.elevated", Fallback["bg.elevated"]).MultiplyAlpha(0.35f));
+
+        var NeedClip = !Slot.ClipContent;
+        if (NeedClip)
+        {
+            DrawList.PushClip(ArrangedBounds);
+        }
         for (var Index = Math.Max(0, MaterializedFirst); Index <= Math.Min(ItemsValue.Count - 1, MaterializedLast); Index++)
         {
             var RowY = Content.Y + Index * Stride - ScrollOffsetValue;
             var RowRect = new UiRect(Content.X, RowY, RowWidth, ItemHeightValue);
-            UiColor Fill;
             if (Index == SelectedIndexValue)
             {
-                Fill = Theme.Colors["accent.pressed"].MultiplyAlpha(0.7f);
+                PaintPartBox(
+                    DrawList,
+                    RowRect,
+                    SelectedRowPart,
+                    DefaultSelectedBrush,
+                    DefaultSelectedBorder,
+                    0.0f,
+                    4.0f,
+                    Appearance.Opacity,
+                    Host?.TextureResolver);
             }
             else if (Index == HoveredItemIndex)
             {
-                Fill = Theme.Colors.TryGetValue("bg.hover", out var HoverColor)
-                    ? HoverColor.MultiplyAlpha(0.55f)
-                    : Theme.Colors["bg.elevated"].MultiplyAlpha(0.6f);
+                var HoverRadius = RowPart?.CornerRadius ?? 4.0f;
+                DrawList.AddBrushFilled(
+                    RowRect,
+                    MultiplyBrushAlpha(DefaultHoverBrush, Appearance.Opacity),
+                    UiCornerRadius.All(HoverRadius),
+                    Host?.TextureResolver);
+                if (BaseStyle.Hovered?.BorderColor.HasValue == true && BaseStyle.Hovered.BorderColor.Value.A > 0)
+                {
+                    DrawList.AddRoundedRectBorder(
+                        RowRect,
+                        new UiBorderSpec(1.0f, BaseStyle.Hovered.BorderColor.Value.MultiplyAlpha(Appearance.Opacity)),
+                        UiCornerRadius.All(HoverRadius));
+                }
+            }
+            else if (RowPart is not null)
+            {
+                PaintPartBox(
+                    DrawList,
+                    RowRect,
+                    RowPart,
+                    (Index & 1) == 1 ? DefaultZebraBrush : UiBrush.None,
+                    UiColor.Transparent,
+                    0.0f,
+                    4.0f,
+                    Appearance.Opacity,
+                    Host?.TextureResolver);
             }
             else if ((Index & 1) == 1)
             {
-                Fill = Theme.Colors["bg.elevated"].MultiplyAlpha(0.35f);
-            }
-            else
-            {
-                Fill = UiColor.Transparent;
-            }
-            if (Fill.A > 0)
-            {
-                DrawList.AddRoundedRectFilled(RowRect, Fill, UiCornerRadius.All(4.0f));
+                DrawList.AddBrushFilled(
+                    RowRect,
+                    MultiplyBrushAlpha(DefaultZebraBrush, Appearance.Opacity),
+                    UiCornerRadius.All(4.0f),
+                    Host?.TextureResolver);
             }
         }
-        DrawList.PopClip();
+        if (NeedClip)
+        {
+            DrawList.PopClip();
+        }
     }
 
     protected override void PaintChildren(UiCanvasDrawList DrawList, UiRect CurrentClip)
@@ -2929,15 +3248,68 @@ public sealed class ListViewWidget : UiWidget, IUiCommandWidget
         base.PaintChildren(DrawList, CurrentClip);
         if (ExtentHeight > ArrangedBounds.Height + 0.5f && ArrangedBounds.Height > 16.0f)
         {
+            var Theme = Host?.Theme ?? UiThemeTokens.DefaultDark;
+            var Fallback = UiThemeTokens.DefaultDark.Colors;
+            var Appearance = ResolveAppearance();
+            var TrackPart = ResolvePartStyle("scrollbarTrack");
+            var ThumbPart = ResolvePartStyle("scrollbarThumb");
+            var BarWidth = ResolveScrollbarWidth();
             var TrackRect = new UiRect(
-                ArrangedBounds.Right - ScrollbarWidth - 1.0f,
+                ArrangedBounds.Right - BarWidth - 1.0f,
                 ArrangedBounds.Y + 2.0f,
-                ScrollbarWidth,
+                BarWidth,
                 ArrangedBounds.Height - 4.0f);
-            DrawList.AddRoundedRectFilled(TrackRect, new UiColor(20, 26, 34, 160), UiCornerRadius.All(4.0f));
+            var DefaultTrackColor = Theme.ResolveColor("bg.input", Fallback["bg.input"]).MultiplyAlpha(0.75f);
+            PaintPartBox(
+                DrawList,
+                TrackRect,
+                TrackPart,
+                UiBrush.Solid(DefaultTrackColor),
+                UiColor.Transparent,
+                0.0f,
+                BarWidth * 0.5f,
+                Appearance.Opacity,
+                Host?.TextureResolver);
+
             var ThumbRect = ComputeThumbRect(TrackRect);
-            var ThumbColor = DraggingThumb ? new UiColor(115, 145, 178, 230) : new UiColor(84, 106, 132, 200);
-            DrawList.AddRoundedRectFilled(ThumbRect, ThumbColor, UiCornerRadius.All(4.0f));
+            var DefaultThumbColor = DraggingThumb
+                ? Theme.ResolveColor("accent.primary", Fallback["accent.primary"]).MultiplyAlpha(0.92f)
+                : Theme.ResolveColor("border.subtle", Fallback["border.subtle"]).MultiplyAlpha(0.88f);
+            if (ThumbPart is not null && DraggingThumb && ThumbPart.Background.HasValue)
+            {
+                var AccentColor = Theme.ResolveColor("accent.primary", Fallback["accent.primary"]);
+                var ActiveThumb = ThumbPart with
+                {
+                    Background = ThumbPart.Background.Value with
+                    {
+                        Color = UiColorUtilities.Lerp(ThumbPart.Background.Value.Color, AccentColor, 0.35f),
+                        EndColor = UiColorUtilities.Lerp(ThumbPart.Background.Value.EndColor, AccentColor, 0.35f),
+                    },
+                };
+                PaintPartBox(
+                    DrawList,
+                    ThumbRect,
+                    ActiveThumb,
+                    UiBrush.Solid(DefaultThumbColor),
+                    UiColor.Transparent,
+                    0.0f,
+                    BarWidth * 0.5f,
+                    Appearance.Opacity,
+                    Host?.TextureResolver);
+            }
+            else
+            {
+                PaintPartBox(
+                    DrawList,
+                    ThumbRect,
+                    ThumbPart,
+                    UiBrush.Solid(DefaultThumbColor),
+                    UiColor.Transparent,
+                    0.0f,
+                    BarWidth * 0.5f,
+                    Appearance.Opacity,
+                    Host?.TextureResolver);
+            }
         }
     }
 
@@ -2970,10 +3342,11 @@ public sealed class ListViewWidget : UiWidget, IUiCommandWidget
         }
         if (ExtentHeight > ArrangedBounds.Height + 0.5f)
         {
+            var BarWidth = ResolveScrollbarWidth();
             var TrackRect = new UiRect(
-                ArrangedBounds.Right - ScrollbarWidth - 1.0f,
+                ArrangedBounds.Right - BarWidth - 1.0f,
                 ArrangedBounds.Y + 2.0f,
-                ScrollbarWidth,
+                BarWidth,
                 ArrangedBounds.Height - 4.0f);
             if (TrackRect.Contains(X, Y))
             {
@@ -3030,8 +3403,9 @@ public sealed class ListViewWidget : UiWidget, IUiCommandWidget
             var NextHover = -1;
             if (ArrangedBounds.Contains(X, Y) && ItemsValue.Count > 0)
             {
+                var BarWidth = ResolveScrollbarWidth();
                 var OverScrollbar = ExtentHeight > ArrangedBounds.Height + 0.5f &&
-                    X >= ArrangedBounds.Right - ScrollbarWidth - 4.0f;
+                    X >= ArrangedBounds.Right - BarWidth - 4.0f;
                 if (!OverScrollbar)
                 {
                     var Stride = MathF.Max(1.0f, ItemHeightValue + GapValue);

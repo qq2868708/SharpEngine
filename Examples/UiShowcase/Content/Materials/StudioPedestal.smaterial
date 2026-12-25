@@ -1,0 +1,8 @@
+{
+  "schemaVersion": 2,
+  "name": "Studio Pedestal",
+  "shader": "Standard",
+  "baseColor": [0.11, 0.16, 0.24, 1.0],
+  "metallic": 0.65,
+  "roughness": 0.28
+}

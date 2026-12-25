@@ -408,6 +408,10 @@ bool RenderBackend_Vulkan::ReadPixels(std::vector<unsigned char>& pixels, uint32
     {
         return false;
     }
+    for (size_t Offset = 3; Offset < pixels.size(); Offset += 4)
+    {
+        pixels[Offset] = 0xFF;
+    }
     width = static_cast<uint32_t>(w);
     height = static_cast<uint32_t>(h);
     return true;

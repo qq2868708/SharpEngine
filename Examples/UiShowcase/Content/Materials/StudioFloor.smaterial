@@ -1,0 +1,8 @@
+{
+  "schemaVersion": 2,
+  "name": "Studio Floor",
+  "shader": "Standard",
+  "baseColor": [0.06, 0.08, 0.12, 1.0],
+  "metallic": 0.25,
+  "roughness": 0.42
+}

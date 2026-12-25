@@ -1,0 +1,8 @@
+{
+  "schemaVersion": 2,
+  "name": "Studio Accent",
+  "shader": "Standard",
+  "baseColor": [0.14, 0.72, 0.86, 1.0],
+  "metallic": 0.8,
+  "roughness": 0.2
+}

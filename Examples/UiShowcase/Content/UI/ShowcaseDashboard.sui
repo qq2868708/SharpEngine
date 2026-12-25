@@ -1,0 +1,1620 @@
+{
+  "$schema": "https://sharpengine.dev/schemas/ui-document-v2.json",
+  "schemaVersion": 2,
+  "name": "Aether Command UI Showcase",
+  "referenceSize": {
+    "width": 1280,
+    "height": 720
+  },
+  "theme": "project://ui/showcase-dark-theme",
+  "styles": [
+    "project://ui/showcase-styles"
+  ],
+  "viewModelContract": "showcase.dashboard@1",
+  "controller": "showcase.dashboard-ctrl",
+  "designSamples": {
+    "Default": {
+      "activeThemeLabel": "THEME: CYBER DARK",
+      "themeButtonText": "Switch to Light",
+      "reactorOutput": 74.0,
+      "combatRating": 1420.0,
+      "overclockCap": 100.0,
+      "animSpeed": 1.0,
+      "showTelemetryGrid": true,
+      "liveTelemetryEnabled": true,
+      "filteredCountText": "500 / 500 items",
+      "equippedWeaponText": "Arc Rifle Mk.II (+320 PWR)",
+      "equippedArmorText": "Carbon Carapace (+280 PWR)",
+      "equippedCoreText": "Helios Cell v4 (+240 PWR)",
+      "statusBannerText": "System Online — All retained UI pillars active."
+    },
+    "Overclocked": {
+      "activeThemeLabel": "THEME: DAYLIGHT PAPER",
+      "themeButtonText": "Switch to Dark",
+      "reactorOutput": 96.0,
+      "combatRating": 1910.0,
+      "overclockCap": 150.0,
+      "animSpeed": 2.0,
+      "showTelemetryGrid": true,
+      "liveTelemetryEnabled": true,
+      "filteredCountText": "125 / 500 items",
+      "equippedWeaponText": "Valkyrie Railblade (+540 PWR)",
+      "equippedArmorText": "Vanguard Exoplate (+460 PWR)",
+      "equippedCoreText": "Singularity Drive (+510 PWR)",
+      "statusBannerText": "Overclocked deployment profile armed."
+    }
+  },
+  "animations": [
+    {
+      "name": "dashboard-entrance",
+      "duration": 0.45,
+      "loop": false,
+      "autoPlay": true,
+      "tracks": [
+        {
+          "targetId": "top-header",
+          "property": "Opacity",
+          "keyframes": [
+            { "time": 0.0, "value": 0.0, "easing": "Linear" },
+            { "time": 0.3, "value": 1.0, "easing": "EaseOut" }
+          ]
+        },
+        {
+          "targetId": "top-header",
+          "property": "OffsetY",
+          "keyframes": [
+            { "time": 0.0, "value": -10.0, "easing": "Linear" },
+            { "time": 0.3, "value": 0.0, "easing": "EaseOut" }
+          ]
+        },
+        {
+          "targetId": "main-workspace",
+          "property": "Opacity",
+          "keyframes": [
+            { "time": 0.0, "value": 0.0, "easing": "Linear" },
+            { "time": 0.45, "value": 1.0, "easing": "EaseOut" }
+          ]
+        },
+        {
+          "targetId": "main-workspace",
+          "property": "OffsetY",
+          "keyframes": [
+            { "time": 0.0, "value": 14.0, "easing": "Linear" },
+            { "time": 0.45, "value": 0.0, "easing": "EaseOut" }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "status-pulse",
+      "duration": 0.5,
+      "loop": false,
+      "autoPlay": false,
+      "tracks": [
+        {
+          "targetId": "status-banner",
+          "property": "Scale",
+          "keyframes": [
+            { "time": 0.0, "value": 1.0, "easing": "Linear" },
+            { "time": 0.2, "value": 1.015, "easing": "BackOut" },
+            { "time": 0.5, "value": 1.0, "easing": "EaseOut" }
+          ]
+        },
+        {
+          "targetId": "status-banner",
+          "property": "BorderColor",
+          "keyframes": [
+            { "time": 0.0, "color": "#22D3EEFF", "easing": "Linear" },
+            { "time": 0.25, "color": "#10B981FF", "easing": "SmoothStep" },
+            { "time": 0.5, "color": "#22D3EE88", "easing": "EaseOut" }
+          ]
+        }
+      ]
+    }
+  ],
+  "root": {
+    "id": "showcase-root",
+    "type": "Overlay",
+    "name": "ShowcaseRoot",
+    "styleId": "showcase-backdrop",
+    "slot": {
+      "widthMode": "Fill",
+      "width": 1,
+      "heightMode": "Fill",
+      "height": 1
+    },
+    "children": [
+      {
+        "id": "dashboard-shell",
+        "type": "VerticalStack",
+        "name": "DashboardShell",
+        "slot": {
+          "widthMode": "Fill",
+          "width": 1,
+          "heightMode": "Fill",
+          "height": 1
+        },
+        "props": {
+          "gap": 10,
+          "padding": 14
+        },
+        "children": [
+          {
+            "id": "top-header",
+            "type": "Panel",
+            "name": "TopCommandHeader",
+            "styleId": "showcase-header",
+            "slot": {
+              "widthMode": "Fill",
+              "width": 1,
+              "heightMode": "Fixed",
+              "height": 58
+            },
+            "children": [
+              {
+                "id": "header-row",
+                "type": "HorizontalStack",
+                "name": "HeaderRow",
+                "slot": {
+                  "widthMode": "Fill",
+                  "width": 1,
+                  "heightMode": "Fill",
+                  "height": 1
+                },
+                "props": {
+                  "gap": 10
+                },
+                "children": [
+                  {
+                    "id": "brand-title",
+                    "type": "Text",
+                    "name": "BrandTitle",
+                    "styleId": "showcase-brand-title",
+                    "slot": {
+                      "widthMode": "Auto",
+                      "heightMode": "Fill",
+                      "height": 1,
+                      "verticalAlignment": "Center"
+                    },
+                    "props": {
+                      "text": "AETHER COMMAND // RETAINED UI"
+                    }
+                  },
+                  {
+                    "id": "header-engine-pill",
+                    "type": "Text",
+                    "name": "EnginePill",
+                    "styleId": "showcase-pill-accent",
+                    "slot": {
+                      "widthMode": "Auto",
+                      "heightMode": "Auto",
+                      "verticalAlignment": "Center"
+                    },
+                    "props": {
+                      "text": "ZERO-REFLECTION C#"
+                    }
+                  },
+                  {
+                    "id": "header-mode-pill",
+                    "type": "Text",
+                    "name": "ThemeModePill",
+                    "styleId": "showcase-pill-amber",
+                    "slot": {
+                      "widthMode": "Auto",
+                      "heightMode": "Auto",
+                      "verticalAlignment": "Center"
+                    },
+                    "props": {
+                      "text": "THEME: CYBER DARK"
+                    },
+                    "bindings": {
+                      "text": {
+                        "path": "activeThemeLabel",
+                        "mode": "OneWay"
+                      }
+                    }
+                  },
+                  {
+                    "id": "header-spacer",
+                    "type": "Panel",
+                    "name": "HeaderSpacer",
+                    "slot": {
+                      "widthMode": "Fill",
+                      "width": 1,
+                      "heightMode": "Fill",
+                      "height": 1
+                    },
+                    "localStyle": {
+                      "backgroundColor": "transparent",
+                      "borderThickness": 0
+                    }
+                  },
+                  {
+                    "id": "btn-quick-menu",
+                    "type": "Button",
+                    "name": "QuickMenuButton",
+                    "styleId": "showcase-btn-secondary",
+                    "tooltip": "Open quick command popup menu",
+                    "slot": {
+                      "widthMode": "Fixed",
+                      "width": 84,
+                      "heightMode": "Fixed",
+                      "height": 34,
+                      "verticalAlignment": "Center"
+                    },
+                    "props": {
+                      "text": "Actions"
+                    },
+                    "behaviors": [
+                      {
+                        "type": "showcase.interactive-accent",
+                        "props": {
+                          "hoverScale": "1.03",
+                          "pressScale": "0.97",
+                          "accentHex": "#22D3EEFF"
+                        }
+                      }
+                    ]
+                  },
+                  {
+                    "id": "btn-theme-toggle",
+                    "type": "Button",
+                    "name": "ThemeToggleButton",
+                    "styleId": "showcase-btn-secondary",
+                    "tooltip": "Switch live between Dark and Light themes",
+                    "slot": {
+                      "widthMode": "Fixed",
+                      "width": 134,
+                      "heightMode": "Fixed",
+                      "height": 34,
+                      "verticalAlignment": "Center"
+                    },
+                    "props": {
+                      "text": "Switch to Light"
+                    },
+                    "bindings": {
+                      "text": {
+                        "path": "themeButtonText",
+                        "mode": "OneWay"
+                      }
+                    },
+                    "command": {
+                      "name": "toggleTheme"
+                    },
+                    "behaviors": [
+                      {
+                        "type": "showcase.interactive-accent",
+                        "props": {
+                          "hoverScale": "1.03",
+                          "pressScale": "0.97",
+                          "accentHex": "#F59E0BFF"
+                        }
+                      }
+                    ]
+                  },
+                  {
+                    "id": "btn-open-modal",
+                    "type": "Button",
+                    "name": "DeployLoadoutButton",
+                    "styleId": "showcase-btn-primary",
+                    "tooltip": "Push animated modal dialog onto screen stack",
+                    "slot": {
+                      "widthMode": "Fixed",
+                      "width": 138,
+                      "heightMode": "Fixed",
+                      "height": 34,
+                      "verticalAlignment": "Center"
+                    },
+                    "props": {
+                      "text": "Deploy Loadout"
+                    },
+                    "command": {
+                      "name": "openDeployModal"
+                    },
+                    "behaviors": [
+                      {
+                        "type": "showcase.interactive-accent",
+                        "props": {
+                          "hoverScale": "1.04",
+                          "pressScale": "0.96",
+                          "accentHex": "#10B981FF"
+                        }
+                      }
+                    ]
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "id": "kpi-strip",
+            "type": "HorizontalStack",
+            "name": "KpiStrip",
+            "slot": {
+              "widthMode": "Fill",
+              "width": 1,
+              "heightMode": "Fixed",
+              "height": 78
+            },
+            "props": {
+              "gap": 10
+            },
+            "children": [
+              {
+                "id": "stat-card-power",
+                "type": "WidgetUse",
+                "name": "CombatPowerStatCard",
+                "slot": {
+                  "widthMode": "Fill",
+                  "width": 1,
+                  "heightMode": "Fill",
+                  "height": 1
+                },
+                "props": {
+                  "componentAsset": "project://ui/stat-card",
+                  "parameterOverrides": {
+                    "label": "COMBAT POWER",
+                    "metric": "1,420",
+                    "delta": "+12% OVERCLOCK",
+                    "accentHex": "#22D3EEFF"
+                  }
+                },
+                "children": [
+                  {
+                    "id": "stat-power-slot-badge",
+                    "type": "Text",
+                    "name": "PowerTierBadge",
+                    "styleId": "showcase-pill-accent",
+                    "props": {
+                      "slotName": "extra",
+                      "text": "TIER IV"
+                    }
+                  }
+                ]
+              },
+              {
+                "id": "stat-card-shield",
+                "type": "WidgetUse",
+                "name": "ShieldIntegrityStatCard",
+                "slot": {
+                  "widthMode": "Fill",
+                  "width": 1,
+                  "heightMode": "Fill",
+                  "height": 1
+                },
+                "props": {
+                  "componentAsset": "project://ui/stat-card",
+                  "parameterOverrides": {
+                    "label": "SHIELD INTEGRITY",
+                    "metric": "94.5%",
+                    "delta": "NOMINAL",
+                    "accentHex": "#10B981FF"
+                  }
+                },
+                "children": [
+                  {
+                    "id": "stat-shield-slot-bar",
+                    "type": "ProgressBar",
+                    "name": "ShieldSlotBar",
+                    "styleId": "showcase-progress",
+                    "slot": {
+                      "widthMode": "Fixed",
+                      "width": 72,
+                      "heightMode": "Fixed",
+                      "height": 10,
+                      "verticalAlignment": "Center"
+                    },
+                    "props": {
+                      "slotName": "extra",
+                      "min": 0,
+                      "max": 100,
+                      "value": 94.5,
+                      "showPercentage": false
+                    }
+                  }
+                ]
+              },
+              {
+                "id": "stat-card-sync",
+                "type": "WidgetUse",
+                "name": "ArsenalIndexStatCard",
+                "slot": {
+                  "widthMode": "Fill",
+                  "width": 1,
+                  "heightMode": "Fill",
+                  "height": 1
+                },
+                "props": {
+                  "componentAsset": "project://ui/stat-card",
+                  "parameterOverrides": {
+                    "label": "ARSENAL INDEX",
+                    "metric": "500 ITEMS",
+                    "delta": "VIRTUALIZED",
+                    "accentHex": "#F59E0BFF"
+                  }
+                },
+                "children": [
+                  {
+                    "id": "stat-sync-slot-badge",
+                    "type": "Text",
+                    "name": "SyncStatusBadge",
+                    "styleId": "showcase-pill-amber",
+                    "props": {
+                      "slotName": "extra",
+                      "text": "LIVE"
+                    }
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "id": "main-workspace",
+            "type": "HorizontalStack",
+            "name": "MainWorkspace",
+            "slot": {
+              "widthMode": "Fill",
+              "width": 1,
+              "heightMode": "Fill",
+              "height": 1
+            },
+            "props": {
+              "gap": 12
+            },
+            "children": [
+              {
+                "id": "left-telemetry-col",
+                "type": "Panel",
+                "name": "TelemetryColumn",
+                "styleId": "showcase-card",
+                "slot": {
+                  "widthMode": "Fixed",
+                  "width": 324,
+                  "heightMode": "Fill",
+                  "height": 1
+                },
+                "children": [
+                  {
+                    "id": "left-col-stack",
+                    "type": "VerticalStack",
+                    "name": "TelemetryStack",
+                    "slot": {
+                      "widthMode": "Fill",
+                      "width": 1,
+                      "heightMode": "Fill",
+                      "height": 1
+                    },
+                    "props": {
+                      "gap": 8
+                    },
+                    "children": [
+                      {
+                        "id": "telemetry-heading",
+                        "type": "Text",
+                        "name": "TelemetryHeading",
+                        "styleId": "showcase-section-title",
+                        "props": {
+                          "text": "CUSTOM WIDGETS & CONTROLS"
+                        }
+                      },
+                      {
+                        "id": "gauges-row",
+                        "type": "HorizontalStack",
+                        "name": "GaugesRow",
+                        "slot": {
+                          "widthMode": "Fill",
+                          "width": 1,
+                          "heightMode": "Fixed",
+                          "height": 122
+                        },
+                        "props": {
+                          "gap": 8
+                        },
+                        "children": [
+                          {
+                            "id": "gauge-reactor",
+                            "type": "CustomWidget",
+                            "name": "ReactorRadialGauge",
+                            "slot": {
+                              "widthMode": "Fill",
+                              "width": 1,
+                              "heightMode": "Fill",
+                              "height": 1
+                            },
+                            "props": {
+                              "customWidgetType": "showcase.radial-gauge",
+                              "parameterOverrides": {
+                                "value": "74",
+                                "maxValue": "100",
+                                "label": "REACTOR",
+                                "unit": "%",
+                                "accentColor": "#22D3EEFF",
+                                "ringThickness": "9"
+                              }
+                            },
+                            "bindings": {
+                              "value": {
+                                "path": "reactorOutput",
+                                "mode": "OneWay"
+                              },
+                              "maxValue": {
+                                "path": "overclockCap",
+                                "mode": "OneWay"
+                              }
+                            }
+                          },
+                          {
+                            "id": "gauge-combat-power",
+                            "type": "CustomWidget",
+                            "name": "CombatPowerRadialGauge",
+                            "slot": {
+                              "widthMode": "Fill",
+                              "width": 1,
+                              "heightMode": "Fill",
+                              "height": 1
+                            },
+                            "props": {
+                              "customWidgetType": "showcase.radial-gauge",
+                              "parameterOverrides": {
+                                "value": "1420",
+                                "maxValue": "2200",
+                                "label": "COMBAT PWR",
+                                "unit": "",
+                                "accentColor": "#F59E0BFF",
+                                "ringThickness": "9"
+                              }
+                            },
+                            "bindings": {
+                              "value": {
+                                "path": "combatRating",
+                                "mode": "OneWay"
+                              }
+                            }
+                          }
+                        ]
+                      },
+                      {
+                        "id": "sparkline-telemetry",
+                        "type": "CustomWidget",
+                        "name": "TelemetrySparkline",
+                        "slot": {
+                          "widthMode": "Fill",
+                          "width": 1,
+                          "heightMode": "Fixed",
+                          "height": 88
+                        },
+                        "props": {
+                          "customWidgetType": "showcase.sparkline",
+                          "parameterOverrides": {
+                            "title": "BUS TELEMETRY WAVEFORM",
+                            "accentColor": "#22D3EEFF",
+                            "showGrid": "true"
+                          }
+                        },
+                        "bindings": {
+                          "showGrid": {
+                            "path": "showTelemetryGrid",
+                            "mode": "OneWay"
+                          }
+                        }
+                      },
+                      {
+                        "id": "progress-reactor",
+                        "type": "ProgressBar",
+                        "name": "ReactorProgressBar",
+                        "styleId": "showcase-progress",
+                        "slot": {
+                          "widthMode": "Fill",
+                          "width": 1,
+                          "heightMode": "Fixed",
+                          "height": 18
+                        },
+                        "props": {
+                          "min": 0,
+                          "max": 100,
+                          "value": 74,
+                          "showPercentage": true
+                        },
+                        "bindings": {
+                          "value": {
+                            "path": "reactorOutput",
+                            "mode": "OneWay"
+                          }
+                        }
+                      },
+                      {
+                        "id": "ctrl-reactor-row",
+                        "type": "HorizontalStack",
+                        "name": "ReactorControlRow",
+                        "slot": {
+                          "widthMode": "Fill",
+                          "width": 1,
+                          "heightMode": "Fixed",
+                          "height": 26
+                        },
+                        "props": {
+                          "gap": 8
+                        },
+                        "children": [
+                          {
+                            "id": "lbl-reactor",
+                            "type": "Text",
+                            "name": "ReactorLabel",
+                            "styleId": "showcase-muted-text",
+                            "slot": {
+                              "widthMode": "Fixed",
+                              "width": 84,
+                              "heightMode": "Fill",
+                              "height": 1
+                            },
+                            "props": {
+                              "text": "Reactor Out"
+                            }
+                          },
+                          {
+                            "id": "slider-reactor-output",
+                            "type": "Slider",
+                            "name": "ReactorSlider",
+                            "styleId": "showcase-slider",
+                            "slot": {
+                              "widthMode": "Fill",
+                              "width": 1,
+                              "heightMode": "Fill",
+                              "height": 1
+                            },
+                            "props": {
+                              "min": 0,
+                              "max": 100,
+                              "step": 1,
+                              "value": 74,
+                              "showValueText": true
+                            },
+                            "bindings": {
+                              "value": {
+                                "path": "reactorOutput",
+                                "mode": "TwoWay"
+                              }
+                            }
+                          }
+                        ]
+                      },
+                      {
+                        "id": "ctrl-speed-row",
+                        "type": "HorizontalStack",
+                        "name": "SpeedControlRow",
+                        "slot": {
+                          "widthMode": "Fill",
+                          "width": 1,
+                          "heightMode": "Fixed",
+                          "height": 26
+                        },
+                        "props": {
+                          "gap": 8
+                        },
+                        "children": [
+                          {
+                            "id": "lbl-speed",
+                            "type": "Text",
+                            "name": "SpeedLabel",
+                            "styleId": "showcase-muted-text",
+                            "slot": {
+                              "widthMode": "Fixed",
+                              "width": 84,
+                              "heightMode": "Fill",
+                              "height": 1
+                            },
+                            "props": {
+                              "text": "Wave Speed"
+                            }
+                          },
+                          {
+                            "id": "slider-anim-speed",
+                            "type": "Slider",
+                            "name": "AnimSpeedSlider",
+                            "styleId": "showcase-slider",
+                            "slot": {
+                              "widthMode": "Fill",
+                              "width": 1,
+                              "heightMode": "Fill",
+                              "height": 1
+                            },
+                            "props": {
+                              "min": 0.25,
+                              "max": 3.0,
+                              "step": 0.05,
+                              "value": 1.0,
+                              "showValueText": true
+                            },
+                            "bindings": {
+                              "value": {
+                                "path": "animSpeed",
+                                "mode": "TwoWay"
+                              }
+                            }
+                          }
+                        ]
+                      },
+                      {
+                        "id": "ctrl-cap-color-row",
+                        "type": "HorizontalStack",
+                        "name": "CapAndColorRow",
+                        "slot": {
+                          "widthMode": "Fill",
+                          "width": 1,
+                          "heightMode": "Fixed",
+                          "height": 30
+                        },
+                        "props": {
+                          "gap": 8
+                        },
+                        "children": [
+                          {
+                            "id": "lbl-cap",
+                            "type": "Text",
+                            "name": "CapLabel",
+                            "styleId": "showcase-muted-text",
+                            "slot": {
+                              "widthMode": "Fixed",
+                              "width": 44,
+                              "heightMode": "Fill",
+                              "height": 1
+                            },
+                            "props": {
+                              "text": "MaxCap"
+                            }
+                          },
+                          {
+                            "id": "number-overclock-cap",
+                            "type": "NumberInput",
+                            "name": "OverclockCapInput",
+                            "styleId": "showcase-input",
+                            "slot": {
+                              "widthMode": "Fixed",
+                              "width": 86,
+                              "heightMode": "Fill",
+                              "height": 1
+                            },
+                            "props": {
+                              "min": 50,
+                              "max": 200,
+                              "step": 5,
+                              "value": 100
+                            },
+                            "bindings": {
+                              "value": {
+                                "path": "overclockCap",
+                                "mode": "TwoWay"
+                              }
+                            }
+                          },
+                          {
+                            "id": "color-accent-picker",
+                            "type": "ColorPicker",
+                            "name": "AccentColorPicker",
+                            "styleId": "showcase-input",
+                            "slot": {
+                              "widthMode": "Fill",
+                              "width": 1,
+                              "heightMode": "Fill",
+                              "height": 1
+                            },
+                            "props": {
+                              "text": "#22D3EE",
+                              "allowAlpha": false
+                            }
+                          }
+                        ]
+                      },
+                      {
+                        "id": "ctrl-checks-row",
+                        "type": "HorizontalStack",
+                        "name": "ChecksRow",
+                        "slot": {
+                          "widthMode": "Fill",
+                          "width": 1,
+                          "heightMode": "Fixed",
+                          "height": 26
+                        },
+                        "props": {
+                          "gap": 12
+                        },
+                        "children": [
+                          {
+                            "id": "checkbox-telemetry-grid",
+                            "type": "CheckBox",
+                            "name": "TelemetryGridCheckBox",
+                            "styleId": "showcase-checkbox",
+                            "slot": {
+                              "widthMode": "Fill",
+                              "width": 1,
+                              "heightMode": "Fill",
+                              "height": 1
+                            },
+                            "props": {
+                              "text": "Show Grid",
+                              "checked": true
+                            },
+                            "bindings": {
+                              "checked": {
+                                "path": "showTelemetryGrid",
+                                "mode": "TwoWay"
+                              }
+                            }
+                          },
+                          {
+                            "id": "checkbox-live-stream",
+                            "type": "CheckBox",
+                            "name": "LiveStreamCheckBox",
+                            "styleId": "showcase-checkbox",
+                            "slot": {
+                              "widthMode": "Fill",
+                              "width": 1,
+                              "heightMode": "Fill",
+                              "height": 1
+                            },
+                            "props": {
+                              "text": "Live Stream",
+                              "checked": true
+                            },
+                            "bindings": {
+                              "checked": {
+                                "path": "liveTelemetryEnabled",
+                                "mode": "TwoWay"
+                              }
+                            }
+                          }
+                        ]
+                      }
+                    ]
+                  }
+                ]
+              },
+              {
+                "id": "center-inventory-col",
+                "type": "Panel",
+                "name": "InventoryColumn",
+                "styleId": "showcase-card",
+                "slot": {
+                  "widthMode": "Fill",
+                  "width": 1,
+                  "heightMode": "Fill",
+                  "height": 1
+                },
+                "children": [
+                  {
+                    "id": "center-col-stack",
+                    "type": "VerticalStack",
+                    "name": "InventoryStack",
+                    "slot": {
+                      "widthMode": "Fill",
+                      "width": 1,
+                      "heightMode": "Fill",
+                      "height": 1
+                    },
+                    "props": {
+                      "gap": 8
+                    },
+                    "children": [
+                      {
+                        "id": "inventory-header-row",
+                        "type": "HorizontalStack",
+                        "name": "InventoryHeaderRow",
+                        "slot": {
+                          "widthMode": "Fill",
+                          "width": 1,
+                          "heightMode": "Fixed",
+                          "height": 20
+                        },
+                        "props": {
+                          "gap": 8
+                        },
+                        "children": [
+                          {
+                            "id": "inventory-heading",
+                            "type": "Text",
+                            "name": "InventoryHeading",
+                            "styleId": "showcase-section-title",
+                            "slot": {
+                              "widthMode": "Fill",
+                              "width": 1,
+                              "heightMode": "Fill",
+                              "height": 1
+                            },
+                            "props": {
+                              "text": "ARSENAL INVENTORY (500)"
+                            }
+                          },
+                          {
+                            "id": "inventory-count-text",
+                            "type": "Text",
+                            "name": "InventoryCountText",
+                            "styleId": "showcase-slot-tag",
+                            "slot": {
+                              "widthMode": "Fixed",
+                              "width": 116,
+                              "heightMode": "Fill",
+                              "height": 1
+                            },
+                            "localStyle": {
+                              "textAlignment": "Right"
+                            },
+                            "props": {
+                              "text": "500 / 500 items"
+                            },
+                            "bindings": {
+                              "text": {
+                                "path": "filteredCountText",
+                                "mode": "OneWay"
+                              }
+                            }
+                          }
+                        ]
+                      },
+                      {
+                        "id": "inventory-filter-row",
+                        "type": "HorizontalStack",
+                        "name": "InventoryFilterRow",
+                        "slot": {
+                          "widthMode": "Fill",
+                          "width": 1,
+                          "heightMode": "Fixed",
+                          "height": 32
+                        },
+                        "props": {
+                          "gap": 8
+                        },
+                        "children": [
+                          {
+                            "id": "inventory-search-input",
+                            "type": "TextInput",
+                            "name": "InventorySearchInput",
+                            "styleId": "showcase-input",
+                            "slot": {
+                              "widthMode": "Fill",
+                              "width": 1,
+                              "heightMode": "Fill",
+                              "height": 1
+                            },
+                            "props": {
+                              "placeholder": "Filter 500 items by name, rarity, or ARS id..."
+                            },
+                            "bindings": {
+                              "text": {
+                                "path": "searchQuery",
+                                "mode": "TwoWay"
+                              }
+                            }
+                          },
+                          {
+                            "id": "inventory-category-select",
+                            "type": "Select",
+                            "name": "InventoryCategorySelect",
+                            "styleId": "showcase-input",
+                            "slot": {
+                              "widthMode": "Fixed",
+                              "width": 148,
+                              "heightMode": "Fill",
+                              "height": 1
+                            },
+                            "props": {
+                              "text": "All",
+                              "placeholder": "Category",
+                              "options": [
+                                { "value": "All", "label": "All Categories" },
+                                { "value": "Weapon", "label": "Weapons" },
+                                { "value": "Armor", "label": "Armor" },
+                                { "value": "Core", "label": "Cores" },
+                                { "value": "Consumable", "label": "Consumables" }
+                              ]
+                            },
+                            "bindings": {
+                              "value": {
+                                "path": "selectedCategory",
+                                "mode": "TwoWay"
+                              }
+                            }
+                          }
+                        ]
+                      },
+                      {
+                        "id": "inventory-list-view",
+                        "type": "ListView",
+                        "name": "ArsenalListView",
+                        "styleId": "showcase-listview",
+                        "slot": {
+                          "widthMode": "Fill",
+                          "width": 1,
+                          "heightMode": "Fill",
+                          "height": 1
+                        },
+                        "props": {
+                          "itemHeight": 36,
+                          "gap": 4,
+                          "padding": 6,
+                          "itemsPath": "filteredInventory"
+                        }
+                      },
+                      {
+                        "id": "selected-item-strip",
+                        "type": "Panel",
+                        "name": "SelectedItemStrip",
+                        "styleId": "showcase-subcard",
+                        "slot": {
+                          "widthMode": "Fill",
+                          "width": 1,
+                          "heightMode": "Fixed",
+                          "height": 34
+                        },
+                        "children": [
+                          {
+                            "id": "selected-item-summary",
+                            "type": "Text",
+                            "name": "SelectedItemSummary",
+                            "styleId": "showcase-muted-text",
+                            "slot": {
+                              "widthMode": "Fill",
+                              "width": 1,
+                              "heightMode": "Fill",
+                              "height": 1
+                            },
+                            "props": {
+                              "text": "Select or drag any item from the 500-item Arsenal to inspect or equip."
+                            },
+                            "bindings": {
+                              "text": {
+                                "path": "selectedItemSummary",
+                                "mode": "OneWay"
+                              }
+                            }
+                          }
+                        ]
+                      }
+                    ]
+                  }
+                ]
+              },
+              {
+                "id": "right-loadout-col",
+                "type": "Panel",
+                "name": "LoadoutAndSkillColumn",
+                "styleId": "showcase-card",
+                "slot": {
+                  "widthMode": "Fixed",
+                  "width": 334,
+                  "heightMode": "Fill",
+                  "height": 1
+                },
+                "children": [
+                  {
+                    "id": "right-col-stack",
+                    "type": "VerticalStack",
+                    "name": "RightColumnStack",
+                    "slot": {
+                      "widthMode": "Fill",
+                      "width": 1,
+                      "heightMode": "Fill",
+                      "height": 1
+                    },
+                    "props": {
+                      "gap": 7
+                    },
+                    "children": [
+                      {
+                        "id": "equip-heading",
+                        "type": "Text",
+                        "name": "EquipHeading",
+                        "styleId": "showcase-section-title",
+                        "props": {
+                          "text": "EQUIPMENT SLOTS (DROP TARGETS)"
+                        }
+                      },
+                      {
+                        "id": "equip-slot-weapon",
+                        "type": "Panel",
+                        "name": "WeaponEquipSlot",
+                        "styleId": "showcase-equip-slot",
+                        "slot": {
+                          "widthMode": "Fill",
+                          "width": 1,
+                          "heightMode": "Fixed",
+                          "height": 38
+                        },
+                        "behaviors": [
+                          {
+                            "type": "showcase.equipment-drop",
+                            "props": {
+                              "slotKind": "Weapon"
+                            }
+                          }
+                        ],
+                        "children": [
+                          {
+                            "id": "weapon-slot-row",
+                            "type": "HorizontalStack",
+                            "name": "WeaponSlotRow",
+                            "slot": {
+                              "widthMode": "Fill",
+                              "width": 1,
+                              "heightMode": "Fill",
+                              "height": 1
+                            },
+                            "props": {
+                              "gap": 8
+                            },
+                            "children": [
+                              {
+                                "id": "weapon-slot-tag",
+                                "type": "Text",
+                                "name": "WeaponTag",
+                                "styleId": "showcase-slot-tag",
+                                "slot": {
+                                  "widthMode": "Fixed",
+                                  "width": 54,
+                                  "heightMode": "Fill",
+                                  "height": 1
+                                },
+                                "props": {
+                                  "text": "WEAPON"
+                                }
+                              },
+                              {
+                                "id": "weapon-slot-value",
+                                "type": "Text",
+                                "name": "WeaponValue",
+                                "styleId": "showcase-body-text",
+                                "slot": {
+                                  "widthMode": "Fill",
+                                  "width": 1,
+                                  "heightMode": "Fill",
+                                  "height": 1
+                                },
+                                "props": {
+                                  "text": "Arc Rifle Mk.II (+320 PWR)"
+                                },
+                                "bindings": {
+                                  "text": {
+                                    "path": "equippedWeaponText",
+                                    "mode": "OneWay"
+                                  }
+                                }
+                              }
+                            ]
+                          }
+                        ]
+                      },
+                      {
+                        "id": "equip-slot-armor",
+                        "type": "Panel",
+                        "name": "ArmorEquipSlot",
+                        "styleId": "showcase-equip-slot",
+                        "slot": {
+                          "widthMode": "Fill",
+                          "width": 1,
+                          "heightMode": "Fixed",
+                          "height": 38
+                        },
+                        "behaviors": [
+                          {
+                            "type": "showcase.equipment-drop",
+                            "props": {
+                              "slotKind": "Armor"
+                            }
+                          }
+                        ],
+                        "children": [
+                          {
+                            "id": "armor-slot-row",
+                            "type": "HorizontalStack",
+                            "name": "ArmorSlotRow",
+                            "slot": {
+                              "widthMode": "Fill",
+                              "width": 1,
+                              "heightMode": "Fill",
+                              "height": 1
+                            },
+                            "props": {
+                              "gap": 8
+                            },
+                            "children": [
+                              {
+                                "id": "armor-slot-tag",
+                                "type": "Text",
+                                "name": "ArmorTag",
+                                "styleId": "showcase-slot-tag",
+                                "slot": {
+                                  "widthMode": "Fixed",
+                                  "width": 54,
+                                  "heightMode": "Fill",
+                                  "height": 1
+                                },
+                                "props": {
+                                  "text": "ARMOR"
+                                }
+                              },
+                              {
+                                "id": "armor-slot-value",
+                                "type": "Text",
+                                "name": "ArmorValue",
+                                "styleId": "showcase-body-text",
+                                "slot": {
+                                  "widthMode": "Fill",
+                                  "width": 1,
+                                  "heightMode": "Fill",
+                                  "height": 1
+                                },
+                                "props": {
+                                  "text": "Carbon Carapace (+280 PWR)"
+                                },
+                                "bindings": {
+                                  "text": {
+                                    "path": "equippedArmorText",
+                                    "mode": "OneWay"
+                                  }
+                                }
+                              }
+                            ]
+                          }
+                        ]
+                      },
+                      {
+                        "id": "equip-slot-core",
+                        "type": "Panel",
+                        "name": "CoreEquipSlot",
+                        "styleId": "showcase-equip-slot",
+                        "slot": {
+                          "widthMode": "Fill",
+                          "width": 1,
+                          "heightMode": "Fixed",
+                          "height": 38
+                        },
+                        "behaviors": [
+                          {
+                            "type": "showcase.equipment-drop",
+                            "props": {
+                              "slotKind": "Core"
+                            }
+                          }
+                        ],
+                        "children": [
+                          {
+                            "id": "core-slot-row",
+                            "type": "HorizontalStack",
+                            "name": "CoreSlotRow",
+                            "slot": {
+                              "widthMode": "Fill",
+                              "width": 1,
+                              "heightMode": "Fill",
+                              "height": 1
+                            },
+                            "props": {
+                              "gap": 8
+                            },
+                            "children": [
+                              {
+                                "id": "core-slot-tag",
+                                "type": "Text",
+                                "name": "CoreTag",
+                                "styleId": "showcase-slot-tag",
+                                "slot": {
+                                  "widthMode": "Fixed",
+                                  "width": 54,
+                                  "heightMode": "Fill",
+                                  "height": 1
+                                },
+                                "props": {
+                                  "text": "CORE"
+                                }
+                              },
+                              {
+                                "id": "core-slot-value",
+                                "type": "Text",
+                                "name": "CoreValue",
+                                "styleId": "showcase-body-text",
+                                "slot": {
+                                  "widthMode": "Fill",
+                                  "width": 1,
+                                  "heightMode": "Fill",
+                                  "height": 1
+                                },
+                                "props": {
+                                  "text": "Helios Cell v4 (+240 PWR)"
+                                },
+                                "bindings": {
+                                  "text": {
+                                    "path": "equippedCoreText",
+                                    "mode": "OneWay"
+                                  }
+                                }
+                              }
+                            ]
+                          }
+                        ]
+                      },
+                      {
+                        "id": "quick-drag-heading",
+                        "type": "Text",
+                        "name": "QuickDragHeading",
+                        "styleId": "showcase-muted-text",
+                        "props": {
+                          "text": "QUICK-DRAG GEAR (DRAG TO SLOT)"
+                        }
+                      },
+                      {
+                        "id": "quick-drag-row",
+                        "type": "HorizontalStack",
+                        "name": "QuickDragRow",
+                        "slot": {
+                          "widthMode": "Fill",
+                          "width": 1,
+                          "heightMode": "Fixed",
+                          "height": 36
+                        },
+                        "props": {
+                          "gap": 6
+                        },
+                        "children": [
+                          {
+                            "id": "drag-item-plasma",
+                            "type": "Panel",
+                            "name": "DragPlasmaLance",
+                            "styleId": "showcase-drag-chip",
+                            "slot": {
+                              "widthMode": "Fill",
+                              "width": 1,
+                              "heightMode": "Fill",
+                              "height": 1
+                            },
+                            "behaviors": [
+                              {
+                                "type": "showcase.inventory-drag",
+                                "props": {
+                                  "itemId": "quick-plasma-lance",
+                                  "itemName": "Plasma Lance",
+                                  "slotKind": "Weapon",
+                                  "power": "520",
+                                  "rarityHex": "#F59E0BFF"
+                                }
+                              },
+                              {
+                                "type": "showcase.interactive-accent",
+                                "props": {
+                                  "hoverScale": "1.04",
+                                  "pressScale": "0.96",
+                                  "accentHex": "#F59E0BFF"
+                                }
+                              }
+                            ],
+                            "children": [
+                              {
+                                "id": "drag-plasma-text",
+                                "type": "Text",
+                                "name": "DragPlasmaText",
+                                "styleId": "showcase-body-text",
+                                "localStyle": {
+                                  "fontSize": "xs",
+                                  "textAlignment": "Center"
+                                },
+                                "props": {
+                                  "text": "Plasma +520"
+                                }
+                              }
+                            ]
+                          },
+                          {
+                            "id": "drag-item-aegis",
+                            "type": "Panel",
+                            "name": "DragAegisPlate",
+                            "styleId": "showcase-drag-chip",
+                            "slot": {
+                              "widthMode": "Fill",
+                              "width": 1,
+                              "heightMode": "Fill",
+                              "height": 1
+                            },
+                            "behaviors": [
+                              {
+                                "type": "showcase.inventory-drag",
+                                "props": {
+                                  "itemId": "quick-aegis-plate",
+                                  "itemName": "Aegis Plate",
+                                  "slotKind": "Armor",
+                                  "power": "460",
+                                  "rarityHex": "#A855F7FF"
+                                }
+                              },
+                              {
+                                "type": "showcase.interactive-accent",
+                                "props": {
+                                  "hoverScale": "1.04",
+                                  "pressScale": "0.96",
+                                  "accentHex": "#A855F7FF"
+                                }
+                              }
+                            ],
+                            "children": [
+                              {
+                                "id": "drag-aegis-text",
+                                "type": "Text",
+                                "name": "DragAegisText",
+                                "styleId": "showcase-body-text",
+                                "localStyle": {
+                                  "fontSize": "xs",
+                                  "textAlignment": "Center"
+                                },
+                                "props": {
+                                  "text": "Aegis +460"
+                                }
+                              }
+                            ]
+                          },
+                          {
+                            "id": "drag-item-quantum",
+                            "type": "Panel",
+                            "name": "DragQuantumCore",
+                            "styleId": "showcase-drag-chip",
+                            "slot": {
+                              "widthMode": "Fill",
+                              "width": 1,
+                              "heightMode": "Fill",
+                              "height": 1
+                            },
+                            "behaviors": [
+                              {
+                                "type": "showcase.inventory-drag",
+                                "props": {
+                                  "itemId": "quick-nova-core",
+                                  "itemName": "Nova Core",
+                                  "slotKind": "Core",
+                                  "power": "490",
+                                  "rarityHex": "#22D3EEFF"
+                                }
+                              },
+                              {
+                                "type": "showcase.interactive-accent",
+                                "props": {
+                                  "hoverScale": "1.04",
+                                  "pressScale": "0.96",
+                                  "accentHex": "#22D3EEFF"
+                                }
+                              }
+                            ],
+                            "children": [
+                              {
+                                "id": "drag-quantum-text",
+                                "type": "Text",
+                                "name": "DragQuantumText",
+                                "styleId": "showcase-body-text",
+                                "localStyle": {
+                                  "fontSize": "xs",
+                                  "textAlignment": "Center"
+                                },
+                                "props": {
+                                  "text": "Nova +490"
+                                }
+                              }
+                            ]
+                          }
+                        ]
+                      },
+                      {
+                        "id": "skill-tree-heading",
+                        "type": "Text",
+                        "name": "SkillTreeHeading",
+                        "styleId": "showcase-section-title",
+                        "props": {
+                          "text": "NEURAL SKILL TREE"
+                        }
+                      },
+                      {
+                        "id": "skill-tree-view",
+                        "type": "TreeView",
+                        "name": "SkillTreeView",
+                        "styleId": "showcase-treeview",
+                        "slot": {
+                          "widthMode": "Fill",
+                          "width": 1,
+                          "heightMode": "Fill",
+                          "height": 1
+                        }
+                      },
+                      {
+                        "id": "skill-detail-text",
+                        "type": "Text",
+                        "name": "SkillDetailText",
+                        "styleId": "showcase-muted-text",
+                        "slot": {
+                          "widthMode": "Fill",
+                          "width": 1,
+                          "heightMode": "Fixed",
+                          "height": 18
+                        },
+                        "props": {
+                          "text": "Skill: Precision Optics (+12% crit calibration)"
+                        },
+                        "bindings": {
+                          "text": {
+                            "path": "selectedSkillText",
+                            "mode": "OneWay"
+                          }
+                        }
+                      }
+                    ]
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "id": "status-banner",
+            "type": "Panel",
+            "name": "StatusBanner",
+            "styleId": "showcase-status-bar",
+            "slot": {
+              "widthMode": "Fill",
+              "width": 1,
+              "heightMode": "Fixed",
+              "height": 34
+            },
+            "children": [
+              {
+                "id": "status-row",
+                "type": "HorizontalStack",
+                "name": "StatusRow",
+                "slot": {
+                  "widthMode": "Fill",
+                  "width": 1,
+                  "heightMode": "Fill",
+                  "height": 1
+                },
+                "props": {
+                  "gap": 12
+                },
+                "children": [
+                  {
+                    "id": "status-message-text",
+                    "type": "Text",
+                    "name": "StatusMessage",
+                    "styleId": "showcase-body-text",
+                    "slot": {
+                      "widthMode": "Fill",
+                      "width": 1,
+                      "heightMode": "Fill",
+                      "height": 1
+                    },
+                    "props": {
+                      "text": "System Online — All retained UI pillars active."
+                    },
+                    "bindings": {
+                      "text": {
+                        "path": "statusBannerText",
+                        "mode": "OneWay"
+                      }
+                    }
+                  },
+                  {
+                    "id": "status-hint-text",
+                    "type": "Text",
+                    "name": "StatusHint",
+                    "styleId": "showcase-muted-text",
+                    "slot": {
+                      "widthMode": "Fixed",
+                      "width": 250,
+                      "heightMode": "Fill",
+                      "height": 1
+                    },
+                    "localStyle": {
+                      "textAlignment": "Right"
+                    },
+                    "props": {
+                      "text": "Right-click: Menu • Drag gear to slots"
+                    }
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      }
+    ]
+  }
+}

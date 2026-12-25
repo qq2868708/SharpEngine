@@ -81,15 +81,18 @@ public sealed class UiPopupMenuWidget : UiWidget
     protected override void Paint(UiCanvasDrawList DrawList)
     {
         var Theme = Host?.Theme ?? UiThemeTokens.DefaultDark;
-        var Bg = Theme.Colors["bg.elevated"];
-        var Border = Theme.Colors["border.subtle"];
-        var HoverBg = Theme.Colors["bg.hover"];
-        var TextPrimary = Theme.Colors["text.primary"];
-        var TextMuted = Theme.Colors["text.muted"];
-        var FontSize = Theme.FontSizes.TryGetValue("sm", out var SmSize) ? SmSize : 12.0f;
+        var Fallback = UiThemeTokens.DefaultDark.Colors;
+        var Bg = Theme.ResolveColor("bg.elevated", Fallback["bg.elevated"]);
+        var Border = Theme.ResolveColor("border.subtle", Fallback["border.subtle"]);
+        var HoverBg = Theme.ResolveColor("bg.hover", Fallback["bg.hover"]);
+        var TextPrimary = Theme.ResolveColor("text.primary", Fallback["text.primary"]);
+        var TextMuted = Theme.ResolveColor("text.muted", Fallback["text.muted"]);
+        var ShadowColor = Theme.ResolveColor("shadow.card", new UiColor(0, 0, 0, 150));
+        float SmSize;
+        var FontSize = Theme.FontSizes.TryGetValue("sm", out SmSize) ? SmSize : 12.0f;
         var Radius = UiCornerRadius.All(6.0f);
 
-        DrawList.AddShadow(ArrangedBounds, Radius, new UiShadowSpec(0.0f, 6.0f, 16.0f, new UiColor(0, 0, 0, 150)));
+        DrawList.AddShadow(ArrangedBounds, Radius, new UiShadowSpec(0.0f, 6.0f, 16.0f, ShadowColor));
         DrawList.AddRoundedRectFilled(ArrangedBounds, Bg, Radius);
         DrawList.AddRoundedRectBorder(ArrangedBounds, new UiBorderSpec(1.0f, Border), Radius);
 

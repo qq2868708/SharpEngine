@@ -1,0 +1,220 @@
+{
+  "schemaVersion": 3,
+  "kind": "world",
+  "worldId": "ui-showcase-studio",
+  "name": "UI Showcase Studio Backdrop",
+  "activeCameraId": "studio-camera",
+  "entities": [
+    {
+      "entityId": "studio-camera",
+      "name": "Studio Camera",
+      "parentId": null,
+      "activeSelf": true,
+      "components": [
+        {
+          "componentId": "studio-camera-transform",
+          "typeId": "engine.transform",
+          "schemaVersion": 1,
+          "enabled": true,
+          "state": {
+            "Position": [0, 3.6, 8.8],
+            "Rotation": [-18, 0, 0],
+            "Scale": [1, 1, 1]
+          }
+        },
+        {
+          "componentId": "studio-camera-comp",
+          "typeId": "engine.camera",
+          "schemaVersion": 1,
+          "enabled": true,
+          "state": {
+            "FieldOfView": 46,
+            "NearPlane": 0.1,
+            "FarPlane": 100
+          }
+        }
+      ]
+    },
+    {
+      "entityId": "studio-key-light",
+      "name": "Key Directional Light",
+      "parentId": null,
+      "activeSelf": true,
+      "components": [
+        {
+          "componentId": "studio-key-transform",
+          "typeId": "engine.transform",
+          "schemaVersion": 1,
+          "enabled": true,
+          "state": {
+            "Position": [0, 8, 4],
+            "Rotation": [-42, -28, 0],
+            "Scale": [1, 1, 1]
+          }
+        },
+        {
+          "componentId": "studio-key-dir",
+          "typeId": "engine.directional-light",
+          "schemaVersion": 2,
+          "enabled": true,
+          "state": {
+            "Color": [0.78, 0.88, 1.0, 1.0],
+            "Intensity": 1.6,
+            "CastShadows": true,
+            "ShadowBias": 0.0015,
+            "ShadowNormalBias": 0.02
+          }
+        }
+      ]
+    },
+    {
+      "entityId": "studio-sky-light",
+      "name": "Ambient Sky Light",
+      "parentId": null,
+      "activeSelf": true,
+      "components": [
+        {
+          "componentId": "studio-sky-transform",
+          "typeId": "engine.transform",
+          "schemaVersion": 1,
+          "enabled": true,
+          "state": {
+            "Position": [0, 0, 0],
+            "Rotation": [0, 0, 0],
+            "Scale": [1, 1, 1]
+          }
+        },
+        {
+          "componentId": "studio-sky-comp",
+          "typeId": "engine.sky-light",
+          "schemaVersion": 1,
+          "enabled": true,
+          "state": {
+            "Color": [0.18, 0.28, 0.44, 1.0],
+            "Intensity": 0.25
+          }
+        }
+      ]
+    },
+    {
+      "entityId": "studio-rim-point",
+      "name": "Cyan Rim Light",
+      "parentId": null,
+      "activeSelf": true,
+      "components": [
+        {
+          "componentId": "studio-rim-transform",
+          "typeId": "engine.transform",
+          "schemaVersion": 1,
+          "enabled": true,
+          "state": {
+            "Position": [-3.6, 2.8, -2.4],
+            "Rotation": [0, 0, 0],
+            "Scale": [1, 1, 1]
+          }
+        },
+        {
+          "componentId": "studio-rim-comp",
+          "typeId": "engine.point-light",
+          "schemaVersion": 1,
+          "enabled": true,
+          "state": {
+            "Color": [0.16, 0.82, 0.96, 1.0],
+            "Intensity": 5.0,
+            "Range": 16
+          }
+        }
+      ]
+    },
+    {
+      "entityId": "studio-floor",
+      "name": "Studio Floor",
+      "parentId": null,
+      "activeSelf": true,
+      "components": [
+        {
+          "componentId": "studio-floor-transform",
+          "typeId": "engine.transform",
+          "schemaVersion": 1,
+          "enabled": true,
+          "state": {
+            "Position": [0, -0.25, 0],
+            "Rotation": [0, 0, 0],
+            "Scale": [24, 0.5, 24]
+          }
+        },
+        {
+          "componentId": "studio-floor-mesh",
+          "typeId": "engine.mesh-renderer",
+          "schemaVersion": 1,
+          "enabled": true,
+          "state": {
+            "Mesh": "engine://meshes/cube",
+            "Material": "project://materials/studio-floor",
+            "Color": [1, 1, 1, 1]
+          }
+        }
+      ]
+    },
+    {
+      "entityId": "studio-pedestal",
+      "name": "Center Pedestal",
+      "parentId": null,
+      "activeSelf": true,
+      "components": [
+        {
+          "componentId": "studio-pedestal-transform",
+          "typeId": "engine.transform",
+          "schemaVersion": 1,
+          "enabled": true,
+          "state": {
+            "Position": [0, 0.35, -1.5],
+            "Rotation": [0, 22, 0],
+            "Scale": [3.2, 0.7, 3.2]
+          }
+        },
+        {
+          "componentId": "studio-pedestal-mesh",
+          "typeId": "engine.mesh-renderer",
+          "schemaVersion": 1,
+          "enabled": true,
+          "state": {
+            "Mesh": "engine://meshes/cube",
+            "Material": "project://materials/studio-pedestal",
+            "Color": [1, 1, 1, 1]
+          }
+        }
+      ]
+    },
+    {
+      "entityId": "studio-monolith",
+      "name": "Accent Monolith",
+      "parentId": null,
+      "activeSelf": true,
+      "components": [
+        {
+          "componentId": "studio-monolith-transform",
+          "typeId": "engine.transform",
+          "schemaVersion": 1,
+          "enabled": true,
+          "state": {
+            "Position": [0, 1.8, -1.5],
+            "Rotation": [12, 36, 8],
+            "Scale": [0.9, 1.8, 0.9]
+          }
+        },
+        {
+          "componentId": "studio-monolith-mesh",
+          "typeId": "engine.mesh-renderer",
+          "schemaVersion": 1,
+          "enabled": true,
+          "state": {
+            "Mesh": "engine://meshes/cube",
+            "Material": "project://materials/studio-accent",
+            "Color": [1, 1, 1, 1]
+          }
+        }
+      ]
+    }
+  ]
+}

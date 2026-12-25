@@ -1,0 +1,205 @@
+{
+  "$schema": "https://sharpengine.dev/schemas/ui-document-v2.json",
+  "schemaVersion": 2,
+  "name": "Reusable Stat Card Component",
+  "referenceSize": {
+    "width": 360,
+    "height": 80
+  },
+  "styles": [
+    "project://ui/showcase-styles"
+  ],
+  "controller": "showcase.stat-card-ctrl",
+  "parameters": [
+    {
+      "name": "label",
+      "type": "string",
+      "defaultValue": "METRIC"
+    },
+    {
+      "name": "metric",
+      "type": "string",
+      "defaultValue": "0"
+    },
+    {
+      "name": "delta",
+      "type": "string",
+      "defaultValue": "STABLE"
+    },
+    {
+      "name": "accentHex",
+      "type": "string",
+      "defaultValue": "#22D3EEFF"
+    }
+  ],
+  "root": {
+    "id": "stat-card-root",
+    "type": "Panel",
+    "name": "StatCardRoot",
+    "styleId": "showcase-stat-card",
+    "slot": {
+      "widthMode": "Fill",
+      "width": 1,
+      "heightMode": "Fill",
+      "height": 1
+    },
+    "children": [
+      {
+        "id": "stat-card-row",
+        "type": "HorizontalStack",
+        "name": "StatCardRow",
+        "slot": {
+          "widthMode": "Fill",
+          "width": 1,
+          "heightMode": "Fill",
+          "height": 1
+        },
+        "props": {
+          "gap": 10
+        },
+        "children": [
+          {
+            "id": "stat-accent-bar",
+            "type": "Panel",
+            "name": "StatAccentBar",
+            "slot": {
+              "widthMode": "Fixed",
+              "width": 4,
+              "heightMode": "Fill",
+              "height": 1
+            },
+            "localStyle": {
+              "backgroundColor": "accent.primary",
+              "cornerRadius": "sm"
+            }
+          },
+          {
+            "id": "stat-body-stack",
+            "type": "VerticalStack",
+            "name": "StatBodyStack",
+            "slot": {
+              "widthMode": "Fill",
+              "width": 1,
+              "heightMode": "Fill",
+              "height": 1
+            },
+            "props": {
+              "gap": 2
+            },
+            "children": [
+              {
+                "id": "stat-top-row",
+                "type": "HorizontalStack",
+                "name": "StatTopRow",
+                "slot": {
+                  "widthMode": "Fill",
+                  "width": 1,
+                  "heightMode": "Fixed",
+                  "height": 24
+                },
+                "props": {
+                  "gap": 8
+                },
+                "children": [
+                  {
+                    "id": "stat-label",
+                    "type": "Text",
+                    "name": "StatLabel",
+                    "styleId": "showcase-stat-label",
+                    "slot": {
+                      "widthMode": "Fill",
+                      "width": 1,
+                      "heightMode": "Fill",
+                      "height": 1
+                    },
+                    "props": {
+                      "text": "METRIC"
+                    },
+                    "bindings": {
+                      "text": {
+                        "path": "label",
+                        "mode": "OneWay"
+                      }
+                    }
+                  },
+                  {
+                    "id": "card-extra-slot",
+                    "type": "Slot",
+                    "name": "ExtraSlot",
+                    "slot": {
+                      "widthMode": "Auto",
+                      "heightMode": "Fill",
+                      "height": 1,
+                      "verticalAlignment": "Center"
+                    },
+                    "props": {
+                      "slotName": "extra"
+                    }
+                  }
+                ]
+              },
+              {
+                "id": "stat-bottom-row",
+                "type": "HorizontalStack",
+                "name": "StatBottomRow",
+                "slot": {
+                  "widthMode": "Fill",
+                  "width": 1,
+                  "heightMode": "Fill",
+                  "height": 1
+                },
+                "props": {
+                  "gap": 8
+                },
+                "children": [
+                  {
+                    "id": "stat-metric",
+                    "type": "Text",
+                    "name": "StatMetric",
+                    "styleId": "showcase-stat-metric",
+                    "slot": {
+                      "widthMode": "Fill",
+                      "width": 1,
+                      "heightMode": "Fill",
+                      "height": 1
+                    },
+                    "props": {
+                      "text": "0"
+                    },
+                    "bindings": {
+                      "text": {
+                        "path": "metric",
+                        "mode": "OneWay"
+                      }
+                    }
+                  },
+                  {
+                    "id": "stat-delta",
+                    "type": "Text",
+                    "name": "StatDelta",
+                    "styleId": "showcase-stat-delta",
+                    "slot": {
+                      "widthMode": "Auto",
+                      "heightMode": "Fill",
+                      "height": 1,
+                      "verticalAlignment": "End"
+                    },
+                    "props": {
+                      "text": "STABLE"
+                    },
+                    "bindings": {
+                      "text": {
+                        "path": "delta",
+                        "mode": "OneWay"
+                      }
+                    }
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      }
+    ]
+  }
+}

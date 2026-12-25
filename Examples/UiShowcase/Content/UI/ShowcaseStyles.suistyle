@@ -1,0 +1,573 @@
+{
+  "$schema": "https://sharpengine.dev/schemas/ui-style-v1.json",
+  "schemaVersion": 1,
+  "name": "Showcase Dashboard Styles",
+  "theme": "project://ui/showcase-dark-theme",
+  "styles": {
+    "showcase-backdrop": {
+      "targetKind": "Overlay",
+      "normal": {
+        "background": "bg.canvas",
+        "textColor": "text.primary"
+      }
+    },
+    "showcase-header": {
+      "targetKind": "Panel",
+      "normal": {
+        "background": "bg.header",
+        "gradientEnd": "bg.headerEnd",
+        "gradientAngle": 90,
+        "borderColor": "border.accent",
+        "textColor": "text.primary"
+      },
+      "padding": [14, 10, 14, 10],
+      "cornerRadius": "lg",
+      "borderThickness": 1,
+      "shadow": {
+        "offsetX": 0,
+        "offsetY": 4,
+        "blurRadius": 12,
+        "color": "shadow.card"
+      }
+    },
+    "showcase-card": {
+      "targetKind": "Panel",
+      "normal": {
+        "background": "bg.card",
+        "gradientEnd": "bg.cardEnd",
+        "gradientAngle": 145,
+        "borderColor": "border.subtle",
+        "textColor": "text.primary"
+      },
+      "padding": 12,
+      "cornerRadius": "lg",
+      "borderThickness": 1,
+      "shadow": {
+        "offsetX": 0,
+        "offsetY": 4,
+        "blurRadius": 10,
+        "color": "shadow.card"
+      }
+    },
+    "showcase-stat-card": {
+      "targetKind": "Panel",
+      "normal": {
+        "background": "bg.elevated",
+        "gradientEnd": "bg.card",
+        "gradientAngle": 120,
+        "borderColor": "border.subtle",
+        "textColor": "text.primary"
+      },
+      "hovered": {
+        "background": "bg.hover",
+        "borderColor": "border.accent",
+        "textColor": "text.primary"
+      },
+      "transitionSeconds": 0.1,
+      "padding": [12, 10, 12, 10],
+      "cornerRadius": "lg",
+      "borderThickness": 1,
+      "shadow": {
+        "offsetX": 0,
+        "offsetY": 3,
+        "blurRadius": 8,
+        "color": "shadow.card"
+      }
+    },
+    "showcase-subcard": {
+      "targetKind": "Panel",
+      "normal": {
+        "background": "bg.input",
+        "borderColor": "border.subtle",
+        "textColor": "text.secondary"
+      },
+      "padding": [10, 6, 10, 6],
+      "cornerRadius": "md",
+      "borderThickness": 1
+    },
+    "showcase-equip-slot": {
+      "targetKind": "Panel",
+      "normal": {
+        "background": "bg.slot",
+        "borderColor": "border.subtle",
+        "textColor": "text.primary"
+      },
+      "hovered": {
+        "background": "bg.hover",
+        "borderColor": "accent.primary",
+        "textColor": "text.primary"
+      },
+      "transitionSeconds": 0.08,
+      "padding": [10, 6, 10, 6],
+      "cornerRadius": "md",
+      "borderThickness": 1.5
+    },
+    "showcase-drag-chip": {
+      "targetKind": "Panel",
+      "normal": {
+        "background": "bg.elevated",
+        "borderColor": "border.accent",
+        "textColor": "text.primary"
+      },
+      "hovered": {
+        "background": "bg.hover",
+        "borderColor": "accent.hover",
+        "textColor": "text.primary"
+      },
+      "pressed": {
+        "background": "bg.pressed",
+        "borderColor": "accent.pressed",
+        "textColor": "text.primary"
+      },
+      "transitionSeconds": 0.08,
+      "padding": [8, 5, 8, 5],
+      "cornerRadius": "md",
+      "borderThickness": 1
+    },
+    "showcase-status-bar": {
+      "targetKind": "Panel",
+      "normal": {
+        "background": "bg.elevated",
+        "borderColor": "border.subtle",
+        "textColor": "text.secondary"
+      },
+      "padding": [12, 6, 12, 6],
+      "cornerRadius": "md",
+      "borderThickness": 1
+    },
+    "showcase-modal-card": {
+      "targetKind": "Panel",
+      "normal": {
+        "background": "bg.elevated",
+        "gradientEnd": "bg.card",
+        "gradientAngle": 150,
+        "borderColor": "accent.primary",
+        "textColor": "text.primary"
+      },
+      "padding": 20,
+      "cornerRadius": "lg",
+      "borderThickness": 1.5,
+      "shadow": {
+        "offsetX": 0,
+        "offsetY": 10,
+        "blurRadius": 24,
+        "color": "shadow.card"
+      }
+    },
+    "showcase-brand-title": {
+      "targetKind": "Text",
+      "normal": {
+        "textColor": "text.primary"
+      },
+      "fontRole": "Bold",
+      "fontSize": "lg"
+    },
+    "showcase-section-title": {
+      "targetKind": "Text",
+      "normal": {
+        "textColor": "accent.primary"
+      },
+      "fontRole": "Bold",
+      "fontSize": "xs"
+    },
+    "showcase-stat-label": {
+      "targetKind": "Text",
+      "normal": {
+        "textColor": "text.muted"
+      },
+      "fontRole": "Bold",
+      "fontSize": "xs"
+    },
+    "showcase-stat-metric": {
+      "targetKind": "Text",
+      "normal": {
+        "textColor": "text.primary"
+      },
+      "fontRole": "Bold",
+      "fontSize": "xl"
+    },
+    "showcase-stat-delta": {
+      "targetKind": "Text",
+      "normal": {
+        "textColor": "success"
+      },
+      "fontRole": "Mono",
+      "fontSize": "xs"
+    },
+    "showcase-body-text": {
+      "targetKind": "Text",
+      "normal": {
+        "textColor": "text.primary"
+      },
+      "fontRole": "Regular",
+      "fontSize": "sm"
+    },
+    "showcase-muted-text": {
+      "targetKind": "Text",
+      "normal": {
+        "textColor": "text.muted"
+      },
+      "fontRole": "Regular",
+      "fontSize": "xs"
+    },
+    "showcase-slot-tag": {
+      "targetKind": "Text",
+      "normal": {
+        "textColor": "accent.primary"
+      },
+      "fontRole": "Mono",
+      "fontSize": "xs"
+    },
+    "showcase-pill-accent": {
+      "targetKind": "Text",
+      "normal": {
+        "background": "bg.badge",
+        "borderColor": "border.accent",
+        "textColor": "accent.primary"
+      },
+      "padding": [10, 3, 10, 3],
+      "cornerRadius": "pill",
+      "borderThickness": 1,
+      "fontRole": "Mono",
+      "fontSize": "xs"
+    },
+    "showcase-pill-amber": {
+      "targetKind": "Text",
+      "normal": {
+        "background": "bg.badge",
+        "borderColor": "accent.secondary",
+        "textColor": "accent.secondary"
+      },
+      "padding": [8, 3, 8, 3],
+      "cornerRadius": "pill",
+      "borderThickness": 1,
+      "fontRole": "Mono",
+      "fontSize": "xs"
+    },
+    "showcase-btn-primary": {
+      "targetKind": "Button",
+      "normal": {
+        "background": "accent.primary",
+        "borderColor": "accent.primary",
+        "textColor": "text.onAccent"
+      },
+      "hovered": {
+        "background": "accent.hover",
+        "borderColor": "accent.hover",
+        "textColor": "text.onAccent"
+      },
+      "pressed": {
+        "background": "accent.pressed",
+        "borderColor": "accent.pressed",
+        "textColor": "text.primary"
+      },
+      "disabled": {
+        "background": "bg.disabled",
+        "borderColor": "border.subtle",
+        "textColor": "text.muted",
+        "opacity": 0.55
+      },
+      "focused": {
+        "borderColor": "border.focus"
+      },
+      "transitionSeconds": 0.08,
+      "padding": [14, 7, 14, 7],
+      "cornerRadius": "md",
+      "borderThickness": 1,
+      "fontRole": "Bold",
+      "fontSize": "sm"
+    },
+    "showcase-btn-secondary": {
+      "targetKind": "Button",
+      "normal": {
+        "background": "bg.elevated",
+        "borderColor": "border.subtle",
+        "textColor": "text.primary"
+      },
+      "hovered": {
+        "background": "bg.hover",
+        "borderColor": "accent.primary",
+        "textColor": "text.primary"
+      },
+      "pressed": {
+        "background": "bg.pressed",
+        "borderColor": "accent.pressed",
+        "textColor": "text.primary"
+      },
+      "disabled": {
+        "background": "bg.disabled",
+        "borderColor": "border.subtle",
+        "textColor": "text.muted",
+        "opacity": 0.55
+      },
+      "focused": {
+        "borderColor": "border.focus"
+      },
+      "transitionSeconds": 0.08,
+      "padding": [12, 7, 12, 7],
+      "cornerRadius": "md",
+      "borderThickness": 1,
+      "fontRole": "Bold",
+      "fontSize": "sm"
+    },
+    "showcase-input": {
+      "targetKind": "TextInput",
+      "normal": {
+        "background": "bg.input",
+        "borderColor": "border.subtle",
+        "textColor": "text.primary"
+      },
+      "hovered": {
+        "borderColor": "text.secondary"
+      },
+      "focused": {
+        "background": "bg.input",
+        "borderColor": "border.focus",
+        "textColor": "text.primary"
+      },
+      "disabled": {
+        "background": "bg.disabled",
+        "textColor": "text.muted",
+        "opacity": 0.6
+      },
+      "parts": {
+        "caret": {
+          "background": "accent.primary",
+          "size": 2
+        },
+        "placeholder": {
+          "textColor": "text.muted"
+        },
+        "selection": {
+          "background": "bg.badge",
+          "opacity": 0.75
+        }
+      },
+      "padding": [10, 5, 10, 5],
+      "cornerRadius": "md",
+      "borderThickness": 1,
+      "fontRole": "Regular",
+      "fontSize": "sm"
+    },
+    "showcase-slider": {
+      "targetKind": "Slider",
+      "normal": {
+        "background": "bg.input",
+        "borderColor": "border.subtle",
+        "textColor": "text.primary"
+      },
+      "hovered": {
+        "borderColor": "accent.primary"
+      },
+      "pressed": {
+        "borderColor": "accent.hover"
+      },
+      "disabled": {
+        "opacity": 0.55
+      },
+      "focused": {
+        "borderColor": "border.focus"
+      },
+      "parts": {
+        "fill": {
+          "background": "accent.primary",
+          "gradientEnd": "accent.hover",
+          "gradientAngle": 0,
+          "cornerRadius": "pill"
+        },
+        "thumb": {
+          "background": "bg.elevated",
+          "borderColor": "accent.primary",
+          "cornerRadius": "pill",
+          "borderThickness": 2,
+          "size": 16
+        },
+        "track": {
+          "background": "bg.input",
+          "borderColor": "border.subtle",
+          "cornerRadius": "pill",
+          "borderThickness": 1,
+          "size": 6
+        }
+      },
+      "cornerRadius": "sm"
+    },
+    "showcase-checkbox": {
+      "targetKind": "CheckBox",
+      "normal": {
+        "background": "bg.input",
+        "borderColor": "border.subtle",
+        "textColor": "text.primary"
+      },
+      "hovered": {
+        "borderColor": "accent.primary"
+      },
+      "pressed": {
+        "borderColor": "accent.pressed"
+      },
+      "disabled": {
+        "textColor": "text.muted",
+        "opacity": 0.55
+      },
+      "focused": {
+        "borderColor": "border.focus"
+      },
+      "checked": {
+        "background": "accent.primary",
+        "borderColor": "accent.primary",
+        "textColor": "text.primary"
+      },
+      "parts": {
+        "box": {
+          "background": "bg.input",
+          "borderColor": "border.subtle",
+          "cornerRadius": "sm",
+          "borderThickness": 1.5,
+          "size": 16
+        },
+        "checkmark": {
+          "textColor": "text.onAccent",
+          "size": 2
+        }
+      },
+      "cornerRadius": "sm",
+      "borderThickness": 1.5,
+      "fontSize": "sm"
+    },
+    "showcase-progress": {
+      "targetKind": "ProgressBar",
+      "normal": {
+        "background": "bg.input",
+        "borderColor": "border.subtle",
+        "textColor": "text.primary"
+      },
+      "disabled": {
+        "opacity": 0.55
+      },
+      "parts": {
+        "fill": {
+          "background": "accent.primary",
+          "gradientEnd": "accent.hover",
+          "gradientAngle": 0,
+          "textColor": "text.primary",
+          "cornerRadius": "pill"
+        },
+        "track": {
+          "background": "bg.input",
+          "borderColor": "border.subtle",
+          "cornerRadius": "pill",
+          "borderThickness": 1
+        }
+      },
+      "cornerRadius": "sm",
+      "borderThickness": 1
+    },
+    "showcase-listview": {
+      "targetKind": "ListView",
+      "normal": {
+        "background": "bg.input",
+        "borderColor": "border.subtle",
+        "textColor": "text.primary"
+      },
+      "hovered": {
+        "borderColor": "border.accent"
+      },
+      "focused": {
+        "borderColor": "border.focus"
+      },
+      "selected": {
+        "background": "bg.badge",
+        "borderColor": "accent.primary",
+        "textColor": "text.primary"
+      },
+      "parts": {
+        "row": {
+          "background": "bg.slot",
+          "borderColor": "border.subtle",
+          "cornerRadius": "sm",
+          "borderThickness": 1
+        },
+        "scrollbarThumb": {
+          "background": "border.subtle",
+          "borderColor": "border.accent",
+          "cornerRadius": "pill",
+          "size": 6
+        },
+        "scrollbarTrack": {
+          "background": "bg.panel",
+          "cornerRadius": "pill",
+          "size": 8
+        },
+        "selectedRow": {
+          "background": "bg.badge",
+          "borderColor": "accent.primary",
+          "cornerRadius": "sm",
+          "borderThickness": 1.5
+        }
+      },
+      "cornerRadius": "md",
+      "borderThickness": 1
+    },
+    "showcase-treeview": {
+      "targetKind": "TreeView",
+      "normal": {
+        "background": "bg.input",
+        "borderColor": "border.subtle",
+        "textColor": "text.primary"
+      },
+      "hovered": {
+        "borderColor": "border.accent"
+      },
+      "focused": {
+        "borderColor": "border.focus"
+      },
+      "selected": {
+        "background": "bg.badge",
+        "borderColor": "accent.primary",
+        "textColor": "text.primary"
+      },
+      "parts": {
+        "chevron": {
+          "textColor": "accent.primary"
+        },
+        "row": {
+          "background": "bg.slot",
+          "textColor": "text.primary",
+          "cornerRadius": "sm"
+        },
+        "selectedRow": {
+          "background": "bg.badge",
+          "borderColor": "accent.primary",
+          "textColor": "text.primary",
+          "cornerRadius": "sm",
+          "borderThickness": 1
+        }
+      },
+      "cornerRadius": "md",
+      "borderThickness": 1
+    },
+    "showcase-scrollview": {
+      "targetKind": "ScrollView",
+      "normal": {
+        "background": "bg.input",
+        "borderColor": "border.subtle",
+        "textColor": "text.primary"
+      },
+      "parts": {
+        "scrollbarThumb": {
+          "background": "border.subtle",
+          "borderColor": "border.accent",
+          "cornerRadius": "pill",
+          "size": 6
+        },
+        "scrollbarTrack": {
+          "background": "bg.panel",
+          "cornerRadius": "pill",
+          "size": 8
+        }
+      },
+      "cornerRadius": "md",
+      "borderThickness": 1
+    }
+  }
+}

@@ -52,6 +52,65 @@ public sealed record UiStyleStateData
     }
 }
 
+public sealed record UiStylePartData
+{
+    public string? Background
+    {
+        get;
+        init;
+    }
+    public string? GradientEnd
+    {
+        get;
+        init;
+    }
+    public float GradientAngle
+    {
+        get;
+        init;
+    } = 90.0f;
+    public string? BorderColor
+    {
+        get;
+        init;
+    }
+    public string? TextColor
+    {
+        get;
+        init;
+    }
+    public string? CornerRadius
+    {
+        get;
+        init;
+    }
+    public float? BorderThickness
+    {
+        get;
+        init;
+    }
+    public float? Size
+    {
+        get;
+        init;
+    }
+    public float? Opacity
+    {
+        get;
+        init;
+    }
+    public string? ImageAsset
+    {
+        get;
+        init;
+    }
+    public UiThickness? NineSliceMargins
+    {
+        get;
+        init;
+    }
+}
+
 public sealed record UiStylePresetData
 {
     public string TargetKind
@@ -80,6 +139,21 @@ public sealed record UiStylePresetData
         init;
     }
     public UiStyleStateData? Focused
+    {
+        get;
+        init;
+    }
+    public UiStyleStateData? Checked
+    {
+        get;
+        init;
+    }
+    public UiStyleStateData? Selected
+    {
+        get;
+        init;
+    }
+    public IReadOnlyDictionary<string, UiStylePartData>? Parts
     {
         get;
         init;
@@ -140,6 +214,7 @@ public sealed class UiStyleAsset
     private static readonly HashSet<string> AllowedPresetFields = new(StringComparer.Ordinal)
     {
         "targetKind", "normal", "hovered", "pressed", "disabled", "focused",
+        "checked", "selected", "parts",
         "transitionSeconds", "padding", "cornerRadius", "borderThickness",
         "fontRole", "fontSize", "shadow",
     };
@@ -148,6 +223,13 @@ public sealed class UiStyleAsset
     {
         "background", "gradientEnd", "gradientAngle", "imageAsset",
         "nineSliceMargins", "borderColor", "textColor", "opacity",
+    };
+
+    private static readonly HashSet<string> AllowedPartFields = new(StringComparer.Ordinal)
+    {
+        "background", "gradientEnd", "gradientAngle", "borderColor",
+        "textColor", "cornerRadius", "borderThickness", "size",
+        "opacity", "imageAsset", "nineSliceMargins",
     };
 
     private UiStyleAsset(
@@ -206,6 +288,9 @@ public sealed class UiStyleAsset
             Pressed = Preset.Pressed is null ? null : ResolveState(Preset.Pressed, Tokens),
             Disabled = Preset.Disabled is null ? null : ResolveState(Preset.Disabled, Tokens),
             Focused = Preset.Focused is null ? null : ResolveState(Preset.Focused, Tokens),
+            Checked = Preset.Checked is null ? null : ResolveState(Preset.Checked, Tokens),
+            Selected = Preset.Selected is null ? null : ResolveState(Preset.Selected, Tokens),
+            Parts = ResolveParts(Preset.Parts, Tokens),
             TransitionSeconds = Preset.TransitionSeconds ?? 0.08f,
             Padding = Preset.Padding,
             CornerRadius = Preset.CornerRadius is null ? null : Tokens.ResolveRadius(Preset.CornerRadius, 0.0f),
@@ -319,26 +404,14 @@ public sealed class UiStyleAsset
 
     private static UiVisualStateStyle ResolveState(UiStyleStateData Data, UiThemeTokens Tokens)
     {
-        UiBrush? Brush = null;
-        if (!string.IsNullOrWhiteSpace(Data.ImageAsset))
-        {
-            var Tint = string.IsNullOrWhiteSpace(Data.Background)
-                ? UiColor.White
-                : Tokens.ResolveColor(Data.Background, UiColor.White);
-            Brush = Data.NineSliceMargins.HasValue
-                ? UiBrush.NineSlice(Data.ImageAsset, Data.NineSliceMargins.Value, Tint)
-                : UiBrush.Image(Data.ImageAsset, Tint);
-        }
-        else if (!string.IsNullOrWhiteSpace(Data.Background) && !string.IsNullOrWhiteSpace(Data.GradientEnd))
-        {
-            var Start = Tokens.ResolveColor(Data.Background, UiColor.Transparent);
-            var End = Tokens.ResolveColor(Data.GradientEnd, Start);
-            Brush = UiBrush.LinearGradient(Start, End, Data.GradientAngle);
-        }
-        else if (!string.IsNullOrWhiteSpace(Data.Background))
-        {
-            Brush = UiBrush.Solid(Tokens.ResolveColor(Data.Background, UiColor.Transparent));
-        }
+        var Brush = ResolveBrush(
+            Data.Background,
+            Data.GradientEnd,
+            Data.GradientAngle,
+            Data.ImageAsset,
+            Data.NineSliceMargins,
+            Tokens);
+        var FallbackText = Tokens.ResolveColor("text.primary", UiThemeTokens.DefaultDark.Colors["text.primary"]);
 
         return new UiVisualStateStyle(
             Background: Brush,
@@ -347,8 +420,81 @@ public sealed class UiStyleAsset
                 : Tokens.ResolveColor(Data.BorderColor, UiColor.Transparent),
             TextColor: string.IsNullOrWhiteSpace(Data.TextColor)
                 ? null
-                : Tokens.ResolveColor(Data.TextColor, Tokens.Colors["text.primary"]),
+                : Tokens.ResolveColor(Data.TextColor, FallbackText),
             Opacity: Data.Opacity);
+    }
+
+    private static IReadOnlyDictionary<string, UiPartStyle>? ResolveParts(
+        IReadOnlyDictionary<string, UiStylePartData>? Parts,
+        UiThemeTokens Tokens)
+    {
+        if (Parts is null || Parts.Count == 0)
+        {
+            return null;
+        }
+        var Result = new Dictionary<string, UiPartStyle>(Parts.Count, StringComparer.Ordinal);
+        foreach (var Pair in Parts)
+        {
+            Result[Pair.Key] = ResolvePart(Pair.Value, Tokens);
+        }
+        return Result;
+    }
+
+    private static UiPartStyle ResolvePart(UiStylePartData Data, UiThemeTokens Tokens)
+    {
+        var Brush = ResolveBrush(
+            Data.Background,
+            Data.GradientEnd,
+            Data.GradientAngle,
+            Data.ImageAsset,
+            Data.NineSliceMargins,
+            Tokens);
+        var FallbackText = Tokens.ResolveColor("text.primary", UiThemeTokens.DefaultDark.Colors["text.primary"]);
+
+        return new UiPartStyle(
+            Background: Brush,
+            BorderColor: string.IsNullOrWhiteSpace(Data.BorderColor)
+                ? null
+                : Tokens.ResolveColor(Data.BorderColor, UiColor.Transparent),
+            TextColor: string.IsNullOrWhiteSpace(Data.TextColor)
+                ? null
+                : Tokens.ResolveColor(Data.TextColor, FallbackText),
+            CornerRadius: string.IsNullOrWhiteSpace(Data.CornerRadius)
+                ? null
+                : Tokens.ResolveRadius(Data.CornerRadius, 0.0f),
+            BorderThickness: Data.BorderThickness,
+            Size: Data.Size,
+            Opacity: Data.Opacity);
+    }
+
+    private static UiBrush? ResolveBrush(
+        string? Background,
+        string? GradientEnd,
+        float GradientAngle,
+        string? ImageAsset,
+        UiThickness? NineSliceMargins,
+        UiThemeTokens Tokens)
+    {
+        if (!string.IsNullOrWhiteSpace(ImageAsset))
+        {
+            var Tint = string.IsNullOrWhiteSpace(Background)
+                ? UiColor.White
+                : Tokens.ResolveColor(Background, UiColor.White);
+            return NineSliceMargins.HasValue
+                ? UiBrush.NineSlice(ImageAsset, NineSliceMargins.Value, Tint)
+                : UiBrush.Image(ImageAsset, Tint);
+        }
+        if (!string.IsNullOrWhiteSpace(Background) && !string.IsNullOrWhiteSpace(GradientEnd))
+        {
+            var Start = Tokens.ResolveColor(Background, UiColor.Transparent);
+            var End = Tokens.ResolveColor(GradientEnd, Start);
+            return UiBrush.LinearGradient(Start, End, GradientAngle);
+        }
+        if (!string.IsNullOrWhiteSpace(Background))
+        {
+            return UiBrush.Solid(Tokens.ResolveColor(Background, UiColor.Transparent));
+        }
+        return null;
     }
 
     private static UiStylePresetData ParsePreset(JsonObject Obj, string Source)
@@ -385,6 +531,9 @@ public sealed class UiStyleAsset
             Pressed = ParseState(Obj["pressed"] as JsonObject, Source),
             Disabled = ParseState(Obj["disabled"] as JsonObject, Source),
             Focused = ParseState(Obj["focused"] as JsonObject, Source),
+            Checked = ParseState(Obj["checked"] as JsonObject, Source),
+            Selected = ParseState(Obj["selected"] as JsonObject, Source),
+            Parts = ParseParts(Obj["parts"], Source),
             TransitionSeconds = TryFloat(Obj["transitionSeconds"]),
             Padding = ParseThickness(Obj["padding"], Source),
             CornerRadius = ReadScalarOrString(Obj["cornerRadius"]),
@@ -392,6 +541,64 @@ public sealed class UiStyleAsset
             FontRole = FontRole,
             FontSize = ReadScalarOrString(Obj["fontSize"]),
             Shadow = ParseShadow(Obj["shadow"] as JsonObject),
+        };
+    }
+
+    private static IReadOnlyDictionary<string, UiStylePartData>? ParseParts(JsonNode? Node, string Source)
+    {
+        if (Node is null)
+        {
+            return null;
+        }
+        var PartsObj = Node as JsonObject;
+        if (PartsObj is null)
+        {
+            throw Error("SEUISTYLE_FIELD_INVALID", Source, "'parts' must be a JSON object");
+        }
+        if (PartsObj.Count == 0)
+        {
+            return null;
+        }
+        var Parts = new Dictionary<string, UiStylePartData>(StringComparer.Ordinal);
+        foreach (var Pair in PartsObj)
+        {
+            if (!PresetIdPattern.IsMatch(Pair.Key))
+            {
+                throw Error("SEUISTYLE_SELECTOR_FORBIDDEN", Source,
+                    $"Style part '{Pair.Key}' must be a valid part identifier");
+            }
+            var PartObj = Pair.Value as JsonObject;
+            if (PartObj is null)
+            {
+                throw Error("SEUISTYLE_FIELD_INVALID", Source, $"Style part '{Pair.Key}' must be an object");
+            }
+            Parts[Pair.Key] = ParsePart(PartObj, Source);
+        }
+        return Parts;
+    }
+
+    private static UiStylePartData ParsePart(JsonObject Obj, string Source)
+    {
+        foreach (var Key in Obj.Select(P => P.Key))
+        {
+            if (!AllowedPartFields.Contains(Key))
+            {
+                throw Error("SEUISTYLE_FIELD_UNKNOWN", Source, $"Unknown style part field '{Key}'");
+            }
+        }
+        return new UiStylePartData
+        {
+            Background = (Obj["background"] as JsonValue)?.GetValue<string?>(),
+            GradientEnd = (Obj["gradientEnd"] as JsonValue)?.GetValue<string?>(),
+            GradientAngle = TryFloat(Obj["gradientAngle"]) ?? 90.0f,
+            BorderColor = (Obj["borderColor"] as JsonValue)?.GetValue<string?>(),
+            TextColor = (Obj["textColor"] as JsonValue)?.GetValue<string?>(),
+            CornerRadius = ReadScalarOrString(Obj["cornerRadius"]),
+            BorderThickness = TryFloat(Obj["borderThickness"]),
+            Size = TryFloat(Obj["size"]),
+            Opacity = TryFloat(Obj["opacity"]),
+            ImageAsset = (Obj["imageAsset"] as JsonValue)?.GetValue<string?>(),
+            NineSliceMargins = ParseThickness(Obj["nineSliceMargins"], Source),
         };
     }
 
@@ -490,6 +697,23 @@ public sealed class UiStyleAsset
         {
             Obj["focused"] = SerializeState(Preset.Focused);
         }
+        if (Preset.Checked is not null)
+        {
+            Obj["checked"] = SerializeState(Preset.Checked);
+        }
+        if (Preset.Selected is not null)
+        {
+            Obj["selected"] = SerializeState(Preset.Selected);
+        }
+        if (Preset.Parts is not null && Preset.Parts.Count > 0)
+        {
+            var PartsObj = new JsonObject();
+            foreach (var Pair in Preset.Parts.OrderBy(P => P.Key, StringComparer.Ordinal))
+            {
+                PartsObj[Pair.Key] = SerializePart(Pair.Value);
+            }
+            Obj["parts"] = PartsObj;
+        }
         if (Preset.TransitionSeconds.HasValue)
         {
             Obj["transitionSeconds"] = Preset.TransitionSeconds.Value;
@@ -558,6 +782,53 @@ public sealed class UiStyleAsset
         if (State.Opacity.HasValue)
         {
             Obj["opacity"] = State.Opacity.Value;
+        }
+        return Obj;
+    }
+
+    private static JsonObject SerializePart(UiStylePartData Part)
+    {
+        var Obj = new JsonObject();
+        if (!string.IsNullOrWhiteSpace(Part.Background))
+        {
+            Obj["background"] = Part.Background;
+        }
+        if (!string.IsNullOrWhiteSpace(Part.GradientEnd))
+        {
+            Obj["gradientEnd"] = Part.GradientEnd;
+            Obj["gradientAngle"] = Part.GradientAngle;
+        }
+        if (!string.IsNullOrWhiteSpace(Part.BorderColor))
+        {
+            Obj["borderColor"] = Part.BorderColor;
+        }
+        if (!string.IsNullOrWhiteSpace(Part.TextColor))
+        {
+            Obj["textColor"] = Part.TextColor;
+        }
+        if (!string.IsNullOrWhiteSpace(Part.CornerRadius))
+        {
+            Obj["cornerRadius"] = Part.CornerRadius;
+        }
+        if (Part.BorderThickness.HasValue)
+        {
+            Obj["borderThickness"] = Part.BorderThickness.Value;
+        }
+        if (Part.Size.HasValue)
+        {
+            Obj["size"] = Part.Size.Value;
+        }
+        if (Part.Opacity.HasValue)
+        {
+            Obj["opacity"] = Part.Opacity.Value;
+        }
+        if (!string.IsNullOrWhiteSpace(Part.ImageAsset))
+        {
+            Obj["imageAsset"] = Part.ImageAsset;
+        }
+        if (Part.NineSliceMargins.HasValue)
+        {
+            Obj["nineSliceMargins"] = SerializeThickness(Part.NineSliceMargins.Value);
         }
         return Obj;
     }
