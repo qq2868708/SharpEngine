@@ -9,6 +9,8 @@ struct GpuSceneVertex
 {
     float Position[3];
     float Normal[3];
+    float TexCoord[2];
+    float Tangent[4];
     uint32_t BoneIndices[12];
     float BoneWeights[12];
 };
@@ -18,6 +20,8 @@ struct GpuResourceId
     uint64_t High;
     uint64_t Low;
     uint32_t Section;
+
+    bool IsZero() const { return High == 0 && Low == 0 && Section == 0; }
 
     bool operator==(const GpuResourceId& Other) const
     {
@@ -33,20 +37,81 @@ struct GpuMeshUpload
     uint8_t Skinned;
 };
 
+enum class GpuTextureFormat : uint32_t
+{
+    Rgba8Unorm = 0,
+    Rgba8Srgb = 1,
+};
+
+enum class GpuTextureWrap : uint32_t
+{
+    Repeat = 0,
+    ClampToEdge = 1,
+    MirroredRepeat = 2,
+};
+
+enum class GpuTextureFilter : uint32_t
+{
+    Linear = 0,
+    Nearest = 1,
+};
+
+struct GpuTextureUpload
+{
+    GpuResourceId Resource;
+    const uint8_t* Pixels;
+    uint32_t Width;
+    uint32_t Height;
+    uint32_t Format;
+    uint32_t WrapU;
+    uint32_t WrapV;
+    uint32_t Filter;
+    uint8_t GenerateMipmaps;
+    uint8_t Reserved[7];
+};
+
 struct GpuDirectionalLight
 {
     float Direction[3];
+    float ShadowBias;
     float Radiance[3];
+    uint32_t CastShadows;
+};
+
+struct GpuPointLight
+{
+    float Position[3];
+    float Range;
+    float Radiance[3];
+    float Padding;
+};
+
+struct GpuSpotLight
+{
+    float Position[3];
+    float Range;
+    float Direction[3];
+    float InnerConeCos;
+    float Radiance[3];
+    float OuterConeCos;
 };
 
 struct GpuSceneDraw
 {
     GpuResourceId Resource;
+    GpuResourceId AlbedoTexture;
+    GpuResourceId NormalTexture;
+    GpuResourceId MetallicRoughnessTexture;
     float Model[16];
     float Color[4];
+    float Metallic;
+    float Roughness;
+    float NormalScale;
+    uint32_t MaterialFlags;
     uint32_t SkinMatrixOffset;
     uint32_t SkinMatrixCount;
     uint32_t Flags;
+    uint32_t Padding;
 };
 
 struct GpuSceneFrame
@@ -57,13 +122,23 @@ struct GpuSceneFrame
     float ViewportHeight;
     float ClientHeight;
     float SkyRadiance[3];
+    float CameraPosition[3];
+    uint32_t ShadowMapSize;
     float ViewProjection[16];
+    float ShadowViewProjection[16];
     const GpuDirectionalLight* Lights;
     uint32_t LightCount;
-    const GpuSceneDraw* Draws;
+    uint32_t PointLightCount;
+    const GpuPointLight* PointLights;
+    const GpuSpotLight* SpotLights;
+    uint32_t SpotLightCount;
     uint32_t DrawCount;
+    const GpuSceneDraw* Draws;
     const float* SkinMatrices;
     uint32_t SkinMatrixCount;
+    uint32_t ShadowEnabled;
+    float ShadowNormalBias;
+    uint32_t Padding;
 };
 
 class GpuSceneFrameStorage
@@ -73,6 +148,8 @@ public:
     {
         if (!Frame || Frame->ViewportWidth <= 0 || Frame->ViewportHeight <= 0 ||
             (Frame->LightCount > 0 && !Frame->Lights) ||
+            (Frame->PointLightCount > 0 && !Frame->PointLights) ||
+            (Frame->SpotLightCount > 0 && !Frame->SpotLights) ||
             (Frame->DrawCount > 0 && !Frame->Draws) ||
             (Frame->SkinMatrixCount > 0 && !Frame->SkinMatrices))
         {
@@ -81,6 +158,8 @@ public:
         }
         Value = *Frame;
         std::memcpy(ViewProjection, Frame->ViewProjection, sizeof(ViewProjection));
+        std::memcpy(ShadowViewProjection, Frame->ShadowViewProjection,
+            sizeof(ShadowViewProjection));
         if (Frame->LightCount > 0)
         {
             Lights.assign(Frame->Lights, Frame->Lights + Frame->LightCount);
@@ -88,6 +167,24 @@ public:
         else
         {
             Lights.clear();
+        }
+        if (Frame->PointLightCount > 0)
+        {
+            PointLights.assign(Frame->PointLights,
+                Frame->PointLights + Frame->PointLightCount);
+        }
+        else
+        {
+            PointLights.clear();
+        }
+        if (Frame->SpotLightCount > 0)
+        {
+            SpotLights.assign(Frame->SpotLights,
+                Frame->SpotLights + Frame->SpotLightCount);
+        }
+        else
+        {
+            SpotLights.clear();
         }
         if (Frame->DrawCount > 0)
         {
@@ -107,9 +204,13 @@ public:
             SkinMatrices.clear();
         }
         Value.Lights = Lights.data();
+        Value.PointLights = PointLights.data();
+        Value.SpotLights = SpotLights.data();
         Value.Draws = Draws.data();
         Value.SkinMatrices = SkinMatrices.data();
         std::memcpy(Value.ViewProjection, ViewProjection, sizeof(ViewProjection));
+        std::memcpy(Value.ShadowViewProjection, ShadowViewProjection,
+            sizeof(ShadowViewProjection));
         Ready = true;
         return true;
     }
@@ -120,15 +221,46 @@ public:
 private:
     GpuSceneFrame Value{};
     float ViewProjection[16]{};
+    float ShadowViewProjection[16]{};
     std::vector<GpuDirectionalLight> Lights;
+    std::vector<GpuPointLight> PointLights;
+    std::vector<GpuSpotLight> SpotLights;
     std::vector<GpuSceneDraw> Draws;
     std::vector<float> SkinMatrices;
     bool Ready = false;
 };
 
-static_assert(sizeof(GpuSceneVertex) == 120);
-static_assert(sizeof(GpuDirectionalLight) == 24);
+static_assert(sizeof(GpuResourceId) == 24);
+static_assert(sizeof(GpuSceneVertex) == 144);
+static_assert(offsetof(GpuSceneVertex, TexCoord) == 24);
+static_assert(offsetof(GpuSceneVertex, Tangent) == 32);
+static_assert(offsetof(GpuSceneVertex, BoneIndices) == 48);
+static_assert(offsetof(GpuSceneVertex, BoneWeights) == 96);
+static_assert(sizeof(GpuTextureUpload) == 64);
+static_assert(offsetof(GpuTextureUpload, Pixels) == 24);
+static_assert(offsetof(GpuTextureUpload, Width) == 32);
+static_assert(offsetof(GpuTextureUpload, GenerateMipmaps) == 56);
+static_assert(sizeof(GpuDirectionalLight) == 32);
+static_assert(sizeof(GpuPointLight) == 32);
+static_assert(sizeof(GpuSpotLight) == 48);
+static_assert(sizeof(GpuSceneDraw) == 208);
+static_assert(offsetof(GpuSceneDraw, AlbedoTexture) == 24);
+static_assert(offsetof(GpuSceneDraw, NormalTexture) == 48);
+static_assert(offsetof(GpuSceneDraw, MetallicRoughnessTexture) == 72);
+static_assert(offsetof(GpuSceneDraw, Model) == 96);
+static_assert(offsetof(GpuSceneDraw, Color) == 160);
+static_assert(offsetof(GpuSceneDraw, Metallic) == 176);
+static_assert(offsetof(GpuSceneDraw, SkinMatrixOffset) == 192);
+static_assert(sizeof(GpuSceneFrame) == 248);
 static_assert(offsetof(GpuSceneFrame, SkyRadiance) == 20);
-static_assert(offsetof(GpuSceneFrame, ViewProjection) == 32);
-static_assert(offsetof(GpuSceneFrame, Lights) == 96);
-static_assert(sizeof(GpuSceneFrame) == 144);
+static_assert(offsetof(GpuSceneFrame, CameraPosition) == 32);
+static_assert(offsetof(GpuSceneFrame, ShadowMapSize) == 44);
+static_assert(offsetof(GpuSceneFrame, ViewProjection) == 48);
+static_assert(offsetof(GpuSceneFrame, ShadowViewProjection) == 112);
+static_assert(offsetof(GpuSceneFrame, Lights) == 176);
+static_assert(offsetof(GpuSceneFrame, PointLights) == 192);
+static_assert(offsetof(GpuSceneFrame, SpotLights) == 200);
+static_assert(offsetof(GpuSceneFrame, Draws) == 216);
+static_assert(offsetof(GpuSceneFrame, SkinMatrices) == 224);
+static_assert(offsetof(GpuSceneFrame, ShadowEnabled) == 236);
+static_assert(offsetof(GpuSceneFrame, ShadowNormalBias) == 240);

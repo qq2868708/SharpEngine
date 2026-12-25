@@ -135,10 +135,13 @@ using ManagedSubmitUiCanvasFn = uint8_t(__cdecl*)(const char* hostIdUtf8,
     const char* slotIdUtf8, const NativeUiCanvasBatch* batch);
 using ManagedPublishUiSnapshotFn = void(__cdecl*)(const char* hostIdUtf8,
     const char* slotIdUtf8, const char* elementsJsonUtf8);
+using ManagedEnsureGpuTextureFn = uint8_t(__cdecl*)(const GpuTextureUpload* upload);
+using ManagedEnsureHostGpuTextureFn = uint8_t(__cdecl*)(const char* hostIdUtf8,
+    const GpuTextureUpload* upload);
 
 struct ManagedHostApi
 {
-    uint32_t Version = 23;
+    uint32_t Version = 24;
     ManagedSetWindowTitleFn SetWindowTitle = nullptr;
     ManagedBeginUiFn BeginUi = nullptr;
     ManagedUiPanelFn UiPanel = nullptr;
@@ -206,6 +209,9 @@ struct ManagedHostApi
     ManagedRegisterUiTextureFn RegisterUiTexture = nullptr;
     ManagedSubmitUiCanvasFn SubmitUiCanvas = nullptr;
     ManagedPublishUiSnapshotFn PublishUiSnapshot = nullptr;
+    // Version 24 extends GpuScene ABI with UVs/tangents, PBR material maps, directional shadows, point/spot lights, and GPU textures.
+    ManagedEnsureGpuTextureFn EnsureGpuTexture = nullptr;
+    ManagedEnsureHostGpuTextureFn EnsureHostGpuTexture = nullptr;
 };
 
 // Resolved from a root .sharpproject manifest. User Module loading remains in

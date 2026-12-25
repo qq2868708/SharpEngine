@@ -45,7 +45,9 @@ New-Item -ItemType Directory -Force -Path $OutputDirectory | Out-Null
 $Entries = @(
     @{ Name='SceneStaticVert'; File='SceneStatic.vert.glsl'; Stage='vert' },
     @{ Name='SceneSkinnedVert'; File='SceneSkinned.vert.glsl'; Stage='vert' },
-    @{ Name='SceneFrag'; File='Scene.frag.glsl'; Stage='frag' }
+    @{ Name='SceneFrag'; File='Scene.frag.glsl'; Stage='frag' },
+    @{ Name='ShadowStaticVert'; File='ShadowStatic.vert.glsl'; Stage='vert' },
+    @{ Name='ShadowSkinnedVert'; File='ShadowSkinned.vert.glsl'; Stage='vert' }
 )
 if ($RenderBackends -eq 'OpenGL')
 {
@@ -54,7 +56,10 @@ if ($RenderBackends -eq 'OpenGL')
 $OpenGlEntries = @(
     @{ Name='OpenGLSceneStaticVert'; File='OpenGL/SceneStatic.vert.glsl'; Stage='vert' },
     @{ Name='OpenGLSceneSkinnedVert'; File='OpenGL/SceneSkinned.vert.glsl'; Stage='vert' },
-    @{ Name='OpenGLSceneFrag'; File='OpenGL/Scene.frag.glsl'; Stage='frag' }
+    @{ Name='OpenGLSceneFrag'; File='OpenGL/Scene.frag.glsl'; Stage='frag' },
+    @{ Name='OpenGLShadowStaticVert'; File='OpenGL/ShadowStatic.vert.glsl'; Stage='vert' },
+    @{ Name='OpenGLShadowSkinnedVert'; File='OpenGL/ShadowSkinned.vert.glsl'; Stage='vert' },
+    @{ Name='OpenGLShadowFrag'; File='OpenGL/Shadow.frag.glsl'; Stage='frag' }
 )
 $Header = Join-Path $OutputDirectory 'SceneShaders.generated.h'
 $Builder = [System.Text.StringBuilder]::new()

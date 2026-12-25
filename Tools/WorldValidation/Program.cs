@@ -248,6 +248,23 @@ var rootCamera = WorldViewportRenderer.BuildFrame(LightingWorld(string.Empty,
 Check(parentCamera.Triangles.SequenceEqual(rootCamera.Triangles),
     "Parent scale may move a camera offset but must not alter camera orientation");
 
+var PointLitFrame = WorldViewportRenderer.BuildFrame(LightingWorld(
+    "{\"entityId\":\"pt\",\"name\":\"pt\",\"parentId\":null,\"activeSelf\":true,\"components\":[{\"componentId\":\"pt-transform\",\"typeId\":\"engine.transform\",\"schemaVersion\":1,\"enabled\":true,\"state\":{\"Position\":[0,0,1.5],\"Rotation\":[0,0,0],\"Scale\":[1,1,1]}},{\"componentId\":\"pt-light\",\"typeId\":\"engine.point-light\",\"schemaVersion\":1,\"enabled\":true,\"state\":{\"Color\":[1,0.5,0,1],\"Intensity\":4,\"Range\":10}}]}"), lightingBounds);
+Check(PointLitFrame.Triangles.Max(Vertex => Vertex.R) > 0.5f &&
+    PointLitFrame.Triangles.All(Vertex => Math.Abs(Vertex.B) < 0.0001f),
+    "Point Light illuminates nearby faces in CPU/Offscreen fallback");
+var PointOutOfRangeFrame = WorldViewportRenderer.BuildFrame(LightingWorld(
+    "{\"entityId\":\"pt\",\"name\":\"pt\",\"parentId\":null,\"activeSelf\":true,\"components\":[{\"componentId\":\"pt-transform\",\"typeId\":\"engine.transform\",\"schemaVersion\":1,\"enabled\":true,\"state\":{\"Position\":[0,0,10],\"Rotation\":[0,0,0],\"Scale\":[1,1,1]}},{\"componentId\":\"pt-light\",\"typeId\":\"engine.point-light\",\"schemaVersion\":1,\"enabled\":true,\"state\":{\"Color\":[1,1,1,1],\"Intensity\":5,\"Range\":2}}]}"), lightingBounds);
+Check(IsBlack(PointOutOfRangeFrame), "Point Light beyond its Range contributes zero illumination");
+var SpotAimedFrame = WorldViewportRenderer.BuildFrame(LightingWorld(
+    "{\"entityId\":\"sp\",\"name\":\"sp\",\"parentId\":null,\"activeSelf\":true,\"components\":[{\"componentId\":\"sp-transform\",\"typeId\":\"engine.transform\",\"schemaVersion\":1,\"enabled\":true,\"state\":{\"Position\":[0,0,2],\"Rotation\":[0,0,0],\"Scale\":[1,1,1]}},{\"componentId\":\"sp-light\",\"typeId\":\"engine.spot-light\",\"schemaVersion\":1,\"enabled\":true,\"state\":{\"Color\":[0,0.5,1,1],\"Intensity\":6,\"Range\":15,\"InnerConeAngle\":15,\"OuterConeAngle\":35}}]}"), lightingBounds);
+Check(SpotAimedFrame.Triangles.Max(Vertex => Vertex.B) > 0.5f &&
+    SpotAimedFrame.Triangles.All(Vertex => Math.Abs(Vertex.R) < 0.0001f),
+    "Spot Light aimed at mesh illuminates faces inside its cone");
+var SpotAwayFrame = WorldViewportRenderer.BuildFrame(LightingWorld(
+    "{\"entityId\":\"sp\",\"name\":\"sp\",\"parentId\":null,\"activeSelf\":true,\"components\":[{\"componentId\":\"sp-transform\",\"typeId\":\"engine.transform\",\"schemaVersion\":1,\"enabled\":true,\"state\":{\"Position\":[0,0,2],\"Rotation\":[0,180,0],\"Scale\":[1,1,1]}},{\"componentId\":\"sp-light\",\"typeId\":\"engine.spot-light\",\"schemaVersion\":1,\"enabled\":true,\"state\":{\"Color\":[0,0.5,1,1],\"Intensity\":6,\"Range\":15,\"InnerConeAngle\":15,\"OuterConeAngle\":35}}]}"), lightingBounds);
+Check(IsBlack(SpotAwayFrame), "Spot Light aimed away from mesh contributes zero illumination");
+
 Console.WriteLine($"[WorldValidation] PASS: {assertions} assertions; " +
     $"sample={frame.TriangleCount} triangles/{frame.LineCount} lines, " +
     $"near-clipped={clipped.TriangleCount} triangles; vertex ABI=28 bytes.");

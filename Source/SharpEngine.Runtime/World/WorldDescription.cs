@@ -100,7 +100,8 @@ public sealed class WorldEntity
     {
         get => MeshComponentTypeIds.Any(HasComponent) ? WorldEntityKind.Mesh :
             HasComponent("engine.camera") ? WorldEntityKind.Camera :
-            HasComponent("engine.directional-light") || HasComponent("engine.sky-light") ?
+            HasComponent("engine.directional-light") || HasComponent("engine.sky-light") ||
+            HasComponent("engine.point-light") || HasComponent("engine.spot-light") ?
                 WorldEntityKind.Light : WorldEntityKind.Empty;
         init { if (value != WorldEntityKind.Empty) Ensure(value == WorldEntityKind.Mesh ? "engine.mesh-renderer" : value == WorldEntityKind.Camera ? "engine.camera" : "engine.directional-light"); }
     }
@@ -148,11 +149,31 @@ public sealed class WorldEntity
     {
         get
         {
-            return _renderComponent is
-                { TypeId: "engine.directional-light" or "engine.sky-light" } ?
-                    _renderComponent.TypeId : HasComponent("engine.directional-light") ?
-                        "engine.directional-light" : HasComponent("engine.sky-light") ?
-                            "engine.sky-light" : null;
+            if (_renderComponent is
+                {
+                    TypeId: "engine.directional-light" or "engine.sky-light" or
+                        "engine.point-light" or "engine.spot-light",
+                })
+            {
+                return _renderComponent.TypeId;
+            }
+            if (HasComponent("engine.directional-light"))
+            {
+                return "engine.directional-light";
+            }
+            if (HasComponent("engine.sky-light"))
+            {
+                return "engine.sky-light";
+            }
+            if (HasComponent("engine.point-light"))
+            {
+                return "engine.point-light";
+            }
+            if (HasComponent("engine.spot-light"))
+            {
+                return "engine.spot-light";
+            }
+            return null;
         }
     }
     private string ColorType
@@ -162,7 +183,8 @@ public sealed class WorldEntity
             return _renderComponent is
                 { TypeId: "engine.mesh-renderer" or "engine.static-mesh" or
                     "engine.skeletal-mesh" or "engine.directional-light" or
-                    "engine.sky-light" } ? _renderComponent.TypeId :
+                    "engine.sky-light" or "engine.point-light" or "engine.spot-light" } ?
+                    _renderComponent.TypeId :
                 LightType ?? MeshComponent?.TypeId ?? "engine.mesh-renderer";
         }
     }
@@ -190,7 +212,8 @@ public sealed class WorldEntity
             {
                 throw new ArgumentOutOfRangeException(nameof(value));
             }
-            Ensure("engine.directional-light").State["Intensity"] = value;
+            var TypeId = LightType ?? "engine.directional-light";
+            Ensure(TypeId).State["Intensity"] = value;
         }
     }
     public float FieldOfView { get => HasComponent("engine.camera") ? State("engine.camera")["FieldOfView"]!.Deserialize<float>() : 60; init => Ensure("engine.camera").State["FieldOfView"] = value; }

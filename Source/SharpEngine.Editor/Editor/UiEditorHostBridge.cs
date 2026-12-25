@@ -19,7 +19,21 @@ internal static class UiEditorHostBridge
             var Descriptor = Assets.Find(Trimmed);
             if (Descriptor is not null)
             {
-                return Assets.ResolvePath(Descriptor);
+                var Resolved = Assets.ResolvePath(Descriptor);
+                if (Resolved is not null && TextureAsset.IsDescriptorPath(Resolved) && File.Exists(Resolved))
+                {
+                    try
+                    {
+                        var Texture = AssetContent.LoadTexture(Assets, Descriptor.Id);
+                        return Texture.ResolveImagePath(Assets, Descriptor);
+                    }
+                    catch (Exception Error) when (Error is IOException or InvalidDataException or
+                        UnauthorizedAccessException or System.Text.Json.JsonException)
+                    {
+                        return null;
+                    }
+                }
+                return Resolved;
             }
         }
         return Trimmed;

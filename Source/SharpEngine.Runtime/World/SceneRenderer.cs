@@ -20,7 +20,9 @@ public sealed record WorldViewportFrame(UiRect Bounds,
 public static class SceneRenderer
 {
     private sealed record MeshGeometry(Vector3[] Positions, int[] Indices,
-        Vector4 BaseColor, string? Error = null);
+        Vector4 BaseColor, float Metallic = 0.0f, float Roughness = 0.7f,
+        Vector2[]? Uvs = null, DecodedTextureAsset? AlbedoTexture = null,
+        string? Error = null);
     private enum TriangleClipState
     {
         Outside,
@@ -65,6 +67,16 @@ public static class SceneRenderer
 
         var ViewProjection = ViewCamera?.ViewProjection(bounds.Width / bounds.Height) ??
             CameraMatrix(world, Camera!, bounds.Width / bounds.Height);
+        Vector3 CameraPosition;
+        if (ViewCamera is not null)
+        {
+            CameraPosition = ViewCamera.Position;
+        }
+        else
+        {
+            var CamWorld = world.WorldMatrix(Camera!);
+            CameraPosition = new Vector3(CamWorld.M41, CamWorld.M42, CamWorld.M43);
+        }
         var Lights = world.Entities.SelectMany(Entity => Entity.RenderViews("engine.directional-light"))
             .Where(Entity => Entity.HasEnabledComponent("engine.directional-light") && Entity.Intensity > 0)
             .Select(Light =>
@@ -73,6 +85,39 @@ public static class SceneRenderer
                     Radiance: Light.LinearColor("engine.directional-light") *
                         Light.Intensity);
             })
+            .ToArray();
+        var PointLights = world.Entities.SelectMany(Entity => Entity.RenderViews("engine.point-light"))
+            .Where(Entity => Entity.HasEnabledComponent("engine.point-light") && Entity.Intensity > 0)
+            .Select(Light =>
+            {
+                var LightWorld = world.WorldMatrix(Light);
+                var State = ComponentState(Light, "engine.point-light");
+                var Range = State?["Range"]?.GetValue<float>() ?? 10.0f;
+                return new GpuPointLight(
+                    new Vector3(LightWorld.M41, LightWorld.M42, LightWorld.M43),
+                    Range,
+                    Light.LinearColor("engine.point-light") * Light.Intensity);
+            })
+            .Where(Light => Light.Range > 0.0f)
+            .ToArray();
+        var SpotLights = world.Entities.SelectMany(Entity => Entity.RenderViews("engine.spot-light"))
+            .Where(Entity => Entity.HasEnabledComponent("engine.spot-light") && Entity.Intensity > 0)
+            .Select(Light =>
+            {
+                var LightWorld = world.WorldMatrix(Light);
+                var State = ComponentState(Light, "engine.spot-light");
+                var Range = State?["Range"]?.GetValue<float>() ?? 15.0f;
+                var InnerAngle = State?["InnerConeAngle"]?.GetValue<float>() ?? 20.0f;
+                var OuterAngle = State?["OuterConeAngle"]?.GetValue<float>() ?? 35.0f;
+                return new GpuSpotLight(
+                    new Vector3(LightWorld.M41, LightWorld.M42, LightWorld.M43),
+                    Range,
+                    WorldDirection(world, Light, -Vector3.UnitZ),
+                    MathF.Cos(InnerAngle * MathF.PI / 180.0f),
+                    Light.LinearColor("engine.spot-light") * Light.Intensity,
+                    MathF.Cos(OuterAngle * MathF.PI / 180.0f));
+            })
+            .Where(Light => Light.Range > 0.0f)
             .ToArray();
         var SkyRadiance = ResolveSkyRadiance(world);
         Span<Vector4> ClippedPolygon = stackalloc Vector4[12];
@@ -109,6 +154,9 @@ public static class SceneRenderer
             var SurfaceColor = new Vector3(Entity.Color.R / 255f * Geometry.BaseColor.X,
                 Entity.Color.G / 255f * Geometry.BaseColor.Y,
                 Entity.Color.B / 255f * Geometry.BaseColor.Z);
+            var Metallic = Math.Clamp(Geometry.Metallic, 0.0f, 1.0f);
+            var Roughness = Math.Clamp(Geometry.Roughness, 0.04f, 1.0f);
+            var HasUvs = Geometry.Uvs is not null && Geometry.Uvs.Length == Vertices.Count;
             for (var Index = 0; Index < Indices.Length; Index += 3)
             {
                 var FirstIndex = Indices[Index];
@@ -120,16 +168,83 @@ public static class SceneRenderer
                 var Normal = Vector3.Normalize(Vector3.Cross(WorldSecond - WorldFirst,
                     WorldThird - WorldFirst));
                 if (!IsFinite(Normal)) continue;
-                var Lighting = SkyRadiance;
+
+                var Albedo = SurfaceColor;
+                if (Geometry.AlbedoTexture is not null)
+                {
+                    Vector2 CentroidUv;
+                    if (HasUvs)
+                    {
+                        CentroidUv = (Geometry.Uvs![FirstIndex] + Geometry.Uvs![SecondIndex] +
+                            Geometry.Uvs![ThirdIndex]) / 3.0f;
+                    }
+                    else
+                    {
+                        var LocalCentroid = (Vertices[FirstIndex] + Vertices[SecondIndex] + Vertices[ThirdIndex]) / 3.0f;
+                        var LocalNormal = Vector3.Normalize(Vector3.Cross(
+                            Vertices[SecondIndex] - Vertices[FirstIndex],
+                            Vertices[ThirdIndex] - Vertices[FirstIndex]));
+                        if (!IsFinite(LocalNormal))
+                        {
+                            LocalNormal = Vector3.UnitY;
+                        }
+                        CentroidUv = GpuSceneBuilder.FallbackBoxUv(LocalCentroid, LocalNormal);
+                    }
+                    var TexSample = SampleTextureSrgb(Geometry.AlbedoTexture, CentroidUv);
+                    Albedo = new Vector3(Albedo.X * TexSample.X, Albedo.Y * TexSample.Y, Albedo.Z * TexSample.Z);
+                }
+
+                var WorldCentroid = (WorldFirst + WorldSecond + WorldThird) / 3.0f;
+                var ViewDir = Vector3.Normalize(CameraPosition - WorldCentroid);
+                if (!IsFinite(ViewDir))
+                {
+                    ViewDir = Vector3.UnitZ;
+                }
+                var UseSpecular = Metallic > 0.0f || Roughness < 0.699f;
+                var F0 = Vector3.Lerp(new Vector3(0.04f), Albedo, Metallic);
+                var DiffuseTint = Albedo * (1.0f - Metallic);
+                var Shaded = UseSpecular
+                    ? SkyRadiance * (Albedo * (1.0f - 0.5f * Metallic) + F0 * (1.0f - Roughness) * 0.35f)
+                    : SkyRadiance * Albedo;
                 foreach (var Light in Lights)
                 {
-                    var Diffuse = MathF.Max(0, Vector3.Dot(Normal, -Light.Direction));
-                    Lighting += Light.Radiance * Diffuse;
+                    Shaded += EvaluatePbrLight(Normal, ViewDir, -Light.Direction, Light.Radiance, DiffuseTint, F0, Roughness, UseSpecular);
+                }
+                foreach (var Point in PointLights)
+                {
+                    var ToLight = Point.Position - WorldCentroid;
+                    var Distance = ToLight.Length();
+                    if (Distance <= 1e-5f || Distance >= Point.Range)
+                    {
+                        continue;
+                    }
+                    var Attenuation = EvaluateDistanceAttenuation(Distance, Point.Range);
+                    Shaded += EvaluatePbrLight(Normal, ViewDir, ToLight / Distance, Point.Radiance * Attenuation,
+                        DiffuseTint, F0, Roughness, UseSpecular);
+                }
+                foreach (var Spot in SpotLights)
+                {
+                    var ToLight = Spot.Position - WorldCentroid;
+                    var Distance = ToLight.Length();
+                    if (Distance <= 1e-5f || Distance >= Spot.Range)
+                    {
+                        continue;
+                    }
+                    var LightDir = ToLight / Distance;
+                    var CosTheta = Vector3.Dot(-LightDir, Spot.Direction);
+                    var SpotFactor = SmoothStep(Spot.OuterConeCos, Spot.InnerConeCos, CosTheta);
+                    if (SpotFactor <= 0.0f)
+                    {
+                        continue;
+                    }
+                    var Attenuation = EvaluateDistanceAttenuation(Distance, Spot.Range) * SpotFactor;
+                    Shaded += EvaluatePbrLight(Normal, ViewDir, LightDir, Spot.Radiance * Attenuation,
+                        DiffuseTint, F0, Roughness, UseSpecular);
                 }
                 var Color = new Vector4(
-                    Math.Clamp(SurfaceColor.X * Lighting.X, 0, 1),
-                    Math.Clamp(SurfaceColor.Y * Lighting.Y, 0, 1),
-                    Math.Clamp(SurfaceColor.Z * Lighting.Z, 0, 1),
+                    Math.Clamp(Shaded.X, 0, 1),
+                    Math.Clamp(Shaded.Y, 0, 1),
+                    Math.Clamp(Shaded.Z, 0, 1),
                     Geometry.BaseColor.W);
                 var ClipFirst = ClipPositions[FirstIndex];
                 var ClipSecond = ClipPositions[SecondIndex];
@@ -475,15 +590,39 @@ public static class SceneRenderer
                 var meshMaterial = GetString(mesh, "DefaultMaterial");
                 var resolvedMaterial = materialId.Length > 0 ? materialId : meshMaterial;
                 var baseColor = Vector4.One;
+                var metallic = 0.0f;
+                var roughness = 0.7f;
+                DecodedTextureAsset? albedoTexture = null;
                 if (!string.IsNullOrWhiteSpace(resolvedMaterial))
                 {
                     var material = AssetContent.LoadMaterial(assets, resolvedMaterial);
                     baseColor = new Vector4(material.BaseColor.R, material.BaseColor.G,
                         material.BaseColor.B, material.BaseColor.A);
+                    metallic = material.Metallic;
+                    roughness = material.Roughness;
+                    if (!string.IsNullOrWhiteSpace(material.AlbedoMap))
+                    {
+                        try
+                        {
+                            albedoTexture = AssetContent.LoadDecodedTexture(assets, material.AlbedoMap);
+                        }
+                        catch (Exception Exception) when (Exception is KeyNotFoundException or
+                            IOException or InvalidDataException or JsonException or
+                            UnauthorizedAccessException or PlatformNotSupportedException)
+                        {
+                            albedoTexture = null;
+                        }
+                    }
                 }
                 var positions = GetEnumerable(mesh, "Positions").Select(ReadVector3).ToArray();
                 var indices = GetEnumerable(mesh, "Indices").Select(ReadInt).ToArray();
-                return new MeshGeometry(positions, indices, baseColor);
+                var uvsProperty = GetProperty(mesh, "Uvs") as IEnumerable;
+                Vector2[]? uvs = null;
+                if (uvsProperty is not null)
+                {
+                    uvs = uvsProperty.Cast<object>().Select(ReadVector2).ToArray();
+                }
+                return new MeshGeometry(positions, indices, baseColor, metallic, roughness, uvs, albedoTexture);
             }
             catch (Exception exception) when (exception is KeyNotFoundException or
                 IOException or InvalidDataException or JsonException or
@@ -514,6 +653,104 @@ public static class SceneRenderer
         GetProperty(value, name) as string ?? string.Empty;
 
     private static int ReadInt(object value) => Convert.ToInt32(value, System.Globalization.CultureInfo.InvariantCulture);
+
+    private static Vector2 ReadVector2(object Value)
+    {
+        if (Value is Vector2)
+        {
+            return (Vector2)Value;
+        }
+        if (Value is AssetVector2)
+        {
+            var AssetUv = (AssetVector2)Value;
+            return new Vector2(AssetUv.U, AssetUv.V);
+        }
+        return new Vector2(Convert.ToSingle(GetProperty(Value, "U")), Convert.ToSingle(GetProperty(Value, "V")));
+    }
+
+    private static Vector3 EvaluatePbrLight(
+        Vector3 Normal,
+        Vector3 ViewDir,
+        Vector3 LightDir,
+        Vector3 Radiance,
+        Vector3 DiffuseTint,
+        Vector3 F0,
+        float Roughness,
+        bool IncludeSpecular)
+    {
+        var NdotL = MathF.Max(0.0f, Vector3.Dot(Normal, LightDir));
+        if (NdotL <= 0.0f)
+        {
+            return Vector3.Zero;
+        }
+        if (!IncludeSpecular)
+        {
+            return DiffuseTint * (Radiance * NdotL);
+        }
+        var HalfVec = Vector3.Normalize(ViewDir + LightDir);
+        if (!IsFinite(HalfVec))
+        {
+            HalfVec = Normal;
+        }
+        var NdotH = MathF.Max(0.0f, Vector3.Dot(Normal, HalfVec));
+        var VdotH = MathF.Max(0.0f, Vector3.Dot(ViewDir, HalfVec));
+        var Alpha = Roughness * Roughness;
+        var Alpha2 = Alpha * Alpha;
+        var Denom = NdotH * NdotH * (Alpha2 - 1.0f) + 1.0f;
+        var SpecDistribution = Alpha2 / MathF.Max(1e-5f, Denom * Denom);
+        var FresnelFactor = MathF.Pow(Math.Clamp(1.0f - VdotH, 0.0f, 1.0f), 5.0f);
+        var Fresnel = F0 + (Vector3.One - F0) * FresnelFactor;
+        var Specular = Fresnel * (SpecDistribution * 0.25f);
+        return (DiffuseTint + Specular) * (Radiance * NdotL);
+    }
+
+    private static float EvaluateDistanceAttenuation(float Distance, float Range)
+    {
+        var Ratio = Distance / Range;
+        var Ratio2 = Ratio * Ratio;
+        var Window = Math.Clamp(1.0f - Ratio2 * Ratio2, 0.0f, 1.0f);
+        return (Window * Window) / (Distance * Distance + 1.0f);
+    }
+
+    private static float SmoothStep(float Edge0, float Edge1, float Value)
+    {
+        if (MathF.Abs(Edge1 - Edge0) < 1e-6f)
+        {
+            return Value >= Edge1 ? 1.0f : 0.0f;
+        }
+        var T = Math.Clamp((Value - Edge0) / (Edge1 - Edge0), 0.0f, 1.0f);
+        return T * T * (3.0f - 2.0f * T);
+    }
+
+    private static Vector3 SampleTextureSrgb(DecodedTextureAsset Texture, Vector2 Uv)
+    {
+        var U = WrapCoord(Uv.X, Texture.Asset.WrapU);
+        var V = WrapCoord(Uv.Y, Texture.Asset.WrapV);
+        var Width = Texture.Image.Width;
+        var Height = Texture.Image.Height;
+        var X = Math.Clamp((int)MathF.Floor(U * Width), 0, Width - 1);
+        var Y = Math.Clamp((int)MathF.Floor(V * Height), 0, Height - 1);
+        var Offset = (Y * Width + X) * 4;
+        var Pixels = Texture.Image.RgbaPixels;
+        return new Vector3(
+            Pixels[Offset] / 255.0f,
+            Pixels[Offset + 1] / 255.0f,
+            Pixels[Offset + 2] / 255.0f);
+    }
+
+    private static float WrapCoord(float Value, TextureWrapMode Mode)
+    {
+        if (Mode == TextureWrapMode.ClampToEdge)
+        {
+            return Math.Clamp(Value, 0.0f, 1.0f);
+        }
+        if (Mode == TextureWrapMode.MirroredRepeat)
+        {
+            var Mod = Value - MathF.Floor(Value * 0.5f) * 2.0f;
+            return Mod <= 1.0f ? Mod : 2.0f - Mod;
+        }
+        return Value - MathF.Floor(Value);
+    }
 
     private static Vector3 ReadVector3(object Value)
     {
@@ -550,6 +787,7 @@ public static class SceneRenderer
     {
         AssetCaches.Remove(assets);
         AnimatorContent.Invalidate(assets);
+        GpuSceneBuilder.InvalidateAssets(assets);
     }
 
     internal static bool IsFinite(Vector3 v) =>

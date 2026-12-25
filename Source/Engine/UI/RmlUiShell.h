@@ -100,6 +100,7 @@ public:
     void SubmitScene(const UiViewportRect& rect, const UiSceneVertex* triangles,
                      int triangleVertices, const UiSceneVertex* lines, int lineVertices);
     bool EnsureGpuMesh(const GpuMeshUpload* upload);
+    bool EnsureGpuTexture(const GpuTextureUpload* upload);
     bool SubmitGpuScene(const GpuSceneFrame* frame);
     bool GetRenderStats(RenderStats& stats) const;
     bool SetGameplayInputCapture(bool enabled);
@@ -111,6 +112,7 @@ public:
                          const UiSceneVertex* lines, int lineVertices);
     bool SupportsHostGpuScene(std::string_view hostId) const;
     bool EnsureHostGpuMesh(std::string_view hostId, const GpuMeshUpload* upload);
+    bool EnsureHostGpuTexture(std::string_view hostId, const GpuTextureUpload* upload);
     bool SubmitHostGpuScene(std::string_view hostId, std::string_view kind,
                             const GpuSceneFrame* frame);
     void SetActionHandler(

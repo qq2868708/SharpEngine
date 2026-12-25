@@ -73,16 +73,42 @@ public sealed class WorldViewportContent : IViewport3DContent
         for (var Index = 0; Index < GpuFrame.Lights.Count; Index++)
         {
             var Light = GpuFrame.Lights[Index];
-            Lights[Index] = new ViewportGpuLight(Light.Direction, Light.Radiance);
+            Lights[Index] = new ViewportGpuLight(
+                Light.Direction,
+                Light.Radiance,
+                Light.CastShadows,
+                Light.ShadowBias,
+                Light.ShadowNormalBias);
         }
         var Draws = new ViewportGpuDraw[GpuFrame.Instances.Count];
         for (var Index = 0; Index < GpuFrame.Instances.Count; Index++)
         {
             var Instance = GpuFrame.Instances[Index];
-            Draws[Index] = new ViewportGpuDraw(ViewportGpuMesh.FromPayload(Instance.Mesh),
-                Instance.Model, Instance.Color, Instance.SkinMatrices, Instance.Selected);
+            Draws[Index] = new ViewportGpuDraw(
+                ViewportGpuMesh.FromPayload(Instance.Mesh),
+                Instance.Model,
+                Instance.Color,
+                Instance.SkinMatrices,
+                Instance.Selected,
+                Instance.Metallic,
+                Instance.Roughness,
+                Instance.NormalScale,
+                Instance.AlbedoTexture,
+                Instance.NormalTexture,
+                Instance.MetallicRoughnessTexture,
+                Instance.CastShadow);
         }
-        Contribution = new ViewportGpuContribution(GpuFrame.SkyRadiance, Lights, Draws, OverlayFrame);
+        Contribution = new ViewportGpuContribution(
+            GpuFrame.SkyRadiance,
+            Lights,
+            Draws,
+            OverlayFrame,
+            GpuFrame.PointLights,
+            GpuFrame.SpotLights,
+            GpuFrame.ShadowViewProjection,
+            GpuFrame.ShadowEnabled,
+            GpuFrame.ShadowMapSize,
+            GpuFrame.ShadowNormalBias);
         return true;
     }
 }

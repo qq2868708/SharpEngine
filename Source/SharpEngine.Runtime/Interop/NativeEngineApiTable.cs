@@ -70,6 +70,10 @@ namespace SharpEngine.Interop;
             SubmitUiCanvas;
         public delegate* unmanaged[Cdecl]<byte*, byte*, byte*, void>
             PublishUiSnapshot;
+        public delegate* unmanaged[Cdecl]<NativeGpuTextureUpload*, byte>
+            EnsureGpuTexture;
+        public delegate* unmanaged[Cdecl]<byte*, NativeGpuTextureUpload*, byte>
+            EnsureHostGpuTexture;
     }
 
     [StructLayout(LayoutKind.Sequential)]

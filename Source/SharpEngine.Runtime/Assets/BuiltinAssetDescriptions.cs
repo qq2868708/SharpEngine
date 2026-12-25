@@ -3,6 +3,9 @@ using SharpEngine.Animation;
 
 namespace SharpEngine.Assets;
 
+/// <summary>Mesh texture coordinates using top-left origin (0,0) to bottom-right (1,1).</summary>
+public readonly record struct AssetVector2(float U, float V);
+
 /// <summary>Mesh positions are local-space units, using Y as the up axis.</summary>
 public readonly record struct AssetVector3(float X, float Y, float Z);
 
@@ -13,14 +16,19 @@ public sealed record MeshAssetDescription(
     string Primitive,
     IReadOnlyList<AssetVector3> Positions,
     IReadOnlyList<int> Indices,
-    string? DefaultMaterial);
+    string? DefaultMaterial,
+    IReadOnlyList<AssetVector2>? Uvs = null);
 
 public sealed record MaterialAssetDescription(
     string Name,
     string Shader,
     AssetColor BaseColor,
     float Metallic,
-    float Roughness);
+    float Roughness,
+    string? AlbedoMap = null,
+    string? NormalMap = null,
+    string? MetallicRoughnessMap = null,
+    float NormalScale = 1.0f);
 
 /// <summary>Loads the data-only engine mesh/material formats through the registry.</summary>
 public static class AssetContent
@@ -109,22 +117,207 @@ public static class AssetContent
             Array.AsReadOnly(indices), GetText(root, "defaultMaterial", string.Empty));
     }
 
-    public static MaterialAssetDescription LoadMaterial(AssetRegistry registry, string id)
+    public static MaterialAssetDescription LoadMaterial(AssetRegistry Registry, string Id)
     {
-        using var document = LoadDocument(registry, id, "Material");
-        var root = document.RootElement;
-        var rgba = root.GetProperty("baseColor").EnumerateArray()
-            .Select(value => value.GetSingle()).ToArray();
-        var metallic = root.GetProperty("metallic").GetSingle();
-        var roughness = root.GetProperty("roughness").GetSingle();
-        if (rgba.Length != 4 || rgba.Any(value => !float.IsFinite(value) || value < 0 || value > 1) ||
-            !float.IsFinite(metallic) || metallic < 0 || metallic > 1 ||
-            !float.IsFinite(roughness) || roughness < 0 || roughness > 1)
-            throw new InvalidDataException($"Material '{id}' has invalid parameters");
+        ArgumentNullException.ThrowIfNull(Registry);
+        var Asset = Registry.Find(Id) ?? throw new KeyNotFoundException(
+            $"Asset was not registered: '{Id}'");
+        if (!string.Equals(Asset.Type, "Material", StringComparison.OrdinalIgnoreCase))
+        {
+            throw new InvalidDataException($"Asset '{Id}' is {Asset.Type}, expected Material");
+        }
+        var FilePath = Registry.ResolvePath(Asset) ?? throw new InvalidDataException(
+            $"Asset '{Id}' has no resolved path");
+        return ParseMaterial(File.ReadAllText(FilePath), Id);
+    }
 
-        return new MaterialAssetDescription(GetText(root, "name", id),
-            GetText(root, "shader", "Standard"),
-            new AssetColor(rgba[0], rgba[1], rgba[2], rgba[3]), metallic, roughness);
+    public static MaterialAssetDescription ParseMaterial(string Json, string Id = "<memory>")
+    {
+        using var Document = JsonDocument.Parse(Json);
+        var Root = Document.RootElement;
+        if (Root.ValueKind != JsonValueKind.Object)
+        {
+            throw new InvalidDataException($"Material '{Id}' root must be an object");
+        }
+        var Seen = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var Property in Root.EnumerateObject())
+        {
+            if (!Seen.Add(Property.Name))
+            {
+                throw new InvalidDataException($"Material '{Id}' has duplicate JSON field '{Property.Name}'");
+            }
+            if (!AllowedMaterialFields.Contains(Property.Name))
+            {
+                throw new InvalidDataException($"Material '{Id}' contains unexpected field '{Property.Name}'");
+            }
+        }
+
+        var HasVersion = Root.TryGetProperty("schemaVersion", out var VersionElement);
+        if (!HasVersion || VersionElement.ValueKind != JsonValueKind.Number ||
+            !VersionElement.TryGetInt32(out var SchemaVersion) || (SchemaVersion != 1 && SchemaVersion != 2))
+        {
+            throw new InvalidDataException($"Material '{Id}' has an unsupported schema");
+        }
+
+        var Name = GetRequiredMaterialString(Root, "name", Id);
+        var Shader = GetRequiredMaterialString(Root, "shader", Id);
+        var HasBaseColor = Root.TryGetProperty("baseColor", out var BaseColorElement);
+        if (!HasBaseColor || BaseColorElement.ValueKind != JsonValueKind.Array)
+        {
+            throw new InvalidDataException($"Material '{Id}' requires baseColor");
+        }
+        var Rgba = BaseColorElement.EnumerateArray().Select(Value => Value.GetSingle()).ToArray();
+        var HasMetallic = Root.TryGetProperty("metallic", out var MetallicElement);
+        var HasRoughness = Root.TryGetProperty("roughness", out var RoughnessElement);
+        if (!HasMetallic || !HasRoughness || MetallicElement.ValueKind != JsonValueKind.Number ||
+            RoughnessElement.ValueKind != JsonValueKind.Number)
+        {
+            throw new InvalidDataException($"Material '{Id}' requires metallic and roughness");
+        }
+        var Metallic = MetallicElement.GetSingle();
+        var Roughness = RoughnessElement.GetSingle();
+        if (Rgba.Length != 4 || Rgba.Any(Value => !float.IsFinite(Value) || Value < 0 || Value > 1) ||
+            !float.IsFinite(Metallic) || Metallic < 0 || Metallic > 1 ||
+            !float.IsFinite(Roughness) || Roughness < 0 || Roughness > 1)
+        {
+            throw new InvalidDataException($"Material '{Id}' has invalid parameters");
+        }
+
+        var AlbedoMap = GetOptionalAssetUri(Root, "albedoMap", Id);
+        var NormalMap = GetOptionalAssetUri(Root, "normalMap", Id);
+        var MetallicRoughnessMap = GetOptionalAssetUri(Root, "metallicRoughnessMap", Id);
+        var NormalScale = 1.0f;
+        var HasNormalScale = Root.TryGetProperty("normalScale", out var NormalScaleElement);
+        if (HasNormalScale && NormalScaleElement.ValueKind != JsonValueKind.Null)
+        {
+            if (NormalScaleElement.ValueKind != JsonValueKind.Number)
+            {
+                throw new InvalidDataException($"Material '{Id}' normalScale must be a number");
+            }
+            NormalScale = NormalScaleElement.GetSingle();
+            if (!float.IsFinite(NormalScale) || NormalScale < 0.0f || NormalScale > 4.0f)
+            {
+                throw new InvalidDataException($"Material '{Id}' normalScale must be in [0, 4]");
+            }
+        }
+
+        return new MaterialAssetDescription(
+            Name,
+            Shader,
+            new AssetColor(Rgba[0], Rgba[1], Rgba[2], Rgba[3]),
+            Metallic,
+            Roughness,
+            AlbedoMap,
+            NormalMap,
+            MetallicRoughnessMap,
+            NormalScale);
+    }
+
+    public static TextureAsset LoadTexture(AssetRegistry Registry, string Id)
+    {
+        ArgumentNullException.ThrowIfNull(Registry);
+        var Descriptor = Registry.Find(Id) ?? throw new KeyNotFoundException(
+            $"Asset was not registered: '{Id}'");
+        if (!string.Equals(Descriptor.Type, "Texture", StringComparison.OrdinalIgnoreCase))
+        {
+            throw new InvalidDataException($"Asset '{Id}' is {Descriptor.Type}, expected Texture");
+        }
+        var FilePath = Registry.ResolvePath(Descriptor) ?? throw new InvalidDataException(
+            $"Asset '{Id}' has no resolved path");
+        if (!File.Exists(FilePath))
+        {
+            throw new FileNotFoundException($"Texture asset file was not found: '{Id}'", FilePath);
+        }
+
+        if (TextureAsset.IsDescriptorPath(FilePath))
+        {
+            var Parsed = TextureAsset.Parse(File.ReadAllText(FilePath), FilePath);
+            if (!string.Equals(Parsed.AssetId, Id, StringComparison.OrdinalIgnoreCase))
+            {
+                throw new InvalidDataException(
+                    $"Texture '{Id}' does not match its serialized assetId '{Parsed.AssetId}'");
+            }
+            return Parsed;
+        }
+
+        if (!TextureAsset.IsSupportedImageExtension(FilePath))
+        {
+            throw new InvalidDataException(
+                $"Texture '{Id}' has unsupported file extension '{Path.GetExtension(FilePath)}'");
+        }
+
+        return new TextureAsset(
+            Descriptor.Id,
+            Descriptor.Name,
+            Descriptor.RelativePath.Replace('\\', '/'),
+            TextureColorSpace.Srgb,
+            TextureWrapMode.Repeat,
+            TextureWrapMode.Repeat,
+            TextureFilterMode.Linear,
+            GenerateMipmaps: true,
+            SourceSha256: null,
+            IsLegacyRawImage: true);
+    }
+
+    public static DecodedTextureAsset LoadDecodedTexture(AssetRegistry Registry, string Id)
+    {
+        ArgumentNullException.ThrowIfNull(Registry);
+        var Descriptor = Registry.Find(Id) ?? throw new KeyNotFoundException(
+            $"Asset was not registered: '{Id}'");
+        var Asset = LoadTexture(Registry, Id);
+        var ResolvedImagePath = Asset.ResolveImagePath(Registry, Descriptor);
+        var Image = TextureImageDecoder.DecodeFile(ResolvedImagePath);
+        return new DecodedTextureAsset(Asset, Image, ResolvedImagePath);
+    }
+
+    private static readonly HashSet<string> AllowedMaterialFields = new(StringComparer.Ordinal)
+    {
+        "$schema",
+        "schemaVersion",
+        "name",
+        "shader",
+        "baseColor",
+        "metallic",
+        "roughness",
+        "albedoMap",
+        "normalMap",
+        "metallicRoughnessMap",
+        "normalScale",
+    };
+
+    private static string GetRequiredMaterialString(JsonElement Root, string Name, string Id)
+    {
+        var HasValue = Root.TryGetProperty(Name, out var Element);
+        if (!HasValue || Element.ValueKind != JsonValueKind.String || string.IsNullOrWhiteSpace(Element.GetString()))
+        {
+            throw new InvalidDataException($"Material '{Id}' requires non-empty '{Name}'");
+        }
+        return Element.GetString()!.Trim();
+    }
+
+    private static string? GetOptionalAssetUri(JsonElement Root, string Name, string Id)
+    {
+        var HasValue = Root.TryGetProperty(Name, out var Element);
+        if (!HasValue || Element.ValueKind == JsonValueKind.Null)
+        {
+            return null;
+        }
+        if (Element.ValueKind != JsonValueKind.String)
+        {
+            throw new InvalidDataException($"Material '{Id}' field '{Name}' must be a string or null");
+        }
+        var Text = Element.GetString()!.Trim();
+        if (Text.Length == 0)
+        {
+            return null;
+        }
+        if (!(Text.StartsWith("engine://", StringComparison.OrdinalIgnoreCase) ||
+              Text.StartsWith("project://", StringComparison.OrdinalIgnoreCase)) ||
+            Text.Any(Character => char.IsControl(Character) || char.IsWhiteSpace(Character)))
+        {
+            throw new InvalidDataException($"Material '{Id}' field '{Name}' must be a valid asset URI: '{Text}'");
+        }
+        return Text;
     }
 
     private static JsonDocument LoadDocument(AssetRegistry registry, string id,

@@ -191,6 +191,7 @@ bool RenderBackend_Vulkan::Initialize(const RenderInitDesc* desc)
     {
         return false;
     }
+    State->SceneRenderer.SetDeviceContext(&State->DeviceContext);
     State->Ready = true;
     Resize(desc->Width, desc->Height);
     Stats.HasFramebuffer = true;
@@ -341,6 +342,17 @@ bool RenderBackend_Vulkan::EnsureGpuMesh(const GpuMeshUpload* Upload)
     RmlUiVulkanFrameContext Context{};
     return State->Renderer.GetFrameContext(Context) &&
         State->SceneRenderer.EnsureMesh(Context, Upload);
+}
+
+bool RenderBackend_Vulkan::EnsureGpuTexture(const GpuTextureUpload* Upload)
+{
+    if (!State || !State->Ready || !MakeCurrent())
+    {
+        return false;
+    }
+    RmlUiVulkanFrameContext Context{};
+    return State->Renderer.GetFrameContext(Context) &&
+        State->SceneRenderer.EnsureTexture(Context, Upload);
 }
 
 bool RenderBackend_Vulkan::SubmitGpuScene(const GpuSceneFrame* Frame)

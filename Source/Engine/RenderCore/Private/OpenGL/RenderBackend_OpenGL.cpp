@@ -342,6 +342,12 @@ bool RenderBackend_OpenGL::EnsureGpuMesh(const GpuMeshUpload* Upload)
         State->SceneRenderer.EnsureMesh(Upload);
 }
 
+bool RenderBackend_OpenGL::EnsureGpuTexture(const GpuTextureUpload* Upload)
+{
+    return Initialized && MakeCurrent() &&
+        State->SceneRenderer.EnsureTexture(Upload);
+}
+
 bool RenderBackend_OpenGL::SubmitGpuScene(const GpuSceneFrame* Frame)
 {
     State->GpuSceneRendered = Initialized && MakeCurrent() &&

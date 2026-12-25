@@ -11,6 +11,7 @@ internal sealed class MediaAssetEditorInstance : IAssetEditorInstance
     private readonly EditorAssetOpenContext Context;
     private SourceImagePreview? Image;
     private SourceAudioPreview? Audio;
+    private TextureAsset? TextureDescriptor;
     private string Diagnostic = string.Empty;
     private long ByteLength;
     private float PollTime;
@@ -185,6 +186,15 @@ internal sealed class MediaAssetEditorInstance : IAssetEditorInstance
             Field("Format", Path.GetExtension(Context.Path).TrimStart('.').ToUpperInvariant());
             Field("Bytes", ByteLength.ToString(CultureInfo.InvariantCulture));
             Field("Mode", Context.IsSourceFile ? "Source file preview (unregistered)" : "Registered source preview");
+            if (TextureDescriptor is not null)
+            {
+                Field("Source Image", TextureDescriptor.SourcePath);
+                Field("Color Space", TextureDescriptor.ColorSpace == TextureColorSpace.Srgb ? "sRGB" : "Linear");
+                Field("Wrap U", TextureDescriptor.WrapU.ToString());
+                Field("Wrap V", TextureDescriptor.WrapV.ToString());
+                Field("Filter", TextureDescriptor.Filter.ToString());
+                Field("Generate Mipmaps", TextureDescriptor.GenerateMipmaps ? "True" : "False");
+            }
             if (Image is not null)
             {
                 Field("Dimensions", $"{Image.Width} × {Image.Height}");
@@ -254,6 +264,15 @@ internal sealed class MediaAssetEditorInstance : IAssetEditorInstance
             ["previewWidth"] = Image?.PreviewWidth,
             ["previewHeight"] = Image?.PreviewHeight,
             ["background"] = LightBackground ? "light" : "dark",
+            ["textureAsset"] = TextureDescriptor is null ? null : new JsonObject
+            {
+                ["sourcePath"] = TextureDescriptor.SourcePath,
+                ["colorSpace"] = TextureDescriptor.ColorSpace == TextureColorSpace.Srgb ? "sRGB" : "Linear",
+                ["wrapU"] = TextureDescriptor.WrapU.ToString(),
+                ["wrapV"] = TextureDescriptor.WrapV.ToString(),
+                ["filter"] = TextureDescriptor.Filter.ToString(),
+                ["generateMipmaps"] = TextureDescriptor.GenerateMipmaps,
+            },
             ["canPlay"] = Audio?.CanPlay == true,
             ["playing"] = Audio?.Playing == true,
             ["duration"] = Audio?.Duration,
@@ -275,13 +294,35 @@ internal sealed class MediaAssetEditorInstance : IAssetEditorInstance
         Dispose();
         Image = null;
         Audio = null;
+        TextureDescriptor = null;
         Diagnostic = string.Empty;
         try
         {
             ByteLength = new FileInfo(Context.Path).Length;
             if (Asset.Type == "Texture")
             {
-                Image = new SourceImagePreview(Context.Path);
+                if (TextureAsset.IsDescriptorPath(Context.Path))
+                {
+                    TextureDescriptor = TextureAsset.Parse(File.ReadAllText(Context.Path), Context.Path);
+                    string ImagePath;
+                    if (Context.Assets is not null && !Context.IsSourceFile)
+                    {
+                        ImagePath = TextureDescriptor.ResolveImagePath(Context.Assets, Asset);
+                    }
+                    else
+                    {
+                        var ContentRoot = Context.ProjectRoot is not null
+                            ? Path.Combine(Context.ProjectRoot, "Content")
+                            : Path.GetDirectoryName(Context.Path)!;
+                        ImagePath = Path.GetFullPath(Path.Combine(ContentRoot,
+                            TextureDescriptor.SourcePath.Replace('/', Path.DirectorySeparatorChar)));
+                    }
+                    Image = new SourceImagePreview(ImagePath);
+                }
+                else
+                {
+                    Image = new SourceImagePreview(Context.Path);
+                }
             }
             else
             {

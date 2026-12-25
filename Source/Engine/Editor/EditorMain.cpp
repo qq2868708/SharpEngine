@@ -227,6 +227,10 @@ namespace
     {
         return GUi && GUi->EnsureGpuMesh(upload) ? 1 : 0;
     }
+    uint8_t __cdecl EnsureGpuTexture(const GpuTextureUpload* upload)
+    {
+        return GUi && GUi->EnsureGpuTexture(upload) ? 1 : 0;
+    }
     uint8_t __cdecl SubmitGpuScene(const GpuSceneFrame* frame)
     {
         return GUi && GUi->SubmitGpuScene(frame) ? 1 : 0;
@@ -238,6 +242,10 @@ namespace
     uint8_t __cdecl EnsureHostGpuMesh(const char* hostId, const GpuMeshUpload* upload)
     {
         return GUi && hostId && GUi->EnsureHostGpuMesh(hostId, upload) ? 1 : 0;
+    }
+    uint8_t __cdecl EnsureHostGpuTexture(const char* hostId, const GpuTextureUpload* upload)
+    {
+        return GUi && hostId && GUi->EnsureHostGpuTexture(hostId, upload) ? 1 : 0;
     }
     uint8_t __cdecl SubmitHostGpuScene(const char* hostId, const char* kind, const GpuSceneFrame* frame)
     {
@@ -537,6 +545,8 @@ int wmain(int argc,wchar_t** argv)
     api.RegisterUiTexture = RegisterUiTexture;
     api.SubmitUiCanvas = SubmitUiCanvas;
     api.PublishUiSnapshot = PublishUiSnapshot;
+    api.EnsureGpuTexture = EnsureGpuTexture;
+    api.EnsureHostGpuTexture = EnsureHostGpuTexture;
     Splash.Report(28, "CoreCLR / SharpEngine.Host", "Loading .NET runtime and managed host");
     const auto ManagedDirectory = BrowserMode ? executableDirectory.parent_path() / L"Tools" : executableDirectory;
     const bool loaded=managed.Initialize(

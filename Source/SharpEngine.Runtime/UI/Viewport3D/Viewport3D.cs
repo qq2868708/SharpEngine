@@ -1,6 +1,7 @@
 using System.Numerics;
 using System.Text.Json.Nodes;
 using SharpEngine.Rendering;
+using SharpEngine.World;
 
 namespace SharpEngine.UI;
 
@@ -118,9 +119,15 @@ public sealed class Viewport3D : IUiLayoutPart, IUiActionHandler
         }
         var SkyRadiance = Vector3.Zero;
         var Lights = new List<ViewportGpuLight>();
+        var PointLights = new List<GpuPointLight>();
+        var SpotLights = new List<GpuSpotLight>();
         var Draws = new List<ViewportGpuDraw>();
         var OverlayLines = new List<ViewportVertex>();
         var Diagnostics = new List<string>();
+        var ShadowViewProjection = Matrix4x4.Identity;
+        var ShadowEnabled = false;
+        var ShadowMapSize = 2048u;
+        var ShadowNormalBias = 0.02f;
         foreach (var Content in Contents)
         {
             var Rendered = Content.TryRenderGpu(Context, out var Contribution);
@@ -130,12 +137,39 @@ public sealed class Viewport3D : IUiLayoutPart, IUiActionHandler
             }
             SkyRadiance += Contribution.SkyRadiance;
             Lights.AddRange(Contribution.Lights);
+            if (Contribution.PointLights is not null)
+            {
+                PointLights.AddRange(Contribution.PointLights);
+            }
+            if (Contribution.SpotLights is not null)
+            {
+                SpotLights.AddRange(Contribution.SpotLights);
+            }
+            if (Contribution.ShadowEnabled && !ShadowEnabled)
+            {
+                ShadowEnabled = true;
+                ShadowViewProjection = Contribution.ShadowViewProjection;
+                ShadowMapSize = Contribution.ShadowMapSize == 0 ? 2048u : Contribution.ShadowMapSize;
+                ShadowNormalBias = Contribution.ShadowNormalBias;
+            }
             Draws.AddRange(Contribution.Draws);
             OverlayLines.AddRange(Contribution.Overlay.Lines);
             Diagnostics.AddRange(Contribution.Overlay.Diagnostics);
         }
         var ViewProjection = Camera.ViewProjection(Context.Bounds.Width / Context.Bounds.Height);
-        var Scene = new ViewportGpuScene(Context.Bounds, ViewProjection, SkyRadiance, Lights, Draws);
+        var Scene = new ViewportGpuScene(
+            Context.Bounds,
+            ViewProjection,
+            SkyRadiance,
+            Lights,
+            Draws,
+            Camera.Position,
+            PointLights,
+            SpotLights,
+            ShadowViewProjection,
+            ShadowEnabled,
+            ShadowMapSize,
+            ShadowNormalBias);
         if (!Host.TrySubmitViewportGpuScene(Kind, Scene))
         {
             return false;

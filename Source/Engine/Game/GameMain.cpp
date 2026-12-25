@@ -79,6 +79,10 @@ namespace
     {
         return RC_EnsureGpuMesh(upload) ? 1 : 0;
     }
+    uint8_t __cdecl EnsureGpuTexture(const GpuTextureUpload* upload)
+    {
+        return RC_EnsureGpuTexture(upload) ? 1 : 0;
+    }
     uint8_t __cdecl SubmitGpuScene(const GpuSceneFrame* frame)
     {
         return GpuScene.Assign(frame) ? 1 : 0;
@@ -581,6 +585,8 @@ int wmain(int argc, wchar_t** argv)
     api.RegisterUiTexture = Ui ? RegisterUiTexture : nullptr;
     api.SubmitUiCanvas = Ui ? SubmitUiCanvas : nullptr;
     api.PublishUiSnapshot = Ui ? PublishUiSnapshot : nullptr;
+    api.EnsureGpuTexture = EnsureGpuTexture;
+    api.EnsureHostGpuTexture = nullptr;
     if (Ui)
     {
         Ui->SetPresentHandler(RenderGameFrame);

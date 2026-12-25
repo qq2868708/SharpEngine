@@ -393,7 +393,8 @@ internal static class ProjectCookPipeline
                         DataAssetTypes,
                         UiContracts,
                         ActionIds,
-                        StrippedFields);
+                        StrippedFields,
+                        SidecarFiles);
                 }
 
                 if (Descriptor.Importer is not null)
@@ -454,6 +455,7 @@ internal static class ProjectCookPipeline
                 EngineRoot,
                 ProjectRoot,
                 CookedAssets.Values.Select(Payload => Assets.Find(Payload.Entry.Id)!),
+                SidecarFiles.Values,
                 Assets);
 
             var Manifest = new CookManifest(
@@ -511,7 +513,8 @@ internal static class ProjectCookPipeline
         DataAssetTypeRegistry DataAssetTypes,
         CookUiContractCatalog UiContracts,
         HashSet<string> ActionIds,
-        List<CookStrippedFieldEntry> StrippedFields)
+        List<CookStrippedFieldEntry> StrippedFields,
+        Dictionary<string, CookedSidecarFile> SidecarFiles)
     {
         var SourcePath = Assets.ResolvePath(Descriptor);
         if (SourcePath is null || !File.Exists(SourcePath))
@@ -567,7 +570,8 @@ internal static class ProjectCookPipeline
                     Mesh.DefaultMaterial,
                     sourcePath: null,
                     sourceSha256: null,
-                    Sockets: Mesh.Sockets);
+                    Sockets: Mesh.Sockets,
+                    Uvs: Mesh.Uvs);
                 var CookedMeshPath = RelativePath.EndsWith(".obj", StringComparison.OrdinalIgnoreCase)
                     ? RelativePath[..^4] + ".sstaticmesh"
                     : RelativePath;
@@ -635,7 +639,8 @@ internal static class ProjectCookPipeline
                     Mesh.Influences,
                     Mesh.DefaultMaterial,
                     sourcePath: null,
-                    sourceSha256: null);
+                    sourceSha256: null,
+                    Uvs: Mesh.Uvs);
                 return (NormalizeUtf8Lf(CookedMesh.Serialize()), Descriptor.Type, RelativePath, Dependencies);
             }
 
@@ -683,7 +688,19 @@ internal static class ProjectCookPipeline
 
             if (string.Equals(Descriptor.Type, "Material", StringComparison.OrdinalIgnoreCase))
             {
-                _ = AssetContent.LoadMaterial(Assets, Descriptor.Id);
+                var Material = AssetContent.LoadMaterial(Assets, Descriptor.Id);
+                if (!string.IsNullOrWhiteSpace(Material.AlbedoMap))
+                {
+                    Dependencies.Add(Material.AlbedoMap);
+                }
+                if (!string.IsNullOrWhiteSpace(Material.NormalMap))
+                {
+                    Dependencies.Add(Material.NormalMap);
+                }
+                if (!string.IsNullOrWhiteSpace(Material.MetallicRoughnessMap))
+                {
+                    Dependencies.Add(Material.MetallicRoughnessMap);
+                }
                 var ParsedJson = JsonNode.Parse(File.ReadAllText(SourcePath))!.ToJsonString(IndentedJsonOptions);
                 return (NormalizeUtf8Lf(ParsedJson), Descriptor.Type, RelativePath, Dependencies);
             }
@@ -802,8 +819,37 @@ internal static class ProjectCookPipeline
                 return (NormalizeUtf8Lf(Formatted), Descriptor.Type, RelativePath, Dependencies);
             }
 
-            if (string.Equals(Descriptor.Type, "Texture", StringComparison.OrdinalIgnoreCase) ||
-                string.Equals(Descriptor.Type, "Audio", StringComparison.OrdinalIgnoreCase))
+            if (string.Equals(Descriptor.Type, "Texture", StringComparison.OrdinalIgnoreCase))
+            {
+                if (TextureAsset.IsDescriptorPath(SourcePath))
+                {
+                    var Texture = AssetContent.LoadTexture(Assets, Descriptor.Id);
+                    var ImagePath = Texture.ResolveImagePath(Assets, Descriptor);
+                    _ = TextureImageDecoder.DecodeFile(ImagePath);
+                    var ImageBytes = File.ReadAllBytes(ImagePath);
+                    if (ImageBytes.Length == 0)
+                    {
+                        throw new CookException("SECOOK_ASSET_INVALID",
+                            $"Texture image '{Texture.SourcePath}' for '{Descriptor.Id}' cannot be empty.");
+                    }
+                    var SidecarKey = $"{Descriptor.Source}|{Descriptor.OwnerId ?? string.Empty}|{Texture.SourcePath}";
+                    SidecarFiles[SidecarKey] = new CookedSidecarFile(
+                        Descriptor.Source,
+                        Descriptor.OwnerId,
+                        Texture.SourcePath,
+                        ImageBytes);
+                    return (NormalizeUtf8Lf(Texture.Serialize()), Descriptor.Type, RelativePath, Dependencies);
+                }
+                var LegacyBytes = File.ReadAllBytes(SourcePath);
+                if (LegacyBytes.Length == 0)
+                {
+                    throw new CookException("SECOOK_ASSET_INVALID",
+                        $"Binary asset '{Descriptor.Id}' cannot be empty.");
+                }
+                return (LegacyBytes, Descriptor.Type, RelativePath, Dependencies);
+            }
+
+            if (string.Equals(Descriptor.Type, "Audio", StringComparison.OrdinalIgnoreCase))
             {
                 var Bytes = File.ReadAllBytes(SourcePath);
                 if (Bytes.Length == 0)
@@ -1630,6 +1676,7 @@ internal static class ProjectCookPipeline
         string EngineRoot,
         string ProjectRoot,
         IEnumerable<AssetDescriptor> ReachableDescriptors,
+        IEnumerable<CookedSidecarFile> SidecarFiles,
         AssetRegistry Assets)
     {
         var Builder = new StringBuilder();
@@ -1657,6 +1704,16 @@ internal static class ProjectCookPipeline
             var FullPath = Assets.ResolvePath(Descriptor)!;
             Builder.Append("asset=").Append(Descriptor.Id).Append('|').Append(Descriptor.Type)
                 .Append('|').Append(CookBundleRuntime.ComputeFileSha256Hex(FullPath)).Append('\n');
+        }
+        foreach (var Sidecar in SidecarFiles
+            .OrderBy(Item => Item.Source)
+            .ThenBy(Item => Item.OwnerId ?? string.Empty, StringComparer.Ordinal)
+            .ThenBy(Item => Item.ContentRelativePath, StringComparer.Ordinal))
+        {
+            Builder.Append("sidecar=").Append(Sidecar.Source).Append('|')
+                .Append(Sidecar.OwnerId ?? string.Empty).Append('|')
+                .Append(Sidecar.ContentRelativePath).Append('|')
+                .Append(CookBundleRuntime.ComputeSha256Hex(Sidecar.Bytes)).Append('\n');
         }
         return CookBundleRuntime.ComputeSha256Hex(Encoding.UTF8.GetBytes(Builder.ToString()));
     }

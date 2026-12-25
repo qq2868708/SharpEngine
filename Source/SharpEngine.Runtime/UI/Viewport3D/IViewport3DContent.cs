@@ -1,5 +1,6 @@
 using System.Numerics;
 using SharpEngine.Rendering;
+using SharpEngine.World;
 
 namespace SharpEngine.UI;
 
@@ -9,7 +10,13 @@ public readonly record struct ViewportGpuContribution(
     Vector3 SkyRadiance,
     IReadOnlyList<ViewportGpuLight> Lights,
     IReadOnlyList<ViewportGpuDraw> Draws,
-    ViewportFrame Overlay);
+    ViewportFrame Overlay,
+    IReadOnlyList<GpuPointLight>? PointLights = null,
+    IReadOnlyList<GpuSpotLight>? SpotLights = null,
+    Matrix4x4 ShadowViewProjection = default,
+    bool ShadowEnabled = false,
+    uint ShadowMapSize = 2048u,
+    float ShadowNormalBias = 0.02f);
 
 public interface IViewport3DContent
 {

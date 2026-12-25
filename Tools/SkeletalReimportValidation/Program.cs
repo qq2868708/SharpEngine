@@ -52,7 +52,7 @@ Check(Mesh.Bones.Count == 88 && Mesh.Positions.Count == 6009 && Mesh.Indices.Cou
     "Reimport preserves bone and geometry counts");
 Check(Mesh.Influences.Max(Influence => Influence.Weights.Count) == 9,
     "The source's ninth influence survives asset loading");
-Check(Marshal.SizeOf<GpuSceneVertex>() == 120, "The GPU vertex ABI is 120 bytes");
+Check(Marshal.SizeOf<GpuSceneVertex>() == 144, "The GPU vertex ABI is 144 bytes");
 Check(SkeletalMeshAsset.Parse(Mesh.Serialize(false)).Serialize(false) == Mesh.Serialize(false),
     "Schema 2 has a deterministic round trip");
 var Legacy = SkeletalMeshAsset.Parse(File.ReadAllText(Path.Combine(Root,

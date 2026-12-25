@@ -549,20 +549,51 @@ static string CreateFixtureProject(string EngineRoot, string ProjectRoot)
         }
         """);
 
-    // Materials
-    void WriteMaterial(string FileName, string Name, float R, float G, float B)
+    // Textures + Materials
+    Directory.CreateDirectory(Path.Combine(ProjectRoot, "Content", "Textures"));
+    var CrateAlbedoTga = new byte[18 + 2 * 2 * 4];
+    CrateAlbedoTga[2] = 2;
+    CrateAlbedoTga[12] = 2;
+    CrateAlbedoTga[14] = 2;
+    CrateAlbedoTga[16] = 32;
+    CrateAlbedoTga[17] = 0x28;
+    CrateAlbedoTga[18] = 64;
+    CrateAlbedoTga[19] = 128;
+    CrateAlbedoTga[20] = 220;
+    CrateAlbedoTga[21] = 255;
+    File.WriteAllBytes(Path.Combine(ProjectRoot, "Content", "Textures", "CrateAlbedo.tga"), CrateAlbedoTga);
+    var CrateAlbedoTexture = new TextureAsset(
+        "project://textures/crate-albedo",
+        "Crate Albedo",
+        "Textures/CrateAlbedo.tga",
+        TextureColorSpace.Srgb,
+        TextureWrapMode.Repeat,
+        TextureWrapMode.Repeat,
+        TextureFilterMode.Linear,
+        GenerateMipmaps: true);
+    File.WriteAllText(Path.Combine(ProjectRoot, "Content", "Textures", "CrateAlbedo.stexture"),
+        CrateAlbedoTexture.Serialize());
+
+    void WriteMaterial(string FileName, string Name, float R, float G, float B, string? AlbedoMap = null)
     {
-        File.WriteAllText(Path.Combine(ProjectRoot, "Content", "Materials", FileName), new JsonObject
+        var Node = new JsonObject
         {
-            ["schemaVersion"] = 1,
+            ["schemaVersion"] = AlbedoMap is null ? 1 : 2,
             ["name"] = Name,
             ["shader"] = "Standard",
             ["baseColor"] = new JsonArray(R, G, B, 1.0f),
             ["metallic"] = 0.1f,
             ["roughness"] = 0.6f,
-        }.ToJsonString(new JsonSerializerOptions { WriteIndented = true }));
+        };
+        if (AlbedoMap is not null)
+        {
+            Node["albedoMap"] = AlbedoMap;
+            Node["normalScale"] = 1.0f;
+        }
+        File.WriteAllText(Path.Combine(ProjectRoot, "Content", "Materials", FileName),
+            Node.ToJsonString(new JsonSerializerOptions { WriteIndented = true }));
     }
-    WriteMaterial("CrateMat.smaterial", "Crate Material", 0.8f, 0.5f, 0.2f);
+    WriteMaterial("CrateMat.smaterial", "Crate Material", 0.8f, 0.5f, 0.2f, "project://textures/crate-albedo");
     WriteMaterial("OverrideMat.smaterial", "Override Material", 0.2f, 0.7f, 0.9f);
     WriteMaterial("SkinMat.smaterial", "Skin Material", 0.4f, 0.9f, 0.4f);
     WriteMaterial("Unused.smaterial", "Unused Material", 0.9f, 0.1f, 0.1f);
@@ -864,6 +895,7 @@ static string CreateFixtureProject(string EngineRoot, string ProjectRoot)
             AssetEntry("animations/hero-idle", "SkeletalAnimation", "Hero Idle", "Animations/HeroIdle.sskeletalanimation"),
             AssetEntry("controllers/hero", "AnimationStateMachine", "Hero Controller", "Controllers/Hero.sanimationstatemachine"),
             AssetEntry("materials/crate-mat", "Material", "Crate Mat", "Materials/CrateMat.smaterial"),
+            AssetEntry("textures/crate-albedo", "Texture", "Crate Albedo", "Textures/CrateAlbedo.stexture"),
             AssetEntry("materials/override-mat", "Material", "Override Mat", "Materials/OverrideMat.smaterial"),
             AssetEntry("materials/skin-mat", "Material", "Skin Mat", "Materials/SkinMat.smaterial"),
             AssetEntry("materials/unused", "Material", "Unused Mat", "Materials/Unused.smaterial"),
@@ -1027,6 +1059,7 @@ static void VerifyPackagedLayoutAndStripping(string PackageRoot, string Target, 
         IdSet.Contains("project://skeletons/hero") &&
         IdSet.Contains("project://meshes/crate") &&
         IdSet.Contains("project://materials/crate-mat") &&
+        IdSet.Contains("project://textures/crate-albedo") &&
         IdSet.Contains("project://materials/override-mat") &&
         IdSet.Contains("project://data/starter-loadout") &&
         IdSet.Contains("project://materials/skin-mat"),
@@ -1078,6 +1111,11 @@ static void VerifyPackagedLayoutAndStripping(string PackageRoot, string Target, 
     Check(!CookedCrateText.Contains("sourcePath", StringComparison.Ordinal) &&
         !CookedCrateText.Contains("sourceSha256", StringComparison.Ordinal),
         "Cooked static mesh must strip sourcePath and sourceSha256");
+
+    var CookedCrateTexture = Path.Combine(PackageRoot, "Project", "Content", "Textures", "CrateAlbedo.stexture");
+    var CookedCrateImage = Path.Combine(PackageRoot, "Project", "Content", "Textures", "CrateAlbedo.tga");
+    Check(File.Exists(CookedCrateTexture) && File.Exists(CookedCrateImage),
+        "Cooked package must include both canonical .stexture descriptor and its sidecar image file");
 
     var CookedHeroSkeleton = JsonNode.Parse(File.ReadAllText(
         Path.Combine(PackageRoot, "Project", "Content", "Skeletons", "Hero.sskeleton")))!.AsObject();

@@ -85,6 +85,7 @@ extern "C"
     RC_API void RC_BeginFrame();
     RC_API void RC_SubmitFrame(const RenderFrame* frame);
     RC_API bool RC_EnsureGpuMesh(const GpuMeshUpload* upload);
+    RC_API bool RC_EnsureGpuTexture(const GpuTextureUpload* upload);
     RC_API bool RC_SubmitGpuScene(const GpuSceneFrame* frame);
     RC_API void RC_EndFrame();
 

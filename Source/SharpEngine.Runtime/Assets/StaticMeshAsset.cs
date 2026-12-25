@@ -19,7 +19,8 @@ public sealed partial class StaticMeshAsset
         string coordinateSystem, IReadOnlyList<AssetVector3> positions,
         IReadOnlyList<int> indices, string? defaultMaterial = null,
         string? sourcePath = null, string? sourceSha256 = null,
-        IReadOnlyList<StaticMeshSocket>? Sockets = null)
+        IReadOnlyList<StaticMeshSocket>? Sockets = null,
+        IReadOnlyList<AssetVector2>? Uvs = null)
     {
         AssetId = RequireText(assetId, nameof(assetId));
         Name = RequireText(name, nameof(name));
@@ -31,6 +32,7 @@ public sealed partial class StaticMeshAsset
         SourcePath = string.IsNullOrWhiteSpace(sourcePath) ? null : sourcePath.Trim();
         SourceSha256 = string.IsNullOrWhiteSpace(sourceSha256) ? null : sourceSha256.Trim();
         this.Sockets = Array.AsReadOnly(Sockets?.ToArray() ?? []);
+        this.Uvs = Uvs is null ? null : Array.AsReadOnly(Uvs.ToArray());
         Validate();
         SocketHierarchy = new StaticMeshSocketHierarchy(this.Sockets);
     }
@@ -41,6 +43,10 @@ public sealed partial class StaticMeshAsset
     public string CoordinateSystem { get; }
     public IReadOnlyList<AssetVector3> Positions { get; }
     public IReadOnlyList<int> Indices { get; }
+    public IReadOnlyList<AssetVector2>? Uvs
+    {
+        get;
+    }
     public string? DefaultMaterial { get; }
     /// <summary>Source path relative to the owning engine/project root.</summary>
     public string? SourcePath { get; }
@@ -57,7 +63,7 @@ public sealed partial class StaticMeshAsset
         FbxSourceContract.ExportOriginalFbx(Registry, AssetId, Destination);
 
     public MeshAssetDescription ToMeshDescription() => new(Name, Primitive,
-        Positions, Indices, DefaultMaterial);
+        Positions, Indices, DefaultMaterial, Uvs);
 
     public string Serialize(bool indented = true) => ToJson().ToJsonString(
         new JsonSerializerOptions { WriteIndented = indented });
@@ -79,6 +85,11 @@ public sealed partial class StaticMeshAsset
                 JsonValue.Create(Index)).ToArray()),
             ["sockets"] = new JsonArray(Sockets.Select(SocketJson).ToArray()),
         };
+        if (Uvs is not null)
+        {
+            Result["uvs"] = new JsonArray(Uvs.Select(Uv =>
+                new JsonArray(Uv.U, Uv.V)).ToArray());
+        }
         if (SourcePath is not null)
         {
             Result["sourcePath"] = SourcePath;
@@ -117,7 +128,7 @@ public sealed partial class StaticMeshAsset
                 {
                     Required.Add("sockets");
                 }
-                ExactWithOptional(Root, Required, ["defaultMaterial", "sourcePath", "sourceSha256"]);
+                ExactWithOptional(Root, Required, ["defaultMaterial", "sourcePath", "sourceSha256", "uvs"]);
                 if (Version is not (1 or 2 or CurrentSchemaVersion) ||
                     Root["kind"]!.GetValue<string>() != "static-mesh")
                 {
@@ -126,8 +137,8 @@ public sealed partial class StaticMeshAsset
                 return Create(Root["assetId"]!.GetValue<string>(), Root);
             }
 
-            Exact(Root, "schemaVersion", "name", "primitive", "coordinateSystem",
-                "defaultMaterial", "positions", "indices");
+            ExactWithOptional(Root, ["schemaVersion", "name", "primitive", "coordinateSystem",
+                "defaultMaterial", "positions", "indices"], ["uvs"]);
             if (Root["schemaVersion"]!.GetValue<int>() != 1)
             {
                 throw new InvalidDataException("Unsupported mesh schema");
@@ -159,6 +170,17 @@ public sealed partial class StaticMeshAsset
             throw new InvalidDataException("indices must be an array");
         var Indices = IndicesNode.Select((Node, Index) => ParseInt(Node,
             $"indices[{Index}]")).ToArray();
+        AssetVector2[]? Uvs = null;
+        var UvsNode = Root["uvs"];
+        if (UvsNode is not null && UvsNode.GetValueKind() != JsonValueKind.Null)
+        {
+            var UvsArray = UvsNode as JsonArray;
+            if (UvsArray is null)
+            {
+                throw new InvalidDataException("uvs must be an array");
+            }
+            Uvs = UvsArray.Select((Node, Index) => ParseVector2(Node, $"uvs[{Index}]")).ToArray();
+        }
         return new StaticMeshAsset(AssetId,
             RequiredString(Root, "name"), RequiredString(Root, "primitive"),
             RequiredString(Root, "coordinateSystem"), Positions, Indices,
@@ -166,7 +188,8 @@ public sealed partial class StaticMeshAsset
             OptionalString(Root, "sourceSha256"),
             Root["schemaVersion"]!.GetValue<int>() == 1 ? [] :
                 (Root["sockets"] as JsonArray ?? throw new InvalidDataException("STATIC_MESH_SOCKET_SCHEMA: sockets must be an array"))
-                .Select(Node => ParseSocket(Node, Root["schemaVersion"]!.GetValue<int>())).ToArray());
+                .Select(Node => ParseSocket(Node, Root["schemaVersion"]!.GetValue<int>())).ToArray(),
+            Uvs);
     }
 
     private void Validate()
@@ -178,7 +201,28 @@ public sealed partial class StaticMeshAsset
             throw new InvalidDataException($"Static mesh '{AssetId}' has invalid triangle indices");
         if (Positions.Any(position => !IsFinite(position)))
             throw new InvalidDataException($"Static mesh '{AssetId}' has a non-finite position");
+        if (Uvs is not null)
+        {
+            if (Uvs.Count != Positions.Count)
+            {
+                throw new InvalidDataException($"Static mesh '{AssetId}' uvs length must match positions count");
+            }
+            if (Uvs.Any(Uv => !float.IsFinite(Uv.U) || !float.IsFinite(Uv.V)))
+            {
+                throw new InvalidDataException($"Static mesh '{AssetId}' has a non-finite UV");
+            }
+        }
         SourceAssetContract.ValidateMetadata(SourcePath, SourceSha256, AssetId);
+    }
+
+    private static AssetVector2 ParseVector2(JsonNode? Node, string PathValue)
+    {
+        var Values = Node?.AsArray() ?? throw new InvalidDataException($"{PathValue} must be a vector");
+        if (Values.Count != 2)
+        {
+            throw new InvalidDataException($"{PathValue} must have two values");
+        }
+        return new AssetVector2(Number(Values[0], PathValue), Number(Values[1], PathValue));
     }
 
     private static AssetVector3 ParseVector3(JsonNode? node, string path)

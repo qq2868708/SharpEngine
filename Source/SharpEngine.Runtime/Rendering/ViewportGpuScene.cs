@@ -5,7 +5,12 @@ using SharpEngine.World;
 namespace SharpEngine.Rendering;
 
 /// <summary>Directional light in a viewport-submitted GPU scene.</summary>
-public readonly record struct ViewportGpuLight(Vector3 Direction, Vector3 Radiance);
+public readonly record struct ViewportGpuLight(
+    Vector3 Direction,
+    Vector3 Radiance,
+    bool CastShadows = false,
+    float ShadowBias = 0.0015f,
+    float ShadowNormalBias = 0.02f);
 
 /// <summary>Cached GPU mesh geometry handle decoupled from World or asset registries.</summary>
 public sealed class ViewportGpuMesh
@@ -74,7 +79,8 @@ public sealed class ViewportGpuMesh
     }
 
     public static ViewportGpuMesh CreateStatic(string ResourceKey,
-        IReadOnlyList<Vector3> Positions, IReadOnlyList<int> Indices)
+        IReadOnlyList<Vector3> Positions, IReadOnlyList<int> Indices,
+        IReadOnlyList<Vector2>? Uvs = null)
     {
         if (string.IsNullOrWhiteSpace(ResourceKey))
         {
@@ -98,7 +104,7 @@ public sealed class ViewportGpuMesh
                     "Triangle index is outside the vertex position range");
             }
         }
-        var Payload = GpuSceneBuilder.CreateProceduralStaticPayload(ResourceKey, Positions, Indices);
+        var Payload = GpuSceneBuilder.CreateProceduralStaticPayload(ResourceKey, Positions, Indices, Uvs);
         return new ViewportGpuMesh(Payload);
     }
 
@@ -115,7 +121,14 @@ public sealed record ViewportGpuDraw(
     Matrix4x4 Model,
     Vector4 Color,
     IReadOnlyList<Matrix4x4>? SkinMatrices = null,
-    bool Selected = false);
+    bool Selected = false,
+    float Metallic = 0.0f,
+    float Roughness = 0.7f,
+    float NormalScale = 1.0f,
+    GpuTexturePayload? AlbedoTexture = null,
+    GpuTexturePayload? NormalTexture = null,
+    GpuTexturePayload? MetallicRoughnessTexture = null,
+    bool CastShadow = true);
 
 /// <summary>World-free retained GPU scene frame submitted by a Viewport3D host.</summary>
 public sealed record ViewportGpuScene(
@@ -123,4 +136,11 @@ public sealed record ViewportGpuScene(
     Matrix4x4 ViewProjection,
     Vector3 SkyRadiance,
     IReadOnlyList<ViewportGpuLight> Lights,
-    IReadOnlyList<ViewportGpuDraw> Draws);
+    IReadOnlyList<ViewportGpuDraw> Draws,
+    Vector3 CameraPosition = default,
+    IReadOnlyList<GpuPointLight>? PointLights = null,
+    IReadOnlyList<GpuSpotLight>? SpotLights = null,
+    Matrix4x4 ShadowViewProjection = default,
+    bool ShadowEnabled = false,
+    uint ShadowMapSize = 2048u,
+    float ShadowNormalBias = 0.02f);

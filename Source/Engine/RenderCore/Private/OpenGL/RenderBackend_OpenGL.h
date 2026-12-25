@@ -13,6 +13,7 @@ public:
     void BeginFrame() override;
     void SubmitFrame(const RenderFrame* frame) override;
     bool EnsureGpuMesh(const GpuMeshUpload* Upload) override;
+    bool EnsureGpuTexture(const GpuTextureUpload* Upload) override;
     bool SubmitGpuScene(const GpuSceneFrame* Frame) override;
     bool SupportsGpuScene() const override;
     void EndFrame() override;

@@ -25,33 +25,85 @@ internal sealed class MaterialAssetEditorInstance : IAssetEditorInstance
             "Asset registry is unavailable");
         var PreviewSphere = AssetContent.LoadStaticMesh(Assets, "engine://meshes/sphere");
         Viewport = new Viewport3D("materialPreviewViewport", "asset-material-preview");
-        Viewport.AddContent(new MaterialPreviewContent("material:" + Context.Asset.Id, PreviewSphere, () => Material));
+        Viewport.AddContent(new MaterialPreviewContent("material:" + Context.Asset.Id, PreviewSphere,
+            () => Material, Assets));
         Viewport.Frame(PreviewSphere.Positions.Select(Position =>
             new Vector3(Position.X, Position.Y, Position.Z)));
     }
 
-    public AssetDescriptor Asset => Context.Asset;
-    public string EditorId => "material-editor";
-    public string Title => Asset.Name;
-    public string PrimaryPaneId => "preview";
-    public bool IsDirty => Document.IsDirty;
-    public bool IsReadOnly => Document.IsReadOnly;
-    public IReadOnlyList<AssetEditorPaneDefinition> Panes { get; } =
+    public AssetDescriptor Asset
+    {
+        get
+        {
+            return Context.Asset;
+        }
+    }
+
+    public string EditorId
+    {
+        get
+        {
+            return "material-editor";
+        }
+    }
+
+    public string Title
+    {
+        get
+        {
+            return Asset.Name;
+        }
+    }
+
+    public string PrimaryPaneId
+    {
+        get
+        {
+            return "preview";
+        }
+    }
+
+    public bool IsDirty
+    {
+        get
+        {
+            return Document.IsDirty;
+        }
+    }
+
+    public bool IsReadOnly
+    {
+        get
+        {
+            return Document.IsReadOnly;
+        }
+    }
+
+    public IReadOnlyList<AssetEditorPaneDefinition> Panes
+    {
+        get;
+    } =
     [
         new("preview", "Preview", false),
         new("details", "Details"),
         new("source", "Source"),
         new("diagnostics", "Diagnostics"),
     ];
-    public IReadOnlyList<AssetEditorCommandDefinition> Commands { get; } =
+
+    public IReadOnlyList<AssetEditorCommandDefinition> Commands
+    {
+        get;
+    } =
     [
         new("undo", "Undo", "Edit", 100, "reset", true),
         new("redo", "Redo", "Edit", 110, "reset", true),
     ];
 
-    public EditorLayoutDocument CreateDefaultLayout() =>
-        AssetEditorInstanceUtilities.CreatePreviewLayout("preview", "details",
+    public EditorLayoutDocument CreateDefaultLayout()
+    {
+        return AssetEditorInstanceUtilities.CreatePreviewLayout("preview", "details",
             "source", "diagnostics");
+    }
 
     public bool CanExecuteCommand(string CommandId)
     {
@@ -148,6 +200,10 @@ internal sealed class MaterialAssetEditorInstance : IAssetEditorInstance
                 Material.BaseColor.G, Material.BaseColor.B, Material.BaseColor.A),
             ["metallic"] = Material.Metallic,
             ["roughness"] = Material.Roughness,
+            ["albedoMap"] = Material.AlbedoMap,
+            ["normalMap"] = Material.NormalMap,
+            ["metallicRoughnessMap"] = Material.MetallicRoughnessMap,
+            ["normalScale"] = Material.NormalScale,
         };
     }
 
@@ -158,54 +214,12 @@ internal sealed class MaterialAssetEditorInstance : IAssetEditorInstance
     private void RefreshAsset()
     {
         var Root = Document.Snapshot;
-        var Color = Root["baseColor"]!.AsArray().Select(Node =>
-            Node!.GetValue<float>()).ToArray();
-        Material = new MaterialAssetDescription(
-            Root["name"]!.GetValue<string>(), Root["shader"]!.GetValue<string>(),
-            new AssetColor(Color[0], Color[1], Color[2], Color[3]),
-            Root["metallic"]!.GetValue<float>(),
-            Root["roughness"]!.GetValue<float>());
+        Material = AssetContent.ParseMaterial(Root.ToJsonString(), Asset.Id);
     }
 
     private static void Validate(JsonObject Root)
     {
-        var Allowed = new HashSet<string>(StringComparer.Ordinal)
-        {
-            "$schema", "schemaVersion", "name", "shader", "baseColor",
-            "metallic", "roughness",
-        };
-        if (Root.Any(Property => !Allowed.Contains(Property.Key)) ||
-            Root["schemaVersion"]?.GetValue<int>() != 1 ||
-            string.IsNullOrWhiteSpace(Root["name"]?.GetValue<string>()) ||
-            string.IsNullOrWhiteSpace(Root["shader"]?.GetValue<string>()))
-        {
-            throw new InvalidDataException("Invalid Material schema");
-        }
-
-        var Color = Root["baseColor"]?.AsArray() ??
-            throw new InvalidDataException("Material baseColor is required");
-        if (Color.Count != 4 || Color.Any(Node => !TryUnit(Node)))
-        {
-            throw new InvalidDataException("Material baseColor requires four values from 0 to 1");
-        }
-        if (!TryUnit(Root["metallic"]) || !TryUnit(Root["roughness"]))
-        {
-            throw new InvalidDataException("Material metallic and roughness must be from 0 to 1");
-        }
-    }
-
-    private static bool TryUnit(JsonNode? Node)
-    {
-        try
-        {
-            var Value = Node?.GetValue<float>() ?? float.NaN;
-            return float.IsFinite(Value) && Value is >= 0 and <= 1;
-        }
-        catch (Exception Exception) when (Exception is InvalidOperationException or
-            FormatException)
-        {
-            return false;
-        }
+        _ = AssetContent.ParseMaterial(Root.ToJsonString(), "<material-editor>");
     }
 
     private static void SetField(JsonObject Root, string Field, string Value)
@@ -215,10 +229,22 @@ internal sealed class MaterialAssetEditorInstance : IAssetEditorInstance
             Root["shader"] = Value;
             return;
         }
+        if (Field is "albedoMap" or "normalMap" or "metallicRoughnessMap")
+        {
+            if (Value.Length == 0)
+            {
+                Root[Field] = null;
+            }
+            else
+            {
+                Root[Field] = Value;
+            }
+            return;
+        }
 
         var Number = float.Parse(Value, NumberStyles.Float,
             CultureInfo.InvariantCulture);
-        if (Field == "metallic" || Field == "roughness")
+        if (Field is "metallic" or "roughness" or "normalScale")
         {
             Root[Field] = Number;
             return;
@@ -237,6 +263,7 @@ internal sealed class MaterialAssetEditorInstance : IAssetEditorInstance
 
     private string BuildDetailsMarkup()
     {
+        var TextureOptions = UiEditorHostBridge.BuildAssetOptions(Context.Runtime.Assets, "Texture", "(None)");
         var Markup = new StringBuilder("<div class=\"asset-inspector\">")
             .Append(AssetEditorInstanceUtilities.ReadOnlyField("Asset ID", Asset.Id))
             .Append(AssetEditorInstanceUtilities.Field("Shader", Material.Shader,
@@ -250,16 +277,53 @@ internal sealed class MaterialAssetEditorInstance : IAssetEditorInstance
         }, "RGBA"));
         var Components = new[]
         {
-            ("Metallic", "metallic", Material.Metallic),
-            ("Roughness", "roughness", Material.Roughness),
+            ("Metallic", "metallic", Material.Metallic, "0..1"),
+            ("Roughness", "roughness", Material.Roughness, "0..1"),
+            ("Normal Scale", "normalScale", Material.NormalScale, "0..4"),
         };
         foreach (var Component in Components)
         {
             Markup.Append(AssetEditorInstanceUtilities.Field(Component.Item1,
                 Component.Item3.ToString("0.###", CultureInfo.InvariantCulture),
-                $"editor.material-field:{Component.Item2}:", IsReadOnly, "0..1"));
+                $"editor.material-field:{Component.Item2}:", IsReadOnly, Component.Item4));
         }
+        Markup.Append(SharpEngine.UI.UiValueEditors.Reference(
+            "Albedo Map",
+            "material-albedo-map",
+            Material.AlbedoMap ?? string.Empty,
+            WithCurrentOption(TextureOptions, Material.AlbedoMap),
+            "editor.material-field:albedoMap:",
+            IsReadOnly));
+        Markup.Append(SharpEngine.UI.UiValueEditors.Reference(
+            "Normal Map",
+            "material-normal-map",
+            Material.NormalMap ?? string.Empty,
+            WithCurrentOption(TextureOptions, Material.NormalMap),
+            "editor.material-field:normalMap:",
+            IsReadOnly));
+        Markup.Append(SharpEngine.UI.UiValueEditors.Reference(
+            "Metallic Roughness Map",
+            "material-metallic-roughness-map",
+            Material.MetallicRoughnessMap ?? string.Empty,
+            WithCurrentOption(TextureOptions, Material.MetallicRoughnessMap),
+            "editor.material-field:metallicRoughnessMap:",
+            IsReadOnly));
         Markup.Append("</div>");
         return Markup.ToString();
+    }
+
+    private static IReadOnlyList<(string Id, string Label)> WithCurrentOption(
+        IReadOnlyList<(string Id, string Label)> Options,
+        string? CurrentValue)
+    {
+        if (string.IsNullOrWhiteSpace(CurrentValue) ||
+            Options.Any(Option => string.Equals(Option.Id, CurrentValue, StringComparison.OrdinalIgnoreCase)))
+        {
+            return Options;
+        }
+        var List = new List<(string Id, string Label)>(Options.Count + 1);
+        List.AddRange(Options);
+        List.Add((CurrentValue, CurrentValue + " (missing)"));
+        return List;
     }
 }

@@ -4430,6 +4430,13 @@ bool RmlUiShell::EnsureGpuMesh(const GpuMeshUpload* upload)
         host->Surface->EnsureGpuMesh(upload);
 }
 
+bool RmlUiShell::EnsureGpuTexture(const GpuTextureUpload* upload)
+{
+    auto* host = State->FindMainHost();
+    return host && State->SetCurrentHost(*host) &&
+        host->Surface->EnsureGpuTexture(upload);
+}
+
 bool RmlUiShell::SubmitGpuScene(const GpuSceneFrame* frame)
 {
     return State->GpuScene.Assign(frame);
@@ -4837,6 +4844,28 @@ bool RmlUiShell::EnsureHostGpuMesh(std::string_view hostId, const GpuMeshUpload*
             continue;
         }
         if (!host->Surface || !State->SetCurrentHost(*host) || !host->Surface->EnsureGpuMesh(upload))
+        {
+            return false;
+        }
+        matched = true;
+    }
+    return matched;
+}
+
+bool RmlUiShell::EnsureHostGpuTexture(std::string_view hostId, const GpuTextureUpload* upload)
+{
+    if (!upload)
+    {
+        return false;
+    }
+    bool matched = false;
+    for (const auto& host : State->Hosts)
+    {
+        if (host->PendingDestroy || (host->Id != hostId && host->RootId != hostId))
+        {
+            continue;
+        }
+        if (!host->Surface || !State->SetCurrentHost(*host) || !host->Surface->EnsureGpuTexture(upload))
         {
             return false;
         }

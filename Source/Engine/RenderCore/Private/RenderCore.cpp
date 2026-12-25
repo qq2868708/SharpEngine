@@ -78,6 +78,11 @@ bool RC_EnsureGpuMesh(const GpuMeshUpload* upload)
     return GBackend && GBackend->EnsureGpuMesh(upload);
 }
 
+bool RC_EnsureGpuTexture(const GpuTextureUpload* upload)
+{
+    return GBackend && GBackend->EnsureGpuTexture(upload);
+}
+
 bool RC_SubmitGpuScene(const GpuSceneFrame* frame)
 {
     return GBackend && GBackend->SubmitGpuScene(frame);

@@ -5,6 +5,7 @@
 #include <SceneShaders.generated.h>
 #include <algorithm>
 #include <array>
+#include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
@@ -15,8 +16,16 @@
 
 namespace
 {
-    constexpr uint32_t MaximumLights = 16;
+    constexpr uint32_t MaximumDirectionalLights = 8;
+    constexpr uint32_t MaximumPointLights = 32;
+    constexpr uint32_t MaximumSpotLights = 16;
+    constexpr uint32_t MaximumTextureDimension = 8192;
     constexpr uint32_t FrameSlotCount = 3;
+    constexpr uint64_t TextureEvictionFrames = 180;
+    constexpr uint32_t MaterialFlagHasAlbedo = 1u << 0;
+    constexpr uint32_t MaterialFlagHasNormal = 1u << 1;
+    constexpr uint32_t MaterialFlagHasMetallicRoughness = 1u << 2;
+    constexpr uint32_t MaterialFlagCastShadow = 1u << 3;
 
     struct ResourceHash
     {
@@ -29,6 +38,55 @@ namespace
         }
     };
 
+    struct MaterialKey
+    {
+        GpuResourceId Albedo;
+        GpuResourceId Normal;
+        GpuResourceId MetallicRoughness;
+
+        bool operator==(const MaterialKey& Other) const
+        {
+            return Albedo == Other.Albedo &&
+                Normal == Other.Normal &&
+                MetallicRoughness == Other.MetallicRoughness;
+        }
+    };
+
+    struct MaterialKeyHash
+    {
+        size_t operator()(const MaterialKey& Key) const
+        {
+            const ResourceHash Hasher{};
+            size_t Seed = Hasher(Key.Albedo);
+            Seed ^= Hasher(Key.Normal) + 0x9e3779b9u + (Seed << 6) + (Seed >> 2);
+            Seed ^= Hasher(Key.MetallicRoughness) + 0x9e3779b9u + (Seed << 6) + (Seed >> 2);
+            return Seed;
+        }
+    };
+
+    struct StaticBatchKey
+    {
+        GpuResourceId Mesh;
+        MaterialKey Material;
+
+        bool operator==(const StaticBatchKey& Other) const
+        {
+            return Mesh == Other.Mesh && Material == Other.Material;
+        }
+    };
+
+    struct StaticBatchKeyHash
+    {
+        size_t operator()(const StaticBatchKey& Key) const
+        {
+            const ResourceHash MeshHasher{};
+            const MaterialKeyHash MatHasher{};
+            const size_t First = MeshHasher(Key.Mesh);
+            const size_t Second = MatHasher(Key.Material);
+            return First ^ (Second + 0x9e3779b9u + (First << 6) + (First >> 2));
+        }
+    };
+
     struct Buffer
     {
         VkBuffer Handle = VK_NULL_HANDLE;
@@ -37,39 +95,64 @@ namespace
         VkDeviceSize Capacity = 0;
     };
 
+    struct TextureResource
+    {
+        VkImage Image = VK_NULL_HANDLE;
+        VkDeviceMemory Memory = VK_NULL_HANDLE;
+        VkImageView View = VK_NULL_HANDLE;
+        VkSampler Sampler = VK_NULL_HANDLE;
+        uint32_t MipLevels = 1;
+        uint64_t LastUsedFrame = 0;
+    };
+
     struct alignas(16) FrameData
     {
         float ViewProjection[16];
+        float ShadowViewProjection[16];
+        float CameraPosition[4];
         float SkyRadiance[4];
-        float LightDirections[MaximumLights][4];
-        float LightRadiances[MaximumLights][4];
+        float ShadowParams[4];
         int32_t Counts[4];
+        float DirLightDirections[MaximumDirectionalLights][4];
+        float DirLightRadiances[MaximumDirectionalLights][4];
+        float PointLightPosRange[MaximumPointLights][4];
+        float PointLightRadiances[MaximumPointLights][4];
+        float SpotLightPosRange[MaximumSpotLights][4];
+        float SpotLightDirInner[MaximumSpotLights][4];
+        float SpotLightRadOuter[MaximumSpotLights][4];
     };
 
     struct alignas(16) InstanceData
     {
         float Model[16];
         float Color[4];
+        float Material[4];
         uint32_t BoneOffset;
         uint32_t BoneCount;
         uint32_t Flags;
-        uint32_t Padding;
+        uint32_t MaterialFlags;
     };
 
     struct StaticBatch
     {
         GpuResourceId Resource{};
+        MaterialKey Material{};
         std::vector<const GpuSceneDraw*> Draws;
         uint32_t FirstInstance = 0;
+        uint32_t ShadowCount = 0;
     };
 
     struct DrawRecord
     {
         GpuResourceId Resource{};
+        MaterialKey Material{};
         const GpuSceneDraw* Draw = nullptr;
         uint32_t InstanceIndex = 0;
         bool Skinned = false;
     };
+
+    static_assert(sizeof(FrameData) == 2240);
+    static_assert(sizeof(InstanceData) == 112);
 
     bool ResultSucceeded(VkResult Result, const char* Operation)
     {
@@ -80,6 +163,28 @@ namespace
             std::terminate();
         }
         return Result == VK_SUCCESS;
+    }
+
+    uint32_t ClampShadowSize(uint32_t Requested)
+    {
+        if (Requested == 0)
+        {
+            return 2048;
+        }
+        return (std::clamp)(Requested, 512u, 4096u);
+    }
+
+    VkSamplerAddressMode ToVkAddressMode(uint32_t Wrap)
+    {
+        switch (static_cast<GpuTextureWrap>(Wrap))
+        {
+        case GpuTextureWrap::ClampToEdge:
+            return VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE;
+        case GpuTextureWrap::MirroredRepeat:
+            return VK_SAMPLER_ADDRESS_MODE_MIRRORED_REPEAT;
+        default:
+            return VK_SAMPLER_ADDRESS_MODE_REPEAT;
+        }
     }
 
     uint32_t FindMemoryType(VkPhysicalDevice PhysicalDevice,
@@ -110,6 +215,27 @@ namespace
         if (Value.Handle)
         {
             vkDestroyBuffer(Device, Value.Handle, nullptr);
+        }
+        if (Value.Memory)
+        {
+            vkFreeMemory(Device, Value.Memory, nullptr);
+        }
+        Value = {};
+    }
+
+    void DestroyTextureResource(VkDevice Device, TextureResource& Value)
+    {
+        if (Value.Sampler)
+        {
+            vkDestroySampler(Device, Value.Sampler, nullptr);
+        }
+        if (Value.View)
+        {
+            vkDestroyImageView(Device, Value.View, nullptr);
+        }
+        if (Value.Image)
+        {
+            vkDestroyImage(Device, Value.Image, nullptr);
         }
         if (Value.Memory)
         {
@@ -197,6 +323,28 @@ namespace
         }
         return Module;
     }
+
+    VkFormat ChooseShadowDepthFormat(VkPhysicalDevice PhysicalDevice)
+    {
+        const std::array<VkFormat, 2> Candidates
+        {{
+            VK_FORMAT_D32_SFLOAT,
+            VK_FORMAT_D16_UNORM,
+        }};
+        const VkFormatFeatureFlags Required =
+            VK_FORMAT_FEATURE_DEPTH_STENCIL_ATTACHMENT_BIT |
+            VK_FORMAT_FEATURE_SAMPLED_IMAGE_BIT;
+        for (const VkFormat Format : Candidates)
+        {
+            VkFormatProperties Properties{};
+            vkGetPhysicalDeviceFormatProperties(PhysicalDevice, Format, &Properties);
+            if ((Properties.optimalTilingFeatures & Required) == Required)
+            {
+                return Format;
+            }
+        }
+        return VK_FORMAT_UNDEFINED;
+    }
 }
 
 struct GpuSceneRenderer_Vulkan::Impl
@@ -215,35 +363,585 @@ struct GpuSceneRenderer_Vulkan::Impl
         Buffer BoneBuffer;
         Buffer InstanceBuffer;
         VkDescriptorSet DescriptorSet = VK_NULL_HANDLE;
+        VkDescriptorSet ShadowDescriptorSet = VK_NULL_HANDLE;
+        VkImage ShadowImage = VK_NULL_HANDLE;
+        VkDeviceMemory ShadowMemory = VK_NULL_HANDLE;
+        VkImageView ShadowView = VK_NULL_HANDLE;
+        VkFramebuffer ShadowFramebuffer = VK_NULL_HANDLE;
+        uint32_t ShadowSize = 0;
+        VkCommandPool ShadowCommandPool = VK_NULL_HANDLE;
+        VkCommandBuffer ShadowCommandBuffer = VK_NULL_HANDLE;
+        VkFence ShadowFence = VK_NULL_HANDLE;
     };
 
     struct FrameSlot
     {
         std::vector<PassResources> Passes;
+        std::vector<VkDescriptorSet> MaterialSets;
+        size_t UsedMaterialSets = 0;
     };
 
     VkPhysicalDevice PhysicalDevice = VK_NULL_HANDLE;
     VkDevice Device = VK_NULL_HANDLE;
+    VkQueue GraphicsQueue = VK_NULL_HANDLE;
+    uint32_t GraphicsQueueFamily = 0;
+    bool HasGraphicsQueue = false;
+
     VkDescriptorSetLayout DescriptorSetLayout = VK_NULL_HANDLE;
+    VkDescriptorSetLayout MaterialDescriptorSetLayout = VK_NULL_HANDLE;
+    VkDescriptorSetLayout ShadowDescriptorSetLayout = VK_NULL_HANDLE;
     std::vector<VkDescriptorPool> DescriptorPools;
+    std::vector<VkDescriptorPool> MaterialDescriptorPools;
     VkPipelineLayout PipelineLayout = VK_NULL_HANDLE;
+    VkPipelineLayout ShadowPipelineLayout = VK_NULL_HANDLE;
+    VkRenderPass ShadowRenderPass = VK_NULL_HANDLE;
+    VkFormat ShadowDepthFormat = VK_FORMAT_UNDEFINED;
     VkPipeline StaticPipeline = VK_NULL_HANDLE;
     VkPipeline SkinnedPipeline = VK_NULL_HANDLE;
     VkPipeline StaticSelectionPipeline = VK_NULL_HANDLE;
     VkPipeline SkinnedSelectionPipeline = VK_NULL_HANDLE;
+    VkPipeline ShadowStaticPipeline = VK_NULL_HANDLE;
+    VkPipeline ShadowSkinnedPipeline = VK_NULL_HANDLE;
+
+    VkCommandPool UploadCommandPool = VK_NULL_HANDLE;
+    VkCommandBuffer UploadCommandBuffer = VK_NULL_HANDLE;
+    VkFence UploadFence = VK_NULL_HANDLE;
+
+    TextureResource DefaultWhiteTexture;
+    TextureResource DefaultNormalTexture;
+    TextureResource DefaultMetallicRoughnessTexture;
+    VkImage DefaultShadowImage = VK_NULL_HANDLE;
+    VkDeviceMemory DefaultShadowMemory = VK_NULL_HANDLE;
+    VkImageView DefaultShadowView = VK_NULL_HANDLE;
+    VkSampler ShadowSampler = VK_NULL_HANDLE;
+
     uint64_t PipelineGeneration = 0;
     uint64_t FrameNumber = 0;
     size_t CurrentPass = 0;
     size_t SetsInLastPool = 0;
+    size_t SetsInLastMaterialPool = 0;
     static constexpr uint32_t PoolSetCount = 16;
+    static constexpr uint32_t MaterialPoolSetCount = 64;
     std::array<FrameSlot, FrameSlotCount> Frames;
     std::unordered_map<GpuResourceId, Mesh, ResourceHash> Meshes;
+    std::unordered_map<GpuResourceId, TextureResource, ResourceHash> Textures;
+
+    template <typename TFunc>
+    bool ExecuteOneTimeCommands(TFunc&& Record)
+    {
+        if (!Device || !GraphicsQueue || !UploadCommandPool ||
+            !UploadCommandBuffer || !UploadFence)
+        {
+            return false;
+        }
+        if (!ResultSucceeded(vkResetCommandPool(Device, UploadCommandPool, 0),
+            "upload command pool reset"))
+        {
+            return false;
+        }
+        VkCommandBufferBeginInfo BeginInfo{};
+        BeginInfo.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO;
+        BeginInfo.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
+        if (!ResultSucceeded(vkBeginCommandBuffer(UploadCommandBuffer, &BeginInfo),
+            "upload command buffer begin"))
+        {
+            return false;
+        }
+        Record(UploadCommandBuffer);
+        if (!ResultSucceeded(vkEndCommandBuffer(UploadCommandBuffer),
+            "upload command buffer end"))
+        {
+            return false;
+        }
+        VkSubmitInfo SubmitInfo{};
+        SubmitInfo.sType = VK_STRUCTURE_TYPE_SUBMIT_INFO;
+        SubmitInfo.commandBufferCount = 1;
+        SubmitInfo.pCommandBuffers = &UploadCommandBuffer;
+        if (!ResultSucceeded(vkQueueSubmit(GraphicsQueue, 1, &SubmitInfo, UploadFence),
+            "upload queue submit"))
+        {
+            return false;
+        }
+        const bool Waited = ResultSucceeded(
+            vkWaitForFences(Device, 1, &UploadFence, VK_TRUE, UINT64_MAX),
+            "upload fence wait");
+        const bool Reset = Waited && ResultSucceeded(
+            vkResetFences(Device, 1, &UploadFence), "upload fence reset");
+        return Reset;
+    }
+
+    bool CreateUploadTools()
+    {
+        if (!HasGraphicsQueue || !GraphicsQueue)
+        {
+            return false;
+        }
+        VkCommandPoolCreateInfo PoolInfo{};
+        PoolInfo.sType = VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO;
+        PoolInfo.queueFamilyIndex = GraphicsQueueFamily;
+        PoolInfo.flags = VK_COMMAND_POOL_CREATE_TRANSIENT_BIT;
+        if (!ResultSucceeded(vkCreateCommandPool(Device, &PoolInfo, nullptr,
+            &UploadCommandPool), "upload command pool creation"))
+        {
+            return false;
+        }
+        VkCommandBufferAllocateInfo AllocInfo{};
+        AllocInfo.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO;
+        AllocInfo.commandPool = UploadCommandPool;
+        AllocInfo.level = VK_COMMAND_BUFFER_LEVEL_PRIMARY;
+        AllocInfo.commandBufferCount = 1;
+        if (!ResultSucceeded(vkAllocateCommandBuffers(Device, &AllocInfo,
+            &UploadCommandBuffer), "upload command buffer allocation"))
+        {
+            return false;
+        }
+        VkFenceCreateInfo FenceInfo{};
+        FenceInfo.sType = VK_STRUCTURE_TYPE_FENCE_CREATE_INFO;
+        return ResultSucceeded(vkCreateFence(Device, &FenceInfo, nullptr,
+            &UploadFence), "upload fence creation");
+    }
+
+    bool CreateShadowRenderPass()
+    {
+        ShadowDepthFormat = ChooseShadowDepthFormat(PhysicalDevice);
+        if (ShadowDepthFormat == VK_FORMAT_UNDEFINED)
+        {
+            return false;
+        }
+        VkAttachmentDescription DepthAttachment{};
+        DepthAttachment.format = ShadowDepthFormat;
+        DepthAttachment.samples = VK_SAMPLE_COUNT_1_BIT;
+        DepthAttachment.loadOp = VK_ATTACHMENT_LOAD_OP_CLEAR;
+        DepthAttachment.storeOp = VK_ATTACHMENT_STORE_OP_STORE;
+        DepthAttachment.stencilLoadOp = VK_ATTACHMENT_LOAD_OP_DONT_CARE;
+        DepthAttachment.stencilStoreOp = VK_ATTACHMENT_STORE_OP_DONT_CARE;
+        DepthAttachment.initialLayout = VK_IMAGE_LAYOUT_UNDEFINED;
+        DepthAttachment.finalLayout = VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL;
+
+        VkAttachmentReference DepthRef{};
+        DepthRef.attachment = 0;
+        DepthRef.layout = VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL;
+
+        VkSubpassDescription Subpass{};
+        Subpass.pipelineBindPoint = VK_PIPELINE_BIND_POINT_GRAPHICS;
+        Subpass.pDepthStencilAttachment = &DepthRef;
+
+        std::array<VkSubpassDependency, 2> Dependencies{};
+        Dependencies[0].srcSubpass = VK_SUBPASS_EXTERNAL;
+        Dependencies[0].dstSubpass = 0;
+        Dependencies[0].srcStageMask = VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT;
+        Dependencies[0].dstStageMask = VK_PIPELINE_STAGE_EARLY_FRAGMENT_TESTS_BIT;
+        Dependencies[0].srcAccessMask = VK_ACCESS_SHADER_READ_BIT;
+        Dependencies[0].dstAccessMask = VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT;
+        Dependencies[0].dependencyFlags = VK_DEPENDENCY_BY_REGION_BIT;
+
+        Dependencies[1].srcSubpass = 0;
+        Dependencies[1].dstSubpass = VK_SUBPASS_EXTERNAL;
+        Dependencies[1].srcStageMask = VK_PIPELINE_STAGE_LATE_FRAGMENT_TESTS_BIT;
+        Dependencies[1].dstStageMask = VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT;
+        Dependencies[1].srcAccessMask = VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT;
+        Dependencies[1].dstAccessMask = VK_ACCESS_SHADER_READ_BIT;
+        Dependencies[1].dependencyFlags = VK_DEPENDENCY_BY_REGION_BIT;
+
+        VkRenderPassCreateInfo RenderPassInfo{};
+        RenderPassInfo.sType = VK_STRUCTURE_TYPE_RENDER_PASS_CREATE_INFO;
+        RenderPassInfo.attachmentCount = 1;
+        RenderPassInfo.pAttachments = &DepthAttachment;
+        RenderPassInfo.subpassCount = 1;
+        RenderPassInfo.pSubpasses = &Subpass;
+        RenderPassInfo.dependencyCount = static_cast<uint32_t>(Dependencies.size());
+        RenderPassInfo.pDependencies = Dependencies.data();
+        return ResultSucceeded(vkCreateRenderPass(Device, &RenderPassInfo, nullptr,
+            &ShadowRenderPass), "shadow render pass creation");
+    }
+
+    bool CreateShadowDepthImage(uint32_t Size, VkImage& OutImage,
+        VkDeviceMemory& OutMemory, VkImageView& OutView)
+    {
+        VkImageCreateInfo ImageInfo{};
+        ImageInfo.sType = VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO;
+        ImageInfo.imageType = VK_IMAGE_TYPE_2D;
+        ImageInfo.format = ShadowDepthFormat;
+        ImageInfo.extent = {Size, Size, 1};
+        ImageInfo.mipLevels = 1;
+        ImageInfo.arrayLayers = 1;
+        ImageInfo.samples = VK_SAMPLE_COUNT_1_BIT;
+        ImageInfo.tiling = VK_IMAGE_TILING_OPTIMAL;
+        ImageInfo.usage = VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT |
+            VK_IMAGE_USAGE_SAMPLED_BIT;
+        ImageInfo.sharingMode = VK_SHARING_MODE_EXCLUSIVE;
+        ImageInfo.initialLayout = VK_IMAGE_LAYOUT_UNDEFINED;
+        if (!ResultSucceeded(vkCreateImage(Device, &ImageInfo, nullptr, &OutImage),
+            "shadow depth image creation"))
+        {
+            return false;
+        }
+
+        VkMemoryRequirements Requirements{};
+        vkGetImageMemoryRequirements(Device, OutImage, &Requirements);
+        uint32_t MemoryType = FindMemoryType(PhysicalDevice,
+            Requirements.memoryTypeBits, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT);
+        if (MemoryType == UINT32_MAX)
+        {
+            MemoryType = FindMemoryType(PhysicalDevice, Requirements.memoryTypeBits, 0);
+        }
+        if (MemoryType == UINT32_MAX)
+        {
+            vkDestroyImage(Device, OutImage, nullptr);
+            OutImage = VK_NULL_HANDLE;
+            return false;
+        }
+        VkMemoryAllocateInfo AllocInfo{};
+        AllocInfo.sType = VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO;
+        AllocInfo.allocationSize = Requirements.size;
+        AllocInfo.memoryTypeIndex = MemoryType;
+        if (!ResultSucceeded(vkAllocateMemory(Device, &AllocInfo, nullptr, &OutMemory),
+            "shadow depth memory allocation") ||
+            !ResultSucceeded(vkBindImageMemory(Device, OutImage, OutMemory, 0),
+                "shadow depth image binding"))
+        {
+            vkDestroyImage(Device, OutImage, nullptr);
+            OutImage = VK_NULL_HANDLE;
+            if (OutMemory)
+            {
+                vkFreeMemory(Device, OutMemory, nullptr);
+                OutMemory = VK_NULL_HANDLE;
+            }
+            return false;
+        }
+
+        VkImageViewCreateInfo ViewInfo{};
+        ViewInfo.sType = VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO;
+        ViewInfo.image = OutImage;
+        ViewInfo.viewType = VK_IMAGE_VIEW_TYPE_2D;
+        ViewInfo.format = ShadowDepthFormat;
+        ViewInfo.subresourceRange.aspectMask = VK_IMAGE_ASPECT_DEPTH_BIT;
+        ViewInfo.subresourceRange.baseMipLevel = 0;
+        ViewInfo.subresourceRange.levelCount = 1;
+        ViewInfo.subresourceRange.baseArrayLayer = 0;
+        ViewInfo.subresourceRange.layerCount = 1;
+        if (!ResultSucceeded(vkCreateImageView(Device, &ViewInfo, nullptr, &OutView),
+            "shadow depth view creation"))
+        {
+            vkDestroyImage(Device, OutImage, nullptr);
+            vkFreeMemory(Device, OutMemory, nullptr);
+            OutImage = VK_NULL_HANDLE;
+            OutMemory = VK_NULL_HANDLE;
+            return false;
+        }
+        return true;
+    }
+
+    bool CreateShadowSamplerAndDefault()
+    {
+        VkSamplerCreateInfo SamplerInfo{};
+        SamplerInfo.sType = VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO;
+        SamplerInfo.magFilter = VK_FILTER_NEAREST;
+        SamplerInfo.minFilter = VK_FILTER_NEAREST;
+        SamplerInfo.mipmapMode = VK_SAMPLER_MIPMAP_MODE_NEAREST;
+        SamplerInfo.addressModeU = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_BORDER;
+        SamplerInfo.addressModeV = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_BORDER;
+        SamplerInfo.addressModeW = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_BORDER;
+        SamplerInfo.anisotropyEnable = VK_FALSE;
+        SamplerInfo.maxAnisotropy = 1.0f;
+        SamplerInfo.compareEnable = VK_FALSE;
+        SamplerInfo.minLod = 0.0f;
+        SamplerInfo.maxLod = 1.0f;
+        SamplerInfo.borderColor = VK_BORDER_COLOR_FLOAT_OPAQUE_WHITE;
+        if (!ResultSucceeded(vkCreateSampler(Device, &SamplerInfo, nullptr,
+            &ShadowSampler), "shadow sampler creation"))
+        {
+            return false;
+        }
+
+        if (!CreateShadowDepthImage(1, DefaultShadowImage, DefaultShadowMemory,
+            DefaultShadowView))
+        {
+            return false;
+        }
+
+        VkFramebuffer TempFramebuffer = VK_NULL_HANDLE;
+        VkFramebufferCreateInfo FbInfo{};
+        FbInfo.sType = VK_STRUCTURE_TYPE_FRAMEBUFFER_CREATE_INFO;
+        FbInfo.renderPass = ShadowRenderPass;
+        FbInfo.attachmentCount = 1;
+        FbInfo.pAttachments = &DefaultShadowView;
+        FbInfo.width = 1;
+        FbInfo.height = 1;
+        FbInfo.layers = 1;
+        if (!ResultSucceeded(vkCreateFramebuffer(Device, &FbInfo, nullptr,
+            &TempFramebuffer), "default shadow framebuffer creation"))
+        {
+            return false;
+        }
+
+        const bool Cleared = ExecuteOneTimeCommands([&](VkCommandBuffer Cmd)
+        {
+            VkClearValue ClearValue{};
+            ClearValue.depthStencil = {1.0f, 0};
+            VkRenderPassBeginInfo PassBegin{};
+            PassBegin.sType = VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO;
+            PassBegin.renderPass = ShadowRenderPass;
+            PassBegin.framebuffer = TempFramebuffer;
+            PassBegin.renderArea.extent = {1, 1};
+            PassBegin.clearValueCount = 1;
+            PassBegin.pClearValues = &ClearValue;
+            vkCmdBeginRenderPass(Cmd, &PassBegin, VK_SUBPASS_CONTENTS_INLINE);
+            vkCmdEndRenderPass(Cmd);
+        });
+        vkDestroyFramebuffer(Device, TempFramebuffer, nullptr);
+        return Cleared;
+    }
+
+    bool UploadTextureResource(const RmlUiVulkanFrameContext& Context,
+        const uint8_t* Pixels, uint32_t Width, uint32_t Height,
+        GpuTextureFormat FormatKind, uint32_t WrapU, uint32_t WrapV,
+        uint32_t FilterKind, bool GenerateMipmaps, TextureResource& Result)
+    {
+        const VkFormat Format = FormatKind == GpuTextureFormat::Rgba8Srgb
+            ? VK_FORMAT_R8G8B8A8_SRGB
+            : VK_FORMAT_R8G8B8A8_UNORM;
+        uint32_t MipLevels = 1;
+        if (GenerateMipmaps)
+        {
+            VkFormatProperties FormatProps{};
+            vkGetPhysicalDeviceFormatProperties(PhysicalDevice, Format, &FormatProps);
+            const VkFormatFeatureFlags BlitFlags =
+                VK_FORMAT_FEATURE_SAMPLED_IMAGE_FILTER_LINEAR_BIT |
+                VK_FORMAT_FEATURE_BLIT_SRC_BIT |
+                VK_FORMAT_FEATURE_BLIT_DST_BIT;
+            if ((FormatProps.optimalTilingFeatures & BlitFlags) == BlitFlags)
+            {
+                const uint32_t MaxDim = (std::max)(Width, Height);
+                MipLevels = static_cast<uint32_t>(std::floor(std::log2(MaxDim))) + 1;
+            }
+        }
+
+        const VkDeviceSize ByteSize =
+            static_cast<VkDeviceSize>(Width) * static_cast<VkDeviceSize>(Height) * 4;
+        Buffer Staging{};
+        if (!CreateBuffer(Context, ByteSize, VK_BUFFER_USAGE_TRANSFER_SRC_BIT, Staging))
+        {
+            return false;
+        }
+        std::memcpy(Staging.Mapped, Pixels, static_cast<size_t>(ByteSize));
+
+        VkImageCreateInfo ImageInfo{};
+        ImageInfo.sType = VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO;
+        ImageInfo.imageType = VK_IMAGE_TYPE_2D;
+        ImageInfo.format = Format;
+        ImageInfo.extent = {Width, Height, 1};
+        ImageInfo.mipLevels = MipLevels;
+        ImageInfo.arrayLayers = 1;
+        ImageInfo.samples = VK_SAMPLE_COUNT_1_BIT;
+        ImageInfo.tiling = VK_IMAGE_TILING_OPTIMAL;
+        ImageInfo.usage = VK_IMAGE_USAGE_TRANSFER_DST_BIT | VK_IMAGE_USAGE_SAMPLED_BIT;
+        if (MipLevels > 1)
+        {
+            ImageInfo.usage |= VK_IMAGE_USAGE_TRANSFER_SRC_BIT;
+        }
+        ImageInfo.sharingMode = VK_SHARING_MODE_EXCLUSIVE;
+        ImageInfo.initialLayout = VK_IMAGE_LAYOUT_UNDEFINED;
+
+        if (!ResultSucceeded(vkCreateImage(Device, &ImageInfo, nullptr, &Result.Image),
+            "texture image creation"))
+        {
+            DestroyBuffer(Device, Staging);
+            return false;
+        }
+
+        VkMemoryRequirements Requirements{};
+        vkGetImageMemoryRequirements(Device, Result.Image, &Requirements);
+        uint32_t MemoryType = FindMemoryType(PhysicalDevice,
+            Requirements.memoryTypeBits, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT);
+        if (MemoryType == UINT32_MAX)
+        {
+            MemoryType = FindMemoryType(PhysicalDevice, Requirements.memoryTypeBits, 0);
+        }
+        if (MemoryType == UINT32_MAX)
+        {
+            DestroyBuffer(Device, Staging);
+            DestroyTextureResource(Device, Result);
+            return false;
+        }
+
+        VkMemoryAllocateInfo AllocInfo{};
+        AllocInfo.sType = VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO;
+        AllocInfo.allocationSize = Requirements.size;
+        AllocInfo.memoryTypeIndex = MemoryType;
+        if (!ResultSucceeded(vkAllocateMemory(Device, &AllocInfo, nullptr, &Result.Memory),
+            "texture memory allocation") ||
+            !ResultSucceeded(vkBindImageMemory(Device, Result.Image, Result.Memory, 0),
+                "texture memory binding"))
+        {
+            DestroyBuffer(Device, Staging);
+            DestroyTextureResource(Device, Result);
+            return false;
+        }
+
+        const bool Uploaded = ExecuteOneTimeCommands([&](VkCommandBuffer Cmd)
+        {
+            VkImageMemoryBarrier Barrier{};
+            Barrier.sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER;
+            Barrier.image = Result.Image;
+            Barrier.srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+            Barrier.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+            Barrier.subresourceRange.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT;
+            Barrier.subresourceRange.baseMipLevel = 0;
+            Barrier.subresourceRange.levelCount = MipLevels;
+            Barrier.subresourceRange.baseArrayLayer = 0;
+            Barrier.subresourceRange.layerCount = 1;
+            Barrier.oldLayout = VK_IMAGE_LAYOUT_UNDEFINED;
+            Barrier.newLayout = VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL;
+            Barrier.srcAccessMask = 0;
+            Barrier.dstAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT;
+            vkCmdPipelineBarrier(Cmd,
+                VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT,
+                VK_PIPELINE_STAGE_TRANSFER_BIT,
+                0, 0, nullptr, 0, nullptr, 1, &Barrier);
+
+            VkBufferImageCopy CopyRegion{};
+            CopyRegion.imageSubresource.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT;
+            CopyRegion.imageSubresource.mipLevel = 0;
+            CopyRegion.imageSubresource.baseArrayLayer = 0;
+            CopyRegion.imageSubresource.layerCount = 1;
+            CopyRegion.imageExtent = {Width, Height, 1};
+            vkCmdCopyBufferToImage(Cmd, Staging.Handle, Result.Image,
+                VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &CopyRegion);
+
+            int32_t MipWidth = static_cast<int32_t>(Width);
+            int32_t MipHeight = static_cast<int32_t>(Height);
+            for (uint32_t Level = 1; Level < MipLevels; ++Level)
+            {
+                Barrier.subresourceRange.baseMipLevel = Level - 1;
+                Barrier.subresourceRange.levelCount = 1;
+                Barrier.oldLayout = VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL;
+                Barrier.newLayout = VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL;
+                Barrier.srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT;
+                Barrier.dstAccessMask = VK_ACCESS_TRANSFER_READ_BIT;
+                vkCmdPipelineBarrier(Cmd,
+                    VK_PIPELINE_STAGE_TRANSFER_BIT,
+                    VK_PIPELINE_STAGE_TRANSFER_BIT,
+                    0, 0, nullptr, 0, nullptr, 1, &Barrier);
+
+                const int32_t NextWidth = MipWidth > 1 ? MipWidth / 2 : 1;
+                const int32_t NextHeight = MipHeight > 1 ? MipHeight / 2 : 1;
+                VkImageBlit Blit{};
+                Blit.srcOffsets[0] = {0, 0, 0};
+                Blit.srcOffsets[1] = {MipWidth, MipHeight, 1};
+                Blit.srcSubresource.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT;
+                Blit.srcSubresource.mipLevel = Level - 1;
+                Blit.srcSubresource.baseArrayLayer = 0;
+                Blit.srcSubresource.layerCount = 1;
+                Blit.dstOffsets[0] = {0, 0, 0};
+                Blit.dstOffsets[1] = {NextWidth, NextHeight, 1};
+                Blit.dstSubresource.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT;
+                Blit.dstSubresource.mipLevel = Level;
+                Blit.dstSubresource.baseArrayLayer = 0;
+                Blit.dstSubresource.layerCount = 1;
+                vkCmdBlitImage(Cmd,
+                    Result.Image, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
+                    Result.Image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
+                    1, &Blit, VK_FILTER_LINEAR);
+
+                Barrier.oldLayout = VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL;
+                Barrier.newLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
+                Barrier.srcAccessMask = VK_ACCESS_TRANSFER_READ_BIT;
+                Barrier.dstAccessMask = VK_ACCESS_SHADER_READ_BIT;
+                vkCmdPipelineBarrier(Cmd,
+                    VK_PIPELINE_STAGE_TRANSFER_BIT,
+                    VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT,
+                    0, 0, nullptr, 0, nullptr, 1, &Barrier);
+
+                MipWidth = NextWidth;
+                MipHeight = NextHeight;
+            }
+
+            Barrier.subresourceRange.baseMipLevel = MipLevels - 1;
+            Barrier.subresourceRange.levelCount = 1;
+            Barrier.oldLayout = VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL;
+            Barrier.newLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
+            Barrier.srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT;
+            Barrier.dstAccessMask = VK_ACCESS_SHADER_READ_BIT;
+            vkCmdPipelineBarrier(Cmd,
+                VK_PIPELINE_STAGE_TRANSFER_BIT,
+                VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT,
+                0, 0, nullptr, 0, nullptr, 1, &Barrier);
+        });
+        DestroyBuffer(Device, Staging);
+        if (!Uploaded)
+        {
+            DestroyTextureResource(Device, Result);
+            return false;
+        }
+
+        VkImageViewCreateInfo ViewInfo{};
+        ViewInfo.sType = VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO;
+        ViewInfo.image = Result.Image;
+        ViewInfo.viewType = VK_IMAGE_VIEW_TYPE_2D;
+        ViewInfo.format = Format;
+        ViewInfo.subresourceRange.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT;
+        ViewInfo.subresourceRange.baseMipLevel = 0;
+        ViewInfo.subresourceRange.levelCount = MipLevels;
+        ViewInfo.subresourceRange.baseArrayLayer = 0;
+        ViewInfo.subresourceRange.layerCount = 1;
+        if (!ResultSucceeded(vkCreateImageView(Device, &ViewInfo, nullptr, &Result.View),
+            "texture view creation"))
+        {
+            DestroyTextureResource(Device, Result);
+            return false;
+        }
+
+        const bool Nearest =
+            static_cast<GpuTextureFilter>(FilterKind) == GpuTextureFilter::Nearest;
+        VkSamplerCreateInfo SamplerInfo{};
+        SamplerInfo.sType = VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO;
+        SamplerInfo.magFilter = Nearest ? VK_FILTER_NEAREST : VK_FILTER_LINEAR;
+        SamplerInfo.minFilter = Nearest ? VK_FILTER_NEAREST : VK_FILTER_LINEAR;
+        SamplerInfo.mipmapMode = Nearest
+            ? VK_SAMPLER_MIPMAP_MODE_NEAREST
+            : VK_SAMPLER_MIPMAP_MODE_LINEAR;
+        SamplerInfo.addressModeU = ToVkAddressMode(WrapU);
+        SamplerInfo.addressModeV = ToVkAddressMode(WrapV);
+        SamplerInfo.addressModeW = VK_SAMPLER_ADDRESS_MODE_REPEAT;
+        SamplerInfo.anisotropyEnable = VK_FALSE;
+        SamplerInfo.maxAnisotropy = 1.0f;
+        SamplerInfo.compareEnable = VK_FALSE;
+        SamplerInfo.minLod = 0.0f;
+        SamplerInfo.maxLod = static_cast<float>(MipLevels);
+        if (!ResultSucceeded(vkCreateSampler(Device, &SamplerInfo, nullptr, &Result.Sampler),
+            "texture sampler creation"))
+        {
+            DestroyTextureResource(Device, Result);
+            return false;
+        }
+
+        Result.MipLevels = MipLevels;
+        Result.LastUsedFrame = FrameNumber;
+        return true;
+    }
+
+    bool CreateDefaultTextures(const RmlUiVulkanFrameContext& Context)
+    {
+        const uint8_t WhitePixel[4] = {255, 255, 255, 255};
+        const uint8_t NormalPixel[4] = {128, 128, 255, 255};
+        const uint8_t MrPixel[4] = {255, 255, 255, 255};
+        return UploadTextureResource(Context, WhitePixel, 1, 1,
+                GpuTextureFormat::Rgba8Srgb, 0, 0, 1, false, DefaultWhiteTexture) &&
+            UploadTextureResource(Context, NormalPixel, 1, 1,
+                GpuTextureFormat::Rgba8Unorm, 0, 0, 1, false, DefaultNormalTexture) &&
+            UploadTextureResource(Context, MrPixel, 1, 1,
+                GpuTextureFormat::Rgba8Unorm, 0, 0, 1, false, DefaultMetallicRoughnessTexture);
+    }
 
     bool EnsureDevice(const RmlUiVulkanFrameContext& Context)
     {
         if (Device == Context.device && PhysicalDevice == Context.physical_device)
         {
-            return DescriptorSetLayout && PipelineLayout;
+            return DescriptorSetLayout && MaterialDescriptorSetLayout &&
+                ShadowDescriptorSetLayout && PipelineLayout &&
+                ShadowPipelineLayout && ShadowRenderPass &&
+                DefaultWhiteTexture.View && DefaultShadowView;
         }
         if (Device)
         {
@@ -251,19 +949,24 @@ struct GpuSceneRenderer_Vulkan::Impl
         }
         Device = Context.device;
         PhysicalDevice = Context.physical_device;
-        return CreateDescriptorResources();
+        return CreateUploadTools() &&
+            CreateDescriptorResources() &&
+            CreateShadowRenderPass() &&
+            CreateShadowSamplerAndDefault() &&
+            CreateDefaultTextures(Context);
     }
 
     bool CreateDescriptorPool()
     {
-        const std::array<VkDescriptorPoolSize, 2> PoolSizes
+        const std::array<VkDescriptorPoolSize, 3> PoolSizes
         {{
-            {VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, PoolSetCount},
-            {VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, PoolSetCount * 2},
+            {VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, PoolSetCount * 2},
+            {VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, PoolSetCount * 4},
+            {VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, PoolSetCount},
         }};
         VkDescriptorPoolCreateInfo PoolInfo{};
         PoolInfo.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO;
-        PoolInfo.maxSets = PoolSetCount;
+        PoolInfo.maxSets = PoolSetCount * 2;
         PoolInfo.poolSizeCount = static_cast<uint32_t>(PoolSizes.size());
         PoolInfo.pPoolSizes = PoolSizes.data();
         VkDescriptorPool Pool = VK_NULL_HANDLE;
@@ -277,19 +980,44 @@ struct GpuSceneRenderer_Vulkan::Impl
         return true;
     }
 
+    bool CreateMaterialDescriptorPool()
+    {
+        const VkDescriptorPoolSize PoolSize
+        {
+            VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER,
+            MaterialPoolSetCount * 3
+        };
+        VkDescriptorPoolCreateInfo PoolInfo{};
+        PoolInfo.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO;
+        PoolInfo.maxSets = MaterialPoolSetCount;
+        PoolInfo.poolSizeCount = 1;
+        PoolInfo.pPoolSizes = &PoolSize;
+        VkDescriptorPool Pool = VK_NULL_HANDLE;
+        if (!ResultSucceeded(vkCreateDescriptorPool(Device, &PoolInfo, nullptr,
+            &Pool), "material descriptor pool creation"))
+        {
+            return false;
+        }
+        MaterialDescriptorPools.push_back(Pool);
+        SetsInLastMaterialPool = 0;
+        return true;
+    }
+
     bool CreateDescriptorResources()
     {
-        std::array<VkDescriptorSetLayoutBinding, 3> Bindings{};
-        Bindings[0] = {0, VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, 1,
+        std::array<VkDescriptorSetLayoutBinding, 4> FrameBindings{};
+        FrameBindings[0] = {0, VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, 1,
             VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT, nullptr};
-        Bindings[1] = {1, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 1,
+        FrameBindings[1] = {1, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 1,
             VK_SHADER_STAGE_VERTEX_BIT, nullptr};
-        Bindings[2] = {2, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 1,
+        FrameBindings[2] = {2, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 1,
             VK_SHADER_STAGE_VERTEX_BIT, nullptr};
+        FrameBindings[3] = {3, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 1,
+            VK_SHADER_STAGE_FRAGMENT_BIT, nullptr};
         VkDescriptorSetLayoutCreateInfo LayoutInfo{};
         LayoutInfo.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO;
-        LayoutInfo.bindingCount = static_cast<uint32_t>(Bindings.size());
-        LayoutInfo.pBindings = Bindings.data();
+        LayoutInfo.bindingCount = static_cast<uint32_t>(FrameBindings.size());
+        LayoutInfo.pBindings = FrameBindings.data();
         if (!ResultSucceeded(vkCreateDescriptorSetLayout(Device, &LayoutInfo,
             nullptr, &DescriptorSetLayout),
             "scene descriptor layout creation"))
@@ -297,13 +1025,54 @@ struct GpuSceneRenderer_Vulkan::Impl
             return false;
         }
 
+        std::array<VkDescriptorSetLayoutBinding, 3> MaterialBindings{};
+        MaterialBindings[0] = {0, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 1,
+            VK_SHADER_STAGE_FRAGMENT_BIT, nullptr};
+        MaterialBindings[1] = {1, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 1,
+            VK_SHADER_STAGE_FRAGMENT_BIT, nullptr};
+        MaterialBindings[2] = {2, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 1,
+            VK_SHADER_STAGE_FRAGMENT_BIT, nullptr};
+        VkDescriptorSetLayoutCreateInfo MaterialLayoutInfo{};
+        MaterialLayoutInfo.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO;
+        MaterialLayoutInfo.bindingCount = static_cast<uint32_t>(MaterialBindings.size());
+        MaterialLayoutInfo.pBindings = MaterialBindings.data();
+        if (!ResultSucceeded(vkCreateDescriptorSetLayout(Device, &MaterialLayoutInfo,
+            nullptr, &MaterialDescriptorSetLayout),
+            "material descriptor layout creation"))
+        {
+            return false;
+        }
+
+        std::array<VkDescriptorSetLayoutBinding, 3> ShadowBindings{};
+        ShadowBindings[0] = {0, VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, 1,
+            VK_SHADER_STAGE_VERTEX_BIT, nullptr};
+        ShadowBindings[1] = {1, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 1,
+            VK_SHADER_STAGE_VERTEX_BIT, nullptr};
+        ShadowBindings[2] = {2, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 1,
+            VK_SHADER_STAGE_VERTEX_BIT, nullptr};
+        VkDescriptorSetLayoutCreateInfo ShadowLayoutInfo{};
+        ShadowLayoutInfo.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO;
+        ShadowLayoutInfo.bindingCount = static_cast<uint32_t>(ShadowBindings.size());
+        ShadowLayoutInfo.pBindings = ShadowBindings.data();
+        if (!ResultSucceeded(vkCreateDescriptorSetLayout(Device, &ShadowLayoutInfo,
+            nullptr, &ShadowDescriptorSetLayout),
+            "shadow descriptor layout creation"))
+        {
+            return false;
+        }
+
+        const std::array<VkDescriptorSetLayout, 2> MainSetLayouts
+        {{
+            DescriptorSetLayout,
+            MaterialDescriptorSetLayout,
+        }};
         VkPushConstantRange PushRange{};
         PushRange.stageFlags = VK_SHADER_STAGE_FRAGMENT_BIT;
         PushRange.size = sizeof(uint32_t);
         VkPipelineLayoutCreateInfo PipelineLayoutInfo{};
         PipelineLayoutInfo.sType = VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO;
-        PipelineLayoutInfo.setLayoutCount = 1;
-        PipelineLayoutInfo.pSetLayouts = &DescriptorSetLayout;
+        PipelineLayoutInfo.setLayoutCount = static_cast<uint32_t>(MainSetLayouts.size());
+        PipelineLayoutInfo.pSetLayouts = MainSetLayouts.data();
         PipelineLayoutInfo.pushConstantRangeCount = 1;
         PipelineLayoutInfo.pPushConstantRanges = &PushRange;
         if (!ResultSucceeded(vkCreatePipelineLayout(Device, &PipelineLayoutInfo,
@@ -311,42 +1080,207 @@ struct GpuSceneRenderer_Vulkan::Impl
         {
             return false;
         }
-        return CreateDescriptorPool();
+
+        VkPipelineLayoutCreateInfo ShadowPipelineLayoutInfo{};
+        ShadowPipelineLayoutInfo.sType = VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO;
+        ShadowPipelineLayoutInfo.setLayoutCount = 1;
+        ShadowPipelineLayoutInfo.pSetLayouts = &ShadowDescriptorSetLayout;
+        if (!ResultSucceeded(vkCreatePipelineLayout(Device, &ShadowPipelineLayoutInfo,
+            nullptr, &ShadowPipelineLayout), "shadow pipeline layout creation"))
+        {
+            return false;
+        }
+
+        return CreateDescriptorPool() && CreateMaterialDescriptorPool();
+    }
+
+    bool AllocateFromFramePools(VkDescriptorSetLayout Layout, VkDescriptorSet& OutSet)
+    {
+        if ((DescriptorPools.empty() || SetsInLastPool >= PoolSetCount * 2) &&
+            !CreateDescriptorPool())
+        {
+            return false;
+        }
+        VkDescriptorSetAllocateInfo AllocateInfo{};
+        AllocateInfo.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO;
+        AllocateInfo.descriptorPool = DescriptorPools.back();
+        AllocateInfo.descriptorSetCount = 1;
+        AllocateInfo.pSetLayouts = &Layout;
+        VkResult Result = vkAllocateDescriptorSets(Device, &AllocateInfo, &OutSet);
+        if (Result != VK_SUCCESS && Result != VK_ERROR_DEVICE_LOST)
+        {
+            if (!CreateDescriptorPool())
+            {
+                return false;
+            }
+            AllocateInfo.descriptorPool = DescriptorPools.back();
+            Result = vkAllocateDescriptorSets(Device, &AllocateInfo, &OutSet);
+        }
+        if (!ResultSucceeded(Result, "scene descriptor allocation"))
+        {
+            return false;
+        }
+        ++SetsInLastPool;
+        return true;
+    }
+
+    VkDescriptorSet AcquireMaterialDescriptorSet(FrameSlot& Slot,
+        const TextureResource& Albedo, const TextureResource& Normal,
+        const TextureResource& MetallicRoughness)
+    {
+        if (Slot.UsedMaterialSets >= Slot.MaterialSets.size())
+        {
+            if ((MaterialDescriptorPools.empty() ||
+                 SetsInLastMaterialPool >= MaterialPoolSetCount) &&
+                !CreateMaterialDescriptorPool())
+            {
+                return VK_NULL_HANDLE;
+            }
+            VkDescriptorSet Set = VK_NULL_HANDLE;
+            VkDescriptorSetAllocateInfo AllocInfo{};
+            AllocInfo.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO;
+            AllocInfo.descriptorPool = MaterialDescriptorPools.back();
+            AllocInfo.descriptorSetCount = 1;
+            AllocInfo.pSetLayouts = &MaterialDescriptorSetLayout;
+            VkResult Result = vkAllocateDescriptorSets(Device, &AllocInfo, &Set);
+            if (Result != VK_SUCCESS && Result != VK_ERROR_DEVICE_LOST)
+            {
+                if (!CreateMaterialDescriptorPool())
+                {
+                    return VK_NULL_HANDLE;
+                }
+                AllocInfo.descriptorPool = MaterialDescriptorPools.back();
+                Result = vkAllocateDescriptorSets(Device, &AllocInfo, &Set);
+            }
+            if (!ResultSucceeded(Result, "material descriptor allocation"))
+            {
+                return VK_NULL_HANDLE;
+            }
+            ++SetsInLastMaterialPool;
+            Slot.MaterialSets.push_back(Set);
+        }
+
+        const VkDescriptorSet Set = Slot.MaterialSets[Slot.UsedMaterialSets++];
+        const std::array<VkDescriptorImageInfo, 3> ImageInfos
+        {{
+            {Albedo.Sampler, Albedo.View, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL},
+            {Normal.Sampler, Normal.View, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL},
+            {MetallicRoughness.Sampler, MetallicRoughness.View,
+                VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL},
+        }};
+        std::array<VkWriteDescriptorSet, 3> Writes{};
+        for (uint32_t Index = 0; Index < Writes.size(); ++Index)
+        {
+            Writes[Index].sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
+            Writes[Index].dstSet = Set;
+            Writes[Index].dstBinding = Index;
+            Writes[Index].descriptorCount = 1;
+            Writes[Index].descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
+            Writes[Index].pImageInfo = &ImageInfos[Index];
+        }
+        vkUpdateDescriptorSets(Device, static_cast<uint32_t>(Writes.size()),
+            Writes.data(), 0, nullptr);
+        return Set;
+    }
+
+    void DestroyPassShadowResources(PassResources& Pass)
+    {
+        if (Pass.ShadowFramebuffer)
+        {
+            vkDestroyFramebuffer(Device, Pass.ShadowFramebuffer, nullptr);
+        }
+        if (Pass.ShadowView)
+        {
+            vkDestroyImageView(Device, Pass.ShadowView, nullptr);
+        }
+        if (Pass.ShadowImage)
+        {
+            vkDestroyImage(Device, Pass.ShadowImage, nullptr);
+        }
+        if (Pass.ShadowMemory)
+        {
+            vkFreeMemory(Device, Pass.ShadowMemory, nullptr);
+        }
+        Pass.ShadowFramebuffer = VK_NULL_HANDLE;
+        Pass.ShadowView = VK_NULL_HANDLE;
+        Pass.ShadowImage = VK_NULL_HANDLE;
+        Pass.ShadowMemory = VK_NULL_HANDLE;
+        Pass.ShadowSize = 0;
+    }
+
+    bool EnsurePassShadowTarget(PassResources& Pass, uint32_t Size)
+    {
+        if (Pass.ShadowFramebuffer && Pass.ShadowView && Pass.ShadowSize == Size)
+        {
+            return true;
+        }
+        DestroyPassShadowResources(Pass);
+        if (!CreateShadowDepthImage(Size, Pass.ShadowImage, Pass.ShadowMemory,
+            Pass.ShadowView))
+        {
+            return false;
+        }
+        VkFramebufferCreateInfo FbInfo{};
+        FbInfo.sType = VK_STRUCTURE_TYPE_FRAMEBUFFER_CREATE_INFO;
+        FbInfo.renderPass = ShadowRenderPass;
+        FbInfo.attachmentCount = 1;
+        FbInfo.pAttachments = &Pass.ShadowView;
+        FbInfo.width = Size;
+        FbInfo.height = Size;
+        FbInfo.layers = 1;
+        if (!ResultSucceeded(vkCreateFramebuffer(Device, &FbInfo, nullptr,
+            &Pass.ShadowFramebuffer), "pass shadow framebuffer creation"))
+        {
+            DestroyPassShadowResources(Pass);
+            return false;
+        }
+        Pass.ShadowSize = Size;
+        return true;
     }
 
     PassResources* AcquirePassResources(const RmlUiVulkanFrameContext& Context)
     {
         FrameSlot& Slot = Frames[Context.frame_slot % FrameSlotCount];
+        if (CurrentPass == 0)
+        {
+            Slot.UsedMaterialSets = 0;
+        }
         while (Slot.Passes.size() <= CurrentPass)
         {
-            if ((DescriptorPools.empty() || SetsInLastPool >= PoolSetCount) &&
-                !CreateDescriptorPool())
-            {
-                return nullptr;
-            }
-            VkDescriptorSet DescriptorSet = VK_NULL_HANDLE;
-            VkDescriptorSetAllocateInfo AllocateInfo{};
-            AllocateInfo.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO;
-            AllocateInfo.descriptorPool = DescriptorPools.back();
-            AllocateInfo.descriptorSetCount = 1;
-            AllocateInfo.pSetLayouts = &DescriptorSetLayout;
-            VkResult Result = vkAllocateDescriptorSets(Device, &AllocateInfo, &DescriptorSet);
-            if (Result != VK_SUCCESS && Result != VK_ERROR_DEVICE_LOST)
-            {
-                if (!CreateDescriptorPool())
-                {
-                    return nullptr;
-                }
-                AllocateInfo.descriptorPool = DescriptorPools.back();
-                Result = vkAllocateDescriptorSets(Device, &AllocateInfo, &DescriptorSet);
-            }
-            if (!ResultSucceeded(Result, "scene descriptor allocation"))
-            {
-                return nullptr;
-            }
-            ++SetsInLastPool;
             PassResources Pass{};
-            Pass.DescriptorSet = DescriptorSet;
+            if (!AllocateFromFramePools(DescriptorSetLayout, Pass.DescriptorSet) ||
+                !AllocateFromFramePools(ShadowDescriptorSetLayout, Pass.ShadowDescriptorSet))
+            {
+                return nullptr;
+            }
+            VkCommandPoolCreateInfo PoolInfo{};
+            PoolInfo.sType = VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO;
+            PoolInfo.queueFamilyIndex = GraphicsQueueFamily;
+            PoolInfo.flags = VK_COMMAND_POOL_CREATE_TRANSIENT_BIT;
+            if (!ResultSucceeded(vkCreateCommandPool(Device, &PoolInfo, nullptr,
+                &Pass.ShadowCommandPool), "shadow command pool creation"))
+            {
+                return nullptr;
+            }
+            VkCommandBufferAllocateInfo AllocInfo{};
+            AllocInfo.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO;
+            AllocInfo.commandPool = Pass.ShadowCommandPool;
+            AllocInfo.level = VK_COMMAND_BUFFER_LEVEL_PRIMARY;
+            AllocInfo.commandBufferCount = 1;
+            if (!ResultSucceeded(vkAllocateCommandBuffers(Device, &AllocInfo,
+                &Pass.ShadowCommandBuffer), "shadow command buffer allocation"))
+            {
+                vkDestroyCommandPool(Device, Pass.ShadowCommandPool, nullptr);
+                return nullptr;
+            }
+            VkFenceCreateInfo FenceInfo{};
+            FenceInfo.sType = VK_STRUCTURE_TYPE_FENCE_CREATE_INFO;
+            if (!ResultSucceeded(vkCreateFence(Device, &FenceInfo, nullptr,
+                &Pass.ShadowFence), "shadow fence creation"))
+            {
+                vkDestroyCommandPool(Device, Pass.ShadowCommandPool, nullptr);
+                return nullptr;
+            }
             Slot.Passes.push_back(Pass);
         }
         PassResources* Resources = &Slot.Passes[CurrentPass];
@@ -378,6 +1312,20 @@ struct GpuSceneRenderer_Vulkan::Impl
         SkinnedSelectionPipeline = VK_NULL_HANDLE;
     }
 
+    void DestroyShadowPipelines()
+    {
+        if (ShadowStaticPipeline)
+        {
+            vkDestroyPipeline(Device, ShadowStaticPipeline, nullptr);
+        }
+        if (ShadowSkinnedPipeline)
+        {
+            vkDestroyPipeline(Device, ShadowSkinnedPipeline, nullptr);
+        }
+        ShadowStaticPipeline = VK_NULL_HANDLE;
+        ShadowSkinnedPipeline = VK_NULL_HANDLE;
+    }
+
     bool CreatePipeline(const RmlUiVulkanFrameContext& Context,
         VkShaderModule VertexShader, VkShaderModule FragmentShader,
         bool Wireframe, VkPipeline& Result)
@@ -398,7 +1346,7 @@ struct GpuSceneRenderer_Vulkan::Impl
         Binding.binding = 0;
         Binding.stride = sizeof(GpuSceneVertex);
         Binding.inputRate = VK_VERTEX_INPUT_RATE_VERTEX;
-        const std::array<VkVertexInputAttributeDescription, 8> Attributes
+        const std::array<VkVertexInputAttributeDescription, 10> Attributes
         {{
             {0, 0, VK_FORMAT_R32G32B32_SFLOAT,
                 static_cast<uint32_t>(offsetof(GpuSceneVertex, Position))},
@@ -416,6 +1364,10 @@ struct GpuSceneRenderer_Vulkan::Impl
                 static_cast<uint32_t>(offsetof(GpuSceneVertex, BoneIndices) + 8 * sizeof(uint32_t))},
             {12, 0, VK_FORMAT_R32G32B32A32_SFLOAT,
                 static_cast<uint32_t>(offsetof(GpuSceneVertex, BoneWeights) + 8 * sizeof(float))},
+            {13, 0, VK_FORMAT_R32G32_SFLOAT,
+                static_cast<uint32_t>(offsetof(GpuSceneVertex, TexCoord))},
+            {14, 0, VK_FORMAT_R32G32B32A32_SFLOAT,
+                static_cast<uint32_t>(offsetof(GpuSceneVertex, Tangent))},
         }};
         VkPipelineVertexInputStateCreateInfo VertexInput{};
         VertexInput.sType = VK_STRUCTURE_TYPE_PIPELINE_VERTEX_INPUT_STATE_CREATE_INFO;
@@ -436,6 +1388,7 @@ struct GpuSceneRenderer_Vulkan::Impl
         VkPipelineRasterizationStateCreateInfo Rasterization{};
         Rasterization.sType =
             VK_STRUCTURE_TYPE_PIPELINE_RASTERIZATION_STATE_CREATE_INFO;
+        Rasterization.depthClampEnable = VK_FALSE;
         Rasterization.polygonMode = Wireframe ? VK_POLYGON_MODE_LINE :
             VK_POLYGON_MODE_FILL;
         Rasterization.cullMode = VK_CULL_MODE_NONE;
@@ -492,8 +1445,136 @@ struct GpuSceneRenderer_Vulkan::Impl
             "scene graphics pipeline creation");
     }
 
+    bool CreateShadowPipeline(VkShaderModule VertexShader, bool Skinned,
+        VkPipeline& Result)
+    {
+        VkPipelineShaderStageCreateInfo VertexStage{};
+        VertexStage.sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO;
+        VertexStage.stage = VK_SHADER_STAGE_VERTEX_BIT;
+        VertexStage.module = VertexShader;
+        VertexStage.pName = "main";
+
+        VkVertexInputBindingDescription Binding{};
+        Binding.binding = 0;
+        Binding.stride = sizeof(GpuSceneVertex);
+        Binding.inputRate = VK_VERTEX_INPUT_RATE_VERTEX;
+
+        std::vector<VkVertexInputAttributeDescription> Attributes;
+        Attributes.push_back({0, 0, VK_FORMAT_R32G32B32_SFLOAT,
+            static_cast<uint32_t>(offsetof(GpuSceneVertex, Position))});
+        if (Skinned)
+        {
+            Attributes.push_back({2, 0, VK_FORMAT_R32G32B32A32_UINT,
+                static_cast<uint32_t>(offsetof(GpuSceneVertex, BoneIndices))});
+            Attributes.push_back({3, 0, VK_FORMAT_R32G32B32A32_SFLOAT,
+                static_cast<uint32_t>(offsetof(GpuSceneVertex, BoneWeights))});
+            Attributes.push_back({9, 0, VK_FORMAT_R32G32B32A32_UINT,
+                static_cast<uint32_t>(offsetof(GpuSceneVertex, BoneIndices) + 4 * sizeof(uint32_t))});
+            Attributes.push_back({10, 0, VK_FORMAT_R32G32B32A32_SFLOAT,
+                static_cast<uint32_t>(offsetof(GpuSceneVertex, BoneWeights) + 4 * sizeof(float))});
+            Attributes.push_back({11, 0, VK_FORMAT_R32G32B32A32_UINT,
+                static_cast<uint32_t>(offsetof(GpuSceneVertex, BoneIndices) + 8 * sizeof(uint32_t))});
+            Attributes.push_back({12, 0, VK_FORMAT_R32G32B32A32_SFLOAT,
+                static_cast<uint32_t>(offsetof(GpuSceneVertex, BoneWeights) + 8 * sizeof(float))});
+        }
+        VkPipelineVertexInputStateCreateInfo VertexInput{};
+        VertexInput.sType = VK_STRUCTURE_TYPE_PIPELINE_VERTEX_INPUT_STATE_CREATE_INFO;
+        VertexInput.vertexBindingDescriptionCount = 1;
+        VertexInput.pVertexBindingDescriptions = &Binding;
+        VertexInput.vertexAttributeDescriptionCount =
+            static_cast<uint32_t>(Attributes.size());
+        VertexInput.pVertexAttributeDescriptions = Attributes.data();
+
+        VkPipelineInputAssemblyStateCreateInfo InputAssembly{};
+        InputAssembly.sType =
+            VK_STRUCTURE_TYPE_PIPELINE_INPUT_ASSEMBLY_STATE_CREATE_INFO;
+        InputAssembly.topology = VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST;
+        VkPipelineViewportStateCreateInfo ViewportState{};
+        ViewportState.sType = VK_STRUCTURE_TYPE_PIPELINE_VIEWPORT_STATE_CREATE_INFO;
+        ViewportState.viewportCount = 1;
+        ViewportState.scissorCount = 1;
+        VkPipelineRasterizationStateCreateInfo Rasterization{};
+        Rasterization.sType =
+            VK_STRUCTURE_TYPE_PIPELINE_RASTERIZATION_STATE_CREATE_INFO;
+        Rasterization.depthClampEnable = VK_FALSE;
+        Rasterization.polygonMode = VK_POLYGON_MODE_FILL;
+        Rasterization.cullMode = VK_CULL_MODE_NONE;
+        Rasterization.frontFace = VK_FRONT_FACE_COUNTER_CLOCKWISE;
+        Rasterization.lineWidth = 1.0f;
+        Rasterization.depthBiasEnable = VK_TRUE;
+        Rasterization.depthBiasConstantFactor = 1.25f;
+        Rasterization.depthBiasSlopeFactor = 1.75f;
+        VkPipelineMultisampleStateCreateInfo Multisample{};
+        Multisample.sType =
+            VK_STRUCTURE_TYPE_PIPELINE_MULTISAMPLE_STATE_CREATE_INFO;
+        Multisample.rasterizationSamples = VK_SAMPLE_COUNT_1_BIT;
+        VkPipelineDepthStencilStateCreateInfo DepthStencil{};
+        DepthStencil.sType =
+            VK_STRUCTURE_TYPE_PIPELINE_DEPTH_STENCIL_STATE_CREATE_INFO;
+        DepthStencil.depthTestEnable = VK_TRUE;
+        DepthStencil.depthWriteEnable = VK_TRUE;
+        DepthStencil.depthCompareOp = VK_COMPARE_OP_LESS_OR_EQUAL;
+        VkPipelineColorBlendStateCreateInfo Blend{};
+        Blend.sType = VK_STRUCTURE_TYPE_PIPELINE_COLOR_BLEND_STATE_CREATE_INFO;
+        Blend.attachmentCount = 0;
+        const std::array<VkDynamicState, 2> DynamicStates
+        {{
+            VK_DYNAMIC_STATE_VIEWPORT,
+            VK_DYNAMIC_STATE_SCISSOR,
+        }};
+        VkPipelineDynamicStateCreateInfo Dynamic{};
+        Dynamic.sType = VK_STRUCTURE_TYPE_PIPELINE_DYNAMIC_STATE_CREATE_INFO;
+        Dynamic.dynamicStateCount = static_cast<uint32_t>(DynamicStates.size());
+        Dynamic.pDynamicStates = DynamicStates.data();
+
+        VkGraphicsPipelineCreateInfo PipelineInfo{};
+        PipelineInfo.sType = VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO;
+        PipelineInfo.stageCount = 1;
+        PipelineInfo.pStages = &VertexStage;
+        PipelineInfo.pVertexInputState = &VertexInput;
+        PipelineInfo.pInputAssemblyState = &InputAssembly;
+        PipelineInfo.pViewportState = &ViewportState;
+        PipelineInfo.pRasterizationState = &Rasterization;
+        PipelineInfo.pMultisampleState = &Multisample;
+        PipelineInfo.pDepthStencilState = &DepthStencil;
+        PipelineInfo.pColorBlendState = &Blend;
+        PipelineInfo.pDynamicState = &Dynamic;
+        PipelineInfo.layout = ShadowPipelineLayout;
+        PipelineInfo.renderPass = ShadowRenderPass;
+        PipelineInfo.subpass = 0;
+        return ResultSucceeded(vkCreateGraphicsPipelines(Device, VK_NULL_HANDLE,
+            1, &PipelineInfo, nullptr, &Result),
+            "shadow graphics pipeline creation");
+    }
+
     bool EnsurePipelines(const RmlUiVulkanFrameContext& Context)
     {
+        if (!ShadowStaticPipeline || !ShadowSkinnedPipeline)
+        {
+            DestroyShadowPipelines();
+            const VkShaderModule ShadowStaticShader = CreateShaderModule(Device,
+                ShadowStaticVert, sizeof(ShadowStaticVert));
+            const VkShaderModule ShadowSkinnedShader = CreateShaderModule(Device,
+                ShadowSkinnedVert, sizeof(ShadowSkinnedVert));
+            const bool ShadowReady = ShadowStaticShader && ShadowSkinnedShader &&
+                CreateShadowPipeline(ShadowStaticShader, false, ShadowStaticPipeline) &&
+                CreateShadowPipeline(ShadowSkinnedShader, true, ShadowSkinnedPipeline);
+            if (ShadowStaticShader)
+            {
+                vkDestroyShaderModule(Device, ShadowStaticShader, nullptr);
+            }
+            if (ShadowSkinnedShader)
+            {
+                vkDestroyShaderModule(Device, ShadowSkinnedShader, nullptr);
+            }
+            if (!ShadowReady)
+            {
+                DestroyShadowPipelines();
+                EngineLog::Error("RenderCore", "Vulkan shadow pipeline creation failed");
+                return false;
+            }
+        }
+
         const bool Current =
             PipelineGeneration == Context.render_pass_generation &&
             StaticPipeline && SkinnedPipeline && StaticSelectionPipeline &&
@@ -541,40 +1622,74 @@ struct GpuSceneRenderer_Vulkan::Impl
         return true;
     }
 
-    bool UpdateFrameResources(const RmlUiVulkanFrameContext& Context,
-        PassResources& Resources, const GpuSceneFrame& Frame,
-        const std::vector<InstanceData>& Instances)
+    const TextureResource& ResolveTexture(const GpuResourceId& Id,
+        const TextureResource& Fallback, bool& Found)
     {
-        const VkDeviceSize BoneBytes = (std::max)(VkDeviceSize(64),
+        Found = false;
+        if (Id.IsZero())
+        {
+            return Fallback;
+        }
+        auto Iterator = Textures.find(Id);
+        if (Iterator == Textures.end())
+        {
+            return Fallback;
+        }
+        Iterator->second.LastUsedFrame = FrameNumber;
+        Found = true;
+        return Iterator->second;
+    }
+
+    uint32_t ComputeEffectiveMaterialFlags(const GpuSceneDraw& Draw)
+    {
+        bool HasAlbedo = false;
+        bool HasNormal = false;
+        bool HasMr = false;
+        ResolveTexture(Draw.AlbedoTexture, DefaultWhiteTexture, HasAlbedo);
+        ResolveTexture(Draw.NormalTexture, DefaultNormalTexture, HasNormal);
+        ResolveTexture(Draw.MetallicRoughnessTexture,
+            DefaultMetallicRoughnessTexture, HasMr);
+        uint32_t EffectiveFlags = Draw.MaterialFlags;
+        if (!HasAlbedo)
+        {
+            EffectiveFlags &= ~MaterialFlagHasAlbedo;
+        }
+        if (!HasNormal)
+        {
+            EffectiveFlags &= ~MaterialFlagHasNormal;
+        }
+        if (!HasMr)
+        {
+            EffectiveFlags &= ~MaterialFlagHasMetallicRoughness;
+        }
+        return EffectiveFlags;
+    }
+
+    bool UpdatePassBuffersAndShadowDescriptor(
+        const RmlUiVulkanFrameContext& Context,
+        PassResources& Resources,
+        const GpuSceneFrame& Frame,
+        const FrameData& Data,
+        const std::vector<InstanceData>& Instances,
+        VkDeviceSize& OutBoneBytes,
+        VkDeviceSize& OutInstanceBytes)
+    {
+        OutBoneBytes = (std::max)(VkDeviceSize(64),
             static_cast<VkDeviceSize>(Frame.SkinMatrixCount) * sizeof(float) * 16);
-        const VkDeviceSize InstanceBytes = (std::max)(
+        OutInstanceBytes = (std::max)(
             VkDeviceSize(sizeof(InstanceData)),
             static_cast<VkDeviceSize>(Instances.size()) * sizeof(InstanceData));
         const bool BuffersReady = EnsureBuffer(Context, sizeof(FrameData),
                 VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT, Resources.FrameBuffer) &&
-            EnsureBuffer(Context, BoneBytes, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT,
+            EnsureBuffer(Context, OutBoneBytes, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT,
                 Resources.BoneBuffer) &&
-            EnsureBuffer(Context, InstanceBytes,
+            EnsureBuffer(Context, OutInstanceBytes,
                 VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, Resources.InstanceBuffer);
         if (!BuffersReady)
         {
             return false;
         }
 
-        FrameData Data{};
-        std::memcpy(Data.ViewProjection, Frame.ViewProjection,
-            sizeof(Data.ViewProjection));
-        std::memcpy(Data.SkyRadiance, Frame.SkyRadiance,
-            sizeof(Frame.SkyRadiance));
-        const uint32_t LightCount = (std::min)(Frame.LightCount, MaximumLights);
-        for (uint32_t Index = 0; Index < LightCount; ++Index)
-        {
-            std::memcpy(Data.LightDirections[Index], Frame.Lights[Index].Direction,
-                sizeof(float) * 3);
-            std::memcpy(Data.LightRadiances[Index], Frame.Lights[Index].Radiance,
-                sizeof(float) * 3);
-        }
-        Data.Counts[0] = static_cast<int32_t>(LightCount);
         std::memcpy(Resources.FrameBuffer.Mapped, &Data, sizeof(Data));
         if (Frame.SkinMatrixCount > 0)
         {
@@ -590,24 +1705,168 @@ struct GpuSceneRenderer_Vulkan::Impl
         const std::array<VkDescriptorBufferInfo, 3> BufferInfos
         {{
             {Resources.FrameBuffer.Handle, 0, sizeof(FrameData)},
-            {Resources.BoneBuffer.Handle, 0, BoneBytes},
-            {Resources.InstanceBuffer.Handle, 0, InstanceBytes},
+            {Resources.BoneBuffer.Handle, 0, OutBoneBytes},
+            {Resources.InstanceBuffer.Handle, 0, OutInstanceBytes},
         }};
         std::array<VkWriteDescriptorSet, 3> Writes{};
         for (uint32_t Index = 0; Index < Writes.size(); ++Index)
         {
             Writes[Index].sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
-            Writes[Index].dstSet = Resources.DescriptorSet;
+            Writes[Index].dstSet = Resources.ShadowDescriptorSet;
             Writes[Index].dstBinding = Index;
             Writes[Index].descriptorCount = 1;
-            Writes[Index].descriptorType = Index == 0 ?
-                VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER :
-                VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
+            Writes[Index].descriptorType = Index == 0
+                ? VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER
+                : VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
             Writes[Index].pBufferInfo = &BufferInfos[Index];
         }
         vkUpdateDescriptorSets(Device, static_cast<uint32_t>(Writes.size()),
             Writes.data(), 0, nullptr);
         return true;
+    }
+
+    void UpdateMainDescriptorSet(PassResources& Resources,
+        VkDeviceSize BoneBytes, VkDeviceSize InstanceBytes,
+        VkImageView ShadowView)
+    {
+        const std::array<VkDescriptorBufferInfo, 3> BufferInfos
+        {{
+            {Resources.FrameBuffer.Handle, 0, sizeof(FrameData)},
+            {Resources.BoneBuffer.Handle, 0, BoneBytes},
+            {Resources.InstanceBuffer.Handle, 0, InstanceBytes},
+        }};
+        const VkDescriptorImageInfo ShadowInfo
+        {
+            ShadowSampler,
+            ShadowView,
+            VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL
+        };
+        std::array<VkWriteDescriptorSet, 4> Writes{};
+        for (uint32_t Index = 0; Index < 3; ++Index)
+        {
+            Writes[Index].sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
+            Writes[Index].dstSet = Resources.DescriptorSet;
+            Writes[Index].dstBinding = Index;
+            Writes[Index].descriptorCount = 1;
+            Writes[Index].descriptorType = Index == 0
+                ? VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER
+                : VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
+            Writes[Index].pBufferInfo = &BufferInfos[Index];
+        }
+        Writes[3].sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
+        Writes[3].dstSet = Resources.DescriptorSet;
+        Writes[3].dstBinding = 3;
+        Writes[3].descriptorCount = 1;
+        Writes[3].descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
+        Writes[3].pImageInfo = &ShadowInfo;
+        vkUpdateDescriptorSets(Device, static_cast<uint32_t>(Writes.size()),
+            Writes.data(), 0, nullptr);
+    }
+
+    bool RenderShadowPass(PassResources& Pass, uint32_t ShadowSize,
+        const std::vector<StaticBatch>& StaticBatches,
+        const std::vector<DrawRecord>& DrawRecords)
+    {
+        if (!EnsurePassShadowTarget(Pass, ShadowSize))
+        {
+            return false;
+        }
+        if (!ResultSucceeded(vkResetCommandPool(Device, Pass.ShadowCommandPool, 0),
+            "shadow command pool reset"))
+        {
+            return false;
+        }
+        VkCommandBufferBeginInfo BeginInfo{};
+        BeginInfo.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO;
+        BeginInfo.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
+        if (!ResultSucceeded(vkBeginCommandBuffer(Pass.ShadowCommandBuffer, &BeginInfo),
+            "shadow command buffer begin"))
+        {
+            return false;
+        }
+
+        VkClearValue ClearValue{};
+        ClearValue.depthStencil = {1.0f, 0};
+        VkRenderPassBeginInfo RenderPassBegin{};
+        RenderPassBegin.sType = VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO;
+        RenderPassBegin.renderPass = ShadowRenderPass;
+        RenderPassBegin.framebuffer = Pass.ShadowFramebuffer;
+        RenderPassBegin.renderArea.offset = {0, 0};
+        RenderPassBegin.renderArea.extent = {ShadowSize, ShadowSize};
+        RenderPassBegin.clearValueCount = 1;
+        RenderPassBegin.pClearValues = &ClearValue;
+        vkCmdBeginRenderPass(Pass.ShadowCommandBuffer, &RenderPassBegin,
+            VK_SUBPASS_CONTENTS_INLINE);
+
+        VkViewport Viewport{};
+        Viewport.x = 0.0f;
+        Viewport.y = 0.0f;
+        Viewport.width = static_cast<float>(ShadowSize);
+        Viewport.height = static_cast<float>(ShadowSize);
+        Viewport.minDepth = 0.0f;
+        Viewport.maxDepth = 1.0f;
+        const VkRect2D Scissor{{0, 0}, {ShadowSize, ShadowSize}};
+        vkCmdSetViewport(Pass.ShadowCommandBuffer, 0, 1, &Viewport);
+        vkCmdSetScissor(Pass.ShadowCommandBuffer, 0, 1, &Scissor);
+
+        vkCmdBindDescriptorSets(Pass.ShadowCommandBuffer,
+            VK_PIPELINE_BIND_POINT_GRAPHICS, ShadowPipelineLayout,
+            0, 1, &Pass.ShadowDescriptorSet, 0, nullptr);
+
+        vkCmdBindPipeline(Pass.ShadowCommandBuffer,
+            VK_PIPELINE_BIND_POINT_GRAPHICS, ShadowStaticPipeline);
+        for (const StaticBatch& Batch : StaticBatches)
+        {
+            if (Batch.ShadowCount == 0)
+            {
+                continue;
+            }
+            const auto& Mesh = Meshes.at(Batch.Resource);
+            const VkDeviceSize Offset = 0;
+            vkCmdBindVertexBuffers(Pass.ShadowCommandBuffer, 0, 1,
+                &Mesh.VertexBuffer.Handle, &Offset);
+            vkCmdDraw(Pass.ShadowCommandBuffer, Mesh.VertexCount,
+                Batch.ShadowCount, 0, Batch.FirstInstance);
+        }
+
+        vkCmdBindPipeline(Pass.ShadowCommandBuffer,
+            VK_PIPELINE_BIND_POINT_GRAPHICS, ShadowSkinnedPipeline);
+        for (const DrawRecord& Record : DrawRecords)
+        {
+            if (!Record.Skinned || (Record.Draw->MaterialFlags & MaterialFlagCastShadow) == 0)
+            {
+                continue;
+            }
+            const auto& Mesh = Meshes.at(Record.Resource);
+            const VkDeviceSize Offset = 0;
+            vkCmdBindVertexBuffers(Pass.ShadowCommandBuffer, 0, 1,
+                &Mesh.VertexBuffer.Handle, &Offset);
+            vkCmdDraw(Pass.ShadowCommandBuffer, Mesh.VertexCount, 1, 0,
+                Record.InstanceIndex);
+        }
+
+        vkCmdEndRenderPass(Pass.ShadowCommandBuffer);
+        if (!ResultSucceeded(vkEndCommandBuffer(Pass.ShadowCommandBuffer),
+            "shadow command buffer end"))
+        {
+            return false;
+        }
+
+        VkSubmitInfo SubmitInfo{};
+        SubmitInfo.sType = VK_STRUCTURE_TYPE_SUBMIT_INFO;
+        SubmitInfo.commandBufferCount = 1;
+        SubmitInfo.pCommandBuffers = &Pass.ShadowCommandBuffer;
+        if (!ResultSucceeded(vkQueueSubmit(GraphicsQueue, 1, &SubmitInfo,
+            Pass.ShadowFence), "shadow queue submit"))
+        {
+            return false;
+        }
+        const bool Waited = ResultSucceeded(
+            vkWaitForFences(Device, 1, &Pass.ShadowFence, VK_TRUE, UINT64_MAX),
+            "shadow fence wait");
+        const bool Reset = Waited && ResultSucceeded(
+            vkResetFences(Device, 1, &Pass.ShadowFence), "shadow fence reset");
+        return Reset;
     }
 
     void DestroyMesh(Mesh& Value)
@@ -625,6 +1884,18 @@ GpuSceneRenderer_Vulkan::GpuSceneRenderer_Vulkan() :
 GpuSceneRenderer_Vulkan::~GpuSceneRenderer_Vulkan()
 {
     Shutdown();
+}
+
+void GpuSceneRenderer_Vulkan::SetDeviceContext(
+    const RmlUiVulkanDeviceContext* DeviceContext)
+{
+    if (!State || !DeviceContext)
+    {
+        return;
+    }
+    State->GraphicsQueue = DeviceContext->queue_graphics;
+    State->GraphicsQueueFamily = DeviceContext->queue_index_graphics;
+    State->HasGraphicsQueue = State->GraphicsQueue != VK_NULL_HANDLE;
 }
 
 void GpuSceneRenderer_Vulkan::BeginFrame()
@@ -651,6 +1922,18 @@ void GpuSceneRenderer_Vulkan::BeginFrame()
             ++Iterator;
         }
     }
+    for (auto Iterator = State->Textures.begin(); Iterator != State->Textures.end();)
+    {
+        if (State->FrameNumber > Iterator->second.LastUsedFrame + TextureEvictionFrames)
+        {
+            DestroyTextureResource(State->Device, Iterator->second);
+            Iterator = State->Textures.erase(Iterator);
+        }
+        else
+        {
+            ++Iterator;
+        }
+    }
 }
 
 bool GpuSceneRenderer_Vulkan::EnsureMesh(
@@ -661,8 +1944,10 @@ bool GpuSceneRenderer_Vulkan::EnsureMesh(
     {
         return false;
     }
-    if (State->Meshes.contains(Upload->Resource))
+    auto Existing = State->Meshes.find(Upload->Resource);
+    if (Existing != State->Meshes.end())
     {
+        Existing->second.LastUsedFrame = State->FrameNumber;
         return true;
     }
     Impl::Mesh Mesh{};
@@ -677,7 +1962,38 @@ bool GpuSceneRenderer_Vulkan::EnsureMesh(
         static_cast<size_t>(Size));
     Mesh.VertexCount = Upload->VertexCount;
     Mesh.Skinned = Upload->Skinned != 0;
+    Mesh.LastUsedFrame = State->FrameNumber;
     State->Meshes.emplace(Upload->Resource, std::move(Mesh));
+    return true;
+}
+
+bool GpuSceneRenderer_Vulkan::EnsureTexture(
+    const RmlUiVulkanFrameContext& Context, const GpuTextureUpload* Upload)
+{
+    if (!Upload || Upload->Resource.IsZero() || !Upload->Pixels ||
+        Upload->Width == 0 || Upload->Height == 0 ||
+        Upload->Width > MaximumTextureDimension ||
+        Upload->Height > MaximumTextureDimension ||
+        !State->EnsureDevice(Context))
+    {
+        return false;
+    }
+    auto Existing = State->Textures.find(Upload->Resource);
+    if (Existing != State->Textures.end())
+    {
+        Existing->second.LastUsedFrame = State->FrameNumber;
+        return true;
+    }
+    TextureResource Resource{};
+    if (!State->UploadTextureResource(Context, Upload->Pixels,
+        Upload->Width, Upload->Height,
+        static_cast<GpuTextureFormat>(Upload->Format),
+        Upload->WrapU, Upload->WrapV, Upload->Filter,
+        Upload->GenerateMipmaps != 0, Resource))
+    {
+        return false;
+    }
+    State->Textures.emplace(Upload->Resource, Resource);
     return true;
 }
 
@@ -693,74 +2009,10 @@ bool GpuSceneRenderer_Vulkan::Render(
     {
         const GpuSceneDraw& Draw = Frame->Draws[Index];
         if (!State->Meshes.contains(Draw.Resource) ||
-            Draw.SkinMatrixOffset + Draw.SkinMatrixCount >
-                Frame->SkinMatrixCount)
+            Draw.SkinMatrixOffset + Draw.SkinMatrixCount > Frame->SkinMatrixCount)
         {
             return false;
         }
-    }
-
-    std::vector<StaticBatch> StaticBatches;
-    std::unordered_map<GpuResourceId, size_t, ResourceHash> StaticBatchIndices;
-    std::vector<DrawRecord> SkinnedRecords;
-    for (uint32_t Index = 0; Index < Frame->DrawCount; ++Index)
-    {
-        const GpuSceneDraw& Draw = Frame->Draws[Index];
-        const auto& Mesh = State->Meshes.at(Draw.Resource);
-        if (Mesh.Skinned)
-        {
-            SkinnedRecords.push_back({Draw.Resource, &Draw, 0, true});
-            continue;
-        }
-        auto Iterator = StaticBatchIndices.find(Draw.Resource);
-        if (Iterator == StaticBatchIndices.end())
-        {
-            const size_t BatchIndex = StaticBatches.size();
-            StaticBatchIndices.emplace(Draw.Resource, BatchIndex);
-            StaticBatches.push_back({Draw.Resource});
-            Iterator = StaticBatchIndices.find(Draw.Resource);
-        }
-        StaticBatches[Iterator->second].Draws.push_back(&Draw);
-    }
-
-    std::vector<InstanceData> Instances;
-    Instances.reserve(Frame->DrawCount);
-    std::vector<DrawRecord> DrawRecords;
-    DrawRecords.reserve(Frame->DrawCount);
-    const auto AppendInstance = [&](const GpuSceneDraw& Draw,
-        const GpuResourceId& Resource, bool Skinned)
-    {
-        InstanceData Instance{};
-        std::memcpy(Instance.Model, Draw.Model, sizeof(Instance.Model));
-        std::memcpy(Instance.Color, Draw.Color, sizeof(Instance.Color));
-        Instance.BoneOffset = Draw.SkinMatrixOffset;
-        Instance.BoneCount = Draw.SkinMatrixCount;
-        Instance.Flags = Draw.Flags;
-        const uint32_t InstanceIndex = static_cast<uint32_t>(Instances.size());
-        Instances.push_back(Instance);
-        DrawRecords.push_back({Resource, &Draw, InstanceIndex, Skinned});
-    };
-    for (StaticBatch& Batch : StaticBatches)
-    {
-        Batch.FirstInstance = static_cast<uint32_t>(Instances.size());
-        for (const GpuSceneDraw* Draw : Batch.Draws)
-        {
-            AppendInstance(*Draw, Batch.Resource, false);
-        }
-    }
-    for (DrawRecord& Record : SkinnedRecords)
-    {
-        AppendInstance(*Record.Draw, Record.Resource, true);
-    }
-    Impl::PassResources* Pass = State->AcquirePassResources(Context);
-    if (!Pass || !State->UpdateFrameResources(Context, *Pass, *Frame, Instances))
-    {
-        return false;
-    }
-
-    for (DrawRecord& Record : DrawRecords)
-    {
-        State->Meshes.at(Record.Resource).LastUsedFrame = State->FrameNumber;
     }
 
     const int32_t ViewportX = static_cast<int32_t>(Frame->ViewportX);
@@ -774,6 +2026,201 @@ bool GpuSceneRenderer_Vulkan::Render(
     if (!ViewportValid)
     {
         return false;
+    }
+
+    std::vector<StaticBatch> StaticBatches;
+    std::unordered_map<StaticBatchKey, size_t, StaticBatchKeyHash> StaticBatchIndices;
+    std::vector<DrawRecord> SkinnedRecords;
+    for (uint32_t Index = 0; Index < Frame->DrawCount; ++Index)
+    {
+        const GpuSceneDraw& Draw = Frame->Draws[Index];
+        const auto& Mesh = State->Meshes.at(Draw.Resource);
+        const MaterialKey MatKey
+        {
+            Draw.AlbedoTexture,
+            Draw.NormalTexture,
+            Draw.MetallicRoughnessTexture
+        };
+        if (Mesh.Skinned)
+        {
+            SkinnedRecords.push_back({Draw.Resource, MatKey, &Draw, 0, true});
+            continue;
+        }
+        const StaticBatchKey BatchKey{Draw.Resource, MatKey};
+        auto Iterator = StaticBatchIndices.find(BatchKey);
+        if (Iterator == StaticBatchIndices.end())
+        {
+            const size_t BatchIndex = StaticBatches.size();
+            StaticBatchIndices.emplace(BatchKey, BatchIndex);
+            StaticBatches.push_back({Draw.Resource, MatKey, {}, 0, 0});
+            Iterator = StaticBatchIndices.find(BatchKey);
+        }
+        StaticBatches[Iterator->second].Draws.push_back(&Draw);
+    }
+
+    std::vector<InstanceData> Instances;
+    Instances.reserve(Frame->DrawCount);
+    std::vector<DrawRecord> DrawRecords;
+    DrawRecords.reserve(Frame->DrawCount);
+    const auto AppendInstance = [&](const GpuSceneDraw& Draw,
+        const GpuResourceId& Resource, const MaterialKey& MatKey, bool Skinned)
+    {
+        InstanceData Instance{};
+        std::memcpy(Instance.Model, Draw.Model, sizeof(Instance.Model));
+        std::memcpy(Instance.Color, Draw.Color, sizeof(Instance.Color));
+        Instance.Material[0] = Draw.Metallic;
+        Instance.Material[1] = Draw.Roughness;
+        Instance.Material[2] = Draw.NormalScale;
+        Instance.Material[3] = 0.0f;
+        Instance.BoneOffset = Draw.SkinMatrixOffset;
+        Instance.BoneCount = Draw.SkinMatrixCount;
+        Instance.Flags = Draw.Flags;
+        Instance.MaterialFlags = State->ComputeEffectiveMaterialFlags(Draw);
+        const uint32_t InstanceIndex = static_cast<uint32_t>(Instances.size());
+        Instances.push_back(Instance);
+        DrawRecords.push_back({Resource, MatKey, &Draw, InstanceIndex, Skinned});
+    };
+
+    for (StaticBatch& Batch : StaticBatches)
+    {
+        Batch.FirstInstance = static_cast<uint32_t>(Instances.size());
+        Batch.ShadowCount = 0;
+        for (const GpuSceneDraw* Draw : Batch.Draws)
+        {
+            if ((Draw->MaterialFlags & MaterialFlagCastShadow) != 0)
+            {
+                AppendInstance(*Draw, Batch.Resource, Batch.Material, false);
+                ++Batch.ShadowCount;
+            }
+        }
+        for (const GpuSceneDraw* Draw : Batch.Draws)
+        {
+            if ((Draw->MaterialFlags & MaterialFlagCastShadow) == 0)
+            {
+                AppendInstance(*Draw, Batch.Resource, Batch.Material, false);
+            }
+        }
+    }
+    for (DrawRecord& Record : SkinnedRecords)
+    {
+        AppendInstance(*Record.Draw, Record.Resource, Record.Material, true);
+    }
+
+    FrameData Data{};
+    std::memcpy(Data.ViewProjection, Frame->ViewProjection,
+        sizeof(Data.ViewProjection));
+    std::memcpy(Data.ShadowViewProjection, Frame->ShadowViewProjection,
+        sizeof(Data.ShadowViewProjection));
+    std::memcpy(Data.CameraPosition, Frame->CameraPosition,
+        sizeof(Frame->CameraPosition));
+    std::memcpy(Data.SkyRadiance, Frame->SkyRadiance,
+        sizeof(Frame->SkyRadiance));
+    const uint32_t DirCount = (std::min)(Frame->LightCount, MaximumDirectionalLights);
+    const uint32_t PointCount = (std::min)(Frame->PointLightCount, MaximumPointLights);
+    const uint32_t SpotCount = (std::min)(Frame->SpotLightCount, MaximumSpotLights);
+    int32_t ShadowLightIndex = -1;
+    float ShadowBias = 0.0015f;
+    for (uint32_t Index = 0; Index < DirCount; ++Index)
+    {
+        const auto& Light = Frame->Lights[Index];
+        std::memcpy(Data.DirLightDirections[Index], Light.Direction, sizeof(float) * 3);
+        std::memcpy(Data.DirLightRadiances[Index], Light.Radiance, sizeof(float) * 3);
+        if (ShadowLightIndex < 0 && Light.CastShadows != 0)
+        {
+            ShadowLightIndex = static_cast<int32_t>(Index);
+            ShadowBias = Light.ShadowBias;
+        }
+    }
+    for (uint32_t Index = 0; Index < PointCount; ++Index)
+    {
+        const auto& Light = Frame->PointLights[Index];
+        std::memcpy(Data.PointLightPosRange[Index], Light.Position, sizeof(float) * 3);
+        Data.PointLightPosRange[Index][3] = Light.Range;
+        std::memcpy(Data.PointLightRadiances[Index], Light.Radiance, sizeof(float) * 3);
+    }
+    for (uint32_t Index = 0; Index < SpotCount; ++Index)
+    {
+        const auto& Light = Frame->SpotLights[Index];
+        std::memcpy(Data.SpotLightPosRange[Index], Light.Position, sizeof(float) * 3);
+        Data.SpotLightPosRange[Index][3] = Light.Range;
+        std::memcpy(Data.SpotLightDirInner[Index], Light.Direction, sizeof(float) * 3);
+        Data.SpotLightDirInner[Index][3] = Light.InnerConeCos;
+        std::memcpy(Data.SpotLightRadOuter[Index], Light.Radiance, sizeof(float) * 3);
+        Data.SpotLightRadOuter[Index][3] = Light.OuterConeCos;
+    }
+
+    const uint32_t ShadowSize = ClampShadowSize(Frame->ShadowMapSize);
+    bool ShadowActive = Frame->ShadowEnabled != 0 && ShadowLightIndex >= 0;
+    Data.ShadowParams[0] = ShadowActive ? 1.0f : 0.0f;
+    Data.ShadowParams[1] = ShadowBias;
+    Data.ShadowParams[2] = Frame->ShadowNormalBias;
+    Data.ShadowParams[3] = 1.0f / static_cast<float>(ShadowSize);
+    Data.Counts[0] = static_cast<int32_t>(DirCount);
+    Data.Counts[1] = static_cast<int32_t>(PointCount);
+    Data.Counts[2] = static_cast<int32_t>(SpotCount);
+    Data.Counts[3] = ShadowLightIndex;
+
+    Impl::PassResources* Pass = State->AcquirePassResources(Context);
+    if (!Pass)
+    {
+        return false;
+    }
+    VkDeviceSize BoneBytes = 0;
+    VkDeviceSize InstanceBytes = 0;
+    if (!State->UpdatePassBuffersAndShadowDescriptor(Context, *Pass, *Frame,
+        Data, Instances, BoneBytes, InstanceBytes))
+    {
+        return false;
+    }
+
+    if (ShadowActive)
+    {
+        if (!State->RenderShadowPass(*Pass, ShadowSize, StaticBatches, DrawRecords))
+        {
+            ShadowActive = false;
+            Data.ShadowParams[0] = 0.0f;
+            std::memcpy(Pass->FrameBuffer.Mapped, &Data, sizeof(Data));
+        }
+    }
+
+    State->UpdateMainDescriptorSet(*Pass, BoneBytes, InstanceBytes,
+        ShadowActive ? Pass->ShadowView : State->DefaultShadowView);
+
+    Impl::FrameSlot& Slot = State->Frames[Context.frame_slot % FrameSlotCount];
+    std::unordered_map<MaterialKey, VkDescriptorSet, MaterialKeyHash> PassMaterialSets;
+    const auto GetMaterialSet = [&](const MaterialKey& Key) -> VkDescriptorSet
+    {
+        auto Existing = PassMaterialSets.find(Key);
+        if (Existing != PassMaterialSets.end())
+        {
+            return Existing->second;
+        }
+        bool Ignored = false;
+        const auto& Albedo = State->ResolveTexture(Key.Albedo,
+            State->DefaultWhiteTexture, Ignored);
+        const auto& Normal = State->ResolveTexture(Key.Normal,
+            State->DefaultNormalTexture, Ignored);
+        const auto& Mr = State->ResolveTexture(Key.MetallicRoughness,
+            State->DefaultMetallicRoughnessTexture, Ignored);
+        const VkDescriptorSet Set = State->AcquireMaterialDescriptorSet(
+            Slot, Albedo, Normal, Mr);
+        if (Set != VK_NULL_HANDLE)
+        {
+            PassMaterialSets.emplace(Key, Set);
+        }
+        return Set;
+    };
+
+    const MaterialKey DefaultMatKey{};
+    const VkDescriptorSet DefaultMaterialSet = GetMaterialSet(DefaultMatKey);
+    if (DefaultMaterialSet == VK_NULL_HANDLE)
+    {
+        return false;
+    }
+
+    for (DrawRecord& Record : DrawRecords)
+    {
+        State->Meshes.at(Record.Resource).LastUsedFrame = State->FrameNumber;
     }
 
     std::array<VkClearAttachment, 2> ClearAttachments{};
@@ -812,10 +2259,19 @@ bool GpuSceneRenderer_Vulkan::Render(
     const uint32_t FillPass = 0;
     vkCmdPushConstants(Context.command_buffer, State->PipelineLayout,
         VK_SHADER_STAGE_FRAGMENT_BIT, 0, sizeof(FillPass), &FillPass);
+
     vkCmdBindPipeline(Context.command_buffer, VK_PIPELINE_BIND_POINT_GRAPHICS,
         State->StaticPipeline);
     for (const StaticBatch& Batch : StaticBatches)
     {
+        const VkDescriptorSet MatSet = GetMaterialSet(Batch.Material);
+        if (MatSet == VK_NULL_HANDLE)
+        {
+            return false;
+        }
+        vkCmdBindDescriptorSets(Context.command_buffer,
+            VK_PIPELINE_BIND_POINT_GRAPHICS, State->PipelineLayout, 1, 1,
+            &MatSet, 0, nullptr);
         const auto& Mesh = State->Meshes.at(Batch.Resource);
         const VkDeviceSize Offset = 0;
         vkCmdBindVertexBuffers(Context.command_buffer, 0, 1,
@@ -823,6 +2279,7 @@ bool GpuSceneRenderer_Vulkan::Render(
         vkCmdDraw(Context.command_buffer, Mesh.VertexCount,
             static_cast<uint32_t>(Batch.Draws.size()), 0, Batch.FirstInstance);
     }
+
     vkCmdBindPipeline(Context.command_buffer, VK_PIPELINE_BIND_POINT_GRAPHICS,
         State->SkinnedPipeline);
     for (const DrawRecord& Record : DrawRecords)
@@ -831,6 +2288,14 @@ bool GpuSceneRenderer_Vulkan::Render(
         {
             continue;
         }
+        const VkDescriptorSet MatSet = GetMaterialSet(Record.Material);
+        if (MatSet == VK_NULL_HANDLE)
+        {
+            return false;
+        }
+        vkCmdBindDescriptorSets(Context.command_buffer,
+            VK_PIPELINE_BIND_POINT_GRAPHICS, State->PipelineLayout, 1, 1,
+            &MatSet, 0, nullptr);
         const auto& Mesh = State->Meshes.at(Record.Resource);
         const VkDeviceSize Offset = 0;
         vkCmdBindVertexBuffers(Context.command_buffer, 0, 1,
@@ -842,6 +2307,9 @@ bool GpuSceneRenderer_Vulkan::Render(
     const uint32_t SelectionPass = 1;
     vkCmdPushConstants(Context.command_buffer, State->PipelineLayout,
         VK_SHADER_STAGE_FRAGMENT_BIT, 0, sizeof(SelectionPass), &SelectionPass);
+    vkCmdBindDescriptorSets(Context.command_buffer,
+        VK_PIPELINE_BIND_POINT_GRAPHICS, State->PipelineLayout, 1, 1,
+        &DefaultMaterialSet, 0, nullptr);
     for (const DrawRecord& Record : DrawRecords)
     {
         if ((Record.Draw->Flags & 1u) == 0)
@@ -849,8 +2317,9 @@ bool GpuSceneRenderer_Vulkan::Render(
             continue;
         }
         const auto& Mesh = State->Meshes.at(Record.Resource);
-        const VkPipeline Pipeline = Record.Skinned ?
-            State->SkinnedSelectionPipeline : State->StaticSelectionPipeline;
+        const VkPipeline Pipeline = Record.Skinned
+            ? State->SkinnedSelectionPipeline
+            : State->StaticSelectionPipeline;
         vkCmdBindPipeline(Context.command_buffer, VK_PIPELINE_BIND_POINT_GRAPHICS,
             Pipeline);
         const VkDeviceSize Offset = 0;
@@ -878,6 +2347,31 @@ void GpuSceneRenderer_Vulkan::Shutdown()
         State->DestroyMesh(Pair.second);
     }
     State->Meshes.clear();
+    for (auto& Pair : State->Textures)
+    {
+        DestroyTextureResource(State->Device, Pair.second);
+    }
+    State->Textures.clear();
+    DestroyTextureResource(State->Device, State->DefaultWhiteTexture);
+    DestroyTextureResource(State->Device, State->DefaultNormalTexture);
+    DestroyTextureResource(State->Device, State->DefaultMetallicRoughnessTexture);
+    if (State->ShadowSampler)
+    {
+        vkDestroySampler(State->Device, State->ShadowSampler, nullptr);
+    }
+    if (State->DefaultShadowView)
+    {
+        vkDestroyImageView(State->Device, State->DefaultShadowView, nullptr);
+    }
+    if (State->DefaultShadowImage)
+    {
+        vkDestroyImage(State->Device, State->DefaultShadowImage, nullptr);
+    }
+    if (State->DefaultShadowMemory)
+    {
+        vkFreeMemory(State->Device, State->DefaultShadowMemory, nullptr);
+    }
+
     for (auto& Slot : State->Frames)
     {
         for (auto& Pass : Slot.Passes)
@@ -885,10 +2379,35 @@ void GpuSceneRenderer_Vulkan::Shutdown()
             DestroyBuffer(State->Device, Pass.FrameBuffer);
             DestroyBuffer(State->Device, Pass.BoneBuffer);
             DestroyBuffer(State->Device, Pass.InstanceBuffer);
+            State->DestroyPassShadowResources(Pass);
+            if (Pass.ShadowFence)
+            {
+                vkDestroyFence(State->Device, Pass.ShadowFence, nullptr);
+            }
+            if (Pass.ShadowCommandPool)
+            {
+                vkDestroyCommandPool(State->Device, Pass.ShadowCommandPool, nullptr);
+            }
         }
         Slot.Passes.clear();
+        Slot.MaterialSets.clear();
+        Slot.UsedMaterialSets = 0;
     }
+
     State->DestroyPipelines();
+    State->DestroyShadowPipelines();
+    if (State->ShadowRenderPass)
+    {
+        vkDestroyRenderPass(State->Device, State->ShadowRenderPass, nullptr);
+    }
+    if (State->UploadFence)
+    {
+        vkDestroyFence(State->Device, State->UploadFence, nullptr);
+    }
+    if (State->UploadCommandPool)
+    {
+        vkDestroyCommandPool(State->Device, State->UploadCommandPool, nullptr);
+    }
     for (VkDescriptorPool Pool : State->DescriptorPools)
     {
         if (Pool)
@@ -897,17 +2416,36 @@ void GpuSceneRenderer_Vulkan::Shutdown()
         }
     }
     State->DescriptorPools.clear();
+    for (VkDescriptorPool Pool : State->MaterialDescriptorPools)
+    {
+        if (Pool)
+        {
+            vkDestroyDescriptorPool(State->Device, Pool, nullptr);
+        }
+    }
+    State->MaterialDescriptorPools.clear();
     if (State->PipelineLayout)
     {
         vkDestroyPipelineLayout(State->Device, State->PipelineLayout, nullptr);
+    }
+    if (State->ShadowPipelineLayout)
+    {
+        vkDestroyPipelineLayout(State->Device, State->ShadowPipelineLayout, nullptr);
     }
     if (State->DescriptorSetLayout)
     {
         vkDestroyDescriptorSetLayout(State->Device, State->DescriptorSetLayout,
             nullptr);
     }
+    if (State->MaterialDescriptorSetLayout)
+    {
+        vkDestroyDescriptorSetLayout(State->Device,
+            State->MaterialDescriptorSetLayout, nullptr);
+    }
+    if (State->ShadowDescriptorSetLayout)
+    {
+        vkDestroyDescriptorSetLayout(State->Device,
+            State->ShadowDescriptorSetLayout, nullptr);
+    }
     State = std::make_unique<Impl>();
 }
-
-static_assert(sizeof(FrameData) == 608);
-static_assert(sizeof(InstanceData) == 96);

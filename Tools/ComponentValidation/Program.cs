@@ -15,7 +15,7 @@ var cycleRegistry = ComponentRegistry.CreateBuiltin();
 cycleRegistry.Register(new("test.a", 1, typeof(Other), "", false, [typeof(Fault)], [], () => new Other(), _ => new()), "test", "test");
 cycleRegistry.Register(new("test.b", 1, typeof(Fault), "", false, [typeof(Other)], [], () => new Fault(), _ => new()), "test", "test");
 Reject(() => cycleRegistry.ValidateRegistrations(), "dependency cycles rejected before instantiation");
-Check(registry.Types.Count == 23, "built-in and generated project descriptors register");
+Check(registry.Types.Count == 25, "built-in and generated project descriptors register");
 var SkyLightType = registry.Get(typeof(SkyLightComponent));
 var SkyLightDefaults = SkyLightType.CreateDefaultState(registry);
 Check(SkyLightDefaults.Count == 2 &&
@@ -58,6 +58,90 @@ Check(SkyLightPatch.Success && SkyLightAuthoring.IsDirty &&
     Math.Abs(SkyLightDocument.Data.Entities.Single().Components.Last()
         .State["Intensity"]!.GetValue<float>() - 0.4f) < 0.0001f,
     "Sky Light authoring patches participate in revision, dirty, and Undo");
+
+var DirectionalLightType = registry.Get(typeof(DirectionalLightComponent));
+var DirectionalDefaults = DirectionalLightType.CreateDefaultState(registry);
+Check(DirectionalLightType.SchemaVersion == 2 &&
+    DirectionalDefaults["CastShadows"]!.GetValue<bool>() &&
+    Math.Abs(DirectionalDefaults["ShadowBias"]!.GetValue<float>() - 0.0015f) < 0.00001f &&
+    Math.Abs(DirectionalDefaults["ShadowNormalBias"]!.GetValue<float>() - 0.02f) < 0.00001f,
+    "Directional Light schema v2 serializes CastShadows, ShadowBias, and ShadowNormalBias defaults");
+var LegacyDirectionalJson = "{\"schemaVersion\":3,\"kind\":\"world\",\"worldId\":\"dir-mig\",\"name\":\"DirMig\",\"activeCameraId\":null,\"entities\":[{\"entityId\":\"sun\",\"name\":\"Sun\",\"parentId\":null,\"activeSelf\":true,\"components\":[{\"componentId\":\"sun-transform\",\"typeId\":\"engine.transform\",\"schemaVersion\":1,\"enabled\":true,\"state\":{\"Position\":[0,0,0],\"Rotation\":[-45,0,0],\"Scale\":[1,1,1]}},{\"componentId\":\"sun-light\",\"typeId\":\"engine.directional-light\",\"schemaVersion\":1,\"enabled\":true,\"state\":{\"Color\":[1,0.9,0.8,1],\"Intensity\":1.5}}]}]}";
+var MigratedDirectional = SceneData.Parse(LegacyDirectionalJson, registry);
+var MigratedDirComp = MigratedDirectional.Entities.Single().Components.Single(C => C.TypeId == "engine.directional-light");
+Check(MigratedDirComp.SchemaVersion == 2 &&
+    MigratedDirComp.State["CastShadows"]!.GetValue<bool>() &&
+    Math.Abs(MigratedDirComp.State["ShadowBias"]!.GetValue<float>() - 0.0015f) < 0.00001f &&
+    Math.Abs(MigratedDirComp.State["ShadowNormalBias"]!.GetValue<float>() - 0.02f) < 0.00001f,
+    "Directional Light v1 migrates cleanly to v2 with default shadow settings");
+
+var PointLightType = registry.Get(typeof(PointLightComponent));
+var PointDefaults = PointLightType.CreateDefaultState(registry);
+Check(PointLightType.TypeId == "engine.point-light" && PointLightType.SchemaVersion == 1 &&
+    Math.Abs(PointDefaults["Range"]!.GetValue<float>() - 10.0f) < 0.0001f,
+    "Point Light schema v1 registers with default Color, Intensity, and Range");
+Reject(() => registry.ValidateState(PointLightType, new JsonObject
+{
+    ["Color"] = new JsonArray(1, 1, 1, 1),
+    ["Intensity"] = 1.0f,
+    ["Range"] = 0.0f,
+}), "Point Light rejects non-positive range");
+var PointScene = new SceneData
+{
+    Name = "Point Light",
+};
+var PointEnt = PointScene.CreateEntity(registry, "Point");
+var PointRec = PointScene.AddComponent(registry, PointEnt.EntityId, PointLightType.TypeId).Last();
+PointRec.State["Color"] = new JsonArray(1.0f, 0.6f, 0.2f, 1.0f);
+PointRec.State["Intensity"] = 3.5f;
+PointRec.State["Range"] = 14.0f;
+PointScene.Validate(registry);
+Check(SceneData.Parse(PointScene.Serialize(), registry).Serialize() == PointScene.Serialize(),
+    "Point Light non-default state round trips deterministically");
+using (var PointRuntime = new RuntimeWorld(PointScene, registry))
+{
+    var LivePoint = (PointLightComponent)PointRuntime.FindComponent(PointRec.ComponentId)!;
+    Check(Math.Abs(LivePoint.Intensity - 3.5f) < 0.0001f && Math.Abs(LivePoint.Range - 14.0f) < 0.0001f,
+        "Authoring Point Light state reconstructs in Runtime");
+}
+
+var SpotLightType = registry.Get(typeof(SpotLightComponent));
+var SpotDefaults = SpotLightType.CreateDefaultState(registry);
+Check(SpotLightType.TypeId == "engine.spot-light" && SpotLightType.SchemaVersion == 1 &&
+    Math.Abs(SpotDefaults["Range"]!.GetValue<float>() - 15.0f) < 0.0001f &&
+    Math.Abs(SpotDefaults["InnerConeAngle"]!.GetValue<float>() - 20.0f) < 0.0001f &&
+    Math.Abs(SpotDefaults["OuterConeAngle"]!.GetValue<float>() - 35.0f) < 0.0001f,
+    "Spot Light schema v1 registers with default Range and cone angles");
+Reject(() => registry.ValidateState(SpotLightType, new JsonObject
+{
+    ["Color"] = new JsonArray(1, 1, 1, 1),
+    ["Intensity"] = 1.0f,
+    ["Range"] = 10.0f,
+    ["InnerConeAngle"] = 40.0f,
+    ["OuterConeAngle"] = 20.0f,
+}), "Spot Light rejects InnerConeAngle > OuterConeAngle");
+var SpotScene = new SceneData
+{
+    Name = "Spot Light",
+};
+var SpotEnt = SpotScene.CreateEntity(registry, "Spot");
+var SpotRec = SpotScene.AddComponent(registry, SpotEnt.EntityId, SpotLightType.TypeId).Last();
+SpotRec.State["Color"] = new JsonArray(0.3f, 0.7f, 1.0f, 1.0f);
+SpotRec.State["Intensity"] = 4.2f;
+SpotRec.State["Range"] = 20.0f;
+SpotRec.State["InnerConeAngle"] = 12.0f;
+SpotRec.State["OuterConeAngle"] = 28.0f;
+SpotScene.Validate(registry);
+Check(SceneData.Parse(SpotScene.Serialize(), registry).Serialize() == SpotScene.Serialize(),
+    "Spot Light non-default state round trips deterministically");
+using (var SpotRuntime = new RuntimeWorld(SpotScene, registry))
+{
+    var LiveSpot = (SpotLightComponent)SpotRuntime.FindComponent(SpotRec.ComponentId)!;
+    Check(Math.Abs(LiveSpot.Intensity - 4.2f) < 0.0001f &&
+        Math.Abs(LiveSpot.InnerConeAngle - 12.0f) < 0.0001f &&
+        Math.Abs(LiveSpot.OuterConeAngle - 28.0f) < 0.0001f,
+        "Authoring Spot Light state reconstructs in Runtime");
+}
 var probeType = registry.Get(typeof(Probe));
 Check(probeType.CreateDefaultState(registry)["_private"]!.GetValue<int>() == 17, "private field defaults generated without component construction");
 var data = new SceneData { Name = "Validation" };

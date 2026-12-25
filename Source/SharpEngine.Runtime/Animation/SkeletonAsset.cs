@@ -269,7 +269,7 @@ public sealed class SkeletalMeshAsset
         IReadOnlyList<SkeletonBone> bones, IReadOnlyList<AssetVector3> positions,
         IReadOnlyList<int> indices, IReadOnlyList<BoneInfluences> influences,
         string? defaultMaterial = null, string? sourcePath = null,
-        string? sourceSha256 = null)
+        string? sourceSha256 = null, IReadOnlyList<AssetVector2>? Uvs = null)
     {
         AssetId = RequireText(assetId, nameof(assetId));
         Name = RequireText(name, nameof(name));
@@ -281,6 +281,7 @@ public sealed class SkeletalMeshAsset
         DefaultMaterial = string.IsNullOrWhiteSpace(defaultMaterial) ? null : defaultMaterial.Trim();
         SourcePath = string.IsNullOrWhiteSpace(sourcePath) ? null : sourcePath.Trim();
         SourceSha256 = string.IsNullOrWhiteSpace(sourceSha256) ? null : sourceSha256.Trim();
+        this.Uvs = Uvs is null ? null : Array.AsReadOnly(Uvs.ToArray());
         SkeletonAsset.ValidateBones(Bones);
         Validate();
     }
@@ -292,6 +293,10 @@ public sealed class SkeletalMeshAsset
     public IReadOnlyList<AssetVector3> Positions { get; }
     public IReadOnlyList<int> Indices { get; }
     public IReadOnlyList<BoneInfluences> Influences { get; }
+    public IReadOnlyList<AssetVector2>? Uvs
+    {
+        get;
+    }
     public string? DefaultMaterial { get; }
     public string? SourcePath { get; }
     public string? SourceSha256 { get; }
@@ -336,6 +341,10 @@ public sealed class SkeletalMeshAsset
             }).ToArray()),
             ["defaultMaterial"] = DefaultMaterial,
         };
+        if (Uvs is not null)
+        {
+            root["uvs"] = new JsonArray(Uvs.Select(Uv => new JsonArray(Uv.U, Uv.V)).ToArray());
+        }
         if (SourcePath is not null) root["sourcePath"] = SourcePath;
         if (SourceSha256 is not null) root["sourceSha256"] = SourceSha256;
         return root;
@@ -351,7 +360,7 @@ public sealed class SkeletalMeshAsset
                 throw new InvalidDataException("Skeletal mesh root must be an object");
             var required = new[] { "schemaVersion", "kind", "assetId", "name", "skeletonId",
                 "bones", "positions", "indices", "influences" };
-            var optional = new[] { "defaultMaterial", "sourcePath", "sourceSha256" };
+            var optional = new[] { "defaultMaterial", "sourcePath", "sourceSha256", "uvs" };
             if (required.Any(field => !root.ContainsKey(field)) || root.Select(property => property.Key).Any(field =>
                 !required.Contains(field, StringComparer.Ordinal) && !optional.Contains(field, StringComparer.Ordinal)))
                 throw new InvalidDataException("Unexpected or missing fields in skeletal mesh asset");
@@ -371,10 +380,21 @@ public sealed class SkeletalMeshAsset
             {
                 throw new InvalidDataException("Legacy skeletal mesh schema 1 supports at most four influences");
             }
+            AssetVector2[]? Uvs = null;
+            var UvsNode = root["uvs"];
+            if (UvsNode is not null && UvsNode.GetValueKind() != JsonValueKind.Null)
+            {
+                var UvsArray = UvsNode as JsonArray;
+                if (UvsArray is null)
+                {
+                    throw new InvalidDataException("uvs must be an array");
+                }
+                Uvs = UvsArray.Select((Node, Index) => ParseVector2(Node, $"uvs[{Index}]")).ToArray();
+            }
             return new SkeletalMeshAsset(RequiredString(root, "assetId"),
                 RequiredString(root, "name"), RequiredString(root, "skeletonId"), bones,
                 positions, indices, influences, OptionalString(root, "defaultMaterial"),
-                OptionalString(root, "sourcePath"), OptionalString(root, "sourceSha256"));
+                OptionalString(root, "sourcePath"), OptionalString(root, "sourceSha256"), Uvs);
         }
         catch (InvalidDataException) { throw; }
         catch (Exception exception) when (exception is JsonException or
@@ -396,6 +416,17 @@ public sealed class SkeletalMeshAsset
             throw new InvalidDataException($"Skeletal mesh '{AssetId}' has a non-finite position");
         if (Influences.Count != Positions.Count)
             throw new InvalidDataException($"Skeletal mesh '{AssetId}' requires one influence set per vertex");
+        if (Uvs is not null)
+        {
+            if (Uvs.Count != Positions.Count)
+            {
+                throw new InvalidDataException($"Skeletal mesh '{AssetId}' uvs length must match positions count");
+            }
+            if (Uvs.Any(Uv => !float.IsFinite(Uv.U) || !float.IsFinite(Uv.V)))
+            {
+                throw new InvalidDataException($"Skeletal mesh '{AssetId}' has a non-finite UV");
+            }
+        }
         for (var vertex = 0; vertex < Influences.Count; vertex++)
         {
             var influence = Influences[vertex];
@@ -440,6 +471,16 @@ public sealed class SkeletalMeshAsset
     {
         var vector = SkeletonAsset.ParseVector3(node, path);
         return new AssetVector3(vector.X, vector.Y, vector.Z);
+    }
+
+    private static AssetVector2 ParseVector2(JsonNode? Node, string PathValue)
+    {
+        var Values = Node?.AsArray() ?? throw new InvalidDataException($"{PathValue} must be a vector");
+        if (Values.Count != 2)
+        {
+            throw new InvalidDataException($"{PathValue} must have two values");
+        }
+        return new AssetVector2(Number(Values[0], PathValue), Number(Values[1], PathValue));
     }
 
     private static int ParseInt(JsonNode? node, string path) =>

@@ -24,6 +24,7 @@ public:
     virtual void BeginFrame() = 0;
     virtual void SubmitFrame(const RenderFrame* frame) = 0;
     virtual bool EnsureGpuMesh(const GpuMeshUpload*) { return false; }
+    virtual bool EnsureGpuTexture(const GpuTextureUpload*) { return false; }
     virtual bool SubmitGpuScene(const GpuSceneFrame*) { return false; }
     virtual bool SupportsGpuScene() const { return false; }
     virtual void EndFrame() = 0;
