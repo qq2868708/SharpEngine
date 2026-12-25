@@ -1,0 +1,9 @@
+{
+  "schemaVersion": 2,
+  "name": "Patrol Bot",
+  "shader": "Standard",
+  "baseColor": [0.22, 0.70, 0.98, 1.0],
+  "metallic": 0.78,
+  "roughness": 0.26,
+  "normalScale": 1.0
+}

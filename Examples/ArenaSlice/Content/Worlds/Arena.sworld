@@ -1,0 +1,873 @@
+{
+  "schemaVersion": 3,
+  "kind": "world",
+  "worldId": "arena-slice-world",
+  "name": "Arena Vertical Slice",
+  "activeCameraId": "main-camera",
+  "entities": [
+    {
+      "entityId": "main-camera",
+      "name": "Main Camera",
+      "parentId": null,
+      "activeSelf": true,
+      "components": [
+        {
+          "componentId": "main-camera-transform",
+          "typeId": "engine.transform",
+          "schemaVersion": 1,
+          "enabled": true,
+          "state": {
+            "Position": [0, 9.2, 13.8],
+            "Rotation": [-33, 0, 0],
+            "Scale": [1, 1, 1]
+          }
+        },
+        {
+          "componentId": "main-camera-cam",
+          "typeId": "engine.camera",
+          "schemaVersion": 1,
+          "enabled": true,
+          "state": {
+            "FieldOfView": 52,
+            "NearPlane": 0.1,
+            "FarPlane": 120
+          }
+        },
+        {
+          "componentId": "main-camera-audio-listener",
+          "typeId": "engine.audio-listener",
+          "schemaVersion": 1,
+          "enabled": true,
+          "state": {
+            "Volume": 1,
+            "Priority": 10
+          }
+        }
+      ]
+    },
+    {
+      "entityId": "sun-light",
+      "name": "Sun Directional Light",
+      "parentId": null,
+      "activeSelf": true,
+      "components": [
+        {
+          "componentId": "sun-light-transform",
+          "typeId": "engine.transform",
+          "schemaVersion": 1,
+          "enabled": true,
+          "state": {
+            "Position": [0, 10, 0],
+            "Rotation": [-48, -32, 0],
+            "Scale": [1, 1, 1]
+          }
+        },
+        {
+          "componentId": "sun-light-dir",
+          "typeId": "engine.directional-light",
+          "schemaVersion": 2,
+          "enabled": true,
+          "state": {
+            "Color": [1, 0.96, 0.9, 1],
+            "Intensity": 2.2,
+            "CastShadows": true,
+            "ShadowBias": 0.0015,
+            "ShadowNormalBias": 0.02
+          }
+        }
+      ]
+    },
+    {
+      "entityId": "sky-light",
+      "name": "Sky Light",
+      "parentId": null,
+      "activeSelf": true,
+      "components": [
+        {
+          "componentId": "sky-light-transform",
+          "typeId": "engine.transform",
+          "schemaVersion": 1,
+          "enabled": true,
+          "state": {
+            "Position": [0, 0, 0],
+            "Rotation": [0, 0, 0],
+            "Scale": [1, 1, 1]
+          }
+        },
+        {
+          "componentId": "sky-light-comp",
+          "typeId": "engine.sky-light",
+          "schemaVersion": 1,
+          "enabled": true,
+          "state": {
+            "Color": [0.65, 0.78, 1, 1],
+            "Intensity": 0.3
+          }
+        }
+      ]
+    },
+    {
+      "entityId": "warm-point-light",
+      "name": "Warm Point Light",
+      "parentId": null,
+      "activeSelf": true,
+      "components": [
+        {
+          "componentId": "warm-point-light-transform",
+          "typeId": "engine.transform",
+          "schemaVersion": 1,
+          "enabled": true,
+          "state": {
+            "Position": [-3.0, 3.2, -1.5],
+            "Rotation": [0, 0, 0],
+            "Scale": [1, 1, 1]
+          }
+        },
+        {
+          "componentId": "warm-point-light-comp",
+          "typeId": "engine.point-light",
+          "schemaVersion": 1,
+          "enabled": true,
+          "state": {
+            "Color": [1, 0.62, 0.25, 1],
+            "Intensity": 4.5,
+            "Range": 14
+          }
+        }
+      ]
+    },
+    {
+      "entityId": "cool-spot-light",
+      "name": "Cool Spot Light",
+      "parentId": null,
+      "activeSelf": true,
+      "components": [
+        {
+          "componentId": "cool-spot-light-transform",
+          "typeId": "engine.transform",
+          "schemaVersion": 1,
+          "enabled": true,
+          "state": {
+            "Position": [3.2, 5.0, 2.5],
+            "Rotation": [-52, 22, 0],
+            "Scale": [1, 1, 1]
+          }
+        },
+        {
+          "componentId": "cool-spot-light-comp",
+          "typeId": "engine.spot-light",
+          "schemaVersion": 1,
+          "enabled": true,
+          "state": {
+            "Color": [0.3, 0.72, 1, 1],
+            "Intensity": 6.5,
+            "Range": 18,
+            "InnerConeAngle": 18,
+            "OuterConeAngle": 34
+          }
+        }
+      ]
+    },
+    {
+      "entityId": "arena-floor",
+      "name": "Arena Floor",
+      "parentId": null,
+      "activeSelf": true,
+      "components": [
+        {
+          "componentId": "arena-floor-transform",
+          "typeId": "engine.transform",
+          "schemaVersion": 1,
+          "enabled": true,
+          "state": {
+            "Position": [0, -0.25, 0],
+            "Rotation": [0, 0, 0],
+            "Scale": [16, 0.5, 16]
+          }
+        },
+        {
+          "componentId": "arena-floor-mesh",
+          "typeId": "engine.mesh-renderer",
+          "schemaVersion": 1,
+          "enabled": true,
+          "state": {
+            "Mesh": "engine://meshes/cube",
+            "Material": "project://materials/arena-floor",
+            "Color": [1, 1, 1, 1]
+          }
+        },
+        {
+          "componentId": "arena-floor-collider",
+          "typeId": "engine.box-collider",
+          "schemaVersion": 1,
+          "enabled": true,
+          "state": {
+            "Center": [0, 0, 0],
+            "Size": [1, 1, 1],
+            "Layer": 0,
+            "IsTrigger": false,
+            "BlocksNavigation": false
+          }
+        },
+        {
+          "componentId": "arena-floor-rb",
+          "typeId": "engine.rigid-body",
+          "schemaVersion": 1,
+          "enabled": true,
+          "state": {
+            "BodyType": "Static",
+            "Mass": 1,
+            "LinearDamping": 0.05,
+            "AngularDamping": 0.05,
+            "GravityScale": 1,
+            "UseGravity": true,
+            "Restitution": 0.15,
+            "Friction": 0.65,
+            "FreezePositionX": false,
+            "FreezePositionY": false,
+            "FreezePositionZ": false,
+            "FreezeRotationX": false,
+            "FreezeRotationY": false,
+            "FreezeRotationZ": false
+          }
+        }
+      ]
+    },
+    {
+      "entityId": "arena-back-wall",
+      "name": "Arena Back Wall",
+      "parentId": null,
+      "activeSelf": true,
+      "components": [
+        {
+          "componentId": "arena-back-wall-transform",
+          "typeId": "engine.transform",
+          "schemaVersion": 1,
+          "enabled": true,
+          "state": {
+            "Position": [0, 1.25, -7.5],
+            "Rotation": [0, 0, 0],
+            "Scale": [16, 2.5, 0.6]
+          }
+        },
+        {
+          "componentId": "arena-back-wall-mesh",
+          "typeId": "engine.mesh-renderer",
+          "schemaVersion": 1,
+          "enabled": true,
+          "state": {
+            "Mesh": "engine://meshes/cube",
+            "Material": "project://materials/obstacle-wall",
+            "Color": [1, 1, 1, 1]
+          }
+        },
+        {
+          "componentId": "arena-back-wall-collider",
+          "typeId": "engine.box-collider",
+          "schemaVersion": 1,
+          "enabled": true,
+          "state": {
+            "Center": [0, 0, 0],
+            "Size": [1, 1, 1],
+            "Layer": 0,
+            "IsTrigger": false,
+            "BlocksNavigation": true
+          }
+        }
+      ]
+    },
+    {
+      "entityId": "arena-pillar",
+      "name": "Shadow Pillar",
+      "parentId": null,
+      "activeSelf": true,
+      "components": [
+        {
+          "componentId": "arena-pillar-transform",
+          "typeId": "engine.transform",
+          "schemaVersion": 1,
+          "enabled": true,
+          "state": {
+            "Position": [4.2, 1.4, -3.2],
+            "Rotation": [0, 0, 0],
+            "Scale": [1.1, 2.8, 1.1]
+          }
+        },
+        {
+          "componentId": "arena-pillar-mesh",
+          "typeId": "engine.mesh-renderer",
+          "schemaVersion": 1,
+          "enabled": true,
+          "state": {
+            "Mesh": "engine://meshes/cube",
+            "Material": "project://materials/obstacle-wall",
+            "Color": [1, 1, 1, 1]
+          }
+        },
+        {
+          "componentId": "arena-pillar-collider",
+          "typeId": "engine.box-collider",
+          "schemaVersion": 1,
+          "enabled": true,
+          "state": {
+            "Center": [0, 0, 0],
+            "Size": [1, 1, 1],
+            "Layer": 0,
+            "IsTrigger": false,
+            "BlocksNavigation": true
+          }
+        }
+      ]
+    },
+    {
+      "entityId": "arena-ramp",
+      "name": "Physics Ramp",
+      "parentId": null,
+      "activeSelf": true,
+      "components": [
+        {
+          "componentId": "arena-ramp-transform",
+          "typeId": "engine.transform",
+          "schemaVersion": 1,
+          "enabled": true,
+          "state": {
+            "Position": [-2.4, 0.65, 0],
+            "Rotation": [0, 0, -24],
+            "Scale": [4.0, 0.3, 2.4]
+          }
+        },
+        {
+          "componentId": "arena-ramp-mesh",
+          "typeId": "engine.mesh-renderer",
+          "schemaVersion": 1,
+          "enabled": true,
+          "state": {
+            "Mesh": "engine://meshes/cube",
+            "Material": "project://materials/obstacle-wall",
+            "Color": [1, 1, 1, 1]
+          }
+        },
+        {
+          "componentId": "arena-ramp-collider",
+          "typeId": "engine.box-collider",
+          "schemaVersion": 1,
+          "enabled": true,
+          "state": {
+            "Center": [0, 0, 0],
+            "Size": [1, 1, 1],
+            "Layer": 0,
+            "IsTrigger": false,
+            "BlocksNavigation": true
+          }
+        },
+        {
+          "componentId": "arena-ramp-rb",
+          "typeId": "engine.rigid-body",
+          "schemaVersion": 1,
+          "enabled": true,
+          "state": {
+            "BodyType": "Static",
+            "Mass": 1,
+            "LinearDamping": 0.05,
+            "AngularDamping": 0.05,
+            "GravityScale": 1,
+            "UseGravity": true,
+            "Restitution": 0.1,
+            "Friction": 0.05,
+            "FreezePositionX": false,
+            "FreezePositionY": false,
+            "FreezePositionZ": false,
+            "FreezeRotationX": false,
+            "FreezeRotationY": false,
+            "FreezeRotationZ": false
+          }
+        }
+      ]
+    },
+    {
+      "entityId": "physics-crate",
+      "name": "Dynamic Physics Crate",
+      "parentId": null,
+      "activeSelf": true,
+      "components": [
+        {
+          "componentId": "physics-crate-transform",
+          "typeId": "engine.transform",
+          "schemaVersion": 1,
+          "enabled": true,
+          "state": {
+            "Position": [-3.1, 2.2, 0],
+            "Rotation": [0, 0, -24],
+            "Scale": [0.85, 0.85, 0.85]
+          }
+        },
+        {
+          "componentId": "physics-crate-mesh",
+          "typeId": "engine.mesh-renderer",
+          "schemaVersion": 1,
+          "enabled": true,
+          "state": {
+            "Mesh": "engine://meshes/cube",
+            "Material": "project://materials/dynamic-crate",
+            "Color": [1, 1, 1, 1]
+          }
+        },
+        {
+          "componentId": "physics-crate-collider",
+          "typeId": "engine.box-collider",
+          "schemaVersion": 1,
+          "enabled": true,
+          "state": {
+            "Center": [0, 0, 0],
+            "Size": [1, 1, 1],
+            "Layer": 1,
+            "IsTrigger": false,
+            "BlocksNavigation": false
+          }
+        },
+        {
+          "componentId": "physics-crate-rb",
+          "typeId": "engine.rigid-body",
+          "schemaVersion": 1,
+          "enabled": true,
+          "state": {
+            "BodyType": "Dynamic",
+            "Mass": 2,
+            "LinearDamping": 0.08,
+            "AngularDamping": 0.08,
+            "GravityScale": 1,
+            "UseGravity": true,
+            "Restitution": 0.12,
+            "Friction": 0.45,
+            "FreezePositionX": false,
+            "FreezePositionY": false,
+            "FreezePositionZ": true,
+            "FreezeRotationX": true,
+            "FreezeRotationY": true,
+            "FreezeRotationZ": false
+          }
+        },
+        {
+          "componentId": "arena-game-controller",
+          "typeId": "a5e4a101-7c2b-4d9f-8e14-3b6c9d2e5f01",
+          "schemaVersion": 1,
+          "enabled": true,
+          "state": {
+            "GoalEntityId": "goal-zone",
+            "PatrolAgentEntityId": "arena-patrol-bot",
+            "ScoreClip": "project://audio/score-chime",
+            "TargetScore": 1
+          }
+        }
+      ]
+    },
+    {
+      "entityId": "physics-orb",
+      "name": "Dynamic Physics Orb",
+      "parentId": null,
+      "activeSelf": true,
+      "components": [
+        {
+          "componentId": "physics-orb-transform",
+          "typeId": "engine.transform",
+          "schemaVersion": 1,
+          "enabled": true,
+          "state": {
+            "Position": [-1.8, 2.4, -2.6],
+            "Rotation": [0, 0, 0],
+            "Scale": [0.85, 0.85, 0.85]
+          }
+        },
+        {
+          "componentId": "physics-orb-mesh",
+          "typeId": "engine.mesh-renderer",
+          "schemaVersion": 1,
+          "enabled": true,
+          "state": {
+            "Mesh": "engine://meshes/sphere",
+            "Material": "project://materials/dynamic-crate",
+            "Color": [1, 0.88, 0.72, 1]
+          }
+        },
+        {
+          "componentId": "physics-orb-collider",
+          "typeId": "engine.sphere-collider",
+          "schemaVersion": 1,
+          "enabled": true,
+          "state": {
+            "Center": [0, 0, 0],
+            "Radius": 0.5,
+            "Layer": 1,
+            "IsTrigger": false,
+            "BlocksNavigation": false
+          }
+        },
+        {
+          "componentId": "physics-orb-rb",
+          "typeId": "engine.rigid-body",
+          "schemaVersion": 1,
+          "enabled": true,
+          "state": {
+            "BodyType": "Dynamic",
+            "Mass": 1.2,
+            "LinearDamping": 0.02,
+            "AngularDamping": 0.04,
+            "GravityScale": 1,
+            "UseGravity": true,
+            "Restitution": 0.45,
+            "Friction": 0.25,
+            "FreezePositionX": false,
+            "FreezePositionY": false,
+            "FreezePositionZ": false,
+            "FreezeRotationX": false,
+            "FreezeRotationY": false,
+            "FreezeRotationZ": false
+          }
+        }
+      ]
+    },
+    {
+      "entityId": "goal-zone",
+      "name": "Goal Trigger Zone",
+      "parentId": null,
+      "activeSelf": true,
+      "components": [
+        {
+          "componentId": "goal-zone-transform",
+          "typeId": "engine.transform",
+          "schemaVersion": 1,
+          "enabled": true,
+          "state": {
+            "Position": [1.3, 0.75, 0],
+            "Rotation": [0, 0, 0],
+            "Scale": [1, 1, 1]
+          }
+        },
+        {
+          "componentId": "goal-zone-trigger",
+          "typeId": "engine.box-collider",
+          "schemaVersion": 1,
+          "enabled": true,
+          "state": {
+            "Center": [0, 0, 0],
+            "Size": [3.0, 1.5, 3.0],
+            "Layer": 2,
+            "IsTrigger": true,
+            "BlocksNavigation": false
+          }
+        },
+        {
+          "componentId": "goal-zone-audio",
+          "typeId": "engine.audio-source",
+          "schemaVersion": 1,
+          "enabled": true,
+          "state": {
+            "Clip": "project://audio/score-chime",
+            "Bus": "Sfx",
+            "Volume": 0.9,
+            "Pitch": 1,
+            "Loop": false,
+            "PlayOnStart": false,
+            "Spatial": true,
+            "SpatialBlend": 0.5,
+            "MinDistance": 2,
+            "MaxDistance": 35,
+            "Rolloff": "Linear"
+          }
+        }
+      ]
+    },
+    {
+      "entityId": "goal-pad",
+      "name": "Goal Pad Visual",
+      "parentId": null,
+      "activeSelf": true,
+      "components": [
+        {
+          "componentId": "goal-pad-transform",
+          "typeId": "engine.transform",
+          "schemaVersion": 1,
+          "enabled": true,
+          "state": {
+            "Position": [1.3, 0.04, 0],
+            "Rotation": [0, 0, 0],
+            "Scale": [3.0, 0.08, 3.0]
+          }
+        },
+        {
+          "componentId": "goal-pad-mesh",
+          "typeId": "engine.mesh-renderer",
+          "schemaVersion": 1,
+          "enabled": true,
+          "state": {
+            "Mesh": "engine://meshes/cube",
+            "Material": "project://materials/goal-pad",
+            "Color": [1, 1, 1, 1]
+          }
+        }
+      ]
+    },
+    {
+      "entityId": "goal-backstop",
+      "name": "Goal Backstop Curb",
+      "parentId": null,
+      "activeSelf": true,
+      "components": [
+        {
+          "componentId": "goal-backstop-transform",
+          "typeId": "engine.transform",
+          "schemaVersion": 1,
+          "enabled": true,
+          "state": {
+            "Position": [3.0, 0.45, 0],
+            "Rotation": [0, 0, 0],
+            "Scale": [0.35, 0.9, 3.0]
+          }
+        },
+        {
+          "componentId": "goal-backstop-mesh",
+          "typeId": "engine.mesh-renderer",
+          "schemaVersion": 1,
+          "enabled": true,
+          "state": {
+            "Mesh": "engine://meshes/cube",
+            "Material": "project://materials/obstacle-wall",
+            "Color": [1, 1, 1, 1]
+          }
+        },
+        {
+          "componentId": "goal-backstop-collider",
+          "typeId": "engine.box-collider",
+          "schemaVersion": 1,
+          "enabled": true,
+          "state": {
+            "Center": [0, 0, 0],
+            "Size": [1, 1, 1],
+            "Layer": 0,
+            "IsTrigger": false,
+            "BlocksNavigation": true
+          }
+        },
+        {
+          "componentId": "goal-backstop-rb",
+          "typeId": "engine.rigid-body",
+          "schemaVersion": 1,
+          "enabled": true,
+          "state": {
+            "BodyType": "Static",
+            "Mass": 1,
+            "LinearDamping": 0.05,
+            "AngularDamping": 0.05,
+            "GravityScale": 1,
+            "UseGravity": true,
+            "Restitution": 0.1,
+            "Friction": 0.6,
+            "FreezePositionX": false,
+            "FreezePositionY": false,
+            "FreezePositionZ": false,
+            "FreezeRotationX": false,
+            "FreezeRotationY": false,
+            "FreezeRotationZ": false
+          }
+        }
+      ]
+    },
+    {
+      "entityId": "arena-nav-surface",
+      "name": "Arena Nav Surface",
+      "parentId": null,
+      "activeSelf": true,
+      "components": [
+        {
+          "componentId": "arena-nav-surface-transform",
+          "typeId": "engine.transform",
+          "schemaVersion": 1,
+          "enabled": true,
+          "state": {
+            "Position": [0, 0, 0],
+            "Rotation": [0, 0, 0],
+            "Scale": [1, 1, 1]
+          }
+        },
+        {
+          "componentId": "arena-nav-surface-comp",
+          "typeId": "engine.nav-surface",
+          "schemaVersion": 1,
+          "enabled": true,
+          "state": {
+            "Size": [14, 14],
+            "CellSize": 0.5,
+            "ObstacleMask": 1
+          }
+        }
+      ]
+    },
+    {
+      "entityId": "arena-obstacle-wall",
+      "name": "Nav Obstacle Wall",
+      "parentId": null,
+      "activeSelf": true,
+      "components": [
+        {
+          "componentId": "arena-obstacle-wall-transform",
+          "typeId": "engine.transform",
+          "schemaVersion": 1,
+          "enabled": true,
+          "state": {
+            "Position": [0, 1.0, 3.6],
+            "Rotation": [0, 0, 0],
+            "Scale": [1.0, 2.0, 3.0]
+          }
+        },
+        {
+          "componentId": "arena-obstacle-wall-mesh",
+          "typeId": "engine.mesh-renderer",
+          "schemaVersion": 1,
+          "enabled": true,
+          "state": {
+            "Mesh": "engine://meshes/cube",
+            "Material": "project://materials/obstacle-wall",
+            "Color": [1, 1, 1, 1]
+          }
+        },
+        {
+          "componentId": "arena-obstacle-wall-collider",
+          "typeId": "engine.box-collider",
+          "schemaVersion": 1,
+          "enabled": true,
+          "state": {
+            "Center": [0, 0, 0],
+            "Size": [1, 1, 1],
+            "Layer": 0,
+            "IsTrigger": false,
+            "BlocksNavigation": true
+          }
+        },
+        {
+          "componentId": "arena-obstacle-wall-rb",
+          "typeId": "engine.rigid-body",
+          "schemaVersion": 1,
+          "enabled": true,
+          "state": {
+            "BodyType": "Static",
+            "Mass": 1,
+            "LinearDamping": 0.05,
+            "AngularDamping": 0.05,
+            "GravityScale": 1,
+            "UseGravity": true,
+            "Restitution": 0.1,
+            "Friction": 0.5,
+            "FreezePositionX": false,
+            "FreezePositionY": false,
+            "FreezePositionZ": false,
+            "FreezeRotationX": false,
+            "FreezeRotationY": false,
+            "FreezeRotationZ": false
+          }
+        }
+      ]
+    },
+    {
+      "entityId": "arena-patrol-bot",
+      "name": "Patrol Nav Agent",
+      "parentId": null,
+      "activeSelf": true,
+      "components": [
+        {
+          "componentId": "arena-patrol-bot-transform",
+          "typeId": "engine.transform",
+          "schemaVersion": 1,
+          "enabled": true,
+          "state": {
+            "Position": [-4.5, 0, 3.6],
+            "Rotation": [0, 0, 0],
+            "Scale": [1, 1, 1]
+          }
+        },
+        {
+          "componentId": "arena-patrol-bot-nav",
+          "typeId": "engine.nav-agent",
+          "schemaVersion": 1,
+          "enabled": true,
+          "state": {
+            "Surface": "arena-nav-surface-comp",
+            "Radius": 0.4,
+            "Height": 1.8,
+            "Speed": 4.0,
+            "StoppingDistance": 0.25,
+            "Destination": [4.5, 0, 3.6],
+            "HasDestination": true
+          }
+        }
+      ]
+    },
+    {
+      "entityId": "arena-patrol-bot-visual",
+      "name": "Patrol Bot Mesh",
+      "parentId": "arena-patrol-bot",
+      "activeSelf": true,
+      "components": [
+        {
+          "componentId": "arena-patrol-bot-visual-transform",
+          "typeId": "engine.transform",
+          "schemaVersion": 1,
+          "enabled": true,
+          "state": {
+            "Position": [0, 0.9, 0],
+            "Rotation": [0, 0, 0],
+            "Scale": [0.8, 1.8, 0.8]
+          }
+        },
+        {
+          "componentId": "arena-patrol-bot-visual-mesh",
+          "typeId": "engine.mesh-renderer",
+          "schemaVersion": 1,
+          "enabled": true,
+          "state": {
+            "Mesh": "engine://meshes/capsule",
+            "Material": "project://materials/patrol-bot",
+            "Color": [1, 1, 1, 1]
+          }
+        }
+      ]
+    },
+    {
+      "entityId": "arena-ambience",
+      "name": "Arena Ambient Audio",
+      "parentId": null,
+      "activeSelf": true,
+      "components": [
+        {
+          "componentId": "arena-ambience-transform",
+          "typeId": "engine.transform",
+          "schemaVersion": 1,
+          "enabled": true,
+          "state": {
+            "Position": [0, 2, 0],
+            "Rotation": [0, 0, 0],
+            "Scale": [1, 1, 1]
+          }
+        },
+        {
+          "componentId": "arena-ambience-source",
+          "typeId": "engine.audio-source",
+          "schemaVersion": 1,
+          "enabled": true,
+          "state": {
+            "Clip": "project://audio/arena-ambience",
+            "Bus": "Music",
+            "Volume": 0.25,
+            "Pitch": 1,
+            "Loop": true,
+            "PlayOnStart": true,
+            "Spatial": false,
+            "SpatialBlend": 0,
+            "MinDistance": 1,
+            "MaxDistance": 50,
+            "Rolloff": "Linear"
+          }
+        }
+      ]
+    }
+  ]
+}

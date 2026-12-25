@@ -1,0 +1,14 @@
+{
+  "$schema": "https://sharpengine.dev/schemas/texture-v1.json",
+  "schemaVersion": 1,
+  "kind": "texture",
+  "assetId": "project://textures/crate-metallic-roughness",
+  "name": "Crate Metallic Roughness",
+  "sourcePath": "Textures/CrateMetallicRoughness.png",
+  "colorSpace": "Linear",
+  "wrapU": "Repeat",
+  "wrapV": "Repeat",
+  "filter": "Linear",
+  "generateMipmaps": true,
+  "sourceSha256": "6EE163BD2EBD6D74961133CC9BCF80B72DA9DD2CC65B3DAC6E6E950EAC308A0B"
+}

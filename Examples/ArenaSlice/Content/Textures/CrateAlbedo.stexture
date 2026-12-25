@@ -1,0 +1,14 @@
+{
+  "$schema": "https://sharpengine.dev/schemas/texture-v1.json",
+  "schemaVersion": 1,
+  "kind": "texture",
+  "assetId": "project://textures/crate-albedo",
+  "name": "Crate Albedo",
+  "sourcePath": "Textures/CrateAlbedo.png",
+  "colorSpace": "sRGB",
+  "wrapU": "Repeat",
+  "wrapV": "Repeat",
+  "filter": "Linear",
+  "generateMipmaps": true,
+  "sourceSha256": "A2EA531389E3F8ED49BD95FEF52F73D60A8EC512FCEB8D4B22E66EB996148012"
+}

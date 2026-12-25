@@ -1,0 +1,13 @@
+{
+  "$schema": "https://sharpengine.dev/schemas/audio-v1.json",
+  "schemaVersion": 1,
+  "kind": "audio",
+  "assetId": "project://audio/arena-ambience",
+  "name": "Arena Ambience",
+  "sourcePath": "Audio/ArenaAmbience.wav",
+  "defaultBus": "Music",
+  "defaultVolume": 0.25,
+  "defaultLoop": true,
+  "loadMode": "DecompressOnLoad",
+  "sourceSha256": "7E90942BAE9ED4DAE36DCBE545040BC70DAF90276785ACF5978AD809005D2DE1"
+}

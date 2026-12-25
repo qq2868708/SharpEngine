@@ -1,0 +1,14 @@
+{
+  "$schema": "https://sharpengine.dev/schemas/texture-v1.json",
+  "schemaVersion": 1,
+  "kind": "texture",
+  "assetId": "project://textures/arena-floor-normal",
+  "name": "Arena Floor Normal",
+  "sourcePath": "Textures/ArenaFloorNormal.png",
+  "colorSpace": "Linear",
+  "wrapU": "Repeat",
+  "wrapV": "Repeat",
+  "filter": "Linear",
+  "generateMipmaps": true,
+  "sourceSha256": "E607C68DD78CF997C8FC1041ED0EACD12F758FCFF490B721FAFB504BA9CF4A7F"
+}

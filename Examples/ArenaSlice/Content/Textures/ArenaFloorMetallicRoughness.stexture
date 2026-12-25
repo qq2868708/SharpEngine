@@ -1,0 +1,14 @@
+{
+  "$schema": "https://sharpengine.dev/schemas/texture-v1.json",
+  "schemaVersion": 1,
+  "kind": "texture",
+  "assetId": "project://textures/arena-floor-metallic-roughness",
+  "name": "Arena Floor Metallic Roughness",
+  "sourcePath": "Textures/ArenaFloorMetallicRoughness.png",
+  "colorSpace": "Linear",
+  "wrapU": "Repeat",
+  "wrapV": "Repeat",
+  "filter": "Linear",
+  "generateMipmaps": true,
+  "sourceSha256": "042F6A21AE6532C4C33AA3CB2C221D8E7ECE71086E71ADF58ECC51201D178EED"
+}

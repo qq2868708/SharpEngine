@@ -1,0 +1,142 @@
+{
+  "$schema": "https://sharpengine.dev/schemas/assets-v2.json",
+  "schemaVersion": 2,
+  "assets": [
+    {
+      "id": "worlds/arena",
+      "type": "World",
+      "name": "Arena World",
+      "path": "Worlds/Arena.sworld",
+      "importer": "SharpEngine.WorldJson",
+      "tags": ["world", "vertical-slice"]
+    },
+    {
+      "id": "textures/arena-floor-albedo",
+      "type": "Texture",
+      "name": "Arena Floor Albedo",
+      "path": "Textures/ArenaFloorAlbedo.stexture",
+      "importer": "SharpEngine.TextureJson",
+      "tags": ["texture", "pbr", "albedo"]
+    },
+    {
+      "id": "textures/arena-floor-normal",
+      "type": "Texture",
+      "name": "Arena Floor Normal",
+      "path": "Textures/ArenaFloorNormal.stexture",
+      "importer": "SharpEngine.TextureJson",
+      "tags": ["texture", "pbr", "normal"]
+    },
+    {
+      "id": "textures/arena-floor-metallic-roughness",
+      "type": "Texture",
+      "name": "Arena Floor Metallic Roughness",
+      "path": "Textures/ArenaFloorMetallicRoughness.stexture",
+      "importer": "SharpEngine.TextureJson",
+      "tags": ["texture", "pbr", "metallic-roughness"]
+    },
+    {
+      "id": "textures/crate-albedo",
+      "type": "Texture",
+      "name": "Crate Albedo",
+      "path": "Textures/CrateAlbedo.stexture",
+      "importer": "SharpEngine.TextureJson",
+      "tags": ["texture", "pbr", "albedo"]
+    },
+    {
+      "id": "textures/crate-normal",
+      "type": "Texture",
+      "name": "Crate Normal",
+      "path": "Textures/CrateNormal.stexture",
+      "importer": "SharpEngine.TextureJson",
+      "tags": ["texture", "pbr", "normal"]
+    },
+    {
+      "id": "textures/crate-metallic-roughness",
+      "type": "Texture",
+      "name": "Crate Metallic Roughness",
+      "path": "Textures/CrateMetallicRoughness.stexture",
+      "importer": "SharpEngine.TextureJson",
+      "tags": ["texture", "pbr", "metallic-roughness"]
+    },
+    {
+      "id": "materials/arena-floor",
+      "type": "Material",
+      "name": "Arena Floor Material",
+      "path": "Materials/ArenaFloor.smaterial",
+      "importer": "SharpEngine.MaterialJson",
+      "tags": ["material", "pbr"]
+    },
+    {
+      "id": "materials/obstacle-wall",
+      "type": "Material",
+      "name": "Obstacle Wall Material",
+      "path": "Materials/ObstacleWall.smaterial",
+      "importer": "SharpEngine.MaterialJson",
+      "tags": ["material", "pbr"]
+    },
+    {
+      "id": "materials/dynamic-crate",
+      "type": "Material",
+      "name": "Dynamic Crate Material",
+      "path": "Materials/DynamicCrate.smaterial",
+      "importer": "SharpEngine.MaterialJson",
+      "tags": ["material", "pbr"]
+    },
+    {
+      "id": "materials/goal-pad",
+      "type": "Material",
+      "name": "Goal Pad Material",
+      "path": "Materials/GoalPad.smaterial",
+      "importer": "SharpEngine.MaterialJson",
+      "tags": ["material", "pbr"]
+    },
+    {
+      "id": "materials/patrol-bot",
+      "type": "Material",
+      "name": "Patrol Bot Material",
+      "path": "Materials/PatrolBot.smaterial",
+      "importer": "SharpEngine.MaterialJson",
+      "tags": ["material", "pbr"]
+    },
+    {
+      "id": "audio/score-chime",
+      "type": "Audio",
+      "name": "Score Chime",
+      "path": "Audio/ScoreChime.saudio",
+      "importer": "SharpEngine.AudioJson",
+      "tags": ["audio", "sfx"]
+    },
+    {
+      "id": "audio/arena-ambience",
+      "type": "Audio",
+      "name": "Arena Ambience",
+      "path": "Audio/ArenaAmbience.saudio",
+      "importer": "SharpEngine.AudioJson",
+      "tags": ["audio", "music"]
+    },
+    {
+      "id": "ui/arena-theme",
+      "type": "UiTheme",
+      "name": "Arena HUD Theme",
+      "path": "UI/ArenaHud.suitheme",
+      "importer": "SharpEngine.UiThemeJson",
+      "tags": ["ui", "theme"]
+    },
+    {
+      "id": "ui/arena-style",
+      "type": "UiStyle",
+      "name": "Arena HUD Styles",
+      "path": "UI/ArenaHud.suistyle",
+      "importer": "SharpEngine.UiStyleJson",
+      "tags": ["ui", "style"]
+    },
+    {
+      "id": "ui/arena-hud",
+      "type": "UiDocument",
+      "name": "Arena HUD",
+      "path": "UI/ArenaHud.sui",
+      "importer": "SharpEngine.UiDocumentJson",
+      "tags": ["ui", "hud"]
+    }
+  ]
+}

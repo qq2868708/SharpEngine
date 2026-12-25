@@ -1,0 +1,9 @@
+{
+  "schemaVersion": 2,
+  "name": "Goal Pad",
+  "shader": "Standard",
+  "baseColor": [0.18, 0.86, 0.48, 1.0],
+  "metallic": 0.3,
+  "roughness": 0.3,
+  "normalScale": 1.0
+}

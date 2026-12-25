@@ -281,3 +281,15 @@ dotnet run --project Saved/Validation/ArchitectureReview/ArchitectureReview.cspr
 5. 把 Cook 作为单独的交付闭环推进。
 
 以上为修复前的审查建议。前三项的本轮实现、验证及手册更新见本文开头“修复跟进”；性能和 Cook 工作尚未实施。
+
+## 后续演进跟进（阶段 1–5 路线图收口）
+
+在 A-01 / A-02 / A-03 边界修复之后，第四节记录的四项中长期架构风险与路线图交付已陆续落地：
+
+| 原审查风险 / 路线图项 | 落地结果 |
+| --- | --- |
+| 风险 1：通用视口 GPU 能力协商 | `Viewport3D` 已通过 `IViewport3DContent.TryRenderGpu` / `IViewport3DHost.SupportsGpuScene` 接入 Retained GPU Scene 并在无 GPU 后端自动 CPU 回退，保持零 World 依赖。 |
+| 风险 2：全量 dirty / 快照 / 复制开销 | 已完成 `WorldAuthoringSession.IsDirty` 缓存、实体/组件索引优化以及 Dedicated Server 单帧共享 `PreparedReplicationFrame` 差分复制。 |
+| 风险 4：Cook 与独立打包闭环 | 已完成 `Tools/ProjectCook` 传递依赖闭包收集、确定性 `cook-manifest.json` 与独立 `Game` / `Server` 分发包校验。 |
+| 阶段 1–4 核心能力建设 | 已依次完成渲染管线升级（`.stexture`/PBR/2048² PCF 阴影/多光源）、编辑器核心面板与 Project Browser 纯 C# 保留态 UI 迁移（Game 彻底移除 RmlUi）、运行时音频（`.saudio`/5 总线混音器/`waveOut`）与确定性刚体物理及接触事件系统。 |
+| 风险 3：`RuntimeWorld` 领域执行器边界重构（阶段 5） | 已在 `Source/SharpEngine.Runtime/Components/Domains/` 下抽取内部契约 `IRuntimeWorldDomainExecutor` 与 `IRuntimeWorldDomainHost`，将控制（`ControlDomainExecutor`）、导航（`NavigationDomainExecutor`）、物理（`PhysicsDomainExecutor`）、动画/移动（`AnimationMovementDomainExecutor`）与音频（`AudioDomainExecutor`）的执行与瞬态状态封装于引擎固定阶段之后。世界身份、固定阶段顺序、延迟结构变更队列与 `RuntimeFrame` 发布继续由 `RuntimeWorld` 独占，未引入用户可重排的第二套调度系统；全部公开 API、序列化契约与确定性结果保持不变。 |

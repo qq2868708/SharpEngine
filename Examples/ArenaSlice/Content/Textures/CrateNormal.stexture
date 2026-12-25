@@ -1,0 +1,14 @@
+{
+  "$schema": "https://sharpengine.dev/schemas/texture-v1.json",
+  "schemaVersion": 1,
+  "kind": "texture",
+  "assetId": "project://textures/crate-normal",
+  "name": "Crate Normal",
+  "sourcePath": "Textures/CrateNormal.png",
+  "colorSpace": "Linear",
+  "wrapU": "Repeat",
+  "wrapV": "Repeat",
+  "filter": "Linear",
+  "generateMipmaps": true,
+  "sourceSha256": "33AC7AD5A0BBE9B883762A5542A6A7D5CFD71C5634C819EA9E009E69245D8F17"
+}

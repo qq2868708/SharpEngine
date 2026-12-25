@@ -60,3 +60,40 @@ MaterialPreviewContent → 直接挂接同一个 Viewport3D（支持 GPU 与 CPU
 ## 通用树与基础类型编辑
 
 树投影/节点呈现与基础类型编辑属于 UI 基础层，不依赖 World、Socket 或资产编辑器。各功能只适配自己的数据、权限和事务。Transform 必须组合 Vector/Rotator/Vector，不复制三组输入实现；树节点复用同一 RML/RCSS 与独立使用状态。入口见 [通用控件](CommonEditorControls.md)。
+
+## RuntimeWorld 固定阶段与领域执行器边界
+
+`RuntimeWorld` 是运行时模拟的唯一生命周期与提交边界所有者，核心职责保持完全由引擎掌握：
+
+- 世界身份与运行上下文（`WorldId`、`Revision`、`Registry`、`Assets`、`Subsystems`、线程检查）。
+- 延迟结构变更队列与边界排空（`Schedule`、`Boundary`、`CreateEntity`/`Instantiate`/`AddComponent`/`RemoveComponent`/`DestroyEntity`/`Patch`/`Reparent`）。
+- 引擎固定阶段调度（`Initialize`/`Enable`/`Start` → `Subsystems.Update` → `FixedUpdate` → `Update` → `Evaluate` → `LateUpdate` → `PrepareRender` → `Disable`/`Uninitialize`）与不可变帧发布（`Publish` → `RuntimeFrame`）。
+
+具体领域的瞬态运行状态与阶段执行封装在内部契约 `IRuntimeWorldDomainExecutor` 与受限宿主视图 `IRuntimeWorldDomainHost`（`Source/SharpEngine.Runtime/Components/Domains/`）之后，由 `RuntimeWorld` 按固定引擎顺序驱动，不对外暴露可由项目任意重排的第二套调度系统：
+
+```text
+RuntimeWorld（引擎固定阶段、结构变更队列、RuntimeFrame 发布）
+  └── 有序内部领域执行器（IRuntimeWorldDomainExecutor[]）
+        1. ControlDomainExecutor            → 玩家控制器仲裁、输入清理、活跃相机解析
+        2. NavigationDomainExecutor         → 碰撞/导航快照、固定步长寻路、权威驱动位置同步
+        3. PhysicsDomainExecutor            → 刚体固定步长求解、深度序 Transform 回写、碰撞/触发器事件派发
+        4. AnimationMovementDomainExecutor  → 移动权威仲裁、动画采样、Root Motion 与意图移动提交
+        5. AudioDomainExecutor              → 世界级声部追踪、监听者解析、音源同步与释放清理
+```
+
+固定阶段映射如下：
+
+- `OnWorldInitialized`：世界构造并排空初始 `Boundary` 后、首次 `Publish` 前（`AudioDomainExecutor` 同步初始监听者与声部）。
+- `OnFixedPostUpdate`：每次固定步长 `FixedUpdate` + `Boundary` 后、步末 `Boundary` 前（依次执行 `NavigationDomainExecutor`、`PhysicsDomainExecutor`）。
+- `OnPostEvaluate` → `OnPostFinalize`：`Evaluate` + `Boundary` 后、`LateUpdate` 前，位于引擎 phase 边界内（依次执行 `AnimationMovementDomainExecutor` 终结动画与移动、`NavigationDomainExecutor` 同步权威驱动导航位置）。
+- `OnPostLateUpdate`：`LateUpdate` + `Boundary` 后、`Publish` 前（`AudioDomainExecutor` 按最终位姿同步监听者与音源）。
+- `OnDispose`：世界销毁移除实体并取消待决变更后、`Subsystems.Dispose` 前（各执行器释放自身运行态缓存与持有声部）。
+
+执行器之间不直接相互引用：跨领域只读能力（如活跃玩家控制器、实体查询、场景快照、去重诊断与 `RunInPhase` 守卫）统一经 `IRuntimeWorldDomainHost` 访问，单 Transform 写入者与公开 `RuntimeWorld` API 保持完全不变。
+
+维护入口：
+
+- `Source/SharpEngine.Runtime/Components/RuntimeWorld.cs`：核心生命周期、固定阶段、变更队列、帧发布与宿主适配器。
+- `Source/SharpEngine.Runtime/Components/Domains/RuntimeWorldDomainContracts.cs`：`IRuntimeWorldDomainExecutor`、`IRuntimeWorldDomainHost`、`RuntimeWorldDomainContext`。
+- `Source/SharpEngine.Runtime/Components/Domains/{Control,Navigation,Physics,AnimationMovement,Audio}DomainExecutor.cs`：五个领域执行器实现。
+- `Source/SharpEngine.Runtime/Components/RuntimeWorld.{Animation,Spatial,Physics,Audio}.cs`：保留公开与内部桥接门面。

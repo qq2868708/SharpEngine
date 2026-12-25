@@ -1,0 +1,12 @@
+{
+  "schemaVersion": 2,
+  "name": "Dynamic Crate",
+  "shader": "Standard",
+  "baseColor": [1.0, 1.0, 1.0, 1.0],
+  "metallic": 0.55,
+  "roughness": 0.42,
+  "albedoMap": "project://textures/crate-albedo",
+  "normalMap": "project://textures/crate-normal",
+  "metallicRoughnessMap": "project://textures/crate-metallic-roughness",
+  "normalScale": 1.25
+}

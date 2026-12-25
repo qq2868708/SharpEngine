@@ -1,0 +1,179 @@
+{
+  "$schema": "https://sharpengine.dev/schemas/ui-document-v2.json",
+  "schemaVersion": 2,
+  "name": "Arena HUD",
+  "referenceSize": {
+    "width": 1280,
+    "height": 720
+  },
+  "theme": "project://ui/arena-theme",
+  "styles": [
+    "project://ui/arena-style"
+  ],
+  "viewModelContract": "arena.hud@1",
+  "designSamples": {
+    "Default": {
+      "title": "ARENA VERTICAL SLICE",
+      "scoreText": "Score: 0",
+      "physicsStatus": "Physics: 2 dynamic | 0 hits",
+      "navStatus": "AI Nav: Moving (8.5m)",
+      "audioStatus": "Audio: 1 voices | Chime x0",
+      "goalProgress": 0.0
+    },
+    "Scored": {
+      "title": "ARENA VERTICAL SLICE",
+      "scoreText": "Score: 1",
+      "physicsStatus": "Physics: 2 dynamic | 2 hits",
+      "navStatus": "AI Nav: Arrived (0.0m)",
+      "audioStatus": "Audio: 2 voices | Chime x1",
+      "goalProgress": 100.0
+    }
+  },
+  "root": {
+    "id": "arena-hud-overlay",
+    "type": "Overlay",
+    "name": "ArenaHudOverlay",
+    "slot": {
+      "widthMode": "Fill",
+      "heightMode": "Fill"
+    },
+    "children": [
+      {
+        "id": "arena-hud-panel",
+        "type": "Panel",
+        "name": "ArenaHudPanel",
+        "styleId": "arena-hud-card",
+        "slot": {
+          "widthMode": "Fixed",
+          "width": 360,
+          "heightMode": "Auto",
+          "horizontalAlignment": "Start",
+          "verticalAlignment": "Start",
+          "margin": [20, 20, 20, 20]
+        },
+        "children": [
+          {
+            "id": "arena-hud-stack",
+            "type": "VerticalStack",
+            "name": "ArenaHudStack",
+            "props": {
+              "gap": 8
+            },
+            "children": [
+              {
+                "id": "hud-title-text",
+                "type": "Text",
+                "name": "HudTitle",
+                "styleId": "arena-hud-title",
+                "props": {
+                  "text": "ARENA VERTICAL SLICE"
+                },
+                "bindings": {
+                  "text": {
+                    "path": "title",
+                    "mode": "OneWay"
+                  }
+                }
+              },
+              {
+                "id": "hud-score-text",
+                "type": "Text",
+                "name": "HudScore",
+                "styleId": "arena-hud-score",
+                "props": {
+                  "text": "Score: 0"
+                },
+                "bindings": {
+                  "text": {
+                    "path": "scoreText",
+                    "mode": "OneWay"
+                  }
+                }
+              },
+              {
+                "id": "hud-goal-progress",
+                "type": "ProgressBar",
+                "name": "GoalProgress",
+                "styleId": "arena-hud-progress",
+                "slot": {
+                  "widthMode": "Fill",
+                  "heightMode": "Fixed",
+                  "height": 16
+                },
+                "props": {
+                  "min": 0,
+                  "max": 100,
+                  "value": 0,
+                  "showPercentage": true
+                },
+                "bindings": {
+                  "value": {
+                    "path": "goalProgress",
+                    "mode": "OneWay"
+                  }
+                }
+              },
+              {
+                "id": "hud-physics-text",
+                "type": "Text",
+                "name": "PhysicsStatus",
+                "styleId": "arena-hud-metric",
+                "props": {
+                  "text": "Physics: Initializing"
+                },
+                "bindings": {
+                  "text": {
+                    "path": "physicsStatus",
+                    "mode": "OneWay"
+                  }
+                }
+              },
+              {
+                "id": "hud-nav-text",
+                "type": "Text",
+                "name": "NavStatus",
+                "styleId": "arena-hud-metric",
+                "props": {
+                  "text": "AI Nav: Initializing"
+                },
+                "bindings": {
+                  "text": {
+                    "path": "navStatus",
+                    "mode": "OneWay"
+                  }
+                }
+              },
+              {
+                "id": "hud-audio-text",
+                "type": "Text",
+                "name": "AudioStatus",
+                "styleId": "arena-hud-metric",
+                "props": {
+                  "text": "Audio: Standby"
+                },
+                "bindings": {
+                  "text": {
+                    "path": "audioStatus",
+                    "mode": "OneWay"
+                  }
+                }
+              },
+              {
+                "id": "hud-reset-button",
+                "type": "Button",
+                "name": "ResetScoreButton",
+                "styleId": "arena-hud-button",
+                "props": {
+                  "text": "Reset Score"
+                },
+                "command": {
+                  "name": "resetScore"
+                }
+              }
+            ]
+          }
+        ]
+      }
+    ]
+  }
+}

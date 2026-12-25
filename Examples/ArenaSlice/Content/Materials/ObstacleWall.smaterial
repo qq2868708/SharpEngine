@@ -1,0 +1,12 @@
+{
+  "schemaVersion": 2,
+  "name": "Obstacle Wall",
+  "shader": "Standard",
+  "baseColor": [0.48, 0.56, 0.68, 1.0],
+  "metallic": 0.4,
+  "roughness": 0.45,
+  "albedoMap": "project://textures/arena-floor-albedo",
+  "normalMap": "project://textures/arena-floor-normal",
+  "metallicRoughnessMap": "project://textures/arena-floor-metallic-roughness",
+  "normalScale": 1.2
+}

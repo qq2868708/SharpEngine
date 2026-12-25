@@ -1,4 +1,6 @@
 using System.Text.Json.Nodes;
+using SharpEngine.Audio;
+using SharpEngine.Components.Domains;
 using SharpEngine.Logging;
 using SharpEngine.Subsystems;
 
@@ -16,6 +18,13 @@ public sealed partial class RuntimeWorld : IDisposable
     private SceneData _snapshot;
     private RuntimeFrame PublishedFrame = null!;
     private readonly bool OwnsInstance;
+    private readonly IRuntimeWorldDomainHost DomainHost;
+    private readonly ControlDomainExecutor ControlDomain;
+    private readonly NavigationDomainExecutor NavigationDomain;
+    private readonly PhysicsDomainExecutor PhysicsDomain;
+    private readonly AnimationMovementDomainExecutor AnimationMovementDomain;
+    private readonly AudioDomainExecutor AudioDomain;
+    private readonly IRuntimeWorldDomainExecutor[] DomainExecutors;
     public RuntimeInstance Instance
     {
         get;
@@ -49,26 +58,14 @@ public sealed partial class RuntimeWorld : IDisposable
         get
         {
             CheckThread();
-            return _entities.Values.Where(Entity => Entity.ActiveInHierarchy)
-                .SelectMany(Entity => Entity.GetComponents<PlayerControllerComponent>())
-                .Where(Controller => Controller.IsAlive && Controller.EffectiveEnabled &&
-                    Controller.ControlledEntity is not null && Controller.ControlledEntity.IsAlive &&
-                    Controller.ControlledEntity.ActiveInHierarchy &&
-                    Controller.ControlledEntity.GetComponent<ControllableComponent>() is
-                        { ControlEnabled: true, EffectiveEnabled: true })
-                .OrderByDescending(Controller => Controller.Priority)
-                .ThenBy(Controller => Controller.ComponentId, StringComparer.Ordinal)
-                .FirstOrDefault();
+            return ControlDomain.ResolveLocalPlayerController();
         }
     }
 
     public void ClearPlayerInput()
     {
         CheckThread();
-        foreach (var Controller in _entities.Values.SelectMany(Entity => Entity.GetComponents<PlayerControllerComponent>()))
-        {
-            Controller.ClearPlayerInput();
-        }
+        ControlDomain.ClearPlayerInput();
     }
     public SharpEntity? FindEntity(string id) { return _entities.GetValueOrDefault(id); }
     public SharpComponent? FindComponent(string id) { return ComponentsById.GetValueOrDefault(id); }
@@ -84,13 +81,27 @@ public sealed partial class RuntimeWorld : IDisposable
         OwnsInstance = Instance is null;
         this.Instance = Instance ?? new RuntimeInstance(this.Assets);
         this.Instance.Attach(this);
+        DomainHost = new RuntimeWorldDomainHostAdapter(this);
+        ControlDomain = new ControlDomainExecutor(DomainHost);
+        NavigationDomain = new NavigationDomainExecutor(DomainHost);
+        PhysicsDomain = new PhysicsDomainExecutor(DomainHost);
+        AnimationMovementDomain = new AnimationMovementDomainExecutor(DomainHost);
+        AudioDomain = new AudioDomainExecutor(DomainHost);
+        DomainExecutors =
+        [
+            ControlDomain,
+            NavigationDomain,
+            PhysicsDomain,
+            AnimationMovementDomain,
+            AudioDomain,
+        ];
         try
         {
             _inPhase = true;
             Subsystems = new(this.Instance.Engine.Registry, SubsystemScope.World, this, this.Instance.Subsystems);
             CreateBatch(Scene.Entities);
             Boundary();
-            SyncAudio();
+            RunDomainInitialized();
             Publish();
             this.Instance.Commit();
         }
@@ -326,27 +337,25 @@ public sealed partial class RuntimeWorld : IDisposable
             _fixedTime -= FixedIntervalSeconds;
             Phase("FixedUpdate", Active(), FixedDeltaSeconds);
             Boundary();
-            AdvanceNavigation(FixedDeltaSeconds, Active().OfType<NavAgentComponent>());
-            StepPhysics(FixedDeltaSeconds, Active());
+            var FixedContext = new RuntimeWorldDomainContext(FixedDeltaSeconds, Active().ToArray());
+            RunDomainFixedPostUpdate(in FixedContext);
             Boundary();
         }
         Phase("Update", Active(), DeltaSeconds);
         Boundary();
         Phase("Evaluate", Active(), DeltaSeconds);
         Boundary();
-        _inPhase = true;
-        try
+        RunInPhase(() =>
         {
-            FinalizeAnimationAndMovement(DeltaSeconds, Active().ToArray());
-        }
-        finally
-        {
-            _inPhase = false;
-        }
+            var FinalizeContext = new RuntimeWorldDomainContext(DeltaSeconds, Active().ToArray());
+            RunDomainPostEvaluate(in FinalizeContext);
+            RunDomainPostFinalize(in FinalizeContext);
+        });
         Boundary();
         Phase("LateUpdate", Active(), DeltaSeconds);
         Boundary();
-        SyncAudio();
+        var PostLateContext = new RuntimeWorldDomainContext(DeltaSeconds, Active().ToArray());
+        RunDomainPostLateUpdate(in PostLateContext);
         Publish();
     }
     public void Step() => Tick(FixedDeltaSeconds);
@@ -374,12 +383,13 @@ public sealed partial class RuntimeWorld : IDisposable
     }
     private SceneData Capture()
     {
-        var PlayerCamera = LocalPlayerController?.ViewCamera;
-        var ActiveCameraId = PlayerCamera is not null && PlayerCamera.IsAlive &&
-            PlayerCamera.Enabled && PlayerCamera.Entity.ActiveInHierarchy
-            ? PlayerCamera.Entity.EntityId : _identity.ActiveCameraId;
-        var result = new SceneData { WorldId = _identity.WorldId, Name = _identity.Name,
-            ActiveCameraId = FindEntity(ActiveCameraId ?? "") is null ? null : ActiveCameraId };
+        var ActiveCameraId = ControlDomain.ResolveActiveCameraId(_identity.ActiveCameraId);
+        var result = new SceneData
+        {
+            WorldId = _identity.WorldId,
+            Name = _identity.Name,
+            ActiveCameraId = FindEntity(ActiveCameraId ?? "") is null ? null : ActiveCameraId,
+        };
         foreach (var entity in _entities.Values)
         {
             var record = new EntityRecord { EntityId = entity.EntityId, Name = entity.Name, ParentId = entity.Parent?.EntityId, ActiveSelf = entity.ActiveSelf };
@@ -462,8 +472,7 @@ public sealed partial class RuntimeWorld : IDisposable
             {
                 Pending.Cancel();
             }
-            ClearPhysicsState();
-            StopOwnedAudioVoices();
+            RunDomainDispose();
             Subsystems?.Dispose();
             _disposed = true;
             _draining = false;
@@ -472,6 +481,156 @@ public sealed partial class RuntimeWorld : IDisposable
             {
                 Instance.Dispose();
             }
+        }
+    }
+
+    private void RunInPhase(Action Action)
+    {
+        var PreviousInPhase = _inPhase;
+        _inPhase = true;
+        try
+        {
+            Action();
+        }
+        finally
+        {
+            _inPhase = PreviousInPhase;
+        }
+    }
+
+    private void RunDomainInitialized()
+    {
+        var Context = new RuntimeWorldDomainContext(0f, Array.Empty<SharpComponent>());
+        for (var Index = 0; Index < DomainExecutors.Length; Index++)
+        {
+            DomainExecutors[Index].OnWorldInitialized(in Context);
+        }
+    }
+
+    private void RunDomainFixedPostUpdate(in RuntimeWorldDomainContext Context)
+    {
+        for (var Index = 0; Index < DomainExecutors.Length; Index++)
+        {
+            DomainExecutors[Index].OnFixedPostUpdate(in Context);
+        }
+    }
+
+    private void RunDomainPostEvaluate(in RuntimeWorldDomainContext Context)
+    {
+        for (var Index = 0; Index < DomainExecutors.Length; Index++)
+        {
+            DomainExecutors[Index].OnPostEvaluate(in Context);
+        }
+    }
+
+    private void RunDomainPostFinalize(in RuntimeWorldDomainContext Context)
+    {
+        for (var Index = 0; Index < DomainExecutors.Length; Index++)
+        {
+            DomainExecutors[Index].OnPostFinalize(in Context);
+        }
+    }
+
+    private void RunDomainPostLateUpdate(in RuntimeWorldDomainContext Context)
+    {
+        for (var Index = 0; Index < DomainExecutors.Length; Index++)
+        {
+            DomainExecutors[Index].OnPostLateUpdate(in Context);
+        }
+    }
+
+    private void RunDomainDispose()
+    {
+        for (var Index = 0; Index < DomainExecutors.Length; Index++)
+        {
+            DomainExecutors[Index].OnDispose();
+        }
+        ClearMovementConflictHistory();
+    }
+
+    private sealed class RuntimeWorldDomainHostAdapter : IRuntimeWorldDomainHost
+    {
+        private readonly RuntimeWorld Owner;
+
+        public RuntimeWorldDomainHostAdapter(RuntimeWorld Owner)
+        {
+            this.Owner = Owner;
+        }
+
+        public ComponentRegistry Registry
+        {
+            get
+            {
+                return Owner.Registry;
+            }
+        }
+
+        public ulong Revision
+        {
+            get
+            {
+                return Owner.Revision;
+            }
+        }
+
+        public string? IdentityActiveCameraId
+        {
+            get
+            {
+                return Owner._identity.ActiveCameraId;
+            }
+        }
+
+        public IAudioRuntime AudioRuntime
+        {
+            get
+            {
+                return Owner.Audio;
+            }
+        }
+
+        public IReadOnlyCollection<SharpEntity> LiveEntities
+        {
+            get
+            {
+                return Owner._entities.Values;
+            }
+        }
+
+        public PlayerControllerComponent? LocalPlayerController
+        {
+            get
+            {
+                return Owner.ControlDomain.ResolveLocalPlayerController();
+            }
+        }
+
+        public SharpEntity? FindEntity(string EntityId) { return Owner.FindEntity(EntityId); }
+
+        public SharpComponent? FindComponent(string ComponentId) { return Owner.FindComponent(ComponentId); }
+
+        public SceneData CaptureScene() { return Owner.Capture(); }
+
+        public SceneData SnapshotScene() { return Owner.Snapshot(); }
+
+        public void ReportDiagnostic(string Code, string ComponentId, string Stage, Exception Error)
+        {
+            Owner.Report(Code, ComponentId, Stage, Error);
+        }
+
+        public void ReportConflictOnce(string Code, string ComponentId, string Message)
+        {
+            Owner.ReportMovementConflict(Code, ComponentId, Message);
+        }
+
+        public void ReportNoteOnce(string Code, string ComponentId, string Message)
+        {
+            Owner.ReportMovementNote(Code, ComponentId, Message);
+        }
+
+        public void RunInPhase(Action Action)
+        {
+            Owner.RunInPhase(Action);
         }
     }
 }

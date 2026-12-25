@@ -1,11 +1,40 @@
 # SharpEngine
 
-SharpEngine is a Windows native host with a managed C# game layer. This delivery
-contains two complete rendering schemes. The Editor target uses a Win32 window,
-OpenGL, and RmlUi 6.1 with FreeType and RML/RCSS documents for the editor shell,
-viewport, text, controls, and input. The Game target uses a Vulkan swapchain for
-the runtime scene and RmlUi's Vulkan renderer for the visible game UI in the same
-frame.
+SharpEngine is an AI-first Windows native host with a managed C# runtime,
+editor, and dedicated server layer.
+
+- **Rendering & Lighting**: Shared retained GPU scene supporting OpenGL
+  (default) and Vulkan (when built with `renderBackends: Both` and
+  `--render-backend vulkan`), plus deterministic CPU Offscreen
+  (`-RenderOffscreen`) and `NullRHI` (`-NullRHI`) headless modes. Supports
+  linear-space Cook-Torrance GGX PBR materials (`.stexture`, `albedoMap`,
+  `normalMap`, `metallicRoughnessMap`), 2048×2048 3×3 PCF directional shadow
+  maps, GPU skinning, static instancing, and multi-light accumulation
+  (`Directional Light`, `Point Light`, `Spot Light`, `Sky Light`).
+- **Pure C# Retained UI & Editor**: Runtime Game UI and migrated Editor core
+  surfaces (Project Browser, Scene Hierarchy, all four Content Managers,
+  Command Console, Output Log, Statistics & Profiler, and dockable/viewport
+  extensions) use the pure C# Retained UI framework (`SharpEngine.UI` with
+  `.sui` v2 / `.suitheme` / `.suistyle`, `[UiController]` / `[UiBehavior]` /
+  `[UiViewModel]`) rendered via `NativeUiCanvas` and FreeType glyph atlases
+  consistently across OpenGL, Vulkan, and Offscreen. The Game target does not
+  depend on RmlUi; the Editor outer shell (window chrome, Dock host, menu bar,
+  toolbar, status bar, and popup menus) retains a thin RmlUi 6.1 wrapper.
+- **Runtime Audio**: `.saudio` (schema v1) + pure C# WAV decoder, deterministic
+  5-bus float32 stereo mixer (`Master` / `Music` / `Sfx` / `Ui` / `Voice`) with
+  2D/3D spatialization, `Audio Source` and `Audio Listener` components, PIE
+  Play/Pause/Stop isolation, and Windows `waveOut` output on Editor/Game
+  (Dedicated Server has zero audio hardware dependencies).
+- **Rigid Body Physics**: Deterministic fixed-step (`1/60s`) `Rigid Body`
+  (`Dynamic` / `Kinematic` / `Static`) simulation with Box/Sphere/Capsule
+  narrow-phase (plus GJK/EPA fallback), 8-iteration sequential impulse solver,
+  sleeping/waking, `OnCollision*` / `OnTrigger*` component callbacks, and
+  single-Transform-writer authority yielding.
+- **Cook, Packaging & Dedicated Server**: Formal transitive dependency cooking
+  and standalone `Game` / `Server` packaging (`Tools/SharpEngineProject.ps1
+  -Command Cook|Package`), plus `SharpEngine.Networking` (UDP transport,
+  authoritative `DedicatedServerSession`, delta snapshots, and idempotent
+  commands).
 
 The versioned HTML [engine manual](Documentation/EngineManual/index.html) is the
 navigation entry for feature-oriented user guidance and the public API index.
@@ -47,10 +76,12 @@ saved `world.startup`:
 
 Game loads Runtime Modules only, starts the World immediately and does not load the
 Editor assembly. Editor can open without a project; Game rejects a missing project
-or startup World. Both use the same component RuntimeWorld and scene renderer,
-while each target presents through its own complete backend: Editor/OpenGL and
-Game/Vulkan. Game also presents project UI screens (.sui or .rml) selected via
-`IUiRuntime.ShowScreen` over the Vulkan scene.
+or startup World. Both share the same component `RuntimeWorld` (with engine-owned
+fixed phases and internal domain executors for Control, Navigation, Physics,
+Animation/Movement, and Audio) and retained GPU scene (default OpenGL, or Vulkan
+via `--render-backend vulkan` on `Both` builds). Game presents pure C# Retained UI
+screens (`.sui` v2) via `IUiRuntime` and `NativeUiCanvas` + FreeType over OpenGL,
+Vulkan, or Offscreen without RmlUi.
 
 The host loads the engine-owned `SharpEngine.Host.dll` bootstrap, the shared
 `SharpEngine.Runtime.dll` contract, and `SharpEngine.Editor.dll` editor API.
@@ -80,8 +111,9 @@ For formal asset cooking and standalone Game / Dedicated Server packaging:
 dotnet run --project Tools\CookValidation\SharpEngine.CookValidation.csproj -c Debug -- D:\SharpEngine
 ```
 
-The Editor capture verifies the OpenGL scene and RmlUi editor shell. The Game
-capture verifies Vulkan scene geometry and the visible RmlUi game UI together.
+The Editor capture verifies the retained GPU scene and editor UI (thin RmlUi
+shell + Retained UI canvases). The Game capture verifies retained GPU scene
+geometry and the pure C# Retained UI (`NativeUiCanvas` + FreeType) together.
 
 For headless rendering validation, Game also accepts UE-like backend switches:
 
@@ -383,19 +415,23 @@ The 3D viewport draws a fixed corner orientation gizmo with world X/Y/Z axes
 in red/green/blue. It is a scene-only surface; UI authoring no longer changes
 the viewport mode.
 
-RML assets open in the dedicated, dockable UI Editor. It owns document tabs,
-an element hierarchy, an infinite design workspace with a customizable reference screen (1920x1080 by default), an Inspector, diagnostics, and
-document-local Undo/Redo and Save. The preview resolves linked RCSS rules and
-supports RmlUi-native Flex layout plus explicit Absolute positioning. RML stores
-stable element IDs, optional `data-view-model` contract IDs, `data-bind` paths,
-and `data-command` actions. Selecting a `RmlDocument` in Content Manager opens
-it as a UI document instead of embedding it in the 3D viewport.
+Structured UI assets (`.sui` v2, `.suitheme`, `.suistyle`) open in the dedicated
+top-level UI, Theme, and Style editors. The UI Editor owns a live Retained UI
+Design canvas (with transient preview resolutions, `Fit`/`1:1` zoom, pan, and
+interactive `Preview` mode), a collapsible Palette, an Elements tree, Inspector
+(including `[UiController]`, `[UiBehavior]`, and declarative `animations`
+authoring), Samples, Diagnostics, and Source panels with document-local
+Undo/Redo and atomic Save. Selecting a UI asset in Content Manager opens its
+dedicated top-level editor instead of embedding it in the 3D viewport.
 
-Directional lighting is derived only from serialized scene lights. Multiple
-lights accumulate linear RGB color and intensity in the current CPU preview;
-there is no hidden preview light or ambient light, so a World with no effective
-lights renders mesh RGB as black. Camera and light orientation inherit parent
-rotation while ignoring parent scale; parent scale still affects child position.
+Scene lighting is derived strictly from serialized light components:
+`Directional Light` (with `CastShadows`, `ShadowBias`, `ShadowNormalBias` and
+2048×2048 3×3 PCF shadows on OpenGL/Vulkan), `Point Light`, `Spot Light`, and
+`Sky Light`. Effective lights accumulate in linear RGB across GPU and Offscreen
+CPU backends; there is no hidden preview light or implicit ambient fill, so a
+World with no effective lights renders mesh RGB as black. Camera and light
+orientation inherit parent rotation while ignoring parent scale; parent scale
+still affects child position.
 
 The editor menu hierarchy follows the usual Unreal-style split: `File` contains
 New Project, Open Project, Save World, scene export, Engine Settings and Project
@@ -627,12 +663,16 @@ Layout` reloads `Config/DefaultEditorLayout.json`.
 
 ## Declarative UI and world data
 
-The active editor UI is RML (XML-like markup) plus RCSS. RmlUi handles flex
-layout, font measurement, clipping, scrolling, hover/focus, keyboard input,
-and IME integration through its Win32 backend. Actions use stable
-`data-action`/`action` attributes, such as `editor.play` and
-`editor.select-entity:player`, which dispatch to C#. Public and project asset
-lists come from their manifests, rather than hard-coded example buttons.
+Game runtime UI and migrated Editor core panels (Project Browser, Scene
+Hierarchy, Content Managers 1–4, Command Console, Output Log, and Statistics &
+Profiler) use the pure C# Retained UI framework (`SharpEngine.UI`: `.sui` v2,
+`.suitheme`, `.suistyle`, `[UiController]`, `[UiBehavior]`, `[UiViewModel]`)
+rendered through `NativeUiCanvas` and FreeType glyph atlases across OpenGL,
+Vulkan, and Offscreen. The main Editor outer shell (window chrome, Dock host,
+menu bar, toolbar, status bar, and popup menus) retains a thin RmlUi wrapper
+(`Content/UI/Rml/Editor.rml`) that dispatches stable semantic actions such as
+`editor.play` and `editor.command:<id>` to C#. Public and project asset lists
+come from their manifests rather than hard-coded example buttons.
 
 ### Content Manager
 
@@ -670,8 +710,9 @@ The latter launches an isolated rendered editor and saves frame evidence under
 
 `Source/SharpEngine.Editor/UI/UiFramework.cs` and `EngineUi.cs` remain legacy
 compatibility/experimentation APIs; new projects no longer receive `*.ui.xml`
-assets. Runtime UI source assets use RML and RCSS, while the editor shell itself
-continues to use `Content/UI/Rml/Editor.rml`.
+assets. Runtime UI and migrated Editor panel source assets use `.sui` v2,
+`.suitheme`, and `.suistyle`, while the main editor outer shell retains
+`Content/UI/Rml/Editor.rml`.
 
 World schema v3 uses strict JSON in `.sworld` files; pre-stable builds reject old
 schemas without migration. Entities contain versioned component records with
