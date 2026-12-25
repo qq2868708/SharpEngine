@@ -130,6 +130,7 @@ public sealed class Viewport3D : IUiLayoutPart, IUiActionHandler
         var ShadowNormalBias = 0.02f;
         var Environment = GpuEnvironmentSettings.Default;
         var HasEnvironment = false;
+        GpuPostProcessSettings? PostProcess = null;
         foreach (var Content in Contents)
         {
             var Rendered = Content.TryRenderGpu(Context, out var Contribution);
@@ -159,6 +160,10 @@ public sealed class Viewport3D : IUiLayoutPart, IUiActionHandler
                 Environment = Contribution.Environment;
                 HasEnvironment = true;
             }
+            if (PostProcess is null && Contribution.PostProcess is not null)
+            {
+                PostProcess = Contribution.PostProcess;
+            }
             Draws.AddRange(Contribution.Draws);
             OverlayLines.AddRange(Contribution.Overlay.Lines);
             Diagnostics.AddRange(Contribution.Overlay.Diagnostics);
@@ -177,7 +182,8 @@ public sealed class Viewport3D : IUiLayoutPart, IUiActionHandler
             ShadowEnabled,
             ShadowMapSize,
             ShadowNormalBias,
-            Environment);
+            Environment,
+            PostProcess ?? GpuPostProcessSettings.Default);
         if (!Host.TrySubmitViewportGpuScene(Kind, Scene))
         {
             return false;

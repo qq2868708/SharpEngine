@@ -205,6 +205,9 @@ internal sealed class MaterialAssetEditorInstance : IAssetEditorInstance
             ["metallicRoughnessMap"] = Material.MetallicRoughnessMap,
             ["normalScale"] = Material.NormalScale,
             ["blendMode"] = Material.BlendMode.ToString(),
+            ["emissiveColor"] = new JsonArray(Material.EmissiveColor.R,
+                Material.EmissiveColor.G, Material.EmissiveColor.B),
+            ["emissiveIntensity"] = Material.EmissiveIntensity,
         };
     }
 
@@ -264,9 +267,26 @@ internal sealed class MaterialAssetEditorInstance : IAssetEditorInstance
 
         var Number = float.Parse(Value, NumberStyles.Float,
             CultureInfo.InvariantCulture);
-        if (Field is "metallic" or "roughness" or "normalScale")
+        if (Field is "metallic" or "roughness" or "normalScale" or "emissiveIntensity")
         {
             Root[Field] = Number;
+            return;
+        }
+        if (Field is "emissive-r" or "emissive-g" or "emissive-b")
+        {
+            var EmissiveIndex = Field switch
+            {
+                "emissive-r" => 0,
+                "emissive-g" => 1,
+                _ => 2,
+            };
+            var EmissiveArray = Root["emissiveColor"] as JsonArray;
+            if (EmissiveArray is null || EmissiveArray.Count < 3)
+            {
+                EmissiveArray = new JsonArray(0.0f, 0.0f, 0.0f);
+                Root["emissiveColor"] = EmissiveArray;
+            }
+            EmissiveArray[EmissiveIndex] = Number;
             return;
         }
 
@@ -295,11 +315,18 @@ internal sealed class MaterialAssetEditorInstance : IAssetEditorInstance
             new SharpEngine.UI.UiValueInput("material-color-b", SharpEngine.UI.UiValueEditors.Format(Material.BaseColor.B), "editor.material-field:color-b:", IsReadOnly),
             new SharpEngine.UI.UiValueInput("material-color-a", SharpEngine.UI.UiValueEditors.Format(Material.BaseColor.A), "editor.material-field:color-a:", IsReadOnly),
         }, "RGBA"));
+        Markup.Append(SharpEngine.UI.UiValueEditors.Vector("Emissive Color", new[]
+        {
+            new SharpEngine.UI.UiValueInput("material-emissive-r", SharpEngine.UI.UiValueEditors.Format(Material.EmissiveColor.R), "editor.material-field:emissive-r:", IsReadOnly),
+            new SharpEngine.UI.UiValueInput("material-emissive-g", SharpEngine.UI.UiValueEditors.Format(Material.EmissiveColor.G), "editor.material-field:emissive-g:", IsReadOnly),
+            new SharpEngine.UI.UiValueInput("material-emissive-b", SharpEngine.UI.UiValueEditors.Format(Material.EmissiveColor.B), "editor.material-field:emissive-b:", IsReadOnly),
+        }, "RGB"));
         var Components = new[]
         {
             ("Metallic", "metallic", Material.Metallic, "0..1"),
             ("Roughness", "roughness", Material.Roughness, "0..1"),
             ("Normal Scale", "normalScale", Material.NormalScale, "0..4"),
+            ("Emissive Intensity", "emissiveIntensity", Material.EmissiveIntensity, "0..100"),
         };
         foreach (var Component in Components)
         {

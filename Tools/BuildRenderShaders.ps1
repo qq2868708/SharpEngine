@@ -42,29 +42,67 @@ if ($RenderBackends -eq 'Both')
 }
 $SourceDirectory = Join-Path $EngineRoot 'Source/Engine/RenderCore/Shaders'
 New-Item -ItemType Directory -Force -Path $OutputDirectory | Out-Null
-$Entries = @(
-    @{ Name='SceneStaticVert'; File='SceneStatic.vert.glsl'; Stage='vert' },
-    @{ Name='SceneSkinnedVert'; File='SceneSkinned.vert.glsl'; Stage='vert' },
-    @{ Name='SceneFrag'; File='Scene.frag.glsl'; Stage='frag' },
-    @{ Name='ShadowStaticVert'; File='ShadowStatic.vert.glsl'; Stage='vert' },
-    @{ Name='ShadowSkinnedVert'; File='ShadowSkinned.vert.glsl'; Stage='vert' },
-    @{ Name='SkyDomeVert'; File='SkyDome.vert.glsl'; Stage='vert' },
-    @{ Name='SkyDomeFrag'; File='SkyDome.frag.glsl'; Stage='frag' }
-)
+function Get-ShaderEntries
+{
+    param(
+        [string]$Directory,
+        [string]$RelativePrefix,
+        [string]$SymbolPrefix
+    )
+    if (!(Test-Path $Directory))
+    {
+        return @()
+    }
+    $Discovered = New-Object System.Collections.Generic.List[hashtable]
+    $Files = Get-ChildItem -LiteralPath $Directory -File |
+        Sort-Object -Property Name
+    foreach ($File in $Files)
+    {
+        if ($File.Name.EndsWith('.vert.glsl', [System.StringComparison]::OrdinalIgnoreCase))
+        {
+            $Stem = $File.Name.Substring(0, $File.Name.Length - '.vert.glsl'.Length)
+            $RelativeFile = if ([string]::IsNullOrEmpty($RelativePrefix))
+            {
+                $File.Name
+            }
+            else
+            {
+                "$RelativePrefix/$($File.Name)"
+            }
+            $Discovered.Add(@{
+                Name = "${SymbolPrefix}${Stem}Vert"
+                File = $RelativeFile
+                Stage = 'vert'
+            })
+        }
+        elseif ($File.Name.EndsWith('.frag.glsl', [System.StringComparison]::OrdinalIgnoreCase))
+        {
+            $Stem = $File.Name.Substring(0, $File.Name.Length - '.frag.glsl'.Length)
+            $RelativeFile = if ([string]::IsNullOrEmpty($RelativePrefix))
+            {
+                $File.Name
+            }
+            else
+            {
+                "$RelativePrefix/$($File.Name)"
+            }
+            $Discovered.Add(@{
+                Name = "${SymbolPrefix}${Stem}Frag"
+                File = $RelativeFile
+                Stage = 'frag'
+            })
+        }
+    }
+    return $Discovered.ToArray()
+}
+
+$Entries = @(Get-ShaderEntries -Directory $SourceDirectory -RelativePrefix '' -SymbolPrefix '')
 if ($RenderBackends -eq 'OpenGL')
 {
     $Entries = @()
 }
-$OpenGlEntries = @(
-    @{ Name='OpenGLSceneStaticVert'; File='OpenGL/SceneStatic.vert.glsl'; Stage='vert' },
-    @{ Name='OpenGLSceneSkinnedVert'; File='OpenGL/SceneSkinned.vert.glsl'; Stage='vert' },
-    @{ Name='OpenGLSceneFrag'; File='OpenGL/Scene.frag.glsl'; Stage='frag' },
-    @{ Name='OpenGLShadowStaticVert'; File='OpenGL/ShadowStatic.vert.glsl'; Stage='vert' },
-    @{ Name='OpenGLShadowSkinnedVert'; File='OpenGL/ShadowSkinned.vert.glsl'; Stage='vert' },
-    @{ Name='OpenGLShadowFrag'; File='OpenGL/Shadow.frag.glsl'; Stage='frag' },
-    @{ Name='OpenGLSkyDomeVert'; File='OpenGL/SkyDome.vert.glsl'; Stage='vert' },
-    @{ Name='OpenGLSkyDomeFrag'; File='OpenGL/SkyDome.frag.glsl'; Stage='frag' }
-)
+$OpenGlDirectory = Join-Path $SourceDirectory 'OpenGL'
+$OpenGlEntries = @(Get-ShaderEntries -Directory $OpenGlDirectory -RelativePrefix 'OpenGL' -SymbolPrefix 'OpenGL')
 $Header = Join-Path $OutputDirectory 'SceneShaders.generated.h'
 $Builder = [System.Text.StringBuilder]::new()
 [void]$Builder.AppendLine('#pragma once')

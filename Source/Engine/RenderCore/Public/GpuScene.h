@@ -111,6 +111,13 @@ inline constexpr uint32_t MaterialBlendAdditive = 2u;
 inline constexpr uint32_t EnvironmentFlagRenderSkyDome = 1u << 0;
 inline constexpr uint32_t EnvironmentFlagFogEnabled = 1u << 1;
 
+inline constexpr uint32_t PostProcessFlagBloomEnabled = 1u << 0;
+inline constexpr uint32_t PostProcessFlagSsaoEnabled = 1u << 1;
+
+inline constexpr uint32_t ToneMappingNone = 0u;
+inline constexpr uint32_t ToneMappingAcesFilmic = 1u;
+inline constexpr uint32_t ToneMappingReinhard = 2u;
+
 struct GpuSceneDraw
 {
     GpuResourceId Resource;
@@ -127,6 +134,8 @@ struct GpuSceneDraw
     uint32_t SkinMatrixCount;
     uint32_t Flags;
     uint32_t Padding;
+    float EmissiveColor[3];
+    float EmissiveIntensity;
 };
 
 struct GpuSceneFrame
@@ -162,6 +171,18 @@ struct GpuSceneFrame
     float ReservedEnv0;
     float FogColor[3];
     uint32_t ReservedEnv1;
+    uint32_t PostProcessFlags;
+    uint32_t ToneMappingMode;
+    float Exposure;
+    float BloomThreshold;
+    float BloomIntensity;
+    float BloomRadius;
+    float SsaoRadius;
+    float SsaoIntensity;
+    float SsaoBias;
+    float VignetteIntensity;
+    float IblIntensity;
+    uint32_t ReservedPost0;
 };
 
 class GpuSceneFrameStorage
@@ -266,7 +287,7 @@ static_assert(offsetof(GpuTextureUpload, GenerateMipmaps) == 56);
 static_assert(sizeof(GpuDirectionalLight) == 32);
 static_assert(sizeof(GpuPointLight) == 32);
 static_assert(sizeof(GpuSpotLight) == 48);
-static_assert(sizeof(GpuSceneDraw) == 208);
+static_assert(sizeof(GpuSceneDraw) == 224);
 static_assert(offsetof(GpuSceneDraw, AlbedoTexture) == 24);
 static_assert(offsetof(GpuSceneDraw, NormalTexture) == 48);
 static_assert(offsetof(GpuSceneDraw, MetallicRoughnessTexture) == 72);
@@ -274,7 +295,9 @@ static_assert(offsetof(GpuSceneDraw, Model) == 96);
 static_assert(offsetof(GpuSceneDraw, Color) == 160);
 static_assert(offsetof(GpuSceneDraw, Metallic) == 176);
 static_assert(offsetof(GpuSceneDraw, SkinMatrixOffset) == 192);
-static_assert(sizeof(GpuSceneFrame) == 312);
+static_assert(offsetof(GpuSceneDraw, EmissiveColor) == 208);
+static_assert(offsetof(GpuSceneDraw, EmissiveIntensity) == 220);
+static_assert(sizeof(GpuSceneFrame) == 360);
 static_assert(offsetof(GpuSceneFrame, SkyRadiance) == 20);
 static_assert(offsetof(GpuSceneFrame, CameraPosition) == 32);
 static_assert(offsetof(GpuSceneFrame, ShadowMapSize) == 44);
@@ -296,3 +319,15 @@ static_assert(offsetof(GpuSceneFrame, SkyGroundColor) == 280);
 static_assert(offsetof(GpuSceneFrame, ReservedEnv0) == 292);
 static_assert(offsetof(GpuSceneFrame, FogColor) == 296);
 static_assert(offsetof(GpuSceneFrame, ReservedEnv1) == 308);
+static_assert(offsetof(GpuSceneFrame, PostProcessFlags) == 312);
+static_assert(offsetof(GpuSceneFrame, ToneMappingMode) == 316);
+static_assert(offsetof(GpuSceneFrame, Exposure) == 320);
+static_assert(offsetof(GpuSceneFrame, BloomThreshold) == 324);
+static_assert(offsetof(GpuSceneFrame, BloomIntensity) == 328);
+static_assert(offsetof(GpuSceneFrame, BloomRadius) == 332);
+static_assert(offsetof(GpuSceneFrame, SsaoRadius) == 336);
+static_assert(offsetof(GpuSceneFrame, SsaoIntensity) == 340);
+static_assert(offsetof(GpuSceneFrame, SsaoBias) == 344);
+static_assert(offsetof(GpuSceneFrame, VignetteIntensity) == 348);
+static_assert(offsetof(GpuSceneFrame, IblIntensity) == 352);
+static_assert(offsetof(GpuSceneFrame, ReservedPost0) == 356);

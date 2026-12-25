@@ -31,6 +31,10 @@ layout(std140) uniform FrameData
     vec4 SkyHorizon;
     vec4 SkyGround;
     vec4 FogColorDensity;
+    vec4 PostProcessParams0;
+    vec4 PostProcessParams1;
+    vec4 PostProcessParams2;
+    vec4 ViewportParams;
 } Frame;
 
 layout(std140) uniform BonePalette
@@ -41,6 +45,7 @@ layout(std140) uniform BonePalette
 uniform mat4 Model;
 uniform vec4 DrawColor;
 uniform vec4 DrawMaterial;
+uniform vec4 DrawEmissive;
 uniform int HasBones;
 uniform int BoneCount;
 
@@ -51,6 +56,7 @@ out vec4 WorldTangent;
 flat out vec4 SurfaceColor;
 flat out vec4 MaterialParams;
 flat out uint MaterialFlags;
+flat out vec4 EmissiveParams;
 
 mat4 WeightedSkin(uvec4 Indices, vec4 Weights, uint MaxBoneIndex)
 {
@@ -110,6 +116,7 @@ void main()
     SurfaceColor = DrawColor;
     MaterialParams = vec4(DrawMaterial.xyz, 0.0);
     MaterialFlags = uint(DrawMaterial.w + 0.5);
+    EmissiveParams = DrawEmissive;
     gl_Position = Frame.ViewProjection * World;
     gl_Position.z = gl_Position.z * 2.0 - gl_Position.w;
 }

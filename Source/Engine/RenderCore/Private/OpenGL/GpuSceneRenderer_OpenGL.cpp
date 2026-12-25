@@ -249,6 +249,10 @@ namespace
         float SkyHorizon[4];
         float SkyGround[4];
         float FogColorDensity[4];
+        float PostProcessParams0[4];
+        float PostProcessParams1[4];
+        float PostProcessParams2[4];
+        float ViewportParams[4];
     };
 
     struct InstanceData
@@ -256,10 +260,11 @@ namespace
         float Model[16];
         float Color[4];
         float Material[4];
+        float Emissive[4];
     };
 
-    static_assert(sizeof(FrameData) == 2368);
-    static_assert(sizeof(InstanceData) == 96);
+    static_assert(sizeof(FrameData) == 2432);
+    static_assert(sizeof(InstanceData) == 112);
 
     GLenum ToGlWrap(uint32_t Wrap)
     {
@@ -375,6 +380,90 @@ namespace
         return Handle;
     }
 
+    GLuint CreateDefaultSsaoTexture()
+    {
+        GLuint Handle = 0;
+        glGenTextures(1, &Handle);
+        if (!Handle)
+        {
+            return 0;
+        }
+        const uint8_t WhitePixel = 255;
+        glBindTexture(GL_TEXTURE_2D, Handle);
+        glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
+        glTexImage2D(GL_TEXTURE_2D, 0, GL_R8, 1, 1, 0,
+            GL_RED, GL_UNSIGNED_BYTE, &WhitePixel);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+        return Handle;
+    }
+
+    GLuint CreateDefaultBlackHdrTexture()
+    {
+        GLuint Handle = 0;
+        glGenTextures(1, &Handle);
+        if (!Handle)
+        {
+            return 0;
+        }
+        const float BlackPixel[4] =
+        {
+            0.0f, 0.0f, 0.0f, 0.0f
+        };
+        glBindTexture(GL_TEXTURE_2D, Handle);
+        glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
+        glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA16F, 1, 1, 0,
+            GL_RGBA, GL_FLOAT, BlackPixel);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+        return Handle;
+    }
+
+    bool CreateColorTarget(uint32_t Width, uint32_t Height, GLint InternalFormat,
+        GLenum Format, GLenum Type, GLuint& OutFbo, GLuint& OutTexture)
+    {
+        glGenFramebuffers(1, &OutFbo);
+        glGenTextures(1, &OutTexture);
+        if (!OutFbo || !OutTexture)
+        {
+            return false;
+        }
+        glActiveTexture(GL_TEXTURE0);
+        glBindTexture(GL_TEXTURE_2D, OutTexture);
+        glTexImage2D(GL_TEXTURE_2D, 0, InternalFormat,
+            static_cast<GLsizei>(Width), static_cast<GLsizei>(Height), 0,
+            Format, Type, nullptr);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+
+        glBindFramebuffer(GL_FRAMEBUFFER, OutFbo);
+        glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0,
+            GL_TEXTURE_2D, OutTexture, 0);
+        glDrawBuffer(GL_COLOR_ATTACHMENT0);
+        const GLenum Status = glCheckFramebufferStatus(GL_FRAMEBUFFER);
+        if (Status != GL_FRAMEBUFFER_COMPLETE)
+        {
+            EngineLog::Error("RenderCore", "OpenGL post-process framebuffer incomplete");
+            return false;
+        }
+        return true;
+    }
+
+    void SetSamplerUniform(GLuint Program, const char* Name, GLint Unit)
+    {
+        const GLint Location = glGetUniformLocation(Program, Name);
+        if (Location >= 0)
+        {
+            glUniform1i(Location, Unit);
+        }
+    }
+
     uint32_t ClampShadowSize(uint32_t Requested)
     {
         if (Requested == 0)
@@ -439,11 +528,44 @@ struct GpuSceneRenderer_OpenGL::Impl
         uint64_t LastUsedFrame = 0;
     };
 
+    struct PassTargets
+    {
+        uint32_t Width = 0;
+        uint32_t Height = 0;
+        uint64_t LastUsedFrame = 0;
+
+        GLuint HdrFbo = 0;
+        GLuint HdrColorTexture = 0;
+        GLuint HdrDepthTexture = 0;
+
+        GLuint SsaoFbo = 0;
+        GLuint SsaoTexture = 0;
+        GLuint SsaoBlurTempFbo = 0;
+        GLuint SsaoBlurTempTexture = 0;
+        GLuint SsaoBlurFbo = 0;
+        GLuint SsaoBlurTexture = 0;
+
+        std::array<GLuint, 4> BloomFbos{};
+        std::array<GLuint, 4> BloomTextures{};
+        std::array<uint32_t, 4> BloomWidths{};
+        std::array<uint32_t, 4> BloomHeights{};
+    };
+
     GLuint StaticProgram = 0;
     GLuint SkinnedProgram = 0;
     GLuint ShadowStaticProgram = 0;
     GLuint ShadowSkinnedProgram = 0;
     GLuint SkyProgram = 0;
+    GLuint SsaoProgram = 0;
+    GLuint SsaoBlurProgram = 0;
+    GLuint BloomPrefilterProgram = 0;
+    GLuint BloomDownsampleProgram = 0;
+    GLuint BloomUpsampleProgram = 0;
+    GLuint CompositeProgram = 0;
+    GLint SsaoBlurStepLoc = -1;
+    GLint BloomPrefilterTexelLoc = -1;
+    GLint BloomDownsampleTexelLoc = -1;
+    GLint BloomUpsampleTexelLoc = -1;
     GLuint SkyVao = 0;
     GLuint InstanceBuffer = 0;
     GLuint BoneBuffer = 0;
@@ -452,12 +574,163 @@ struct GpuSceneRenderer_OpenGL::Impl
     GLuint DefaultNormalTexture = 0;
     GLuint DefaultMetallicRoughnessTexture = 0;
     GLuint DefaultShadowTexture = 0;
+    GLuint DefaultSsaoTexture = 0;
+    GLuint DefaultBlackHdrTexture = 0;
     GLuint ShadowFbo = 0;
     GLuint ShadowDepthTexture = 0;
     uint32_t ShadowTextureSize = 0;
     uint64_t FrameNumber = 0;
+    uint32_t CurrentPass = 0;
+    std::vector<PassTargets> PassTargetPool;
     std::unordered_map<GpuResourceId, Mesh, ResourceHash> Meshes;
     std::unordered_map<GpuResourceId, Texture, ResourceHash> Textures;
+
+    void DestroyPassTargets(PassTargets& Target)
+    {
+        if (Target.HdrFbo)
+        {
+            glDeleteFramebuffers(1, &Target.HdrFbo);
+        }
+        if (Target.HdrColorTexture)
+        {
+            glDeleteTextures(1, &Target.HdrColorTexture);
+        }
+        if (Target.HdrDepthTexture)
+        {
+            glDeleteTextures(1, &Target.HdrDepthTexture);
+        }
+        if (Target.SsaoFbo)
+        {
+            glDeleteFramebuffers(1, &Target.SsaoFbo);
+        }
+        if (Target.SsaoTexture)
+        {
+            glDeleteTextures(1, &Target.SsaoTexture);
+        }
+        if (Target.SsaoBlurTempFbo)
+        {
+            glDeleteFramebuffers(1, &Target.SsaoBlurTempFbo);
+        }
+        if (Target.SsaoBlurTempTexture)
+        {
+            glDeleteTextures(1, &Target.SsaoBlurTempTexture);
+        }
+        if (Target.SsaoBlurFbo)
+        {
+            glDeleteFramebuffers(1, &Target.SsaoBlurFbo);
+        }
+        if (Target.SsaoBlurTexture)
+        {
+            glDeleteTextures(1, &Target.SsaoBlurTexture);
+        }
+        for (uint32_t Mip = 0; Mip < 4; ++Mip)
+        {
+            if (Target.BloomFbos[Mip])
+            {
+                glDeleteFramebuffers(1, &Target.BloomFbos[Mip]);
+            }
+            if (Target.BloomTextures[Mip])
+            {
+                glDeleteTextures(1, &Target.BloomTextures[Mip]);
+            }
+        }
+        Target = {};
+    }
+
+    bool EnsurePassTargets(PassTargets& Target, uint32_t Width, uint32_t Height,
+        bool NeedSsao, bool NeedBloom)
+    {
+        if (Target.Width != Width || Target.Height != Height)
+        {
+            DestroyPassTargets(Target);
+            Target.Width = Width;
+            Target.Height = Height;
+        }
+
+        if (!Target.HdrFbo)
+        {
+            glGenFramebuffers(1, &Target.HdrFbo);
+            glGenTextures(1, &Target.HdrColorTexture);
+            glGenTextures(1, &Target.HdrDepthTexture);
+            if (!Target.HdrFbo || !Target.HdrColorTexture || !Target.HdrDepthTexture)
+            {
+                DestroyPassTargets(Target);
+                return false;
+            }
+            glActiveTexture(GL_TEXTURE0);
+            glBindTexture(GL_TEXTURE_2D, Target.HdrColorTexture);
+            glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA16F,
+                static_cast<GLsizei>(Width), static_cast<GLsizei>(Height), 0,
+                GL_RGBA, GL_FLOAT, nullptr);
+            glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+            glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+            glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+            glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+
+            glBindTexture(GL_TEXTURE_2D, Target.HdrDepthTexture);
+            glTexImage2D(GL_TEXTURE_2D, 0, GL_DEPTH_COMPONENT32F,
+                static_cast<GLsizei>(Width), static_cast<GLsizei>(Height), 0,
+                GL_DEPTH_COMPONENT, GL_FLOAT, nullptr);
+            glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+            glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+            glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+            glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+
+            glBindFramebuffer(GL_FRAMEBUFFER, Target.HdrFbo);
+            glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0,
+                GL_TEXTURE_2D, Target.HdrColorTexture, 0);
+            glFramebufferTexture2D(GL_FRAMEBUFFER, GL_DEPTH_ATTACHMENT,
+                GL_TEXTURE_2D, Target.HdrDepthTexture, 0);
+            glDrawBuffer(GL_COLOR_ATTACHMENT0);
+            const GLenum Status = glCheckFramebufferStatus(GL_FRAMEBUFFER);
+            if (Status != GL_FRAMEBUFFER_COMPLETE)
+            {
+                EngineLog::Error("RenderCore", "OpenGL HDR scene framebuffer incomplete");
+                DestroyPassTargets(Target);
+                return false;
+            }
+        }
+
+        if (NeedSsao && !Target.SsaoFbo)
+        {
+            const bool SsaoOk =
+                CreateColorTarget(Width, Height, GL_R8, GL_RED, GL_UNSIGNED_BYTE,
+                    Target.SsaoFbo, Target.SsaoTexture) &&
+                CreateColorTarget(Width, Height, GL_R8, GL_RED, GL_UNSIGNED_BYTE,
+                    Target.SsaoBlurTempFbo, Target.SsaoBlurTempTexture) &&
+                CreateColorTarget(Width, Height, GL_R8, GL_RED, GL_UNSIGNED_BYTE,
+                    Target.SsaoBlurFbo, Target.SsaoBlurTexture);
+            if (!SsaoOk)
+            {
+                DestroyPassTargets(Target);
+                return false;
+            }
+        }
+
+        if (NeedBloom && !Target.BloomFbos[0])
+        {
+            uint32_t MipWidth = Width;
+            uint32_t MipHeight = Height;
+            for (uint32_t Mip = 0; Mip < 4; ++Mip)
+            {
+                MipWidth = (std::max)(1u, MipWidth / 2u);
+                MipHeight = (std::max)(1u, MipHeight / 2u);
+                Target.BloomWidths[Mip] = MipWidth;
+                Target.BloomHeights[Mip] = MipHeight;
+                const bool MipOk = CreateColorTarget(MipWidth, MipHeight,
+                    GL_RGBA16F, GL_RGBA, GL_FLOAT,
+                    Target.BloomFbos[Mip], Target.BloomTextures[Mip]);
+                if (!MipOk)
+                {
+                    DestroyPassTargets(Target);
+                    return false;
+                }
+            }
+        }
+
+        Target.LastUsedFrame = FrameNumber;
+        return true;
+    }
 
     void DestroyMesh(Mesh& Value)
     {
@@ -605,6 +878,10 @@ struct GpuSceneRenderer_OpenGL::Impl
         glVertexAttribPointer(15, 4, GL_FLOAT, GL_FALSE, Stride,
             reinterpret_cast<const void*>(offsetof(InstanceData, Material)));
         glVertexAttribDivisor(15, 1);
+        glEnableVertexAttribArray(2);
+        glVertexAttribPointer(2, 4, GL_FLOAT, GL_FALSE, Stride,
+            reinterpret_cast<const void*>(offsetof(InstanceData, Emissive)));
+        glVertexAttribDivisor(2, 1);
     }
 };
 
@@ -636,9 +913,17 @@ bool GpuSceneRenderer_OpenGL::Initialize()
     State->ShadowStaticProgram = LinkProgram(OpenGLShadowStaticVert, OpenGLShadowFrag);
     State->ShadowSkinnedProgram = LinkProgram(OpenGLShadowSkinnedVert, OpenGLShadowFrag);
     State->SkyProgram = LinkProgram(OpenGLSkyDomeVert, OpenGLSkyDomeFrag);
+    State->SsaoProgram = LinkProgram(OpenGLPostProcessVert, OpenGLSsaoFrag);
+    State->SsaoBlurProgram = LinkProgram(OpenGLPostProcessVert, OpenGLSsaoBlurFrag);
+    State->BloomPrefilterProgram = LinkProgram(OpenGLPostProcessVert, OpenGLBloomPrefilterFrag);
+    State->BloomDownsampleProgram = LinkProgram(OpenGLPostProcessVert, OpenGLBloomDownsampleFrag);
+    State->BloomUpsampleProgram = LinkProgram(OpenGLPostProcessVert, OpenGLBloomUpsampleFrag);
+    State->CompositeProgram = LinkProgram(OpenGLPostProcessVert, OpenGLCompositeFrag);
     if (!State->StaticProgram || !State->SkinnedProgram ||
         !State->ShadowStaticProgram || !State->ShadowSkinnedProgram ||
-        !State->SkyProgram)
+        !State->SkyProgram || !State->SsaoProgram || !State->SsaoBlurProgram ||
+        !State->BloomPrefilterProgram || !State->BloomDownsampleProgram ||
+        !State->BloomUpsampleProgram || !State->CompositeProgram)
     {
         Shutdown();
         glUseProgram(static_cast<GLuint>(PreviousProgram));
@@ -671,10 +956,43 @@ bool GpuSceneRenderer_OpenGL::Initialize()
         BindUniformBlock(State->ShadowStaticProgram, "FrameData", 1) &&
         BindUniformBlock(State->ShadowSkinnedProgram, "FrameData", 1) &&
         BindUniformBlock(State->ShadowSkinnedProgram, "BonePalette", 0) &&
-        BindUniformBlock(State->SkyProgram, "FrameData", 1);
+        BindUniformBlock(State->SkyProgram, "FrameData", 1) &&
+        BindUniformBlock(State->SsaoProgram, "FrameData", 1) &&
+        BindUniformBlock(State->BloomPrefilterProgram, "FrameData", 1) &&
+        BindUniformBlock(State->BloomUpsampleProgram, "FrameData", 1) &&
+        BindUniformBlock(State->CompositeProgram, "FrameData", 1);
 
     ConfigureProgramSamplers(State->StaticProgram);
     ConfigureProgramSamplers(State->SkinnedProgram);
+
+    glUseProgram(State->SsaoProgram);
+    SetSamplerUniform(State->SsaoProgram, "SceneDepth", 0);
+
+    glUseProgram(State->SsaoBlurProgram);
+    SetSamplerUniform(State->SsaoBlurProgram, "AoInput", 0);
+    SetSamplerUniform(State->SsaoBlurProgram, "SceneDepth", 1);
+    State->SsaoBlurStepLoc = glGetUniformLocation(State->SsaoBlurProgram, "BlurStep");
+
+    glUseProgram(State->BloomPrefilterProgram);
+    SetSamplerUniform(State->BloomPrefilterProgram, "SourceTexture", 0);
+    State->BloomPrefilterTexelLoc = glGetUniformLocation(
+        State->BloomPrefilterProgram, "SrcTexelSize");
+
+    glUseProgram(State->BloomDownsampleProgram);
+    SetSamplerUniform(State->BloomDownsampleProgram, "SourceTexture", 0);
+    State->BloomDownsampleTexelLoc = glGetUniformLocation(
+        State->BloomDownsampleProgram, "SrcTexelSize");
+
+    glUseProgram(State->BloomUpsampleProgram);
+    SetSamplerUniform(State->BloomUpsampleProgram, "SourceTexture", 0);
+    State->BloomUpsampleTexelLoc = glGetUniformLocation(
+        State->BloomUpsampleProgram, "SrcTexelSize");
+
+    glUseProgram(State->CompositeProgram);
+    SetSamplerUniform(State->CompositeProgram, "HdrScene", 0);
+    SetSamplerUniform(State->CompositeProgram, "SceneDepth", 1);
+    SetSamplerUniform(State->CompositeProgram, "SsaoMap", 2);
+    SetSamplerUniform(State->CompositeProgram, "BloomMap", 3);
 
     glActiveTexture(GL_TEXTURE0);
     State->DefaultWhiteTexture = CreateSolidTexture(GL_SRGB8_ALPHA8,
@@ -684,6 +1002,8 @@ bool GpuSceneRenderer_OpenGL::Initialize()
     State->DefaultMetallicRoughnessTexture = CreateSolidTexture(GL_RGBA8,
         {255, 255, 255, 255});
     State->DefaultShadowTexture = CreateDefaultShadowTexture();
+    State->DefaultSsaoTexture = CreateDefaultSsaoTexture();
+    State->DefaultBlackHdrTexture = CreateDefaultBlackHdrTexture();
 
     glUseProgram(static_cast<GLuint>(PreviousProgram));
     glBindBuffer(GL_UNIFORM_BUFFER, static_cast<GLuint>(PreviousUniformBuffer));
@@ -699,7 +1019,9 @@ bool GpuSceneRenderer_OpenGL::Initialize()
         State->DefaultWhiteTexture != 0 &&
         State->DefaultNormalTexture != 0 &&
         State->DefaultMetallicRoughnessTexture != 0 &&
-        State->DefaultShadowTexture != 0;
+        State->DefaultShadowTexture != 0 &&
+        State->DefaultSsaoTexture != 0 &&
+        State->DefaultBlackHdrTexture != 0;
     if (!Ready)
     {
         Shutdown();
@@ -727,6 +1049,11 @@ void GpuSceneRenderer_OpenGL::Shutdown()
         }
     }
     State->Textures.clear();
+    for (auto& Target : State->PassTargetPool)
+    {
+        State->DestroyPassTargets(Target);
+    }
+    State->PassTargetPool.clear();
     State->DestroyShadowResources();
     if (State->DefaultWhiteTexture)
     {
@@ -743,6 +1070,14 @@ void GpuSceneRenderer_OpenGL::Shutdown()
     if (State->DefaultShadowTexture)
     {
         glDeleteTextures(1, &State->DefaultShadowTexture);
+    }
+    if (State->DefaultSsaoTexture)
+    {
+        glDeleteTextures(1, &State->DefaultSsaoTexture);
+    }
+    if (State->DefaultBlackHdrTexture)
+    {
+        glDeleteTextures(1, &State->DefaultBlackHdrTexture);
     }
     if (State->InstanceBuffer)
     {
@@ -776,6 +1111,30 @@ void GpuSceneRenderer_OpenGL::Shutdown()
     {
         glDeleteProgram(State->SkyProgram);
     }
+    if (State->SsaoProgram)
+    {
+        glDeleteProgram(State->SsaoProgram);
+    }
+    if (State->SsaoBlurProgram)
+    {
+        glDeleteProgram(State->SsaoBlurProgram);
+    }
+    if (State->BloomPrefilterProgram)
+    {
+        glDeleteProgram(State->BloomPrefilterProgram);
+    }
+    if (State->BloomDownsampleProgram)
+    {
+        glDeleteProgram(State->BloomDownsampleProgram);
+    }
+    if (State->BloomUpsampleProgram)
+    {
+        glDeleteProgram(State->BloomUpsampleProgram);
+    }
+    if (State->CompositeProgram)
+    {
+        glDeleteProgram(State->CompositeProgram);
+    }
     if (State->SkyVao)
     {
         glDeleteVertexArrays(1, &State->SkyVao);
@@ -784,6 +1143,8 @@ void GpuSceneRenderer_OpenGL::Shutdown()
     State->DefaultNormalTexture = 0;
     State->DefaultMetallicRoughnessTexture = 0;
     State->DefaultShadowTexture = 0;
+    State->DefaultSsaoTexture = 0;
+    State->DefaultBlackHdrTexture = 0;
     State->InstanceBuffer = 0;
     State->BoneBuffer = 0;
     State->FrameBuffer = 0;
@@ -792,7 +1153,18 @@ void GpuSceneRenderer_OpenGL::Shutdown()
     State->ShadowStaticProgram = 0;
     State->ShadowSkinnedProgram = 0;
     State->SkyProgram = 0;
+    State->SsaoProgram = 0;
+    State->SsaoBlurProgram = 0;
+    State->BloomPrefilterProgram = 0;
+    State->BloomDownsampleProgram = 0;
+    State->BloomUpsampleProgram = 0;
+    State->CompositeProgram = 0;
+    State->SsaoBlurStepLoc = -1;
+    State->BloomPrefilterTexelLoc = -1;
+    State->BloomDownsampleTexelLoc = -1;
+    State->BloomUpsampleTexelLoc = -1;
     State->SkyVao = 0;
+    State->CurrentPass = 0;
 }
 
 void GpuSceneRenderer_OpenGL::BeginFrame()
@@ -802,6 +1174,20 @@ void GpuSceneRenderer_OpenGL::BeginFrame()
         return;
     }
     ++State->FrameNumber;
+    State->CurrentPass = 0;
+    while (!State->PassTargetPool.empty())
+    {
+        auto& Back = State->PassTargetPool.back();
+        if (State->FrameNumber > Back.LastUsedFrame + 60)
+        {
+            State->DestroyPassTargets(Back);
+            State->PassTargetPool.pop_back();
+        }
+        else
+        {
+            break;
+        }
+    }
     for (auto Iterator = State->Meshes.begin(); Iterator != State->Meshes.end();)
     {
         if (State->FrameNumber > Iterator->second.LastUsedFrame + 3)
@@ -874,24 +1260,27 @@ bool GpuSceneRenderer_OpenGL::EnsureMesh(const GpuMeshUpload* Upload)
     glEnableVertexAttribArray(1);
     glVertexAttribPointer(1, 3, GL_FLOAT, GL_FALSE, sizeof(GpuSceneVertex),
         reinterpret_cast<const void*>(offsetof(GpuSceneVertex, Normal)));
-    glEnableVertexAttribArray(2);
-    glVertexAttribIPointer(2, 4, GL_UNSIGNED_INT, sizeof(GpuSceneVertex),
-        reinterpret_cast<const void*>(offsetof(GpuSceneVertex, BoneIndices)));
-    glEnableVertexAttribArray(3);
-    glVertexAttribPointer(3, 4, GL_FLOAT, GL_FALSE, sizeof(GpuSceneVertex),
-        reinterpret_cast<const void*>(offsetof(GpuSceneVertex, BoneWeights)));
-    for (GLuint Group = 1; Group < 3; ++Group)
+    if (Mesh.Skinned)
     {
-        const GLuint IndexAttribute = 9 + (Group - 1) * 2;
-        const GLuint WeightAttribute = IndexAttribute + 1;
-        glEnableVertexAttribArray(IndexAttribute);
-        glVertexAttribIPointer(IndexAttribute, 4, GL_UNSIGNED_INT,
-            sizeof(GpuSceneVertex), reinterpret_cast<const void*>(
-                offsetof(GpuSceneVertex, BoneIndices) + Group * 4 * sizeof(uint32_t)));
-        glEnableVertexAttribArray(WeightAttribute);
-        glVertexAttribPointer(WeightAttribute, 4, GL_FLOAT, GL_FALSE,
-            sizeof(GpuSceneVertex), reinterpret_cast<const void*>(
-                offsetof(GpuSceneVertex, BoneWeights) + Group * 4 * sizeof(float)));
+        glEnableVertexAttribArray(2);
+        glVertexAttribIPointer(2, 4, GL_UNSIGNED_INT, sizeof(GpuSceneVertex),
+            reinterpret_cast<const void*>(offsetof(GpuSceneVertex, BoneIndices)));
+        glEnableVertexAttribArray(3);
+        glVertexAttribPointer(3, 4, GL_FLOAT, GL_FALSE, sizeof(GpuSceneVertex),
+            reinterpret_cast<const void*>(offsetof(GpuSceneVertex, BoneWeights)));
+        for (GLuint Group = 1; Group < 3; ++Group)
+        {
+            const GLuint IndexAttribute = 9 + (Group - 1) * 2;
+            const GLuint WeightAttribute = IndexAttribute + 1;
+            glEnableVertexAttribArray(IndexAttribute);
+            glVertexAttribIPointer(IndexAttribute, 4, GL_UNSIGNED_INT,
+                sizeof(GpuSceneVertex), reinterpret_cast<const void*>(
+                    offsetof(GpuSceneVertex, BoneIndices) + Group * 4 * sizeof(uint32_t)));
+            glEnableVertexAttribArray(WeightAttribute);
+            glVertexAttribPointer(WeightAttribute, 4, GL_FLOAT, GL_FALSE,
+                sizeof(GpuSceneVertex), reinterpret_cast<const void*>(
+                    offsetof(GpuSceneVertex, BoneWeights) + Group * 4 * sizeof(float)));
+        }
     }
     glEnableVertexAttribArray(13);
     glVertexAttribPointer(13, 2, GL_FLOAT, GL_FALSE, sizeof(GpuSceneVertex),
@@ -998,6 +1387,15 @@ bool GpuSceneRenderer_OpenGL::Render(const GpuSceneFrame* Frame)
     {
         return false;
     }
+    const GLint ViewportX = static_cast<GLint>(Frame->ViewportX);
+    const GLint ViewportY = static_cast<GLint>(Frame->ClientHeight -
+        Frame->ViewportY - Frame->ViewportHeight);
+    const GLsizei ViewportWidth = static_cast<GLsizei>(Frame->ViewportWidth);
+    const GLsizei ViewportHeight = static_cast<GLsizei>(Frame->ViewportHeight);
+    if (ViewportWidth <= 0 || ViewportHeight <= 0)
+    {
+        return false;
+    }
     for (uint32_t Index = 0; Index < Frame->DrawCount; ++Index)
     {
         const auto& Draw = Frame->Draws[Index];
@@ -1024,7 +1422,9 @@ bool GpuSceneRenderer_OpenGL::Render(const GpuSceneFrame* Frame)
     std::array<GLint, 4> PreviousTextures{};
     GLint PreviousViewport[4]{};
     GLint PreviousScissor[4]{};
+    GLfloat PreviousClearColor[4]{};
     GLboolean PreviousDepthMask = GL_TRUE;
+    GLint PreviousDepthFunc = GL_LESS;
     GLint PreviousBlendSrcRgb = GL_ONE;
     GLint PreviousBlendDstRgb = GL_ZERO;
     GLint PreviousBlendSrcAlpha = GL_ONE;
@@ -1045,7 +1445,9 @@ bool GpuSceneRenderer_OpenGL::Render(const GpuSceneFrame* Frame)
     }
     glGetIntegerv(GL_VIEWPORT, PreviousViewport);
     glGetIntegerv(GL_SCISSOR_BOX, PreviousScissor);
+    glGetFloatv(GL_COLOR_CLEAR_VALUE, PreviousClearColor);
     glGetBooleanv(GL_DEPTH_WRITEMASK, &PreviousDepthMask);
+    glGetIntegerv(GL_DEPTH_FUNC, &PreviousDepthFunc);
     glGetIntegerv(GL_BLEND_SRC_RGB, &PreviousBlendSrcRgb);
     glGetIntegerv(GL_BLEND_DST_RGB, &PreviousBlendDstRgb);
     glGetIntegerv(GL_BLEND_SRC_ALPHA, &PreviousBlendSrcAlpha);
@@ -1058,6 +1460,104 @@ bool GpuSceneRenderer_OpenGL::Render(const GpuSceneFrame* Frame)
     const GLboolean ScissorEnabled = glIsEnabled(GL_SCISSOR_TEST);
     const GLboolean CullEnabled = glIsEnabled(GL_CULL_FACE);
     const GLboolean PolygonOffsetFillEnabled = glIsEnabled(GL_POLYGON_OFFSET_FILL);
+
+    auto RestoreGlState = [&]()
+    {
+        glBindFramebuffer(GL_DRAW_FRAMEBUFFER,
+            static_cast<GLuint>(PreviousDrawFramebuffer));
+        glBindFramebuffer(GL_READ_FRAMEBUFFER,
+            static_cast<GLuint>(PreviousReadFramebuffer));
+        for (uint32_t Unit = 0; Unit < 4; ++Unit)
+        {
+            glActiveTexture(GL_TEXTURE0 + Unit);
+            glBindTexture(GL_TEXTURE_2D, static_cast<GLuint>(PreviousTextures[Unit]));
+        }
+        glActiveTexture(static_cast<GLenum>(PreviousActiveTexture));
+        glUseProgram(static_cast<GLuint>(PreviousProgram));
+        glBindVertexArray(static_cast<GLuint>(PreviousVertexArray));
+        glBindBuffer(GL_ARRAY_BUFFER, static_cast<GLuint>(PreviousArrayBuffer));
+        glBindBuffer(GL_UNIFORM_BUFFER, static_cast<GLuint>(PreviousUniformBuffer));
+        glViewport(PreviousViewport[0], PreviousViewport[1], PreviousViewport[2],
+            PreviousViewport[3]);
+        glScissor(PreviousScissor[0], PreviousScissor[1], PreviousScissor[2],
+            PreviousScissor[3]);
+        glClearColor(PreviousClearColor[0], PreviousClearColor[1],
+            PreviousClearColor[2], PreviousClearColor[3]);
+        glDepthMask(PreviousDepthMask);
+        glDepthFunc(static_cast<GLenum>(PreviousDepthFunc));
+        glBlendFuncSeparate(static_cast<GLenum>(PreviousBlendSrcRgb),
+            static_cast<GLenum>(PreviousBlendDstRgb),
+            static_cast<GLenum>(PreviousBlendSrcAlpha),
+            static_cast<GLenum>(PreviousBlendDstAlpha));
+        glBlendEquationSeparate(static_cast<GLenum>(PreviousBlendEqRgb),
+            static_cast<GLenum>(PreviousBlendEqAlpha));
+        if (DepthEnabled)
+        {
+            glEnable(GL_DEPTH_TEST);
+        }
+        else
+        {
+            glDisable(GL_DEPTH_TEST);
+        }
+        if (BlendEnabled)
+        {
+            glEnable(GL_BLEND);
+        }
+        else
+        {
+            glDisable(GL_BLEND);
+        }
+        if (StencilEnabled)
+        {
+            glEnable(GL_STENCIL_TEST);
+        }
+        else
+        {
+            glDisable(GL_STENCIL_TEST);
+        }
+        if (ScissorEnabled)
+        {
+            glEnable(GL_SCISSOR_TEST);
+        }
+        else
+        {
+            glDisable(GL_SCISSOR_TEST);
+        }
+        if (CullEnabled)
+        {
+            glEnable(GL_CULL_FACE);
+        }
+        else
+        {
+            glDisable(GL_CULL_FACE);
+        }
+        if (PolygonOffsetFillEnabled)
+        {
+            glEnable(GL_POLYGON_OFFSET_FILL);
+        }
+        else
+        {
+            glDisable(GL_POLYGON_OFFSET_FILL);
+        }
+    };
+
+    const uint32_t TargetWidth = static_cast<uint32_t>(ViewportWidth);
+    const uint32_t TargetHeight = static_cast<uint32_t>(ViewportHeight);
+    const bool PostBloomEnabled = (Frame->PostProcessFlags & PostProcessFlagBloomEnabled) != 0;
+    const bool PostSsaoEnabled = (Frame->PostProcessFlags & PostProcessFlagSsaoEnabled) != 0;
+
+    const uint32_t PassIndex = State->CurrentPass++;
+    if (State->PassTargetPool.size() <= PassIndex)
+    {
+        State->PassTargetPool.resize(static_cast<size_t>(PassIndex) + 1);
+    }
+    auto& Target = State->PassTargetPool[PassIndex];
+    if (!State->EnsurePassTargets(Target, TargetWidth, TargetHeight,
+        PostSsaoEnabled, PostBloomEnabled))
+    {
+        RestoreGlState();
+        return false;
+    }
 
     FrameData UniformFrame{};
     std::memcpy(UniformFrame.ViewProjection, Frame->ViewProjection,
@@ -1139,6 +1639,26 @@ bool GpuSceneRenderer_OpenGL::Render(const GpuSceneFrame* Frame)
     UniformFrame.SkyGround[3] = Frame->FogStart;
     std::memcpy(UniformFrame.FogColorDensity, Frame->FogColor, sizeof(float) * 3);
     UniformFrame.FogColorDensity[3] = Frame->FogDensity;
+
+    UniformFrame.PostProcessParams0[0] = static_cast<float>(Frame->ToneMappingMode);
+    UniformFrame.PostProcessParams0[1] = Frame->Exposure;
+    UniformFrame.PostProcessParams0[2] = Frame->VignetteIntensity;
+    UniformFrame.PostProcessParams0[3] = Frame->IblIntensity;
+
+    UniformFrame.PostProcessParams1[0] = PostBloomEnabled ? 1.0f : 0.0f;
+    UniformFrame.PostProcessParams1[1] = Frame->BloomThreshold;
+    UniformFrame.PostProcessParams1[2] = Frame->BloomIntensity;
+    UniformFrame.PostProcessParams1[3] = Frame->BloomRadius;
+
+    UniformFrame.PostProcessParams2[0] = PostSsaoEnabled ? 1.0f : 0.0f;
+    UniformFrame.PostProcessParams2[1] = Frame->SsaoRadius;
+    UniformFrame.PostProcessParams2[2] = Frame->SsaoIntensity;
+    UniformFrame.PostProcessParams2[3] = Frame->SsaoBias;
+
+    UniformFrame.ViewportParams[0] = static_cast<float>(TargetWidth);
+    UniformFrame.ViewportParams[1] = static_cast<float>(TargetHeight);
+    UniformFrame.ViewportParams[2] = 1.0f / static_cast<float>(TargetWidth);
+    UniformFrame.ViewportParams[3] = 1.0f / static_cast<float>(TargetHeight);
 
     glBindBuffer(GL_UNIFORM_BUFFER, State->FrameBuffer);
     glBufferSubData(GL_UNIFORM_BUFFER, 0, sizeof(FrameData), &UniformFrame);
@@ -1270,20 +1790,11 @@ bool GpuSceneRenderer_OpenGL::Render(const GpuSceneFrame* Frame)
         }
 
         glDisable(GL_POLYGON_OFFSET_FILL);
-        glBindFramebuffer(GL_DRAW_FRAMEBUFFER,
-            static_cast<GLuint>(PreviousDrawFramebuffer));
-        glBindFramebuffer(GL_READ_FRAMEBUFFER,
-            static_cast<GLuint>(PreviousReadFramebuffer));
     }
 
-    const GLint ViewportX = static_cast<GLint>(Frame->ViewportX);
-    const GLint ViewportY = static_cast<GLint>(Frame->ClientHeight -
-        Frame->ViewportY - Frame->ViewportHeight);
-    const GLsizei ViewportWidth = static_cast<GLsizei>(Frame->ViewportWidth);
-    const GLsizei ViewportHeight = static_cast<GLsizei>(Frame->ViewportHeight);
-    glViewport(ViewportX, ViewportY, ViewportWidth, ViewportHeight);
-    glEnable(GL_SCISSOR_TEST);
-    glScissor(ViewportX, ViewportY, ViewportWidth, ViewportHeight);
+    glBindFramebuffer(GL_FRAMEBUFFER, Target.HdrFbo);
+    glViewport(0, 0, ViewportWidth, ViewportHeight);
+    glDisable(GL_SCISSOR_TEST);
     glEnable(GL_DEPTH_TEST);
     glDepthMask(GL_TRUE);
     glDepthFunc(GL_LEQUAL);
@@ -1291,7 +1802,8 @@ bool GpuSceneRenderer_OpenGL::Render(const GpuSceneFrame* Frame)
     glDisable(GL_STENCIL_TEST);
     glDisable(GL_CULL_FACE);
     glDisable(GL_POLYGON_OFFSET_FILL);
-    glClearColor(0.055f, 0.065f, 0.08f, 1.0f);
+    glClearColor(0.008f, 0.011f, 0.017f, 1.0f);
+    glClearDepth(1.0);
     glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
 
     if (RenderSkyDome)
@@ -1333,6 +1845,10 @@ bool GpuSceneRenderer_OpenGL::Render(const GpuSceneFrame* Frame)
             Instance.Material[1] = Draw->Roughness;
             Instance.Material[2] = Draw->NormalScale;
             Instance.Material[3] = static_cast<float>(EffectiveFlags);
+            Instance.Emissive[0] = Draw->EmissiveColor[0];
+            Instance.Emissive[1] = Draw->EmissiveColor[1];
+            Instance.Emissive[2] = Draw->EmissiveColor[2];
+            Instance.Emissive[3] = Draw->EmissiveIntensity;
             Instances.push_back(Instance);
         }
         State->BindMaterialTextures(AlbedoHandle, NormalHandle, MrHandle);
@@ -1348,10 +1864,13 @@ bool GpuSceneRenderer_OpenGL::Render(const GpuSceneFrame* Frame)
     }
 
     glUseProgram(State->SkinnedProgram);
-    glUniform1i(glGetUniformLocation(State->SkinnedProgram, "SelectionPass"), 0);
+    const GLint SkinnedSelectionLoc = glGetUniformLocation(
+        State->SkinnedProgram, "SelectionPass");
+    glUniform1i(SkinnedSelectionLoc, 0);
     const GLint SkinnedModelLoc = glGetUniformLocation(State->SkinnedProgram, "Model");
     const GLint SkinnedColorLoc = glGetUniformLocation(State->SkinnedProgram, "DrawColor");
     const GLint SkinnedMaterialLoc = glGetUniformLocation(State->SkinnedProgram, "DrawMaterial");
+    const GLint SkinnedEmissiveLoc = glGetUniformLocation(State->SkinnedProgram, "DrawEmissive");
     const GLint SkinnedHasBonesLoc = glGetUniformLocation(State->SkinnedProgram, "HasBones");
     const GLint SkinnedBoneCountLoc = glGetUniformLocation(State->SkinnedProgram, "BoneCount");
     for (const auto* Draw : SkinnedDraws)
@@ -1374,6 +1893,14 @@ bool GpuSceneRenderer_OpenGL::Render(const GpuSceneFrame* Frame)
             static_cast<float>(EffectiveFlags)
         };
         glUniform4fv(SkinnedMaterialLoc, 1, MaterialVector);
+        const float EmissiveVector[4] =
+        {
+            Draw->EmissiveColor[0],
+            Draw->EmissiveColor[1],
+            Draw->EmissiveColor[2],
+            Draw->EmissiveIntensity
+        };
+        glUniform4fv(SkinnedEmissiveLoc, 1, EmissiveVector);
         const uint32_t ClampedBoneCount = (std::min)(Draw->SkinMatrixCount, MaximumBones);
         glUniform1i(SkinnedHasBonesLoc, ClampedBoneCount > 0 ? 1 : 0);
         glUniform1i(SkinnedBoneCountLoc, static_cast<GLint>(ClampedBoneCount));
@@ -1396,8 +1923,6 @@ bool GpuSceneRenderer_OpenGL::Render(const GpuSceneFrame* Frame)
         glEnable(GL_BLEND);
         glBlendEquationSeparate(GL_FUNC_ADD, GL_FUNC_ADD);
         uint32_t ActiveBlendMode = MaterialBlendOpaque;
-        const GLint SkinnedSelectionLoc = glGetUniformLocation(
-            State->SkinnedProgram, "SelectionPass");
         size_t TransparentIndex = 0;
         while (TransparentIndex < TransparentDraws.size())
         {
@@ -1465,6 +1990,10 @@ bool GpuSceneRenderer_OpenGL::Render(const GpuSceneFrame* Frame)
                     Instance.Material[1] = Draw->Roughness;
                     Instance.Material[2] = Draw->NormalScale;
                     Instance.Material[3] = static_cast<float>(EffectiveFlags);
+                    Instance.Emissive[0] = Draw->EmissiveColor[0];
+                    Instance.Emissive[1] = Draw->EmissiveColor[1];
+                    Instance.Emissive[2] = Draw->EmissiveColor[2];
+                    Instance.Emissive[3] = Draw->EmissiveIntensity;
                     Instances.push_back(Instance);
                 }
                 glUseProgram(State->StaticProgram);
@@ -1504,6 +2033,14 @@ bool GpuSceneRenderer_OpenGL::Render(const GpuSceneFrame* Frame)
                     static_cast<float>(EffectiveFlags)
                 };
                 glUniform4fv(SkinnedMaterialLoc, 1, MaterialVector);
+                const float EmissiveVector[4] =
+                {
+                    Draw->EmissiveColor[0],
+                    Draw->EmissiveColor[1],
+                    Draw->EmissiveColor[2],
+                    Draw->EmissiveIntensity
+                };
+                glUniform4fv(SkinnedEmissiveLoc, 1, EmissiveVector);
                 const uint32_t ClampedBoneCount = (std::min)(Draw->SkinMatrixCount, MaximumBones);
                 glUniform1i(SkinnedHasBonesLoc, ClampedBoneCount > 0 ? 1 : 0);
                 glUniform1i(SkinnedBoneCountLoc, static_cast<GLint>(ClampedBoneCount));
@@ -1522,12 +2059,134 @@ bool GpuSceneRenderer_OpenGL::Render(const GpuSceneFrame* Frame)
         glDisable(GL_BLEND);
     }
 
+    if (PostSsaoEnabled)
+    {
+        glDisable(GL_SCISSOR_TEST);
+        glDisable(GL_DEPTH_TEST);
+        glDepthMask(GL_FALSE);
+        glDisable(GL_BLEND);
+        glViewport(0, 0, ViewportWidth, ViewportHeight);
+        glBindVertexArray(State->SkyVao);
+
+        glBindFramebuffer(GL_FRAMEBUFFER, Target.SsaoFbo);
+        glUseProgram(State->SsaoProgram);
+        glActiveTexture(GL_TEXTURE0);
+        glBindTexture(GL_TEXTURE_2D, Target.HdrDepthTexture);
+        glDrawArrays(GL_TRIANGLES, 0, 3);
+
+        glBindFramebuffer(GL_FRAMEBUFFER, Target.SsaoBlurTempFbo);
+        glUseProgram(State->SsaoBlurProgram);
+        glActiveTexture(GL_TEXTURE0);
+        glBindTexture(GL_TEXTURE_2D, Target.SsaoTexture);
+        glActiveTexture(GL_TEXTURE1);
+        glBindTexture(GL_TEXTURE_2D, Target.HdrDepthTexture);
+        glUniform2f(State->SsaoBlurStepLoc,
+            1.0f / static_cast<float>(TargetWidth), 0.0f);
+        glDrawArrays(GL_TRIANGLES, 0, 3);
+
+        glBindFramebuffer(GL_FRAMEBUFFER, Target.SsaoBlurFbo);
+        glActiveTexture(GL_TEXTURE0);
+        glBindTexture(GL_TEXTURE_2D, Target.SsaoBlurTempTexture);
+        glActiveTexture(GL_TEXTURE1);
+        glBindTexture(GL_TEXTURE_2D, Target.HdrDepthTexture);
+        glUniform2f(State->SsaoBlurStepLoc,
+            0.0f, 1.0f / static_cast<float>(TargetHeight));
+        glDrawArrays(GL_TRIANGLES, 0, 3);
+    }
+
+    if (PostBloomEnabled)
+    {
+        glDisable(GL_SCISSOR_TEST);
+        glDisable(GL_DEPTH_TEST);
+        glDepthMask(GL_FALSE);
+        glDisable(GL_BLEND);
+        glBindVertexArray(State->SkyVao);
+
+        glBindFramebuffer(GL_FRAMEBUFFER, Target.BloomFbos[0]);
+        glViewport(0, 0, static_cast<GLsizei>(Target.BloomWidths[0]),
+            static_cast<GLsizei>(Target.BloomHeights[0]));
+        glUseProgram(State->BloomPrefilterProgram);
+        glActiveTexture(GL_TEXTURE0);
+        glBindTexture(GL_TEXTURE_2D, Target.HdrColorTexture);
+        glUniform2f(State->BloomPrefilterTexelLoc,
+            1.0f / static_cast<float>(TargetWidth),
+            1.0f / static_cast<float>(TargetHeight));
+        glDrawArrays(GL_TRIANGLES, 0, 3);
+
+        glUseProgram(State->BloomDownsampleProgram);
+        for (uint32_t Mip = 1; Mip < 4; ++Mip)
+        {
+            glBindFramebuffer(GL_FRAMEBUFFER, Target.BloomFbos[Mip]);
+            glViewport(0, 0, static_cast<GLsizei>(Target.BloomWidths[Mip]),
+                static_cast<GLsizei>(Target.BloomHeights[Mip]));
+            glActiveTexture(GL_TEXTURE0);
+            glBindTexture(GL_TEXTURE_2D, Target.BloomTextures[Mip - 1]);
+            glUniform2f(State->BloomDownsampleTexelLoc,
+                1.0f / static_cast<float>(Target.BloomWidths[Mip - 1]),
+                1.0f / static_cast<float>(Target.BloomHeights[Mip - 1]));
+            glDrawArrays(GL_TRIANGLES, 0, 3);
+        }
+
+        glEnable(GL_BLEND);
+        glBlendEquationSeparate(GL_FUNC_ADD, GL_FUNC_ADD);
+        glBlendFuncSeparate(GL_ONE, GL_ONE, GL_ONE, GL_ONE);
+        glUseProgram(State->BloomUpsampleProgram);
+        for (int Mip = 2; Mip >= 0; --Mip)
+        {
+            glBindFramebuffer(GL_FRAMEBUFFER, Target.BloomFbos[Mip]);
+            glViewport(0, 0, static_cast<GLsizei>(Target.BloomWidths[Mip]),
+                static_cast<GLsizei>(Target.BloomHeights[Mip]));
+            glActiveTexture(GL_TEXTURE0);
+            glBindTexture(GL_TEXTURE_2D, Target.BloomTextures[Mip + 1]);
+            glUniform2f(State->BloomUpsampleTexelLoc,
+                1.0f / static_cast<float>(Target.BloomWidths[Mip + 1]),
+                1.0f / static_cast<float>(Target.BloomHeights[Mip + 1]));
+            glDrawArrays(GL_TRIANGLES, 0, 3);
+        }
+        glDisable(GL_BLEND);
+    }
+
+    glBindFramebuffer(GL_DRAW_FRAMEBUFFER,
+        static_cast<GLuint>(PreviousDrawFramebuffer));
+    glBindFramebuffer(GL_READ_FRAMEBUFFER,
+        static_cast<GLuint>(PreviousReadFramebuffer));
+    glViewport(ViewportX, ViewportY, ViewportWidth, ViewportHeight);
+    glEnable(GL_SCISSOR_TEST);
+    glScissor(ViewportX, ViewportY, ViewportWidth, ViewportHeight);
+    glDisable(GL_BLEND);
+    glEnable(GL_DEPTH_TEST);
+    glDepthMask(GL_TRUE);
+    glDepthFunc(GL_ALWAYS);
+    glDisable(GL_STENCIL_TEST);
+    glDisable(GL_CULL_FACE);
+    glDisable(GL_POLYGON_OFFSET_FILL);
+
+    glUseProgram(State->CompositeProgram);
+    glActiveTexture(GL_TEXTURE0);
+    glBindTexture(GL_TEXTURE_2D, Target.HdrColorTexture);
+    glActiveTexture(GL_TEXTURE1);
+    glBindTexture(GL_TEXTURE_2D, Target.HdrDepthTexture);
+    glActiveTexture(GL_TEXTURE2);
+    glBindTexture(GL_TEXTURE_2D,
+        PostSsaoEnabled ? Target.SsaoBlurTexture : State->DefaultSsaoTexture);
+    glActiveTexture(GL_TEXTURE3);
+    glBindTexture(GL_TEXTURE_2D,
+        PostBloomEnabled ? Target.BloomTextures[0] : State->DefaultBlackHdrTexture);
+    glBindVertexArray(State->SkyVao);
+    glDrawArrays(GL_TRIANGLES, 0, 3);
+
     const std::array<float, 4> SelectionColor{1.0f, 0.68f, 0.18f, 1.0f};
+    const float ZeroEmissive[4] =
+    {
+        0.0f, 0.0f, 0.0f, 0.0f
+    };
+    glEnable(GL_DEPTH_TEST);
+    glDepthFunc(GL_LEQUAL);
+    glDepthMask(GL_FALSE);
     glPolygonMode(GL_FRONT_AND_BACK, GL_LINE);
     glEnable(GL_POLYGON_OFFSET_LINE);
     glPolygonOffset(-1.0f, -1.0f);
     glLineWidth(1.5f);
-    glDepthMask(GL_FALSE);
     for (uint32_t Index = 0; Index < Frame->DrawCount; ++Index)
     {
         const auto& Draw = Frame->Draws[Index];
@@ -1540,8 +2199,7 @@ bool GpuSceneRenderer_OpenGL::Render(const GpuSceneFrame* Frame)
         if (!Mesh.Skinned)
         {
             glUseProgram(State->StaticProgram);
-            glUniform1i(glGetUniformLocation(State->StaticProgram,
-                "SelectionPass"), 1);
+            glUniform1i(StaticSelectionLoc, 1);
             InstanceData Instance{};
             std::memcpy(Instance.Model, Draw.Model, sizeof(Instance.Model));
             std::memcpy(Instance.Color, SelectionColor.data(),
@@ -1556,10 +2214,10 @@ bool GpuSceneRenderer_OpenGL::Render(const GpuSceneFrame* Frame)
         else
         {
             glUseProgram(State->SkinnedProgram);
-            glUniform1i(glGetUniformLocation(State->SkinnedProgram,
-                "SelectionPass"), 1);
+            glUniform1i(SkinnedSelectionLoc, 1);
             glUniformMatrix4fv(SkinnedModelLoc, 1, GL_FALSE, Draw.Model);
             glUniform4fv(SkinnedColorLoc, 1, SelectionColor.data());
+            glUniform4fv(SkinnedEmissiveLoc, 1, ZeroEmissive);
             const uint32_t ClampedBoneCount = (std::min)(Draw.SkinMatrixCount, MaximumBones);
             glUniform1i(SkinnedHasBonesLoc, ClampedBoneCount > 0 ? 1 : 0);
             glUniform1i(SkinnedBoneCountLoc, static_cast<GLint>(ClampedBoneCount));
@@ -1579,79 +2237,7 @@ bool GpuSceneRenderer_OpenGL::Render(const GpuSceneFrame* Frame)
     glDisable(GL_POLYGON_OFFSET_LINE);
     glPolygonMode(GL_FRONT_AND_BACK, GL_FILL);
 
-    glBindFramebuffer(GL_DRAW_FRAMEBUFFER,
-        static_cast<GLuint>(PreviousDrawFramebuffer));
-    glBindFramebuffer(GL_READ_FRAMEBUFFER,
-        static_cast<GLuint>(PreviousReadFramebuffer));
-    for (uint32_t Unit = 0; Unit < 4; ++Unit)
-    {
-        glActiveTexture(GL_TEXTURE0 + Unit);
-        glBindTexture(GL_TEXTURE_2D, static_cast<GLuint>(PreviousTextures[Unit]));
-    }
-    glActiveTexture(static_cast<GLenum>(PreviousActiveTexture));
-    glUseProgram(static_cast<GLuint>(PreviousProgram));
-    glBindVertexArray(static_cast<GLuint>(PreviousVertexArray));
-    glBindBuffer(GL_ARRAY_BUFFER, static_cast<GLuint>(PreviousArrayBuffer));
-    glBindBuffer(GL_UNIFORM_BUFFER, static_cast<GLuint>(PreviousUniformBuffer));
-    glViewport(PreviousViewport[0], PreviousViewport[1], PreviousViewport[2],
-        PreviousViewport[3]);
-    glScissor(PreviousScissor[0], PreviousScissor[1], PreviousScissor[2],
-        PreviousScissor[3]);
-    glDepthMask(PreviousDepthMask);
-    glBlendFuncSeparate(static_cast<GLenum>(PreviousBlendSrcRgb),
-        static_cast<GLenum>(PreviousBlendDstRgb),
-        static_cast<GLenum>(PreviousBlendSrcAlpha),
-        static_cast<GLenum>(PreviousBlendDstAlpha));
-    glBlendEquationSeparate(static_cast<GLenum>(PreviousBlendEqRgb),
-        static_cast<GLenum>(PreviousBlendEqAlpha));
-    if (DepthEnabled)
-    {
-        glEnable(GL_DEPTH_TEST);
-    }
-    else
-    {
-        glDisable(GL_DEPTH_TEST);
-    }
-    if (BlendEnabled)
-    {
-        glEnable(GL_BLEND);
-    }
-    else
-    {
-        glDisable(GL_BLEND);
-    }
-    if (StencilEnabled)
-    {
-        glEnable(GL_STENCIL_TEST);
-    }
-    else
-    {
-        glDisable(GL_STENCIL_TEST);
-    }
-    if (ScissorEnabled)
-    {
-        glEnable(GL_SCISSOR_TEST);
-    }
-    else
-    {
-        glDisable(GL_SCISSOR_TEST);
-    }
-    if (CullEnabled)
-    {
-        glEnable(GL_CULL_FACE);
-    }
-    else
-    {
-        glDisable(GL_CULL_FACE);
-    }
-    if (PolygonOffsetFillEnabled)
-    {
-        glEnable(GL_POLYGON_OFFSET_FILL);
-    }
-    else
-    {
-        glDisable(GL_POLYGON_OFFSET_FILL);
-    }
+    RestoreGlState();
     return glGetError() == GL_NO_ERROR;
 }
 
@@ -1663,6 +2249,12 @@ bool GpuSceneRenderer_OpenGL::IsReady() const
         State->ShadowStaticProgram &&
         State->ShadowSkinnedProgram &&
         State->SkyProgram &&
+        State->SsaoProgram &&
+        State->SsaoBlurProgram &&
+        State->BloomPrefilterProgram &&
+        State->BloomDownsampleProgram &&
+        State->BloomUpsampleProgram &&
+        State->CompositeProgram &&
         State->SkyVao &&
         State->InstanceBuffer &&
         State->BoneBuffer &&
@@ -1670,5 +2262,7 @@ bool GpuSceneRenderer_OpenGL::IsReady() const
         State->DefaultWhiteTexture &&
         State->DefaultNormalTexture &&
         State->DefaultMetallicRoughnessTexture &&
-        State->DefaultShadowTexture;
+        State->DefaultShadowTexture &&
+        State->DefaultSsaoTexture &&
+        State->DefaultBlackHdrTexture;
 }

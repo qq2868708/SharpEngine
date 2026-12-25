@@ -20,6 +20,10 @@ layout(std140) uniform FrameData
     vec4 SkyHorizon;
     vec4 SkyGround;
     vec4 FogColorDensity;
+    vec4 PostProcessParams0;
+    vec4 PostProcessParams1;
+    vec4 PostProcessParams2;
+    vec4 ViewportParams;
 } Frame;
 
 in vec2 Ndc;
@@ -33,16 +37,6 @@ vec3 SafeNormalize(vec3 Value, vec3 Fallback)
         return Value * inversesqrt(LengthSq);
     }
     return Fallback;
-}
-
-vec3 AcesToneMap(vec3 Color)
-{
-    const float A = 2.51;
-    const float B = 0.03;
-    const float C = 2.43;
-    const float D = 0.59;
-    const float E = 0.14;
-    return clamp((Color * (A * Color + B)) / (Color * (C * Color + D) + E), 0.0, 1.0);
 }
 
 void main()
@@ -85,6 +79,5 @@ void main()
         SkyLinear = mix(SkyLinear, FogLinear, HazeAmount);
     }
 
-    vec3 SrgbColor = pow(AcesToneMap(max(SkyLinear, vec3(0.0))), vec3(1.0 / 2.2));
-    FinalColor = vec4(SrgbColor, 1.0);
+    FinalColor = vec4(max(SkyLinear, vec3(0.0)), 1.0);
 }

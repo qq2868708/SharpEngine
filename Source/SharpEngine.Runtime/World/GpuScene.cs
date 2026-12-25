@@ -425,6 +425,41 @@ public readonly record struct GpuEnvironmentSettings(
     }
 }
 
+public readonly record struct GpuPostProcessSettings(
+    ToneMappingMode ToneMappingMode = ToneMappingMode.AcesFilmic,
+    float Exposure = 1.0f,
+    bool BloomEnabled = false,
+    float BloomThreshold = 1.0f,
+    float BloomIntensity = 0.25f,
+    float BloomRadius = 1.0f,
+    bool SsaoEnabled = false,
+    float SsaoRadius = 0.5f,
+    float SsaoIntensity = 0.8f,
+    float SsaoBias = 0.025f,
+    float VignetteIntensity = 0.0f,
+    float IblIntensity = 1.0f)
+{
+    public static GpuPostProcessSettings Default
+    {
+        get
+        {
+            return new GpuPostProcessSettings(
+                ToneMappingMode: ToneMappingMode.AcesFilmic,
+                Exposure: 1.0f,
+                BloomEnabled: false,
+                BloomThreshold: 1.0f,
+                BloomIntensity: 0.25f,
+                BloomRadius: 1.0f,
+                SsaoEnabled: false,
+                SsaoRadius: 0.5f,
+                SsaoIntensity: 0.8f,
+                SsaoBias: 0.025f,
+                VignetteIntensity: 0.0f,
+                IblIntensity: 1.0f);
+        }
+    }
+}
+
 public sealed record GpuSceneInstance(
     string EntityId,
     string ComponentId,
@@ -441,7 +476,9 @@ public sealed record GpuSceneInstance(
     GpuTexturePayload? MetallicRoughnessTexture = null,
     bool CastShadow = true,
     MaterialBlendMode BlendMode = MaterialBlendMode.Opaque,
-    bool Unlit = false);
+    bool Unlit = false,
+    Vector3 EmissiveColor = default,
+    float EmissiveIntensity = 0.0f);
 
 public sealed record GpuSceneFrame(
     UiRect Bounds,
@@ -459,7 +496,8 @@ public sealed record GpuSceneFrame(
     bool ShadowEnabled = false,
     uint ShadowMapSize = 2048u,
     float ShadowNormalBias = 0.02f,
-    GpuEnvironmentSettings Environment = default)
+    GpuEnvironmentSettings Environment = default,
+    GpuPostProcessSettings? PostProcess = null)
 {
     public IReadOnlyList<GpuPointLight> PointLights
     {
@@ -877,7 +915,8 @@ public static class GpuSceneBuilder
         if (Camera is null || Bounds.Width <= 0 || Bounds.Height <= 0)
         {
             return new GpuSceneFrame(Bounds, Matrix4x4.Identity, Vector3.Zero, [], [], World.Entities.Count,
-                Camera?.Id ?? string.Empty, [], Environment: GpuEnvironmentSettings.Default);
+                Camera?.Id ?? string.Empty, [], Environment: GpuEnvironmentSettings.Default,
+                PostProcess: GpuPostProcessSettings.Default);
         }
         var ViewProjection = SceneRenderer.CameraMatrix(World, Camera, Bounds.Width / Bounds.Height);
         var CameraMatrix = World.WorldMatrix(Camera);
@@ -896,7 +935,8 @@ public static class GpuSceneBuilder
         if (Bounds.Width <= 0 || Bounds.Height <= 0)
         {
             return new GpuSceneFrame(Bounds, Matrix4x4.Identity, Vector3.Zero, [], [], World.Entities.Count,
-                "viewport-observer", [], Environment: GpuEnvironmentSettings.Default);
+                "viewport-observer", [], Environment: GpuEnvironmentSettings.Default,
+                PostProcess: GpuPostProcessSettings.Default);
         }
         var ViewProjection = Camera.ViewProjection(Bounds.Width / Bounds.Height);
         return BuildSceneFrame(World, Bounds, ViewProjection, Camera.Position, Camera.Right, Camera.Up,
@@ -940,6 +980,52 @@ public static class GpuSceneBuilder
                     FogColor,
                     FogStart,
                     FogDensity);
+            }
+        }
+        return Defaults;
+    }
+
+    public static GpuPostProcessSettings ResolvePostProcessSettings(WorldDocument World)
+    {
+        ArgumentNullException.ThrowIfNull(World);
+        var Defaults = GpuPostProcessSettings.Default;
+        foreach (var Entity in World.Entities)
+        {
+            if (!Entity.ActiveInHierarchy)
+            {
+                continue;
+            }
+            var PostProcessComponents = Entity.Record.Components
+                .Where(Component => Component.TypeId == "engine.post-process" && Component.Enabled)
+                .OrderBy(Component => Component.ComponentId, StringComparer.Ordinal);
+            foreach (var Component in PostProcessComponents)
+            {
+                var State = Component.State;
+                var Mode = ReadOptionalToneMappingMode(State, "ToneMappingMode", ToneMappingMode.AcesFilmic);
+                var Exposure = Math.Clamp(ReadOptionalFloat(State, "Exposure", 1.0f), 0.05f, 16.0f);
+                var BloomEnabled = ReadOptionalBool(State, "BloomEnabled", true);
+                var BloomThreshold = Math.Clamp(ReadOptionalFloat(State, "BloomThreshold", 1.0f), 0.0f, 16.0f);
+                var BloomIntensity = Math.Clamp(ReadOptionalFloat(State, "BloomIntensity", 0.25f), 0.0f, 4.0f);
+                var BloomRadius = Math.Clamp(ReadOptionalFloat(State, "BloomRadius", 1.0f), 0.1f, 4.0f);
+                var SsaoEnabled = ReadOptionalBool(State, "SsaoEnabled", true);
+                var SsaoRadius = Math.Clamp(ReadOptionalFloat(State, "SsaoRadius", 0.5f), 0.05f, 5.0f);
+                var SsaoIntensity = Math.Clamp(ReadOptionalFloat(State, "SsaoIntensity", 0.8f), 0.0f, 4.0f);
+                var SsaoBias = Math.Clamp(ReadOptionalFloat(State, "SsaoBias", 0.025f), 0.001f, 0.5f);
+                var VignetteIntensity = Math.Clamp(ReadOptionalFloat(State, "VignetteIntensity", 0.0f), 0.0f, 1.0f);
+                var IblIntensity = Math.Clamp(ReadOptionalFloat(State, "IblIntensity", 1.0f), 0.0f, 4.0f);
+                return new GpuPostProcessSettings(
+                    Mode,
+                    Exposure,
+                    BloomEnabled,
+                    BloomThreshold,
+                    BloomIntensity,
+                    BloomRadius,
+                    SsaoEnabled,
+                    SsaoRadius,
+                    SsaoIntensity,
+                    SsaoBias,
+                    VignetteIntensity,
+                    IblIntensity);
             }
         }
         return Defaults;
@@ -1153,7 +1239,9 @@ public static class GpuSceneBuilder
                         ResolvedMaterial.MetallicRoughnessTexture,
                         CastShadow: CastShadow,
                         BlendMode: ResolvedMaterial.BlendMode,
-                        Unlit: false));
+                        Unlit: false,
+                        EmissiveColor: ResolvedMaterial.EmissiveColor,
+                        EmissiveIntensity: ResolvedMaterial.EmissiveIntensity));
                 }
                 catch (Exception Exception) when (Exception is IOException or
                     InvalidDataException or KeyNotFoundException or ArgumentException or
@@ -1254,6 +1342,7 @@ public static class GpuSceneBuilder
         }
 
         var Environment = ResolveEnvironmentSettings(World);
+        var PostProcess = ResolvePostProcessSettings(World);
 
         return new GpuSceneFrame(
             Bounds,
@@ -1271,7 +1360,8 @@ public static class GpuSceneBuilder
             ShadowEnabled,
             DefaultShadowMapSize,
             ActiveShadowNormalBias,
-            Environment);
+            Environment,
+            PostProcess);
     }
 
     private static void AppendParticleBillboardInstances(
@@ -1424,7 +1514,9 @@ public static class GpuSceneBuilder
         GpuTexturePayload? AlbedoTexture,
         GpuTexturePayload? NormalTexture,
         GpuTexturePayload? MetallicRoughnessTexture,
-        MaterialBlendMode BlendMode);
+        MaterialBlendMode BlendMode,
+        Vector3 EmissiveColor,
+        float EmissiveIntensity);
 
     private static ResolvedMaterialData ResolveMaterial(
         AssetRegistry Assets,
@@ -1447,6 +1539,10 @@ public static class GpuSceneBuilder
         var Roughness = Material?.Roughness ?? 0.7f;
         var NormalScale = Material?.NormalScale ?? 1.0f;
         var BlendMode = Material?.BlendMode ?? MaterialBlendMode.Opaque;
+        var EmissiveColor = Material is null
+            ? Vector3.Zero
+            : new Vector3(Material.EmissiveColor.R, Material.EmissiveColor.G, Material.EmissiveColor.B);
+        var EmissiveIntensity = Material?.EmissiveIntensity ?? 0.0f;
         var AlbedoTexture = TryLoadTextureSlot(Store, Material?.AlbedoMap, Entity.Id, "albedoMap", Diagnostics);
         var NormalTexture = TryLoadTextureSlot(Store, Material?.NormalMap, Entity.Id, "normalMap", Diagnostics);
         var MetallicRoughnessTexture = TryLoadTextureSlot(Store, Material?.MetallicRoughnessMap, Entity.Id,
@@ -1459,7 +1555,9 @@ public static class GpuSceneBuilder
             AlbedoTexture,
             NormalTexture,
             MetallicRoughnessTexture,
-            BlendMode);
+            BlendMode,
+            EmissiveColor,
+            EmissiveIntensity);
     }
 
     private static GpuTexturePayload? TryLoadTextureSlot(
@@ -1788,7 +1886,44 @@ public static class GpuSceneBuilder
         {
             return DefaultValue;
         }
-        return Node.GetValue<float>();
+        var Value = Node.GetValue<float>();
+        if (!float.IsFinite(Value))
+        {
+            return DefaultValue;
+        }
+        return Value;
+    }
+
+    private static ToneMappingMode ReadOptionalToneMappingMode(
+        System.Text.Json.Nodes.JsonObject? State,
+        string Key,
+        ToneMappingMode DefaultValue)
+    {
+        var Node = State?[Key];
+        if (Node is null)
+        {
+            return DefaultValue;
+        }
+        if (Node.GetValueKind() == System.Text.Json.JsonValueKind.String)
+        {
+            var Text = Node.GetValue<string>();
+            var Parsed = Enum.TryParse<ToneMappingMode>(Text, ignoreCase: true, out var Mode);
+            if (Parsed && Enum.IsDefined(Mode))
+            {
+                return Mode;
+            }
+            return DefaultValue;
+        }
+        if (Node.GetValueKind() == System.Text.Json.JsonValueKind.Number)
+        {
+            var Numeric = Node.GetValue<uint>();
+            var Mode = (ToneMappingMode)Numeric;
+            if (Enum.IsDefined(Mode))
+            {
+                return Mode;
+            }
+        }
+        return DefaultValue;
     }
 
     private static Vector3 ReadOptionalColor3(System.Text.Json.Nodes.JsonObject? State, string Key, Vector3 DefaultValue)

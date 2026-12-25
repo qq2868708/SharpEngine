@@ -15,7 +15,7 @@ var cycleRegistry = ComponentRegistry.CreateBuiltin();
 cycleRegistry.Register(new("test.a", 1, typeof(Other), "", false, [typeof(Fault)], [], () => new Other(), _ => new()), "test", "test");
 cycleRegistry.Register(new("test.b", 1, typeof(Fault), "", false, [typeof(Other)], [], () => new Fault(), _ => new()), "test", "test");
 Reject(() => cycleRegistry.ValidateRegistrations(), "dependency cycles rejected before instantiation");
-Check(registry.Types.Count == 30, "built-in and generated project descriptors register");
+Check(registry.Types.Count == 31, "built-in and generated project descriptors register");
 var SkyLightType = registry.Get(typeof(SkyLightComponent));
 var SkyLightDefaults = SkyLightType.CreateDefaultState(registry);
 Check(SkyLightType.SchemaVersion == 2 &&
@@ -268,6 +268,121 @@ using (var SpotRuntime = new RuntimeWorld(SpotScene, registry))
         Math.Abs(LiveSpot.OuterConeAngle - 28.0f) < 0.0001f,
         "Authoring Spot Light state reconstructs in Runtime");
 }
+
+var PostProcessType = registry.Get(typeof(PostProcessComponent));
+var PostProcessDefaults = PostProcessType.CreateDefaultState(registry);
+Check(PostProcessType.TypeId == "engine.post-process" &&
+    PostProcessType.SchemaVersion == 1 &&
+    PostProcessType.MenuPath == "Rendering/Post Process" &&
+    PostProcessType.Single &&
+    PostProcessDefaults.Count == 12 &&
+    PostProcessDefaults["ToneMappingMode"]!.GetValue<string>() == nameof(ToneMappingMode.AcesFilmic) &&
+    Math.Abs(PostProcessDefaults["Exposure"]!.GetValue<float>() - 1.0f) < 0.0001f &&
+    PostProcessDefaults["BloomEnabled"]!.GetValue<bool>() &&
+    Math.Abs(PostProcessDefaults["BloomThreshold"]!.GetValue<float>() - 1.0f) < 0.0001f &&
+    Math.Abs(PostProcessDefaults["BloomIntensity"]!.GetValue<float>() - 0.25f) < 0.0001f &&
+    Math.Abs(PostProcessDefaults["BloomRadius"]!.GetValue<float>() - 1.0f) < 0.0001f &&
+    PostProcessDefaults["SsaoEnabled"]!.GetValue<bool>() &&
+    Math.Abs(PostProcessDefaults["SsaoRadius"]!.GetValue<float>() - 0.5f) < 0.0001f &&
+    Math.Abs(PostProcessDefaults["SsaoIntensity"]!.GetValue<float>() - 0.8f) < 0.0001f &&
+    Math.Abs(PostProcessDefaults["SsaoBias"]!.GetValue<float>() - 0.025f) < 0.0001f &&
+    Math.Abs(PostProcessDefaults["VignetteIntensity"]!.GetValue<float>() - 0.0f) < 0.0001f &&
+    Math.Abs(PostProcessDefaults["IblIntensity"]!.GetValue<float>() - 1.0f) < 0.0001f,
+    "PostProcess schema v1 registers with all 12 default fields and DisallowMultiple");
+Check(PostProcessType.Schema(registry)["properties"]!["ToneMappingMode"] is not null &&
+    PostProcessType.Schema(registry)["properties"]!["Exposure"] is not null &&
+    PostProcessType.Schema(registry)["properties"]!["BloomEnabled"] is not null &&
+    PostProcessType.Schema(registry)["properties"]!["SsaoEnabled"] is not null &&
+    PostProcessType.Schema(registry)["properties"]!["IblIntensity"] is not null,
+    "PostProcess publishes discoverable JSON schema fields");
+var InvalidPostToneMode = (JsonObject)PostProcessDefaults.DeepClone();
+InvalidPostToneMode["ToneMappingMode"] = "Filmic";
+Reject(() => registry.ValidateState(PostProcessType, InvalidPostToneMode), "PostProcess rejects invalid ToneMappingMode");
+var InvalidPostExposureLow = (JsonObject)PostProcessDefaults.DeepClone();
+InvalidPostExposureLow["Exposure"] = 0.01f;
+Reject(() => registry.ValidateState(PostProcessType, InvalidPostExposureLow), "PostProcess rejects Exposure below 0.05");
+var InvalidPostExposureHigh = (JsonObject)PostProcessDefaults.DeepClone();
+InvalidPostExposureHigh["Exposure"] = 20.0f;
+Reject(() => registry.ValidateState(PostProcessType, InvalidPostExposureHigh), "PostProcess rejects Exposure above 16");
+var InvalidPostBloomThreshold = (JsonObject)PostProcessDefaults.DeepClone();
+InvalidPostBloomThreshold["BloomThreshold"] = -0.1f;
+Reject(() => registry.ValidateState(PostProcessType, InvalidPostBloomThreshold), "PostProcess rejects negative BloomThreshold");
+var InvalidPostBloomIntensity = (JsonObject)PostProcessDefaults.DeepClone();
+InvalidPostBloomIntensity["BloomIntensity"] = 4.5f;
+Reject(() => registry.ValidateState(PostProcessType, InvalidPostBloomIntensity), "PostProcess rejects BloomIntensity above 4");
+var InvalidPostBloomRadius = (JsonObject)PostProcessDefaults.DeepClone();
+InvalidPostBloomRadius["BloomRadius"] = 0.05f;
+Reject(() => registry.ValidateState(PostProcessType, InvalidPostBloomRadius), "PostProcess rejects BloomRadius below 0.1");
+var InvalidPostSsaoRadius = (JsonObject)PostProcessDefaults.DeepClone();
+InvalidPostSsaoRadius["SsaoRadius"] = 0.01f;
+Reject(() => registry.ValidateState(PostProcessType, InvalidPostSsaoRadius), "PostProcess rejects SsaoRadius below 0.05");
+var InvalidPostSsaoIntensity = (JsonObject)PostProcessDefaults.DeepClone();
+InvalidPostSsaoIntensity["SsaoIntensity"] = 5.0f;
+Reject(() => registry.ValidateState(PostProcessType, InvalidPostSsaoIntensity), "PostProcess rejects SsaoIntensity above 4");
+var InvalidPostSsaoBias = (JsonObject)PostProcessDefaults.DeepClone();
+InvalidPostSsaoBias["SsaoBias"] = 0.0001f;
+Reject(() => registry.ValidateState(PostProcessType, InvalidPostSsaoBias), "PostProcess rejects SsaoBias below 0.001");
+var InvalidPostVignette = (JsonObject)PostProcessDefaults.DeepClone();
+InvalidPostVignette["VignetteIntensity"] = 1.2f;
+Reject(() => registry.ValidateState(PostProcessType, InvalidPostVignette), "PostProcess rejects VignetteIntensity above 1");
+var InvalidPostIbl = (JsonObject)PostProcessDefaults.DeepClone();
+InvalidPostIbl["IblIntensity"] = 4.5f;
+Reject(() => registry.ValidateState(PostProcessType, InvalidPostIbl), "PostProcess rejects IblIntensity above 4");
+var PostProcessScene = new SceneData
+{
+    Name = "PostProcess",
+};
+var PostProcessEnt = PostProcessScene.CreateEntity(registry, "PostProcessVolume");
+var PostProcessRec = PostProcessScene.AddComponent(registry, PostProcessEnt.EntityId, PostProcessType.TypeId).Last();
+Reject(() => PostProcessScene.AddComponent(registry, PostProcessEnt.EntityId, PostProcessType.TypeId),
+    "PostProcess rejects duplicate component on the same entity");
+PostProcessRec.State["ToneMappingMode"] = nameof(ToneMappingMode.Reinhard);
+PostProcessRec.State["Exposure"] = 1.75f;
+PostProcessRec.State["BloomEnabled"] = true;
+PostProcessRec.State["BloomThreshold"] = 1.25f;
+PostProcessRec.State["BloomIntensity"] = 0.6f;
+PostProcessRec.State["BloomRadius"] = 1.5f;
+PostProcessRec.State["SsaoEnabled"] = false;
+PostProcessRec.State["SsaoRadius"] = 0.8f;
+PostProcessRec.State["SsaoIntensity"] = 1.2f;
+PostProcessRec.State["SsaoBias"] = 0.03f;
+PostProcessRec.State["VignetteIntensity"] = 0.35f;
+PostProcessRec.State["IblIntensity"] = 1.4f;
+PostProcessScene.Validate(registry);
+var PostProcessSerialized = PostProcessScene.Serialize();
+Check(SceneData.Parse(PostProcessSerialized, registry).Serialize() == PostProcessSerialized,
+    "PostProcess non-default state round trips deterministically");
+using (var PostProcessRuntime = new RuntimeWorld(PostProcessScene, registry))
+{
+    var LivePostProcess = (PostProcessComponent)PostProcessRuntime.FindComponent(PostProcessRec.ComponentId)!;
+    Check(LivePostProcess.ToneMappingMode == ToneMappingMode.Reinhard &&
+        Math.Abs(LivePostProcess.Exposure - 1.75f) < 0.0001f &&
+        LivePostProcess.BloomEnabled &&
+        Math.Abs(LivePostProcess.BloomThreshold - 1.25f) < 0.0001f &&
+        Math.Abs(LivePostProcess.BloomIntensity - 0.6f) < 0.0001f &&
+        Math.Abs(LivePostProcess.BloomRadius - 1.5f) < 0.0001f &&
+        !LivePostProcess.SsaoEnabled &&
+        Math.Abs(LivePostProcess.SsaoRadius - 0.8f) < 0.0001f &&
+        Math.Abs(LivePostProcess.SsaoIntensity - 1.2f) < 0.0001f &&
+        Math.Abs(LivePostProcess.SsaoBias - 0.03f) < 0.0001f &&
+        Math.Abs(LivePostProcess.VignetteIntensity - 0.35f) < 0.0001f &&
+        Math.Abs(LivePostProcess.IblIntensity - 1.4f) < 0.0001f,
+        "Authoring PostProcess state reconstructs in Runtime");
+}
+var PostProcessDocument = new WorldDocument(PostProcessScene.Clone(), registry);
+var PostProcessAuthoring = new WorldAuthoringSession(PostProcessDocument);
+var PostProcessPatch = PostProcessAuthoring.PatchComponent(PostProcessEnt.EntityId,
+    PostProcessRec.ComponentId,
+    new JsonObject
+    {
+        ["Exposure"] = 2.5f,
+    },
+    PostProcessAuthoring.DocumentRevision);
+Check(PostProcessPatch.Success && PostProcessAuthoring.IsDirty &&
+    PostProcessAuthoring.Undo(PostProcessAuthoring.DocumentRevision).Success &&
+    Math.Abs(PostProcessDocument.Data.Entities.Single().Components.Last()
+        .State["Exposure"]!.GetValue<float>() - 1.75f) < 0.0001f,
+    "PostProcess authoring patches participate in revision, dirty, and Undo");
 var probeType = registry.Get(typeof(Probe));
 Check(probeType.CreateDefaultState(registry)["_private"]!.GetValue<int>() == 17, "private field defaults generated without component construction");
 var data = new SceneData { Name = "Validation" };

@@ -28,6 +28,10 @@ layout(std140) uniform FrameData
     vec4 SkyHorizon;
     vec4 SkyGround;
     vec4 FogColorDensity;
+    vec4 PostProcessParams0;
+    vec4 PostProcessParams1;
+    vec4 PostProcessParams2;
+    vec4 ViewportParams;
 } Frame;
 
 layout(std140) uniform BonePalette

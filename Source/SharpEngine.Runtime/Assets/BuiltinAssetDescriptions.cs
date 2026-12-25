@@ -38,7 +38,9 @@ public sealed record MaterialAssetDescription(
     string? NormalMap = null,
     string? MetallicRoughnessMap = null,
     float NormalScale = 1.0f,
-    MaterialBlendMode BlendMode = MaterialBlendMode.Opaque);
+    MaterialBlendMode BlendMode = MaterialBlendMode.Opaque,
+    AssetColor EmissiveColor = default,
+    float EmissiveIntensity = 0.0f);
 
 /// <summary>Loads the data-only engine mesh/material formats through the registry.</summary>
 public static class AssetContent
@@ -264,6 +266,8 @@ public static class AssetContent
         }
 
         var BlendMode = GetOptionalBlendMode(Root, Id);
+        var EmissiveColor = GetOptionalEmissiveColor(Root, Id);
+        var EmissiveIntensity = GetOptionalEmissiveIntensity(Root, Id);
 
         return new MaterialAssetDescription(
             Name,
@@ -275,7 +279,9 @@ public static class AssetContent
             NormalMap,
             MetallicRoughnessMap,
             NormalScale,
-            BlendMode);
+            BlendMode,
+            EmissiveColor,
+            EmissiveIntensity);
     }
 
     public static TextureAsset LoadTexture(AssetRegistry Registry, string Id)
@@ -415,7 +421,64 @@ public static class AssetContent
         "metallicRoughnessMap",
         "normalScale",
         "blendMode",
+        "emissiveColor",
+        "emissiveIntensity",
     };
+
+    private static AssetColor GetOptionalEmissiveColor(JsonElement Root, string Id)
+    {
+        var HasEmissiveColor = Root.TryGetProperty("emissiveColor", out var EmissiveElement);
+        if (!HasEmissiveColor || EmissiveElement.ValueKind == JsonValueKind.Null)
+        {
+            return default;
+        }
+        if (EmissiveElement.ValueKind != JsonValueKind.Array)
+        {
+            throw new InvalidDataException($"Material '{Id}' emissiveColor must be an array or null");
+        }
+        var Channels = new List<float>(4);
+        foreach (var Item in EmissiveElement.EnumerateArray())
+        {
+            if (Item.ValueKind != JsonValueKind.Number)
+            {
+                throw new InvalidDataException($"Material '{Id}' emissiveColor channels must be numbers");
+            }
+            var Value = Item.GetSingle();
+            if (!float.IsFinite(Value) || Value < 0.0f || Value > 1.0f)
+            {
+                throw new InvalidDataException($"Material '{Id}' emissiveColor channels must be in [0, 1]");
+            }
+            Channels.Add(Value);
+        }
+        if (Channels.Count == 3)
+        {
+            return new AssetColor(Channels[0], Channels[1], Channels[2], 1.0f);
+        }
+        if (Channels.Count == 4)
+        {
+            return new AssetColor(Channels[0], Channels[1], Channels[2], Channels[3]);
+        }
+        throw new InvalidDataException($"Material '{Id}' emissiveColor must have 3 or 4 channels");
+    }
+
+    private static float GetOptionalEmissiveIntensity(JsonElement Root, string Id)
+    {
+        var HasEmissiveIntensity = Root.TryGetProperty("emissiveIntensity", out var IntensityElement);
+        if (!HasEmissiveIntensity || IntensityElement.ValueKind == JsonValueKind.Null)
+        {
+            return 0.0f;
+        }
+        if (IntensityElement.ValueKind != JsonValueKind.Number)
+        {
+            throw new InvalidDataException($"Material '{Id}' emissiveIntensity must be a number");
+        }
+        var EmissiveIntensity = IntensityElement.GetSingle();
+        if (!float.IsFinite(EmissiveIntensity) || EmissiveIntensity < 0.0f || EmissiveIntensity > 100.0f)
+        {
+            throw new InvalidDataException($"Material '{Id}' emissiveIntensity must be in [0, 100]");
+        }
+        return EmissiveIntensity;
+    }
 
     private static MaterialBlendMode GetOptionalBlendMode(JsonElement Root, string Id)
     {

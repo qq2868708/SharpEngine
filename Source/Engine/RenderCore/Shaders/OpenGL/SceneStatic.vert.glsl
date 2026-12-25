@@ -2,6 +2,7 @@
 
 layout(location = 0) in vec3 InPosition;
 layout(location = 1) in vec3 InNormal;
+layout(location = 2) in vec4 InstanceEmissive;
 layout(location = 4) in vec4 InstanceModel0;
 layout(location = 5) in vec4 InstanceModel1;
 layout(location = 6) in vec4 InstanceModel2;
@@ -31,6 +32,10 @@ layout(std140) uniform FrameData
     vec4 SkyHorizon;
     vec4 SkyGround;
     vec4 FogColorDensity;
+    vec4 PostProcessParams0;
+    vec4 PostProcessParams1;
+    vec4 PostProcessParams2;
+    vec4 ViewportParams;
 } Frame;
 
 out vec3 WorldPosition;
@@ -40,6 +45,7 @@ out vec4 WorldTangent;
 flat out vec4 SurfaceColor;
 flat out vec4 MaterialParams;
 flat out uint MaterialFlags;
+flat out vec4 EmissiveParams;
 
 mat3 SafeNormalMatrix(mat3 Linear)
 {
@@ -65,6 +71,7 @@ void main()
     SurfaceColor = InstanceColor;
     MaterialParams = vec4(InstanceMaterial.xyz, 0.0);
     MaterialFlags = uint(InstanceMaterial.w + 0.5);
+    EmissiveParams = InstanceEmissive;
     gl_Position = Frame.ViewProjection * World;
     gl_Position.z = gl_Position.z * 2.0 - gl_Position.w;
 }

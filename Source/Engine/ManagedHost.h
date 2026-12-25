@@ -170,7 +170,7 @@ using ManagedGetWindowModeFn = uint32_t(__cdecl*)();
 
 struct ManagedHostApi
 {
-    uint32_t Version = 27;
+    uint32_t Version = 28;
     ManagedSetWindowTitleFn SetWindowTitle = nullptr;
     ManagedBeginUiFn BeginUi = nullptr;
     ManagedUiPanelFn UiPanel = nullptr;
@@ -256,8 +256,10 @@ struct ManagedHostApi
     ManagedGetCursorModeFn GetCursorMode = nullptr;
     ManagedSetWindowModeFn SetWindowMode = nullptr;
     ManagedGetWindowModeFn GetWindowMode = nullptr;
+    // Version 28 extends GpuSceneDraw (224B) with EmissiveColor/EmissiveIntensity
+    // and GpuSceneFrame (360B) with HDR post-processing (SSAO, Bloom, ToneMapping, IBL).
 };
-static_assert(sizeof(ManagedHostApi) == 464, "ManagedHostApi v27 ABI must remain 464 bytes");
+static_assert(sizeof(ManagedHostApi) == 464, "ManagedHostApi v28 ABI must remain 464 bytes");
 
 // Resolved from a root .sharpproject manifest. User Module loading remains in
 // the engine-owned managed bootstrap; native code resolves only project/engine roots.

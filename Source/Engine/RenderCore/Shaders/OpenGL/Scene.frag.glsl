@@ -20,6 +20,10 @@ layout(std140) uniform FrameData
     vec4 SkyHorizon;
     vec4 SkyGround;
     vec4 FogColorDensity;
+    vec4 PostProcessParams0;
+    vec4 PostProcessParams1;
+    vec4 PostProcessParams2;
+    vec4 ViewportParams;
 } Frame;
 
 uniform int SelectionPass;
@@ -35,6 +39,7 @@ in vec4 WorldTangent;
 flat in vec4 SurfaceColor;
 flat in vec4 MaterialParams;
 flat in uint MaterialFlags;
+flat in vec4 EmissiveParams;
 
 layout(location = 0) out vec4 FinalColor;
 
@@ -109,14 +114,54 @@ float SampleDirectionalShadow(vec3 Position, vec3 GeomNormal, float NdotL)
     return Visibility / 9.0;
 }
 
-vec3 AcesToneMap(vec3 Color)
+vec3 SampleSkyEnvironment(vec3 Dir, vec3 Zenith, vec3 Horizon, vec3 Ground)
 {
-    const float A = 2.51;
-    const float B = 0.03;
-    const float C = 2.43;
-    const float D = 0.59;
-    const float E = 0.14;
-    return clamp((Color * (A * Color + B)) / (Color * (C * Color + D) + E), 0.0, 1.0);
+    if (Dir.y >= 0.0)
+    {
+        float Factor = pow(clamp(Dir.y, 0.0, 1.0), 0.55);
+        return mix(Horizon, Zenith, Factor);
+    }
+    float Factor = pow(clamp(-Dir.y, 0.0, 1.0), 0.45);
+    return mix(Horizon, Ground, Factor);
+}
+
+vec3 EvaluateSkyIbl(vec3 Normal, vec3 ViewDir, vec3 Albedo, float Metallic,
+    float Roughness, vec3 F0)
+{
+    float IblIntensity = max(Frame.PostProcessParams0.w, 0.0);
+    vec3 SkyRad = max(Frame.SkyRadiance.xyz, vec3(0.0));
+    if (IblIntensity <= 1e-6 || dot(SkyRad, vec3(1.0)) <= 1e-6)
+    {
+        return vec3(0.0);
+    }
+
+    vec3 Zenith = pow(max(Frame.SkyZenith.rgb, vec3(0.0)), vec3(2.2));
+    vec3 Horizon = pow(max(Frame.SkyHorizon.rgb, vec3(0.0)), vec3(2.2));
+    vec3 Ground = pow(max(Frame.SkyGround.rgb, vec3(0.0)), vec3(2.2));
+    vec3 EnvAvg = (Zenith + 2.0 * Horizon + Ground) * 0.25;
+    float EnvAvgLum = dot(EnvAvg, vec3(0.2126, 0.7152, 0.0722));
+
+    vec3 DiffuseEnv = vec3(1.0);
+    vec3 SpecEnv = vec3(1.0);
+    if (EnvAvgLum > 1e-4)
+    {
+        DiffuseEnv = SampleSkyEnvironment(Normal, Zenith, Horizon, Ground) / EnvAvgLum;
+        vec3 ReflectDir = SafeNormalize(reflect(-ViewDir, Normal), Normal);
+        vec3 RawSpec = mix(SampleSkyEnvironment(ReflectDir, Zenith, Horizon, Ground),
+            EnvAvg, Roughness * Roughness);
+        SpecEnv = RawSpec / EnvAvgLum;
+    }
+
+    vec3 Irradiance = SkyRad * DiffuseEnv;
+    vec3 PrefilteredSpec = SkyRad * SpecEnv;
+
+    float NdotV = max(dot(Normal, ViewDir), 0.001);
+    vec3 F = F0 + (max(vec3(1.0 - Roughness), F0) - F0) *
+        pow(clamp(1.0 - NdotV, 0.0, 1.0), 5.0);
+    vec3 Kd = (vec3(1.0) - F) * (1.0 - Metallic);
+    vec3 DiffuseIbl = Kd * Albedo * Irradiance;
+    vec3 SpecularIbl = PrefilteredSpec * F * (1.0 - Roughness * 0.65);
+    return (DiffuseIbl + SpecularIbl) * IblIntensity;
 }
 
 void main()
@@ -232,10 +277,13 @@ void main()
             }
         }
 
-        vec3 Ambient = Frame.SkyRadiance.xyz *
-            (Albedo * (1.0 - 0.5 * Metallic) + F0 * (1.0 - Roughness) * 0.35);
+        vec3 Ambient = EvaluateSkyIbl(Normal, ViewDir, Albedo, Metallic, Roughness, F0);
         LinearColor = max(Direct + Ambient, vec3(0.0));
     }
+
+    vec3 Emissive = pow(max(EmissiveParams.rgb, vec3(0.0)), vec3(2.2)) *
+        max(EmissiveParams.w, 0.0);
+    LinearColor += Emissive;
 
     if (Frame.SkyHorizon.w > 0.5 && Frame.FogColorDensity.w > 0.0)
     {
@@ -253,6 +301,5 @@ void main()
         }
     }
 
-    vec3 SrgbColor = pow(AcesToneMap(max(LinearColor, vec3(0.0))), vec3(1.0 / 2.2));
-    FinalColor = vec4(SrgbColor, clamp(Alpha, 0.0, 1.0));
+    FinalColor = vec4(max(LinearColor, vec3(0.0)), clamp(Alpha, 0.0, 1.0));
 }

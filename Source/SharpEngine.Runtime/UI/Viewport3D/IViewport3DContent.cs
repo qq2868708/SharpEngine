@@ -17,7 +17,8 @@ public readonly record struct ViewportGpuContribution(
     bool ShadowEnabled = false,
     uint ShadowMapSize = 2048u,
     float ShadowNormalBias = 0.02f,
-    GpuEnvironmentSettings Environment = default);
+    GpuEnvironmentSettings Environment = default,
+    GpuPostProcessSettings? PostProcess = null);
 
 public interface IViewport3DContent
 {

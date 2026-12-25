@@ -122,7 +122,7 @@ Check(CameraMatrices.Distinct().Count() == 4,
 Check(GpuSceneBuilder.DescribeCache(Assets).Rebuilds == PreviewBefore.Rebuilds,
     "Multi-viewport observer rendering reuses cached GpuMeshPayload instances without rebuilding");
 
-Check(NativeGpuSceneAbi.MinimumApiVersion == 26, "GPU scene ABI requires NativeEngineApiTable v26");
+Check(NativeGpuSceneAbi.MinimumApiVersion == 28, "GPU scene ABI requires NativeEngineApiTable v28");
 Check(NativeGpuSceneAbi.ResourceIdSize == 24, "GpuResourceId ABI must be 24 bytes");
 Check(NativeGpuSceneAbi.VertexSize == 144, "GpuSceneVertex ABI must be 144 bytes");
 Check(NativeGpuSceneAbi.TextureUploadSize == 64 &&
@@ -133,8 +133,11 @@ Check(NativeGpuSceneAbi.TextureUploadSize == 64 &&
 Check(NativeGpuSceneAbi.DirectionalLightSize == 32, "GpuDirectionalLight ABI must be 32 bytes");
 Check(NativeGpuSceneAbi.PointLightSize == 32, "GpuPointLight ABI must be 32 bytes");
 Check(NativeGpuSceneAbi.SpotLightSize == 48, "GpuSpotLight ABI must be 48 bytes");
-Check(NativeGpuSceneAbi.DrawSize == 208, "GpuSceneDraw ABI must be 208 bytes");
-Check(NativeGpuSceneAbi.FrameSize == 312 &&
+Check(NativeGpuSceneAbi.DrawSize == 224 &&
+    NativeGpuSceneAbi.DrawEmissiveColorOffset == 208 &&
+    NativeGpuSceneAbi.DrawEmissiveIntensityOffset == 220,
+    "GpuSceneDraw ABI must be 224 bytes with exact Emissive field offsets");
+Check(NativeGpuSceneAbi.FrameSize == 360 &&
     NativeGpuSceneAbi.FrameShadowNormalBiasOffset == 240 &&
     NativeGpuSceneAbi.FrameEnvironmentFlagsOffset == 244 &&
     NativeGpuSceneAbi.FrameSkyZenithColorOffset == 248 &&
@@ -142,11 +145,31 @@ Check(NativeGpuSceneAbi.FrameSize == 312 &&
     NativeGpuSceneAbi.FrameSkyHorizonColorOffset == 264 &&
     NativeGpuSceneAbi.FrameFogDensityOffset == 276 &&
     NativeGpuSceneAbi.FrameSkyGroundColorOffset == 280 &&
-    NativeGpuSceneAbi.FrameFogColorOffset == 296,
-    "GpuSceneFrame ABI must be 312 bytes with exact SkyDome and Fog field offsets");
+    NativeGpuSceneAbi.FrameFogColorOffset == 296 &&
+    NativeGpuSceneAbi.FramePostProcessFlagsOffset == 312 &&
+    NativeGpuSceneAbi.FrameToneMappingModeOffset == 316 &&
+    NativeGpuSceneAbi.FrameExposureOffset == 320 &&
+    NativeGpuSceneAbi.FrameBloomThresholdOffset == 324 &&
+    NativeGpuSceneAbi.FrameBloomIntensityOffset == 328 &&
+    NativeGpuSceneAbi.FrameBloomRadiusOffset == 332 &&
+    NativeGpuSceneAbi.FrameSsaoRadiusOffset == 336 &&
+    NativeGpuSceneAbi.FrameSsaoIntensityOffset == 340 &&
+    NativeGpuSceneAbi.FrameSsaoBiasOffset == 344 &&
+    NativeGpuSceneAbi.FrameVignetteIntensityOffset == 348 &&
+    NativeGpuSceneAbi.FrameIblIntensityOffset == 352 &&
+    NativeGpuSceneAbi.FrameReservedPost0Offset == 356,
+    "GpuSceneFrame ABI must be 360 bytes with exact SkyDome, Fog, and PostProcess field offsets");
 Check(GpuSceneBuilder.PayloadVersion == 4, "GPU mesh payload cache version must be 4");
 Check(!Frame.Environment.RenderSkyDome && !Frame.Environment.FogEnabled,
     "Migrated v1 SkyLight in Main.sworld must keep RenderSkyDome and FogEnabled false");
+Check(Frame.PostProcess.HasValue &&
+    Frame.PostProcess.Value.ToneMappingMode == ToneMappingMode.AcesFilmic &&
+    MathF.Abs(Frame.PostProcess.Value.Exposure - 1.0f) < 0.0001f &&
+    !Frame.PostProcess.Value.BloomEnabled &&
+    !Frame.PostProcess.Value.SsaoEnabled &&
+    MathF.Abs(Frame.PostProcess.Value.IblIntensity - 1.0f) < 0.0001f &&
+    MathF.Abs(Frame.PostProcess.Value.VignetteIntensity - 0.0f) < 0.0001f,
+    "Legacy scene without PostProcessComponent must resolve GpuPostProcessSettings.Default");
 
 Check(Frame.ShadowEnabled && Frame.ShadowMapSize == 2048u &&
     Frame.ShadowViewProjection != Matrix4x4.Identity,
@@ -311,6 +334,96 @@ try
     }
     Check(InvalidBlendRejected, "Material parser must reject unsupported blendMode values");
 
+    var EmissiveRgbMaterial = AssetContent.ParseMaterial("""
+        {
+          "schemaVersion": 2,
+          "name": "Neon",
+          "shader": "Standard",
+          "baseColor": [0.1, 0.1, 0.1, 1.0],
+          "metallic": 0.0,
+          "roughness": 0.4,
+          "emissiveColor": [1.0, 0.4, 0.1],
+          "emissiveIntensity": 6.5
+        }
+        """, "emissive-rgb-test");
+    Check(MathF.Abs(EmissiveRgbMaterial.EmissiveColor.R - 1.0f) < 0.0001f &&
+        MathF.Abs(EmissiveRgbMaterial.EmissiveColor.G - 0.4f) < 0.0001f &&
+        MathF.Abs(EmissiveRgbMaterial.EmissiveColor.B - 0.1f) < 0.0001f &&
+        MathF.Abs(EmissiveRgbMaterial.EmissiveIntensity - 6.5f) < 0.0001f,
+        "Material v2 must parse 3-channel emissiveColor and emissiveIntensity");
+    var EmissiveRgbaMaterial = AssetContent.ParseMaterial("""
+        {
+          "schemaVersion": 1,
+          "name": "NeonV1",
+          "shader": "Standard",
+          "baseColor": [0.1, 0.1, 0.1, 1.0],
+          "metallic": 0.0,
+          "roughness": 0.4,
+          "emissiveColor": [0.2, 0.8, 1.0, 1.0],
+          "emissiveIntensity": 3.0
+        }
+        """, "emissive-rgba-test");
+    Check(MathF.Abs(EmissiveRgbaMaterial.EmissiveColor.G - 0.8f) < 0.0001f &&
+        MathF.Abs(EmissiveRgbaMaterial.EmissiveIntensity - 3.0f) < 0.0001f,
+        "Material v1 must accept optional 4-channel emissiveColor and emissiveIntensity");
+    Check(V1Material.EmissiveColor == default && V1Material.EmissiveIntensity == 0.0f,
+        "Legacy material without emissive fields must default EmissiveColor and EmissiveIntensity to zero");
+    var InvalidEmissiveRejected = false;
+    try
+    {
+        _ = AssetContent.ParseMaterial("""
+            {
+              "schemaVersion": 2,
+              "name": "BadEmissive",
+              "shader": "Standard",
+              "baseColor": [1, 1, 1, 1],
+              "metallic": 0.0,
+              "roughness": 0.5,
+              "emissiveColor": [1.5, 0.0, 0.0],
+              "emissiveIntensity": 2.0
+            }
+            """, "bad-emissive-color");
+    }
+    catch (InvalidDataException)
+    {
+        InvalidEmissiveRejected = true;
+    }
+    Check(InvalidEmissiveRejected, "Material parser must reject emissiveColor channels outside [0, 1]");
+    var InvalidEmissiveIntensityRejected = false;
+    try
+    {
+        _ = AssetContent.ParseMaterial("""
+            {
+              "schemaVersion": 2,
+              "name": "BadEmissiveIntensity",
+              "shader": "Standard",
+              "baseColor": [1, 1, 1, 1],
+              "metallic": 0.0,
+              "roughness": 0.5,
+              "emissiveColor": [1.0, 0.5, 0.2],
+              "emissiveIntensity": 120.0
+            }
+            """, "bad-emissive-intensity");
+    }
+    catch (InvalidDataException)
+    {
+        InvalidEmissiveIntensityRejected = true;
+    }
+    Check(InvalidEmissiveIntensityRejected, "Material parser must reject emissiveIntensity outside [0, 100]");
+
+    File.WriteAllText(Path.Combine(MaterialDir.FullName, "Emissive.smaterial"), """
+        {
+          "schemaVersion": 2,
+          "name": "Emissive",
+          "shader": "Standard",
+          "baseColor": [0.05, 0.05, 0.05, 1.0],
+          "metallic": 0.0,
+          "roughness": 0.5,
+          "emissiveColor": [1.0, 0.5, 0.2],
+          "emissiveIntensity": 4.0
+        }
+        """);
+
     File.WriteAllText(Path.Combine(MaterialDir.FullName, "Glass.smaterial"), """
         {
           "schemaVersion": 2,
@@ -328,7 +441,8 @@ try
           "assets": [
             {"id":"textures/checker","type":"Texture","name":"Checker","path":"Textures/Checker.stexture","importer":"SharpEngine.TextureJson"},
             {"id":"materials/pbr","type":"Material","name":"Pbr","path":"Materials/Pbr.smaterial","importer":"SharpEngine.MaterialJson"},
-            {"id":"materials/glass","type":"Material","name":"Glass","path":"Materials/Glass.smaterial","importer":"SharpEngine.MaterialJson"}
+            {"id":"materials/glass","type":"Material","name":"Glass","path":"Materials/Glass.smaterial","importer":"SharpEngine.MaterialJson"},
+            {"id":"materials/emissive","type":"Material","name":"Emissive","path":"Materials/Emissive.smaterial","importer":"SharpEngine.MaterialJson"}
           ]
         }
         """);
@@ -343,10 +457,28 @@ try
     SkyComp.State["FogColor"] = new System.Text.Json.Nodes.JsonArray(0.60f, 0.72f, 0.84f, 1.0f);
     SkyComp.State["FogStart"] = 15.0f;
     SkyComp.State["FogDensity"] = 0.03f;
+    var PostEntity = EnvScene.CreateEntity(World.Registry, "PostProcess");
+    var PostComp = EnvScene.AddComponent(World.Registry, PostEntity.EntityId, "engine.post-process").Last();
+    PostComp.State["ToneMappingMode"] = nameof(ToneMappingMode.Reinhard);
+    PostComp.State["Exposure"] = 1.6f;
+    PostComp.State["BloomEnabled"] = true;
+    PostComp.State["BloomThreshold"] = 0.9f;
+    PostComp.State["BloomIntensity"] = 0.45f;
+    PostComp.State["BloomRadius"] = 1.3f;
+    PostComp.State["SsaoEnabled"] = true;
+    PostComp.State["SsaoRadius"] = 0.7f;
+    PostComp.State["SsaoIntensity"] = 1.1f;
+    PostComp.State["SsaoBias"] = 0.03f;
+    PostComp.State["VignetteIntensity"] = 0.2f;
+    PostComp.State["IblIntensity"] = 1.5f;
     var GlassEntity = EnvScene.CreateEntity(World.Registry, "GlassCube");
     var GlassMesh = EnvScene.AddComponent(World.Registry, GlassEntity.EntityId, "engine.mesh-renderer").Last();
     GlassMesh.State["Mesh"] = "engine://meshes/cube";
     GlassMesh.State["Material"] = "project://materials/glass";
+    var EmissiveEntity = EnvScene.CreateEntity(World.Registry, "EmissiveCube");
+    var EmissiveMesh = EnvScene.AddComponent(World.Registry, EmissiveEntity.EntityId, "engine.mesh-renderer").Last();
+    EmissiveMesh.State["Mesh"] = "engine://meshes/cube";
+    EmissiveMesh.State["Material"] = "project://materials/emissive";
     var EnvWorld = new WorldDocument(EnvScene, World.Registry);
     SceneRenderPreparation.Prepare(EnvWorld, BlendRegistry);
     var EnvFrame = GpuSceneBuilder.BuildFrame(EnvWorld, Bounds, BlendRegistry);
@@ -359,9 +491,27 @@ try
         MathF.Abs(EnvFrame.Environment.FogStart - 15.0f) < 0.0001f &&
         MathF.Abs(EnvFrame.Environment.FogDensity - 0.03f) < 0.0001f,
         "GpuSceneFrame must extract SkyLightComponent v2 SkyDome and Fog environment settings");
+    Check(EnvFrame.PostProcess.HasValue &&
+        EnvFrame.PostProcess.Value.ToneMappingMode == ToneMappingMode.Reinhard &&
+        MathF.Abs(EnvFrame.PostProcess.Value.Exposure - 1.6f) < 0.0001f &&
+        EnvFrame.PostProcess.Value.BloomEnabled &&
+        MathF.Abs(EnvFrame.PostProcess.Value.BloomThreshold - 0.9f) < 0.0001f &&
+        MathF.Abs(EnvFrame.PostProcess.Value.BloomIntensity - 0.45f) < 0.0001f &&
+        MathF.Abs(EnvFrame.PostProcess.Value.BloomRadius - 1.3f) < 0.0001f &&
+        EnvFrame.PostProcess.Value.SsaoEnabled &&
+        MathF.Abs(EnvFrame.PostProcess.Value.SsaoRadius - 0.7f) < 0.0001f &&
+        MathF.Abs(EnvFrame.PostProcess.Value.SsaoIntensity - 1.1f) < 0.0001f &&
+        MathF.Abs(EnvFrame.PostProcess.Value.SsaoBias - 0.03f) < 0.0001f &&
+        MathF.Abs(EnvFrame.PostProcess.Value.VignetteIntensity - 0.2f) < 0.0001f &&
+        MathF.Abs(EnvFrame.PostProcess.Value.IblIntensity - 1.5f) < 0.0001f,
+        "GpuSceneFrame must extract PostProcessComponent settings");
     var GlassInstance = EnvFrame.Instances.Single(I => I.EntityId == GlassEntity.EntityId);
     Check(GlassInstance.BlendMode == MaterialBlendMode.AlphaBlend && !GlassInstance.CastShadow,
         "Non-opaque AlphaBlend mesh must set BlendMode=AlphaBlend and skip shadow casting");
+    var EmissiveInstance = EnvFrame.Instances.Single(I => I.EntityId == EmissiveEntity.EntityId);
+    Check(Vector3.Distance(EmissiveInstance.EmissiveColor, new Vector3(1.0f, 0.5f, 0.2f)) < 0.0001f &&
+        MathF.Abs(EmissiveInstance.EmissiveIntensity - 4.0f) < 0.0001f,
+        "GpuSceneInstance must pack material EmissiveColor and EmissiveIntensity");
 
     var EnvHost = new MultiViewportGpuHost();
     var EnvViewport = new Viewport3D("env-preview", "env-preview");
@@ -371,8 +521,32 @@ try
     Check(EnvHost.LastScene is not null &&
         EnvHost.LastScene.Environment.RenderSkyDome &&
         EnvHost.LastScene.Environment.FogEnabled &&
-        MathF.Abs(EnvHost.LastScene.Environment.FogDensity - 0.03f) < 0.0001f,
-        "Viewport3D must propagate GpuEnvironmentSettings into ViewportGpuScene");
+        MathF.Abs(EnvHost.LastScene.Environment.FogDensity - 0.03f) < 0.0001f &&
+        EnvHost.LastScene.PostProcess.HasValue &&
+        EnvHost.LastScene.PostProcess.Value.ToneMappingMode == ToneMappingMode.Reinhard &&
+        EnvHost.LastScene.PostProcess.Value.BloomEnabled &&
+        EnvHost.LastScene.PostProcess.Value.SsaoEnabled &&
+        EnvHost.LastScene.Draws.Any(Draw => MathF.Abs(Draw.EmissiveIntensity - 4.0f) < 0.0001f),
+        "Viewport3D must propagate GpuEnvironmentSettings, GpuPostProcessSettings, and Emissive into ViewportGpuScene");
+
+    // Verify CPU/Offscreen SceneRenderer emits bright pixels for an emissive mesh in a dark scene
+    var DarkEmissiveScene = new SceneData
+    {
+        WorldId = "dark-emissive",
+        Name = "DarkEmissive",
+    };
+    var DarkCam = DarkEmissiveScene.CreateEntity(World.Registry, "Cam");
+    DarkCam.Components[0].State["Position"] = new System.Text.Json.Nodes.JsonArray(0.0f, 0.0f, 4.0f);
+    _ = DarkEmissiveScene.AddComponent(World.Registry, DarkCam.EntityId, "engine.camera");
+    DarkEmissiveScene.ActiveCameraId = DarkCam.EntityId;
+    var DarkCube = DarkEmissiveScene.CreateEntity(World.Registry, "GlowCube");
+    var DarkCubeComp = DarkEmissiveScene.AddComponent(World.Registry, DarkCube.EntityId, "engine.mesh-renderer").Last();
+    DarkCubeComp.State["Mesh"] = "engine://meshes/cube";
+    DarkCubeComp.State["Material"] = "project://materials/emissive";
+    var DarkWorld = new WorldDocument(DarkEmissiveScene, World.Registry);
+    var DarkCpuFrame = SceneRenderer.BuildFrame(DarkWorld, Bounds, BlendRegistry);
+    Check(DarkCpuFrame.Triangles.Length > 0 && DarkCpuFrame.Triangles.Max(V => V.R) > 0.8f,
+        "SceneRenderer must shade emissive materials brightly even with zero scene lights");
 
     // Smooth-normal GpuMeshPayload generation (static + skeletal), CPU/Offscreen smooth-normal parity,
     // dynamic skinned shadow frustum expansion, and bone-count bounds clamping.
@@ -725,9 +899,11 @@ sealed class WorldGpuPreviewContent(WorldDocument World, AssetRegistry Assets) :
         var Draws = Frame.Instances.Select(Instance =>
             new ViewportGpuDraw(ViewportGpuMesh.FromPayload(Instance.Mesh),
                 Instance.Model, Instance.Color, Instance.SkinMatrices, Instance.Selected,
-                CastShadow: Instance.CastShadow, BlendMode: Instance.BlendMode, Unlit: Instance.Unlit)).ToArray();
+                CastShadow: Instance.CastShadow, BlendMode: Instance.BlendMode, Unlit: Instance.Unlit,
+                EmissiveColor: Instance.EmissiveColor, EmissiveIntensity: Instance.EmissiveIntensity)).ToArray();
         Contribution = new ViewportGpuContribution(Frame.SkyRadiance, Lights, Draws,
-            new ViewportFrame(Context.Bounds, [], []), Environment: Frame.Environment);
+            new ViewportFrame(Context.Bounds, [], []), Environment: Frame.Environment,
+            PostProcess: Frame.PostProcess);
         return true;
     }
 }

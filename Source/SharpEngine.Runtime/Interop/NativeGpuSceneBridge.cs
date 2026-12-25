@@ -85,6 +85,8 @@ internal struct NativeGpuDraw
     public uint SkinMatrixCount;
     public uint Flags;
     public uint Padding;
+    public Vector3 EmissiveColor;
+    public float EmissiveIntensity;
 }
 
 [StructLayout(LayoutKind.Sequential)]
@@ -121,12 +123,29 @@ internal unsafe struct NativeGpuSceneFrame
     public float ReservedEnv0;
     public Vector3 FogColor;
     public uint ReservedEnv1;
+    public uint PostProcessFlags;
+    public uint ToneMappingMode;
+    public float Exposure;
+    public float BloomThreshold;
+    public float BloomIntensity;
+    public float BloomRadius;
+    public float SsaoRadius;
+    public float SsaoIntensity;
+    public float SsaoBias;
+    public float VignetteIntensity;
+    public float IblIntensity;
+    public uint ReservedPost0;
 }
 
 /// <summary>Blittable ABI sizes and offsets exposed for automated contract validation.</summary>
 public static class NativeGpuSceneAbi
 {
-    public const uint MinimumApiVersion = 26;
+    public const uint MinimumApiVersion = 28;
+    public const uint PostProcessFlagBloomEnabled = 1u << 0;
+    public const uint PostProcessFlagSsaoEnabled = 1u << 1;
+    public const uint ToneMappingNone = 0u;
+    public const uint ToneMappingAcesFilmic = 1u;
+    public const uint ToneMappingReinhard = 2u;
 
     public static int VertexSize
     {
@@ -208,6 +227,22 @@ public static class NativeGpuSceneAbi
         }
     }
 
+    public static int DrawEmissiveColorOffset
+    {
+        get
+        {
+            return (int)Marshal.OffsetOf<NativeGpuDraw>(nameof(NativeGpuDraw.EmissiveColor));
+        }
+    }
+
+    public static int DrawEmissiveIntensityOffset
+    {
+        get
+        {
+            return (int)Marshal.OffsetOf<NativeGpuDraw>(nameof(NativeGpuDraw.EmissiveIntensity));
+        }
+    }
+
     public static int FrameSize
     {
         get
@@ -279,6 +314,102 @@ public static class NativeGpuSceneAbi
             return (int)Marshal.OffsetOf<NativeGpuSceneFrame>(nameof(NativeGpuSceneFrame.FogColor));
         }
     }
+
+    public static int FramePostProcessFlagsOffset
+    {
+        get
+        {
+            return (int)Marshal.OffsetOf<NativeGpuSceneFrame>(nameof(NativeGpuSceneFrame.PostProcessFlags));
+        }
+    }
+
+    public static int FrameToneMappingModeOffset
+    {
+        get
+        {
+            return (int)Marshal.OffsetOf<NativeGpuSceneFrame>(nameof(NativeGpuSceneFrame.ToneMappingMode));
+        }
+    }
+
+    public static int FrameExposureOffset
+    {
+        get
+        {
+            return (int)Marshal.OffsetOf<NativeGpuSceneFrame>(nameof(NativeGpuSceneFrame.Exposure));
+        }
+    }
+
+    public static int FrameBloomThresholdOffset
+    {
+        get
+        {
+            return (int)Marshal.OffsetOf<NativeGpuSceneFrame>(nameof(NativeGpuSceneFrame.BloomThreshold));
+        }
+    }
+
+    public static int FrameBloomIntensityOffset
+    {
+        get
+        {
+            return (int)Marshal.OffsetOf<NativeGpuSceneFrame>(nameof(NativeGpuSceneFrame.BloomIntensity));
+        }
+    }
+
+    public static int FrameBloomRadiusOffset
+    {
+        get
+        {
+            return (int)Marshal.OffsetOf<NativeGpuSceneFrame>(nameof(NativeGpuSceneFrame.BloomRadius));
+        }
+    }
+
+    public static int FrameSsaoRadiusOffset
+    {
+        get
+        {
+            return (int)Marshal.OffsetOf<NativeGpuSceneFrame>(nameof(NativeGpuSceneFrame.SsaoRadius));
+        }
+    }
+
+    public static int FrameSsaoIntensityOffset
+    {
+        get
+        {
+            return (int)Marshal.OffsetOf<NativeGpuSceneFrame>(nameof(NativeGpuSceneFrame.SsaoIntensity));
+        }
+    }
+
+    public static int FrameSsaoBiasOffset
+    {
+        get
+        {
+            return (int)Marshal.OffsetOf<NativeGpuSceneFrame>(nameof(NativeGpuSceneFrame.SsaoBias));
+        }
+    }
+
+    public static int FrameVignetteIntensityOffset
+    {
+        get
+        {
+            return (int)Marshal.OffsetOf<NativeGpuSceneFrame>(nameof(NativeGpuSceneFrame.VignetteIntensity));
+        }
+    }
+
+    public static int FrameIblIntensityOffset
+    {
+        get
+        {
+            return (int)Marshal.OffsetOf<NativeGpuSceneFrame>(nameof(NativeGpuSceneFrame.IblIntensity));
+        }
+    }
+
+    public static int FrameReservedPost0Offset
+    {
+        get
+        {
+            return (int)Marshal.OffsetOf<NativeGpuSceneFrame>(nameof(NativeGpuSceneFrame.ReservedPost0));
+        }
+    }
 }
 
 public sealed unsafe class NativeGpuSceneBridge
@@ -292,6 +423,8 @@ public sealed unsafe class NativeGpuSceneBridge
     private const uint MaterialFlagUnlit = 1u << 6;
     private const uint EnvironmentFlagRenderSkyDome = 1u << 0;
     private const uint EnvironmentFlagFogEnabled = 1u << 1;
+    private const uint PostProcessFlagBloomEnabled = NativeGpuSceneAbi.PostProcessFlagBloomEnabled;
+    private const uint PostProcessFlagSsaoEnabled = NativeGpuSceneAbi.PostProcessFlagSsaoEnabled;
 
     private readonly delegate* unmanaged[Cdecl]<NativeGpuMeshUpload*, byte>
         EnsureGpuMeshFunction;
@@ -371,7 +504,9 @@ public sealed unsafe class NativeGpuSceneBridge
                 Instance.BlendMode,
                 Instance.Unlit,
                 Instance.SkinMatrices,
-                Instance.Selected);
+                Instance.Selected,
+                Instance.EmissiveColor,
+                Instance.EmissiveIntensity);
         }
         var Lights = new NativeGpuDirectionalLight[Frame.Lights.Count];
         for (var Index = 0; Index < Frame.Lights.Count; Index++)
@@ -412,6 +547,7 @@ public sealed unsafe class NativeGpuSceneBridge
             Frame.ShadowMapSize,
             Frame.ShadowNormalBias,
             Frame.Environment,
+            Frame.PostProcess ?? GpuPostProcessSettings.Default,
             Lights,
             PointLights,
             SpotLights,
@@ -451,7 +587,9 @@ public sealed unsafe class NativeGpuSceneBridge
                 Draw.BlendMode,
                 Draw.Unlit,
                 Draw.SkinMatrices ?? Array.Empty<Matrix4x4>(),
-                Draw.Selected);
+                Draw.Selected,
+                Draw.EmissiveColor,
+                Draw.EmissiveIntensity);
         }
         var Lights = new NativeGpuDirectionalLight[Scene.Lights.Count];
         for (var Index = 0; Index < Scene.Lights.Count; Index++)
@@ -499,6 +637,7 @@ public sealed unsafe class NativeGpuSceneBridge
                 Scene.ShadowMapSize,
                 Scene.ShadowNormalBias,
                 Scene.Environment,
+                Scene.PostProcess ?? GpuPostProcessSettings.Default,
                 Lights,
                 PointLights,
                 SpotLights,
@@ -523,7 +662,9 @@ public sealed unsafe class NativeGpuSceneBridge
         MaterialBlendMode BlendMode,
         bool Unlit,
         IReadOnlyList<Matrix4x4> SkinMatrices,
-        bool Selected);
+        bool Selected,
+        Vector3 EmissiveColor,
+        float EmissiveIntensity);
 
     private static bool SubmitInstances(
         SharpEngine.UI.UiRect Bounds,
@@ -536,6 +677,7 @@ public sealed unsafe class NativeGpuSceneBridge
         uint ShadowMapSize,
         float ShadowNormalBias,
         GpuEnvironmentSettings Environment,
+        GpuPostProcessSettings PostProcess,
         NativeGpuDirectionalLight[] Lights,
         NativeGpuPointLight[] PointLights,
         NativeGpuSpotLight[] SpotLights,
@@ -655,6 +797,8 @@ public sealed unsafe class NativeGpuSceneBridge
                     SkinMatrixCount = checked((uint)(SkinMatrices.Count - SkinOffset)),
                     Flags = Instance.Selected ? 1u : 0u,
                     Padding = 0u,
+                    EmissiveColor = Instance.EmissiveColor,
+                    EmissiveIntensity = Instance.EmissiveIntensity,
                 });
             }
         }
@@ -674,6 +818,15 @@ public sealed unsafe class NativeGpuSceneBridge
             if (Environment.FogEnabled)
             {
                 EnvironmentFlags |= EnvironmentFlagFogEnabled;
+            }
+            var PostProcessFlags = 0u;
+            if (PostProcess.BloomEnabled)
+            {
+                PostProcessFlags |= PostProcessFlagBloomEnabled;
+            }
+            if (PostProcess.SsaoEnabled)
+            {
+                PostProcessFlags |= PostProcessFlagSsaoEnabled;
             }
             var NativeFrame = new NativeGpuSceneFrame
             {
@@ -708,6 +861,18 @@ public sealed unsafe class NativeGpuSceneBridge
                 ReservedEnv0 = 0.0f,
                 FogColor = Environment.FogColor,
                 ReservedEnv1 = 0u,
+                PostProcessFlags = PostProcessFlags,
+                ToneMappingMode = (uint)PostProcess.ToneMappingMode,
+                Exposure = PostProcess.Exposure,
+                BloomThreshold = PostProcess.BloomThreshold,
+                BloomIntensity = PostProcess.BloomIntensity,
+                BloomRadius = PostProcess.BloomRadius,
+                SsaoRadius = PostProcess.SsaoRadius,
+                SsaoIntensity = PostProcess.SsaoIntensity,
+                SsaoBias = PostProcess.SsaoBias,
+                VignetteIntensity = PostProcess.VignetteIntensity,
+                IblIntensity = PostProcess.IblIntensity,
+                ReservedPost0 = 0u,
             };
             return SubmitSceneCallback((IntPtr)(&NativeFrame));
         }

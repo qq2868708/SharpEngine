@@ -17,6 +17,7 @@ struct InstanceData
     vec4 Color;
     vec4 Material;
     uvec4 SkinInfo;
+    vec4 Emissive;
 };
 
 layout(set = 0, binding = 0, std140) uniform FrameData
@@ -39,6 +40,10 @@ layout(set = 0, binding = 0, std140) uniform FrameData
     vec4 SkyHorizon;
     vec4 SkyGround;
     vec4 FogColorDensity;
+    vec4 PostProcessParams0;
+    vec4 PostProcessParams1;
+    vec4 PostProcessParams2;
+    vec4 ViewportParams;
 } Frame;
 
 layout(set = 0, binding = 1, std430) readonly buffer BoneBuffer
@@ -58,6 +63,7 @@ layout(location = 3) out vec4 WorldTangent;
 layout(location = 4) flat out vec4 SurfaceColor;
 layout(location = 5) flat out vec4 MaterialParams;
 layout(location = 6) flat out uint MaterialFlags;
+layout(location = 7) flat out vec4 EmissiveParams;
 
 mat4 WeightedSkin(uint Offset, uint BoneCount, uvec4 Indices, vec4 Weights)
 {
@@ -124,6 +130,7 @@ void main()
     SurfaceColor = Instance.Color;
     MaterialParams = Instance.Material;
     MaterialFlags = Instance.SkinInfo.w;
+    EmissiveParams = Instance.Emissive;
     gl_Position = Frame.ViewProjection * World;
     gl_Position.y = -gl_Position.y;
 }

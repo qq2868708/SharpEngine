@@ -27,7 +27,9 @@ public static class SceneRenderer
         string? Error = null,
         MaterialBlendMode BlendMode = MaterialBlendMode.Opaque,
         Vector3[]? Normals = null,
-        BoneInfluences[]? Influences = null);
+        BoneInfluences[]? Influences = null,
+        Vector3 EmissiveColor = default,
+        float EmissiveIntensity = 0.0f);
     private readonly record struct TransparentTriangle(
         float DistanceSq,
         int Order,
@@ -138,9 +140,10 @@ public static class SceneRenderer
             .ToArray();
         var SkyRadiance = ResolveSkyRadiance(world);
         var Environment = GpuSceneBuilder.ResolveEnvironmentSettings(world);
+        var PostProcess = GpuSceneBuilder.ResolvePostProcessSettings(world);
         if (Environment.RenderSkyDome)
         {
-            AppendSkyDomeStrips(Triangles, bounds, ViewProjection, CameraPosition, Environment);
+            AppendSkyDomeStrips(Triangles, bounds, ViewProjection, CameraPosition, Environment, PostProcess);
         }
         var TransparentTriangles = new List<TransparentTriangle>();
         var TransparentOrder = 0;
@@ -227,16 +230,19 @@ public static class SceneRenderer
                         Geometry, SurfaceColor, HasUvs, Vertices, FirstIndex, SecondIndex, ThirdIndex, ThirdIndex);
                     Color0 = EvaluateSurfaceColor(
                         WorldFirst, Normal0, Albedo0, CameraPosition, Metallic, Roughness,
-                        SkyRadiance, Lights, PointLights, SpotLights, Environment,
-                        Geometry.BlendMode, Geometry.BaseColor.W);
+                        SkyRadiance, Lights, PointLights, SpotLights, Environment, PostProcess,
+                        Geometry.BlendMode, Geometry.BaseColor.W,
+                        Geometry.EmissiveColor, Geometry.EmissiveIntensity);
                     Color1 = EvaluateSurfaceColor(
                         WorldSecond, Normal1, Albedo1, CameraPosition, Metallic, Roughness,
-                        SkyRadiance, Lights, PointLights, SpotLights, Environment,
-                        Geometry.BlendMode, Geometry.BaseColor.W);
+                        SkyRadiance, Lights, PointLights, SpotLights, Environment, PostProcess,
+                        Geometry.BlendMode, Geometry.BaseColor.W,
+                        Geometry.EmissiveColor, Geometry.EmissiveIntensity);
                     Color2 = EvaluateSurfaceColor(
                         WorldThird, Normal2, Albedo2, CameraPosition, Metallic, Roughness,
-                        SkyRadiance, Lights, PointLights, SpotLights, Environment,
-                        Geometry.BlendMode, Geometry.BaseColor.W);
+                        SkyRadiance, Lights, PointLights, SpotLights, Environment, PostProcess,
+                        Geometry.BlendMode, Geometry.BaseColor.W,
+                        Geometry.EmissiveColor, Geometry.EmissiveIntensity);
                 }
                 else
                 {
@@ -266,8 +272,9 @@ public static class SceneRenderer
                     }
                     var FlatColor = EvaluateSurfaceColor(
                         WorldCentroid, FaceNormal, Albedo, CameraPosition, Metallic, Roughness,
-                        SkyRadiance, Lights, PointLights, SpotLights, Environment,
-                        Geometry.BlendMode, Geometry.BaseColor.W);
+                        SkyRadiance, Lights, PointLights, SpotLights, Environment, PostProcess,
+                        Geometry.BlendMode, Geometry.BaseColor.W,
+                        Geometry.EmissiveColor, Geometry.EmissiveIntensity);
                     Color0 = FlatColor;
                     Color1 = FlatColor;
                     Color2 = FlatColor;
@@ -342,6 +349,7 @@ public static class SceneRenderer
             CameraRight,
             CameraUp,
             Environment,
+            PostProcess,
             TransparentTriangles,
             ref TransparentOrder,
             ClippedPolygon,
@@ -378,11 +386,16 @@ public static class SceneRenderer
         UiRect Bounds,
         Matrix4x4 ViewProjection,
         Vector3 CameraPosition,
-        GpuEnvironmentSettings Environment)
+        GpuEnvironmentSettings Environment,
+        GpuPostProcessSettings PostProcess)
     {
         const int StripCount = 24;
         const float FarDepth = 0.9999f;
         var Invertible = Matrix4x4.Invert(ViewProjection, out var InverseViewProjection);
+        var ZenithLinear = ToLinear(Environment.SkyZenithColor);
+        var HorizonLinear = ToLinear(Environment.SkyHorizonColor);
+        var GroundLinear = ToLinear(Environment.SkyGroundColor);
+        var FogLinear = ToLinear(Environment.FogColor);
         var RowColors = new Vector3[StripCount + 1];
         for (var Row = 0; Row <= StripCount; Row++)
         {
@@ -408,27 +421,14 @@ public static class SceneRenderer
                 RayDir = Vector3.Normalize(new Vector3(0.0f, NdcY, -1.0f));
             }
 
-            Vector3 SkyColor;
-            if (RayDir.Y >= 0.0f)
-            {
-                var Factor = MathF.Pow(Math.Clamp(RayDir.Y, 0.0f, 1.0f), 0.55f);
-                SkyColor = Vector3.Lerp(Environment.SkyHorizonColor, Environment.SkyZenithColor, Factor);
-            }
-            else
-            {
-                var Factor = MathF.Pow(Math.Clamp(-RayDir.Y, 0.0f, 1.0f), 0.45f);
-                SkyColor = Vector3.Lerp(Environment.SkyHorizonColor, Environment.SkyGroundColor, Factor);
-            }
+            var SkyLinear = SampleSkyEnvironment(RayDir, ZenithLinear, HorizonLinear, GroundLinear);
             if (Environment.FogEnabled && Environment.FogDensity > 0.0f)
             {
-                var HorizonHaze = MathF.Exp(-MathF.Abs(RayDir.Y) * 8.0f) *
-                    Math.Clamp(Environment.FogDensity * 20.0f, 0.0f, 0.75f);
-                SkyColor = Vector3.Lerp(SkyColor, Environment.FogColor, HorizonHaze);
+                var HorizonBand = MathF.Pow(1.0f - Math.Clamp(MathF.Abs(RayDir.Y), 0.0f, 1.0f), 4.0f);
+                var HazeAmount = Math.Clamp(1.0f - MathF.Exp(-Environment.FogDensity * 25.0f), 0.0f, 0.85f) * HorizonBand;
+                SkyLinear = Vector3.Lerp(SkyLinear, FogLinear, HazeAmount);
             }
-            RowColors[Row] = new Vector3(
-                Math.Clamp(SkyColor.X, 0.0f, 1.0f),
-                Math.Clamp(SkyColor.Y, 0.0f, 1.0f),
-                Math.Clamp(SkyColor.Z, 0.0f, 1.0f));
+            RowColors[Row] = ApplyPostProcessToneMap(SkyLinear, PostProcess);
         }
 
         Triangles.EnsureCapacity(Triangles.Count + StripCount * 6);
@@ -459,6 +459,7 @@ public static class SceneRenderer
         Vector3 CameraRight,
         Vector3 CameraUp,
         GpuEnvironmentSettings Environment,
+        GpuPostProcessSettings PostProcess,
         List<TransparentTriangle> TransparentTriangles,
         ref int TransparentOrder,
         Span<Vector4> ClippedPolygon,
@@ -496,24 +497,26 @@ public static class SceneRenderer
                     {
                         continue;
                     }
-                    var Rgb = new Vector3(Item.Color.X, Item.Color.Y, Item.Color.Z);
+                    var Rgb = ToLinear(new Vector3(Item.Color.X, Item.Color.Y, Item.Color.Z));
                     if (Environment.FogEnabled && Environment.FogDensity > 0.0f)
                     {
                         var FogDist = MathF.Max(Vector3.Distance(Item.Position, CameraPosition) - Environment.FogStart, 0.0f);
                         var FogFactor = Math.Clamp(1.0f - MathF.Exp(-FogDist * Environment.FogDensity), 0.0f, 1.0f);
+                        var FogLinear = ToLinear(Environment.FogColor);
                         if (IsAdditive)
                         {
                             Rgb *= 1.0f - FogFactor;
                         }
                         else
                         {
-                            Rgb = Vector3.Lerp(Rgb, Environment.FogColor, FogFactor);
+                            Rgb = Vector3.Lerp(Rgb, FogLinear, FogFactor);
                         }
                     }
+                    var ToneMapped = ApplyPostProcessToneMap(Rgb, PostProcess);
                     var ParticleColor = new Vector4(
-                        Math.Clamp(Rgb.X, 0.0f, 1.0f),
-                        Math.Clamp(Rgb.Y, 0.0f, 1.0f),
-                        Math.Clamp(Rgb.Z, 0.0f, 1.0f),
+                        ToneMapped.X,
+                        ToneMapped.Y,
+                        ToneMapped.Z,
                         Math.Clamp(Item.Color.W, 0.0f, 1.0f));
                     var HalfRight = Right * (Item.Size * 0.5f);
                     var HalfUp = Up * (Item.Size * 0.5f);
@@ -880,6 +883,8 @@ public static class SceneRenderer
                 var metallic = 0.0f;
                 var roughness = 0.7f;
                 var blendMode = MaterialBlendMode.Opaque;
+                var EmissiveColor = Vector3.Zero;
+                var EmissiveIntensity = 0.0f;
                 DecodedTextureAsset? albedoTexture = null;
                 if (!string.IsNullOrWhiteSpace(resolvedMaterial))
                 {
@@ -889,6 +894,9 @@ public static class SceneRenderer
                     metallic = material.Metallic;
                     roughness = material.Roughness;
                     blendMode = material.BlendMode;
+                    EmissiveColor = new Vector3(material.EmissiveColor.R, material.EmissiveColor.G,
+                        material.EmissiveColor.B);
+                    EmissiveIntensity = material.EmissiveIntensity;
                     if (!string.IsNullOrWhiteSpace(material.AlbedoMap))
                     {
                         try
@@ -933,7 +941,9 @@ public static class SceneRenderer
                     albedoTexture,
                     BlendMode: blendMode,
                     Normals: normals,
-                    Influences: influences);
+                    Influences: influences,
+                    EmissiveColor: EmissiveColor,
+                    EmissiveIntensity: EmissiveIntensity);
             }
             catch (Exception exception) when (exception is KeyNotFoundException or
                 IOException or InvalidDataException or JsonException or
@@ -1073,20 +1083,31 @@ public static class SceneRenderer
         GpuPointLight[] PointLights,
         GpuSpotLight[] SpotLights,
         GpuEnvironmentSettings Environment,
+        GpuPostProcessSettings PostProcess,
         MaterialBlendMode BlendMode,
-        float Alpha)
+        float Alpha,
+        Vector3 EmissiveColor,
+        float EmissiveIntensity)
     {
         var ViewDir = Vector3.Normalize(CameraPosition - WorldPoint);
         if (!IsFinite(ViewDir))
         {
             ViewDir = Vector3.UnitZ;
         }
+        var AlbedoLinear = ToLinear(Albedo);
         var UseSpecular = Metallic > 0.0f || Roughness < 0.699f;
-        var F0 = Vector3.Lerp(new Vector3(0.04f), Albedo, Metallic);
-        var DiffuseTint = Albedo * (1.0f - Metallic);
-        var Shaded = UseSpecular
-            ? SkyRadiance * (Albedo * (1.0f - 0.5f * Metallic) + F0 * (1.0f - Roughness) * 0.35f)
-            : SkyRadiance * Albedo;
+        var F0 = Vector3.Lerp(new Vector3(0.04f), AlbedoLinear, Metallic);
+        var DiffuseTint = AlbedoLinear * (1.0f - Metallic);
+        var Shaded = EvaluateSkyIbl(
+            Normal,
+            ViewDir,
+            AlbedoLinear,
+            Metallic,
+            Roughness,
+            F0,
+            SkyRadiance,
+            Environment,
+            PostProcess.IblIntensity);
         foreach (var Light in Lights)
         {
             Shaded += EvaluatePbrLight(Normal, ViewDir, -Light.Direction, Light.Radiance, DiffuseTint, F0, Roughness, UseSpecular);
@@ -1122,24 +1143,149 @@ public static class SceneRenderer
             Shaded += EvaluatePbrLight(Normal, ViewDir, LightDir, Spot.Radiance * Attenuation,
                 DiffuseTint, F0, Roughness, UseSpecular);
         }
+        if (EmissiveIntensity > 0.0f)
+        {
+            Shaded += ToLinear(EmissiveColor) * EmissiveIntensity;
+        }
         if (Environment.FogEnabled && Environment.FogDensity > 0.0f)
         {
             var FogDist = MathF.Max(Vector3.Distance(WorldPoint, CameraPosition) - Environment.FogStart, 0.0f);
             var FogFactor = Math.Clamp(1.0f - MathF.Exp(-FogDist * Environment.FogDensity), 0.0f, 1.0f);
+            var FogLinear = ToLinear(Environment.FogColor);
             if (BlendMode == MaterialBlendMode.Additive)
             {
                 Shaded *= 1.0f - FogFactor;
             }
             else
             {
-                Shaded = Vector3.Lerp(Shaded, Environment.FogColor, FogFactor);
+                Shaded = Vector3.Lerp(Shaded, FogLinear, FogFactor);
             }
         }
+        var FinalSrgb = ApplyPostProcessToneMap(Shaded, PostProcess);
         return new Vector4(
-            Math.Clamp(Shaded.X, 0.0f, 1.0f),
-            Math.Clamp(Shaded.Y, 0.0f, 1.0f),
-            Math.Clamp(Shaded.Z, 0.0f, 1.0f),
+            FinalSrgb.X,
+            FinalSrgb.Y,
+            FinalSrgb.Z,
             Alpha);
+    }
+
+    private static Vector3 SampleSkyEnvironment(
+        Vector3 Direction,
+        Vector3 ZenithLinear,
+        Vector3 HorizonLinear,
+        Vector3 GroundLinear)
+    {
+        if (Direction.Y >= 0.0f)
+        {
+            var Factor = MathF.Pow(Math.Clamp(Direction.Y, 0.0f, 1.0f), 0.55f);
+            return Vector3.Lerp(HorizonLinear, ZenithLinear, Factor);
+        }
+        var GroundFactor = MathF.Pow(Math.Clamp(-Direction.Y, 0.0f, 1.0f), 0.45f);
+        return Vector3.Lerp(HorizonLinear, GroundLinear, GroundFactor);
+    }
+
+    private static Vector3 EvaluateSkyIbl(
+        Vector3 Normal,
+        Vector3 ViewDir,
+        Vector3 AlbedoLinear,
+        float Metallic,
+        float Roughness,
+        Vector3 F0,
+        Vector3 SkyRadiance,
+        GpuEnvironmentSettings Environment,
+        float IblIntensity)
+    {
+        if (IblIntensity <= 1e-6f ||
+            (SkyRadiance.X <= 1e-6f && SkyRadiance.Y <= 1e-6f && SkyRadiance.Z <= 1e-6f))
+        {
+            return Vector3.Zero;
+        }
+        var ZenithLinear = ToLinear(Environment.SkyZenithColor);
+        var HorizonLinear = ToLinear(Environment.SkyHorizonColor);
+        var GroundLinear = ToLinear(Environment.SkyGroundColor);
+        var EnvAvg = (ZenithLinear + HorizonLinear * 2.0f + GroundLinear) * 0.25f;
+        var EnvAvgLum = Vector3.Dot(EnvAvg, new Vector3(0.2126f, 0.7152f, 0.0722f));
+        Vector3 DiffuseEnv;
+        Vector3 SpecEnvNormalized;
+        if (EnvAvgLum <= 1e-4f)
+        {
+            DiffuseEnv = Vector3.One;
+            SpecEnvNormalized = Vector3.One;
+        }
+        else
+        {
+            DiffuseEnv = SampleSkyEnvironment(Normal, ZenithLinear, HorizonLinear, GroundLinear) / EnvAvgLum;
+            var ReflectDir = Vector3.Reflect(-ViewDir, Normal);
+            var SpecEnv = Vector3.Lerp(
+                SampleSkyEnvironment(ReflectDir, ZenithLinear, HorizonLinear, GroundLinear),
+                EnvAvg,
+                Roughness * Roughness);
+            SpecEnvNormalized = SpecEnv / EnvAvgLum;
+        }
+        var Irradiance = SkyRadiance * DiffuseEnv;
+        var PrefilteredSpec = SkyRadiance * SpecEnvNormalized;
+        var NdotV = Math.Clamp(Vector3.Dot(Normal, ViewDir), 0.0f, 1.0f);
+        var MaxFresnel = Vector3.Max(new Vector3(1.0f - Roughness), F0);
+        var Fresnel = F0 + (MaxFresnel - F0) * MathF.Pow(1.0f - NdotV, 5.0f);
+        var Kd = (Vector3.One - Fresnel) * (1.0f - Metallic);
+        return (Kd * AlbedoLinear * Irradiance + PrefilteredSpec * Fresnel * (1.0f - Roughness * 0.65f)) * IblIntensity;
+    }
+
+    private static Vector3 ApplyPostProcessToneMap(Vector3 Hdr, GpuPostProcessSettings PostProcess)
+    {
+        var Exposed = Vector3.Max(Hdr, Vector3.Zero) * MathF.Max(PostProcess.Exposure, 0.0f);
+        Vector3 Mapped;
+        if (PostProcess.ToneMappingMode == ToneMappingMode.None)
+        {
+            Mapped = Vector3.Clamp(Exposed, Vector3.Zero, Vector3.One);
+        }
+        else if (PostProcess.ToneMappingMode == ToneMappingMode.Reinhard)
+        {
+            Mapped = new Vector3(
+                Exposed.X / (1.0f + Exposed.X),
+                Exposed.Y / (1.0f + Exposed.Y),
+                Exposed.Z / (1.0f + Exposed.Z));
+        }
+        else
+        {
+            Mapped = AcesToneMap(Exposed);
+        }
+        return ToSrgb(Mapped);
+    }
+
+    private static Vector3 AcesToneMap(Vector3 Color)
+    {
+        const float A = 2.51f;
+        const float B = 0.03f;
+        const float C = 2.43f;
+        const float D = 0.59f;
+        const float E = 0.14f;
+        var Numerator = Color * (Color * A + new Vector3(B));
+        var Denominator = Color * (Color * C + new Vector3(D)) + new Vector3(E);
+        return Vector3.Clamp(
+            new Vector3(
+                Numerator.X / MathF.Max(Denominator.X, 1e-6f),
+                Numerator.Y / MathF.Max(Denominator.Y, 1e-6f),
+                Numerator.Z / MathF.Max(Denominator.Z, 1e-6f)),
+            Vector3.Zero,
+            Vector3.One);
+    }
+
+    private static Vector3 ToLinear(Vector3 Srgb)
+    {
+        return new Vector3(
+            MathF.Pow(MathF.Max(Srgb.X, 0.0f), 2.2f),
+            MathF.Pow(MathF.Max(Srgb.Y, 0.0f), 2.2f),
+            MathF.Pow(MathF.Max(Srgb.Z, 0.0f), 2.2f));
+    }
+
+    private static Vector3 ToSrgb(Vector3 Linear)
+    {
+        const float InvGamma = 1.0f / 2.2f;
+        return new Vector3(
+            MathF.Pow(Math.Clamp(Linear.X, 0.0f, 1.0f), InvGamma),
+            MathF.Pow(Math.Clamp(Linear.Y, 0.0f, 1.0f), InvGamma),
+            MathF.Pow(Math.Clamp(Linear.Z, 0.0f, 1.0f), InvGamma));
     }
 
     private static Matrix4x4 ComputeSafeNormalMatrix(Matrix4x4 WorldMatrix)

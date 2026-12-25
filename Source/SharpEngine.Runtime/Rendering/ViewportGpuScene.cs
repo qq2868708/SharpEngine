@@ -131,7 +131,9 @@ public sealed record ViewportGpuDraw(
     GpuTexturePayload? MetallicRoughnessTexture = null,
     bool CastShadow = true,
     MaterialBlendMode BlendMode = MaterialBlendMode.Opaque,
-    bool Unlit = false);
+    bool Unlit = false,
+    Vector3 EmissiveColor = default,
+    float EmissiveIntensity = 0.0f);
 
 /// <summary>World-free retained GPU scene frame submitted by a Viewport3D host.</summary>
 public sealed record ViewportGpuScene(
@@ -147,4 +149,5 @@ public sealed record ViewportGpuScene(
     bool ShadowEnabled = false,
     uint ShadowMapSize = 2048u,
     float ShadowNormalBias = 0.02f,
-    GpuEnvironmentSettings Environment = default);
+    GpuEnvironmentSettings Environment = default,
+    GpuPostProcessSettings? PostProcess = null);

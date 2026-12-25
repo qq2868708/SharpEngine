@@ -14,6 +14,7 @@ struct InstanceData
     vec4 Color;
     vec4 Material;
     uvec4 SkinInfo;
+    vec4 Emissive;
 };
 
 layout(set = 0, binding = 0, std140) uniform FrameData
@@ -36,6 +37,10 @@ layout(set = 0, binding = 0, std140) uniform FrameData
     vec4 SkyHorizon;
     vec4 SkyGround;
     vec4 FogColorDensity;
+    vec4 PostProcessParams0;
+    vec4 PostProcessParams1;
+    vec4 PostProcessParams2;
+    vec4 ViewportParams;
 } Frame;
 
 layout(set = 0, binding = 1, std430) readonly buffer BoneBuffer
