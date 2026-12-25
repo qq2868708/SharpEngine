@@ -478,8 +478,19 @@ internal static class UiEditorValidation
                 Editor.Describe()["activePartName"]!.GetValue<string>() == "scrollbarTrack",
                 "Changing TargetKind from ListView (Selected tab) to ScrollView clamps ActiveStateTab to Normal and selects scrollbarTrack");
 
+            Check(Editor.Describe()["previewMode"]!.GetValue<string>() == "Selected" &&
+                Editor.Describe()["previewBackdrop"]!.GetValue<string>() == "Theme",
+                "UiStyleAssetEditorInstance defaults to focused Selected preview mode with Theme backdrop");
+            Editor.TryHandleAction("editor.uistyle-preview-mode:All");
+            Editor.TryHandleAction("editor.uistyle-preview-backdrop:Light");
+            Check(Editor.Describe()["previewMode"]!.GetValue<string>() == "All" &&
+                Editor.Describe()["previewBackdrop"]!.GetValue<string>() == "Light",
+                "UiStyleAssetEditorInstance switches between Selected/All preview modes and Theme/Dark/Light backdrops");
             Editor.Update(0.016f);
-            Check(true, "UiStyleAssetEditorInstance preview renders all 17 control kinds without errors");
+            Editor.TryHandleAction("editor.uistyle-preview-mode:Selected");
+            Editor.TryHandleAction("editor.uistyle-preview-backdrop:Theme");
+            Editor.Update(0.016f);
+            Check(true, "UiStyleAssetEditorInstance preview renders focused states/sub-parts and all 17 control kinds without errors");
         }
         finally
         {

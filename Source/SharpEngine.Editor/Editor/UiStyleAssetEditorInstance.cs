@@ -17,6 +17,8 @@ internal sealed class UiStyleAssetEditorInstance : IAssetEditorInstance
     private string SelectedPresetId = string.Empty;
     private string ActiveStateTab = "Normal";
     private string ActivePartName = string.Empty;
+    private string PreviewMode = "Selected";
+    private string PreviewBackdrop = "Theme";
     private string LastPreviewSignature = string.Empty;
     private readonly UiTreeView PresetsTreeView = new([]);
     private readonly Dictionary<string, (string Signature, string Markup)> PaneMarkupCache = new(StringComparer.Ordinal);
@@ -100,7 +102,41 @@ internal sealed class UiStyleAssetEditorInstance : IAssetEditorInstance
 
     public EditorLayoutDocument CreateDefaultLayout()
     {
-        return AssetEditorInstanceUtilities.CreateDocumentLayout("preview", "inspector", "presets", "diagnostics", "source");
+        return new EditorLayoutDocument
+        {
+            MainHost = new DockHostState
+            {
+                HostId = "main",
+                Root = new DockNodeState
+                {
+                    NodeId = "uistyle.root",
+                    Kind = DockNodeKind.Split,
+                    Orientation = DockSplitOrientation.Horizontal,
+                    Ratio = 0.24f,
+                    First = AssetEditorInstanceUtilities.Tabs("uistyle.presets", "uistyle.presets.tabs", "presets"),
+                    Second = new DockNodeState
+                    {
+                        NodeId = "uistyle.right",
+                        Kind = DockNodeKind.Split,
+                        Orientation = DockSplitOrientation.Horizontal,
+                        Ratio = 0.65f,
+                        First = new DockNodeState
+                        {
+                            NodeId = "uistyle.center",
+                            Kind = DockNodeKind.Split,
+                            Orientation = DockSplitOrientation.Vertical,
+                            Ratio = 0.68f,
+                            First = AssetEditorInstanceUtilities.Tabs("uistyle.preview", "uistyle.preview.tabs", "preview"),
+                            Second = AssetEditorInstanceUtilities.Tabs("asset.bottom", "asset.bottom.tabs", "diagnostics", "source"),
+                        },
+                        Second = AssetEditorInstanceUtilities.Tabs("uistyle.inspector", "uistyle.inspector.tabs", "inspector"),
+                    },
+                },
+            },
+            HiddenPaneIds = [],
+            ActiveContentManagerId = string.Empty,
+            ContentManagers = [],
+        };
     }
 
     public bool CanExecuteCommand(string CommandId)
@@ -200,6 +236,29 @@ internal sealed class UiStyleAssetEditorInstance : IAssetEditorInstance
             }
             return true;
         }
+        if (Action.StartsWith("editor.uistyle-preview-mode:", StringComparison.Ordinal))
+        {
+            var NextMode = Action["editor.uistyle-preview-mode:".Length..].Trim();
+            if (string.Equals(NextMode, "Selected", StringComparison.Ordinal) ||
+                string.Equals(NextMode, "All", StringComparison.Ordinal))
+            {
+                PreviewMode = NextMode;
+                RebuildPreviewTree(Force: true);
+            }
+            return true;
+        }
+        if (Action.StartsWith("editor.uistyle-preview-backdrop:", StringComparison.Ordinal))
+        {
+            var NextBackdrop = Action["editor.uistyle-preview-backdrop:".Length..].Trim();
+            if (string.Equals(NextBackdrop, "Theme", StringComparison.Ordinal) ||
+                string.Equals(NextBackdrop, "Dark", StringComparison.Ordinal) ||
+                string.Equals(NextBackdrop, "Light", StringComparison.Ordinal))
+            {
+                PreviewBackdrop = NextBackdrop;
+                RebuildPreviewTree(Force: true);
+            }
+            return true;
+        }
         if (Action.StartsWith("editor.uistyle-state-tab:", StringComparison.Ordinal))
         {
             var NextTab = Action["editor.uistyle-state-tab:".Length..];
@@ -207,6 +266,7 @@ internal sealed class UiStyleAssetEditorInstance : IAssetEditorInstance
             if (Capability.SupportedStates.Contains(NextTab, StringComparer.Ordinal))
             {
                 ActiveStateTab = NextTab;
+                RebuildPreviewTree(Force: true);
             }
             return true;
         }
@@ -217,6 +277,7 @@ internal sealed class UiStyleAssetEditorInstance : IAssetEditorInstance
             if (Capability.Parts.Any(Part => string.Equals(Part.Name, NextPart, StringComparison.Ordinal)))
             {
                 ActivePartName = NextPart;
+                RebuildPreviewTree(Force: true);
             }
             return true;
         }
@@ -442,7 +503,7 @@ internal sealed class UiStyleAssetEditorInstance : IAssetEditorInstance
     {
         var Signature = PaneId switch
         {
-            "preview" => SlotId,
+            "preview" => $"{SlotId}|{Document.Revision}|{SelectedPresetId}|{PreviewMode}|{PreviewBackdrop}",
             "presets" => $"{Document.Revision}|{SelectedPresetId}|{IsReadOnly}|{Asset.Id}|{Context.Runtime.Assets?.Assets.Count ?? 0}",
             "inspector" => $"{Document.Revision}|{SelectedPresetId}|{ActiveStateTab}|{ActivePartName}|{IsReadOnly}",
             "diagnostics" => $"{Document.Revision}|{Document.Diagnostics.Count}",
@@ -494,6 +555,8 @@ internal sealed class UiStyleAssetEditorInstance : IAssetEditorInstance
             ["selectedPresetId"] = SelectedPresetId,
             ["activeStateTab"] = ActiveStateTab,
             ["activePartName"] = ActivePartName,
+            ["previewMode"] = PreviewMode,
+            ["previewBackdrop"] = PreviewBackdrop,
             ["diagnosticCount"] = Document.Diagnostics.Count,
             ["canvasSlotId"] = SlotId,
         };
@@ -506,9 +569,56 @@ internal sealed class UiStyleAssetEditorInstance : IAssetEditorInstance
 
     private string BuildPreviewPane()
     {
-        return "<div class=\"viewport3d\"><viewport id=\"uiStylePreviewCanvas\" data-native-ui-canvas=\"" +
-            AssetEditorInstanceUtilities.EscapeAttribute(SlotId) +
-            "\" tabindex=\"0\" /></div>";
+        var Markup = new StringBuilder();
+        Markup.Append("<div class=\"viewport3d\">");
+        Markup.Append("<div class=\"ui-editor-toolbar\">");
+        Markup.Append(UiEditorHostBridge.BuildButton(
+            "uiStylePreviewModeSelected",
+            "Selected",
+            "editor.uistyle-preview-mode:Selected",
+            true,
+            string.Equals(PreviewMode, "Selected", StringComparison.Ordinal) ? "asset-button selected" : "asset-button"));
+        Markup.Append(UiEditorHostBridge.BuildButton(
+            "uiStylePreviewModeAll",
+            "All Presets",
+            "editor.uistyle-preview-mode:All",
+            true,
+            string.Equals(PreviewMode, "All", StringComparison.Ordinal) ? "asset-button selected" : "asset-button"));
+        Markup.Append("<span>Backdrop</span>");
+        Markup.Append(UiEditorHostBridge.BuildButton(
+            "uiStyleBackdropTheme",
+            "Theme",
+            "editor.uistyle-preview-backdrop:Theme",
+            true,
+            string.Equals(PreviewBackdrop, "Theme", StringComparison.Ordinal) ? "asset-button selected" : "asset-button"));
+        Markup.Append(UiEditorHostBridge.BuildButton(
+            "uiStyleBackdropDark",
+            "Dark",
+            "editor.uistyle-preview-backdrop:Dark",
+            true,
+            string.Equals(PreviewBackdrop, "Dark", StringComparison.Ordinal) ? "asset-button selected" : "asset-button"));
+        Markup.Append(UiEditorHostBridge.BuildButton(
+            "uiStyleBackdropLight",
+            "Light",
+            "editor.uistyle-preview-backdrop:Light",
+            true,
+            string.Equals(PreviewBackdrop, "Light", StringComparison.Ordinal) ? "asset-button selected" : "asset-button"));
+        Markup.Append("</div>");
+        Markup.Append("<viewport id=\"uiStylePreviewCanvas\" data-native-ui-canvas=\"");
+        Markup.Append(AssetEditorInstanceUtilities.EscapeAttribute(SlotId));
+        Markup.Append("\" tabindex=\"0\" />");
+        UiStylePresetData? SelectedPreset = null;
+        if (CurrentStyle is not null)
+        {
+            CurrentStyle.Styles.TryGetValue(SelectedPresetId, out SelectedPreset);
+        }
+        var FooterText = SelectedPreset is not null
+            ? $"{SelectedPresetId} ({SelectedPreset.TargetKind}) | Mode: {PreviewMode} | Backdrop: {PreviewBackdrop}"
+            : $"No preset selected | Mode: {PreviewMode}";
+        Markup.Append("<div class=\"viewport3d-footer\"><span>");
+        Markup.Append(AssetEditorInstanceUtilities.Escape(FooterText));
+        Markup.Append("</span></div></div>");
+        return Markup.ToString();
     }
 
     private string BuildPresetsPane()
@@ -1090,7 +1200,7 @@ internal sealed class UiStyleAssetEditorInstance : IAssetEditorInstance
 
     private void RebuildPreviewTree(bool Force = false)
     {
-        var Signature = $"{Document.Revision}|{SelectedPresetId}";
+        var Signature = $"{Document.Revision}|{SelectedPresetId}|{ActiveStateTab}|{ActivePartName}|{PreviewMode}|{PreviewBackdrop}";
         if (!Force && string.Equals(LastPreviewSignature, Signature, StringComparison.Ordinal))
         {
             return;
@@ -1100,6 +1210,29 @@ internal sealed class UiStyleAssetEditorInstance : IAssetEditorInstance
         var Tokens = ResolveThemeTokens();
         CanvasHost.Theme = Tokens;
 
+        var CanvasBg = ResolvePreviewBackdropColor(Tokens);
+        var SurfaceBg = ResolvePreviewCardColor(Tokens);
+        var MutedText = ResolvePreviewMutedTextColor(Tokens);
+        var PrimaryText = ResolvePreviewPrimaryTextColor(Tokens);
+        var SubtleBorder = ResolvePreviewBorderColor(Tokens);
+        var AccentColor = Tokens.ResolveColor("accent.primary", new UiColor(58, 167, 255, 255));
+
+        var OuterBackdrop = new PanelWidget
+        {
+            Id = "style-preview-backdrop",
+            LocalStyle = new UiLocalStyleOverrides
+            {
+                BackgroundColor = CanvasBg,
+                BorderThickness = 0.0f,
+                CornerRadius = 0.0f,
+            },
+            Slot = new UiLayoutSlot
+            {
+                Width = UiAxisSize.Fill(),
+                Height = UiAxisSize.Fill(),
+            },
+        };
+
         var Scroll = new ScrollViewWidget
         {
             Id = "style-preview-scroll",
@@ -1108,12 +1241,13 @@ internal sealed class UiStyleAssetEditorInstance : IAssetEditorInstance
             {
                 Width = UiAxisSize.Fill(),
                 Height = UiAxisSize.Fill(),
+                ClipContent = true,
             },
         };
         var Stack = new VerticalStackWidget
         {
             Id = "style-preview-stack",
-            Gap = 12.0f,
+            Gap = 16.0f,
             Padding = UiThickness.All(20.0f),
             Slot = new UiLayoutSlot
             {
@@ -1122,21 +1256,510 @@ internal sealed class UiStyleAssetEditorInstance : IAssetEditorInstance
             },
         };
 
-        if (CurrentStyle is not null)
+        if (CurrentStyle is null || CurrentStyle.Styles.Count == 0)
         {
-            foreach (var Pair in CurrentStyle.Styles.OrderBy(P => P.Key, StringComparer.Ordinal))
+            Stack.AddChild(new TextWidget
             {
-                var Interactive = UiStyleAsset.ToInteractiveStyle(Pair.Key, Pair.Value, Tokens);
-                var Sample = BuildSampleWidgetForPreset(Pair.Key, Pair.Value.TargetKind, Interactive);
-                Stack.AddChild(Sample);
+                Id = "style-preview-empty",
+                Text = "No style presets defined. Click Add Preset to create one.",
+                LocalStyle = new UiLocalStyleOverrides
+                {
+                    TextColor = MutedText,
+                    FontSize = 14.0f,
+                },
+            });
+        }
+        else if (string.Equals(PreviewMode, "All", StringComparison.Ordinal))
+        {
+            BuildAllPresetsPreview(Stack, Tokens, SurfaceBg, SubtleBorder, AccentColor, PrimaryText);
+        }
+        else
+        {
+            UiStylePresetData? SelectedPreset = null;
+            if (!CurrentStyle.Styles.TryGetValue(SelectedPresetId, out SelectedPreset) || SelectedPreset is null)
+            {
+                var First = CurrentStyle.Styles.OrderBy(P => P.Key, StringComparer.Ordinal).First();
+                SelectedPresetId = First.Key;
+                SelectedPreset = First.Value;
             }
+            BuildSelectedPresetPreview(
+                Stack,
+                SelectedPresetId,
+                SelectedPreset,
+                Tokens,
+                SurfaceBg,
+                SubtleBorder,
+                AccentColor,
+                PrimaryText,
+                MutedText);
         }
 
         Scroll.AddChild(Stack);
-        CanvasHost.Root = Scroll;
+        OuterBackdrop.AddChild(Scroll);
+        CanvasHost.Root = OuterBackdrop;
     }
 
-    private static UiWidget BuildSampleWidgetForPreset(string PresetId, string TargetKind, UiInteractiveStyle Style)
+    private UiColor ResolvePreviewBackdropColor(UiThemeTokens Tokens)
+    {
+        if (string.Equals(PreviewBackdrop, "Dark", StringComparison.Ordinal))
+        {
+            return new UiColor(13, 17, 23, 255);
+        }
+        if (string.Equals(PreviewBackdrop, "Light", StringComparison.Ordinal))
+        {
+            return new UiColor(241, 245, 249, 255);
+        }
+        return Tokens.ResolveColor("bg.canvas", new UiColor(13, 17, 23, 255));
+    }
+
+    private UiColor ResolvePreviewCardColor(UiThemeTokens Tokens)
+    {
+        if (string.Equals(PreviewBackdrop, "Dark", StringComparison.Ordinal))
+        {
+            return new UiColor(22, 27, 34, 255);
+        }
+        if (string.Equals(PreviewBackdrop, "Light", StringComparison.Ordinal))
+        {
+            return new UiColor(255, 255, 255, 255);
+        }
+        return Tokens.ResolveColor("bg.surface", new UiColor(22, 27, 34, 255));
+    }
+
+    private UiColor ResolvePreviewPrimaryTextColor(UiThemeTokens Tokens)
+    {
+        if (string.Equals(PreviewBackdrop, "Dark", StringComparison.Ordinal))
+        {
+            return new UiColor(235, 240, 247, 255);
+        }
+        if (string.Equals(PreviewBackdrop, "Light", StringComparison.Ordinal))
+        {
+            return new UiColor(15, 23, 42, 255);
+        }
+        return Tokens.ResolveColor("text.primary", new UiColor(235, 240, 247, 255));
+    }
+
+    private UiColor ResolvePreviewMutedTextColor(UiThemeTokens Tokens)
+    {
+        if (string.Equals(PreviewBackdrop, "Dark", StringComparison.Ordinal))
+        {
+            return new UiColor(148, 163, 184, 255);
+        }
+        if (string.Equals(PreviewBackdrop, "Light", StringComparison.Ordinal))
+        {
+            return new UiColor(100, 116, 139, 255);
+        }
+        return Tokens.ResolveColor("text.muted", new UiColor(148, 163, 184, 255));
+    }
+
+    private UiColor ResolvePreviewBorderColor(UiThemeTokens Tokens)
+    {
+        if (string.Equals(PreviewBackdrop, "Dark", StringComparison.Ordinal))
+        {
+            return new UiColor(48, 54, 61, 255);
+        }
+        if (string.Equals(PreviewBackdrop, "Light", StringComparison.Ordinal))
+        {
+            return new UiColor(203, 213, 225, 255);
+        }
+        return Tokens.ResolveColor("border.subtle", new UiColor(48, 54, 61, 255));
+    }
+
+    private void BuildAllPresetsPreview(
+        VerticalStackWidget Stack,
+        UiThemeTokens Tokens,
+        UiColor SurfaceBg,
+        UiColor SubtleBorder,
+        UiColor AccentColor,
+        UiColor PrimaryText)
+    {
+        if (CurrentStyle is null)
+        {
+            return;
+        }
+        foreach (var Pair in CurrentStyle.Styles.OrderBy(P => P.Key, StringComparer.Ordinal))
+        {
+            var Interactive = UiStyleAsset.ToInteractiveStyle(Pair.Key, Pair.Value, Tokens);
+            var IsSelected = string.Equals(Pair.Key, SelectedPresetId, StringComparison.Ordinal);
+            var Card = new PanelWidget
+            {
+                Id = "sample-card-" + Pair.Key,
+                LocalStyle = new UiLocalStyleOverrides
+                {
+                    BackgroundColor = SurfaceBg,
+                    BorderColor = IsSelected ? AccentColor : SubtleBorder,
+                    BorderThickness = IsSelected ? 2.0f : 1.0f,
+                    CornerRadius = 8.0f,
+                    Padding = UiThickness.Symmetric(12.0f, 10.0f),
+                },
+                Slot = new UiLayoutSlot
+                {
+                    Width = UiAxisSize.Fill(),
+                    Height = UiAxisSize.Auto,
+                },
+            };
+            Card.AddChild(BuildSampleWidgetForPreset(Pair.Key, Pair.Value.TargetKind, Interactive, PrimaryText));
+            Stack.AddChild(Card);
+        }
+    }
+
+    private void BuildSelectedPresetPreview(
+        VerticalStackWidget Stack,
+        string PresetId,
+        UiStylePresetData Preset,
+        UiThemeTokens Tokens,
+        UiColor SurfaceBg,
+        UiColor SubtleBorder,
+        UiColor AccentColor,
+        UiColor PrimaryText,
+        UiColor MutedText)
+    {
+        var Capability = UiControlStyleCapabilities.GetForKind(Preset.TargetKind);
+        var Interactive = UiStyleAsset.ToInteractiveStyle(PresetId, Preset, Tokens);
+
+        // 1. Focused Header: Preset ID + TargetKind Pill + Capabilities Summary
+        var HeaderRow = new HorizontalStackWidget
+        {
+            Id = "style-preview-header",
+            Gap = 10.0f,
+            Slot = new UiLayoutSlot
+            {
+                Width = UiAxisSize.Fill(),
+                Height = UiAxisSize.Auto,
+            },
+        };
+        HeaderRow.AddChild(new TextWidget
+        {
+            Id = "style-preview-title",
+            Text = PresetId,
+            LocalStyle = new UiLocalStyleOverrides
+            {
+                TextColor = PrimaryText,
+                FontSize = 20.0f,
+            },
+            Slot = new UiLayoutSlot
+            {
+                Width = UiAxisSize.Auto,
+                VerticalAlignment = UiAlignment.Center,
+            },
+        });
+        HeaderRow.AddChild(new TextWidget
+        {
+            Id = "style-preview-kind-badge",
+            Text = Preset.TargetKind,
+            LocalStyle = new UiLocalStyleOverrides
+            {
+                BackgroundColor = new UiColor(AccentColor.R, AccentColor.G, AccentColor.B, 36),
+                BorderColor = AccentColor,
+                BorderThickness = 1.0f,
+                CornerRadius = 10.0f,
+                TextColor = AccentColor,
+                FontSize = 12.0f,
+                Padding = UiThickness.Symmetric(10.0f, 3.0f),
+            },
+            Slot = new UiLayoutSlot
+            {
+                Width = UiAxisSize.Auto,
+                VerticalAlignment = UiAlignment.Center,
+            },
+        });
+        var SummaryText = Capability.Parts.Count > 0
+            ? $"{Capability.SupportedStates.Count} states · {Capability.Parts.Count} sub-parts"
+            : $"{Capability.SupportedStates.Count} state{(Capability.SupportedStates.Count == 1 ? string.Empty : "s")}";
+        HeaderRow.AddChild(new TextWidget
+        {
+            Id = "style-preview-summary",
+            Text = SummaryText,
+            LocalStyle = new UiLocalStyleOverrides
+            {
+                TextColor = MutedText,
+                FontSize = 12.0f,
+            },
+            Slot = new UiLayoutSlot
+            {
+                Width = UiAxisSize.Auto,
+                VerticalAlignment = UiAlignment.Center,
+            },
+        });
+        Stack.AddChild(HeaderRow);
+
+        // 2. Live Interactive Stage (single focused control you can hover/click/drag/toggle live)
+        var StageCard = new PanelWidget
+        {
+            Id = "style-preview-live-stage",
+            LocalStyle = new UiLocalStyleOverrides
+            {
+                BackgroundColor = SurfaceBg,
+                BorderColor = SubtleBorder,
+                BorderThickness = 1.0f,
+                CornerRadius = 10.0f,
+                Padding = UiThickness.All(16.0f),
+            },
+            Slot = new UiLayoutSlot
+            {
+                Width = UiAxisSize.Fill(),
+                Height = UiAxisSize.Auto,
+            },
+        };
+        var StageStack = new VerticalStackWidget
+        {
+            Id = "style-preview-live-stack",
+            Gap = 12.0f,
+            Slot = new UiLayoutSlot
+            {
+                Width = UiAxisSize.Fill(),
+                Height = UiAxisSize.Auto,
+            },
+        };
+        StageStack.AddChild(new TextWidget
+        {
+            Id = "style-preview-live-label",
+            Text = "LIVE INTERACTIVE PREVIEW  (hover, click, drag, or toggle directly)",
+            LocalStyle = new UiLocalStyleOverrides
+            {
+                TextColor = MutedText,
+                FontSize = 11.0f,
+            },
+        });
+        var LiveControl = BuildSingleControlSample(PresetId, Preset.TargetKind, Interactive, "live");
+        StageStack.AddChild(LiveControl);
+        StageCard.AddChild(StageStack);
+        Stack.AddChild(StageCard);
+
+        // 3. States Matrix (ONLY states genuinely supported by this TargetKind)
+        var StatesHeader = new TextWidget
+        {
+            Id = "style-preview-states-label",
+            Text = $"SUPPORTED STATES ({string.Join(" / ", Capability.SupportedStates)})",
+            LocalStyle = new UiLocalStyleOverrides
+            {
+                TextColor = MutedText,
+                FontSize = 11.0f,
+            },
+        };
+        Stack.AddChild(StatesHeader);
+
+        var StatesWrap = new WrapStackWidget
+        {
+            Id = "style-preview-states-wrap",
+            Gap = 12.0f,
+            RowGap = 12.0f,
+            Slot = new UiLayoutSlot
+            {
+                Width = UiAxisSize.Fill(),
+                Height = UiAxisSize.Auto,
+            },
+        };
+        foreach (var StateName in Capability.SupportedStates)
+        {
+            var IsActiveState = string.Equals(StateName, ActiveStateTab, StringComparison.Ordinal);
+            var PinnedStyle = BuildStatePinnedStyle(Interactive, StateName);
+            var StateCard = new PanelWidget
+            {
+                Id = $"style-state-card-{StateName}",
+                LocalStyle = new UiLocalStyleOverrides
+                {
+                    BackgroundColor = SurfaceBg,
+                    BorderColor = IsActiveState ? AccentColor : SubtleBorder,
+                    BorderThickness = IsActiveState ? 2.0f : 1.0f,
+                    CornerRadius = 8.0f,
+                    Padding = UiThickness.All(12.0f),
+                },
+                Slot = new UiLayoutSlot
+                {
+                    Width = UiAxisSize.Auto,
+                    Height = UiAxisSize.Auto,
+                },
+            };
+            var StateStack = new VerticalStackWidget
+            {
+                Id = $"style-state-stack-{StateName}",
+                Gap = 8.0f,
+                Slot = new UiLayoutSlot
+                {
+                    Width = UiAxisSize.Auto,
+                    Height = UiAxisSize.Auto,
+                },
+            };
+            StateStack.AddChild(new TextWidget
+            {
+                Id = $"style-state-title-{StateName}",
+                Text = IsActiveState ? $"{StateName}  (Editing)" : StateName,
+                LocalStyle = new UiLocalStyleOverrides
+                {
+                    TextColor = IsActiveState ? AccentColor : MutedText,
+                    FontSize = 11.0f,
+                },
+            });
+            var StateControl = BuildSingleControlSample(
+                $"{PresetId}-state-{StateName}",
+                Preset.TargetKind,
+                PinnedStyle,
+                StateName);
+            StateStack.AddChild(StateControl);
+            StateCard.AddChild(StateStack);
+            StatesWrap.AddChild(StateCard);
+        }
+        Stack.AddChild(StatesWrap);
+
+        // 4. Sub-Parts Breakdown (ONLY when this TargetKind has sub-parts)
+        if (Capability.Parts.Count > 0)
+        {
+            Stack.AddChild(new TextWidget
+            {
+                Id = "style-preview-parts-label",
+                Text = $"SUB-PARTS ({string.Join(" / ", Capability.Parts.Select(P => P.DisplayName))})",
+                LocalStyle = new UiLocalStyleOverrides
+                {
+                    TextColor = MutedText,
+                    FontSize = 11.0f,
+                },
+            });
+            var PartsWrap = new WrapStackWidget
+            {
+                Id = "style-preview-parts-wrap",
+                Gap = 12.0f,
+                RowGap = 12.0f,
+                Slot = new UiLayoutSlot
+                {
+                    Width = UiAxisSize.Fill(),
+                    Height = UiAxisSize.Auto,
+                },
+            };
+            foreach (var PartCap in Capability.Parts)
+            {
+                var IsActivePart = string.Equals(PartCap.Name, ActivePartName, StringComparison.Ordinal);
+                var ResolvedPart = Interactive.GetPart(PartCap.Name);
+                var PartCard = new PanelWidget
+                {
+                    Id = $"style-part-card-{PartCap.Name}",
+                    LocalStyle = new UiLocalStyleOverrides
+                    {
+                        BackgroundColor = SurfaceBg,
+                        BorderColor = IsActivePart ? AccentColor : SubtleBorder,
+                        BorderThickness = IsActivePart ? 2.0f : 1.0f,
+                        CornerRadius = 8.0f,
+                        Padding = UiThickness.All(12.0f),
+                    },
+                    Slot = new UiLayoutSlot
+                    {
+                        Width = UiAxisSize.Fixed(168.0f),
+                        Height = UiAxisSize.Auto,
+                    },
+                };
+                var PartStack = new VerticalStackWidget
+                {
+                    Id = $"style-part-stack-{PartCap.Name}",
+                    Gap = 6.0f,
+                    Slot = new UiLayoutSlot
+                    {
+                        Width = UiAxisSize.Fill(),
+                        Height = UiAxisSize.Auto,
+                    },
+                };
+                PartStack.AddChild(new TextWidget
+                {
+                    Id = $"style-part-title-{PartCap.Name}",
+                    Text = IsActivePart ? $"{PartCap.DisplayName}  (Editing)" : PartCap.DisplayName,
+                    LocalStyle = new UiLocalStyleOverrides
+                    {
+                        TextColor = IsActivePart ? AccentColor : PrimaryText,
+                        FontSize = 12.0f,
+                    },
+                });
+                var SwatchHeight = ResolvedPart?.Size is float Sz && Sz > 2.0f
+                    ? Math.Clamp(Sz, 6.0f, 28.0f)
+                    : 18.0f;
+                var SwatchStyle = new UiInteractiveStyle
+                {
+                    StyleId = "swatch-" + PartCap.Name,
+                    TargetKind = "Panel",
+                    CornerRadius = ResolvedPart?.CornerRadius ?? 4.0f,
+                    BorderThickness = ResolvedPart?.BorderThickness ?? 1.0f,
+                    Normal = new UiVisualStateStyle
+                    {
+                        Background = ResolvedPart?.Background ?? UiBrush.Solid(new UiColor(AccentColor.R, AccentColor.G, AccentColor.B, 28)),
+                        BorderColor = ResolvedPart?.BorderColor ?? SubtleBorder,
+                        Opacity = ResolvedPart?.Opacity ?? 1.0f,
+                    },
+                };
+                var Swatch = new PanelWidget
+                {
+                    Id = $"style-part-swatch-{PartCap.Name}",
+                    Style = SwatchStyle,
+                    Slot = new UiLayoutSlot
+                    {
+                        Width = UiAxisSize.Fill(),
+                        Height = UiAxisSize.Fixed(SwatchHeight),
+                    },
+                };
+                PartStack.AddChild(Swatch);
+                var MetaParts = new List<string>();
+                if (ResolvedPart is null)
+                {
+                    MetaParts.Add("Theme default");
+                }
+                else
+                {
+                    if (ResolvedPart.Size.HasValue)
+                    {
+                        MetaParts.Add($"size {ResolvedPart.Size.Value:0.#}px");
+                    }
+                    if (ResolvedPart.CornerRadius.HasValue)
+                    {
+                        MetaParts.Add($"r {ResolvedPart.CornerRadius.Value:0.#}");
+                    }
+                    if (ResolvedPart.BorderThickness.HasValue)
+                    {
+                        MetaParts.Add($"border {ResolvedPart.BorderThickness.Value:0.#}");
+                    }
+                    if (MetaParts.Count == 0)
+                    {
+                        MetaParts.Add("Custom styled");
+                    }
+                }
+                PartStack.AddChild(new TextWidget
+                {
+                    Id = $"style-part-meta-{PartCap.Name}",
+                    Text = string.Join(" · ", MetaParts),
+                    LocalStyle = new UiLocalStyleOverrides
+                    {
+                        TextColor = MutedText,
+                        FontSize = 11.0f,
+                    },
+                });
+                PartCard.AddChild(PartStack);
+                PartsWrap.AddChild(PartCard);
+            }
+            Stack.AddChild(PartsWrap);
+        }
+    }
+
+    private static UiInteractiveStyle BuildStatePinnedStyle(UiInteractiveStyle Style, string StateName)
+    {
+        var TargetState = StateName switch
+        {
+            "Hovered" => Style.Hovered ?? Style.Normal,
+            "Pressed" => Style.Pressed ?? Style.Hovered ?? Style.Normal,
+            "Disabled" => Style.Disabled ?? Style.Normal,
+            "Focused" => Style.Focused ?? Style.Normal,
+            "Checked" => Style.Checked ?? Style.Normal,
+            "Selected" => Style.Selected ?? Style.Normal,
+            _ => Style.Normal,
+        };
+        return Style with
+        {
+            Normal = TargetState,
+            Hovered = TargetState,
+            Pressed = TargetState,
+            Disabled = TargetState,
+            Focused = TargetState,
+            Checked = TargetState,
+            Selected = TargetState,
+            TransitionSeconds = 0.0f,
+        };
+    }
+
+    private static UiWidget BuildSampleWidgetForPreset(string PresetId, string TargetKind, UiInteractiveStyle Style, UiColor LabelColor)
     {
         var Row = new HorizontalStackWidget
         {
@@ -1152,37 +1775,58 @@ internal sealed class UiStyleAssetEditorInstance : IAssetEditorInstance
         {
             Id = "sample-name-" + PresetId,
             Text = $"{PresetId} ({TargetKind})",
+            LocalStyle = new UiLocalStyleOverrides
+            {
+                TextColor = LabelColor,
+            },
             Slot = new UiLayoutSlot
             {
-                Width = UiAxisSize.Fixed(180.0f),
+                Width = UiAxisSize.Fixed(190.0f),
                 VerticalAlignment = UiAlignment.Center,
             },
         });
+        Row.AddChild(BuildSingleControlSample(PresetId, TargetKind, Style, "live"));
+        return Row;
+    }
 
-        UiWidget Demo = TargetKind switch
+    private static UiWidget BuildSingleControlSample(string SampleId, string TargetKind, UiInteractiveStyle Style, string ModeOrState)
+    {
+        var IsDisabled = string.Equals(ModeOrState, "Disabled", StringComparison.Ordinal);
+        var IsChecked = string.Equals(ModeOrState, "Checked", StringComparison.Ordinal);
+        var IsSelected = string.Equals(ModeOrState, "Selected", StringComparison.Ordinal);
+        var IsLive = string.Equals(ModeOrState, "live", StringComparison.Ordinal);
+
+        return TargetKind switch
         {
-            "Button" => BuildButtonSample(PresetId, Style),
+            "Button" => new ButtonWidget
+            {
+                Id = "sample-widget-" + SampleId,
+                Text = IsLive ? "Interactive Button" : $"{ModeOrState} Button",
+                Enabled = !IsDisabled,
+                Style = Style,
+            },
             "Text" => new TextWidget
             {
-                Id = "sample-widget-" + PresetId,
+                Id = "sample-widget-" + SampleId,
                 Text = "Sample styled typography",
                 Style = Style,
             },
             "Image" => new ImageWidget
             {
-                Id = "sample-widget-" + PresetId,
+                Id = "sample-widget-" + SampleId,
                 Style = Style,
                 Slot = new UiLayoutSlot
                 {
-                    Width = UiAxisSize.Fixed(80.0f),
-                    Height = UiAxisSize.Fixed(48.0f),
+                    Width = UiAxisSize.Fixed(96.0f),
+                    Height = UiAxisSize.Fixed(56.0f),
                 },
             },
             "TextInput" => new TextInputWidget
             {
-                Id = "sample-widget-" + PresetId,
-                Value = "Editable text",
+                Id = "sample-widget-" + SampleId,
+                Value = IsLive ? "Editable text" : $"{ModeOrState} text",
                 Placeholder = "Type here...",
+                Enabled = !IsDisabled,
                 Style = Style,
                 Slot = new UiLayoutSlot
                 {
@@ -1192,98 +1836,81 @@ internal sealed class UiStyleAssetEditorInstance : IAssetEditorInstance
             },
             "NumberInput" => new NumberInputWidget
             {
-                Id = "sample-widget-" + PresetId,
+                Id = "sample-widget-" + SampleId,
                 Min = 0.0,
                 Max = 100.0,
                 Step = 1.0,
                 NumberValue = 42.0,
+                Enabled = !IsDisabled,
                 Style = Style,
                 Slot = new UiLayoutSlot
                 {
-                    Width = UiAxisSize.Fixed(220.0f),
+                    Width = UiAxisSize.Fixed(200.0f),
                     Height = UiAxisSize.Fixed(32.0f),
                 },
             },
-            "CheckBox" => BuildCheckBoxSample(PresetId, Style),
-            "Select" => BuildSelectSample(PresetId, Style),
+            "CheckBox" => IsLive
+                ? BuildCheckBoxSample(SampleId, Style)
+                : new CheckBoxWidget
+                {
+                    Id = "sample-widget-" + SampleId,
+                    Label = IsChecked ? "Checked" : ModeOrState,
+                    Checked = IsChecked,
+                    Enabled = !IsDisabled,
+                    Style = Style,
+                },
+            "Select" => BuildSelectSample(SampleId, Style, !IsDisabled),
             "Slider" => new SliderWidget
             {
-                Id = "sample-widget-" + PresetId,
+                Id = "sample-widget-" + SampleId,
                 Min = 0.0,
                 Max = 100.0,
                 Step = 1.0,
                 Value = 62.0,
+                Enabled = !IsDisabled,
                 Style = Style,
                 Slot = new UiLayoutSlot
                 {
-                    Width = UiAxisSize.Fixed(220.0f),
-                    Height = UiAxisSize.Fixed(24.0f),
+                    Width = UiAxisSize.Fixed(IsLive ? 260.0f : 180.0f),
+                    Height = UiAxisSize.Fixed(26.0f),
                 },
             },
             "ProgressBar" => new ProgressBarWidget
             {
-                Id = "sample-widget-" + PresetId,
+                Id = "sample-widget-" + SampleId,
                 Min = 0.0,
                 Max = 100.0,
                 Value = 72.0,
                 ShowPercentage = true,
+                Enabled = !IsDisabled,
                 Style = Style,
                 Slot = new UiLayoutSlot
                 {
-                    Width = UiAxisSize.Fixed(220.0f),
+                    Width = UiAxisSize.Fixed(IsLive ? 260.0f : 180.0f),
                     Height = UiAxisSize.Fixed(22.0f),
                 },
             },
             "ColorPicker" => new ColorPickerWidget
             {
-                Id = "sample-widget-" + PresetId,
+                Id = "sample-widget-" + SampleId,
                 Color = new UiColor(58, 167, 143, 255),
                 AllowAlpha = true,
+                Enabled = !IsDisabled,
                 Style = Style,
                 Slot = new UiLayoutSlot
                 {
-                    Width = UiAxisSize.Fixed(220.0f),
+                    Width = UiAxisSize.Fixed(200.0f),
                     Height = UiAxisSize.Fixed(32.0f),
                 },
             },
-            "ScrollView" => BuildScrollViewSample(PresetId, Style),
-            "ListView" => BuildListViewSample(PresetId, Style),
-            "TreeView" => BuildTreeViewSample(PresetId, Style),
-            "SplitPanel" => BuildSplitPanelSample(PresetId, Style),
-            "WrapStack" => BuildWrapStackSample(PresetId, Style),
-            "UniformGrid" => BuildUniformGridSample(PresetId, Style),
-            _ => BuildPanelSample(PresetId, Style),
+            "ScrollView" => BuildScrollViewSample(SampleId, Style),
+            "ListView" => BuildListViewSample(SampleId, Style, IsSelected || IsLive ? 1 : -1, !IsDisabled),
+            "TreeView" => BuildTreeViewSample(SampleId, Style, IsSelected || IsLive),
+            "SplitPanel" => BuildSplitPanelSample(SampleId, Style),
+            "WrapStack" => BuildWrapStackSample(SampleId, Style),
+            "UniformGrid" => BuildUniformGridSample(SampleId, Style),
+            _ => BuildPanelSample(SampleId, Style),
         };
-        Row.AddChild(Demo);
-        return Row;
-    }
-
-    private static UiWidget BuildButtonSample(string PresetId, UiInteractiveStyle Style)
-    {
-        var Group = new HorizontalStackWidget
-        {
-            Id = "sample-group-" + PresetId,
-            Gap = 8.0f,
-            Slot = new UiLayoutSlot
-            {
-                Width = UiAxisSize.Auto,
-                Height = UiAxisSize.Auto,
-            },
-        };
-        Group.AddChild(new ButtonWidget
-        {
-            Id = "sample-widget-" + PresetId,
-            Text = "Interactive Button",
-            Style = Style,
-        });
-        Group.AddChild(new ButtonWidget
-        {
-            Id = "sample-widget-disabled-" + PresetId,
-            Text = "Disabled",
-            Enabled = false,
-            Style = Style,
-        });
-        return Group;
     }
 
     private static UiWidget BuildCheckBoxSample(string PresetId, UiInteractiveStyle Style)
@@ -1315,11 +1942,12 @@ internal sealed class UiStyleAssetEditorInstance : IAssetEditorInstance
         return Group;
     }
 
-    private static UiWidget BuildSelectSample(string PresetId, UiInteractiveStyle Style)
+    private static UiWidget BuildSelectSample(string PresetId, UiInteractiveStyle Style, bool Enabled = true)
     {
         var Select = new SelectWidget
         {
             Id = "sample-widget-" + PresetId,
+            Enabled = Enabled,
             Style = Style,
             Slot = new UiLayoutSlot
             {
@@ -1373,7 +2001,7 @@ internal sealed class UiStyleAssetEditorInstance : IAssetEditorInstance
         return Scroll;
     }
 
-    private static UiWidget BuildListViewSample(string PresetId, UiInteractiveStyle Style)
+    private static UiWidget BuildListViewSample(string PresetId, UiInteractiveStyle Style, int SelectedIndex = 1, bool Enabled = true)
     {
         var List = new ListViewWidget
         {
@@ -1388,7 +2016,8 @@ internal sealed class UiStyleAssetEditorInstance : IAssetEditorInstance
                 "Epsilon Row",
                 "Zeta Row",
             ],
-            SelectedIndex = 1,
+            SelectedIndex = SelectedIndex,
+            Enabled = Enabled,
             Style = Style,
             Slot = new UiLayoutSlot
             {
@@ -1399,7 +2028,7 @@ internal sealed class UiStyleAssetEditorInstance : IAssetEditorInstance
         return List;
     }
 
-    private static UiWidget BuildTreeViewSample(string PresetId, UiInteractiveStyle Style)
+    private static UiWidget BuildTreeViewSample(string PresetId, UiInteractiveStyle Style, bool ShowSelected = true)
     {
         var Tree = new TreeViewWidget
         {
@@ -1414,7 +2043,7 @@ internal sealed class UiStyleAssetEditorInstance : IAssetEditorInstance
         Tree.SetRows(
         [
             new UiTreeRow("root", "Scene Root", string.Empty, string.Empty, 0, false, true, true, string.Empty, string.Empty, string.Empty, string.Empty),
-            new UiTreeRow("camera", "Main Camera", string.Empty, string.Empty, 1, true, false, false, string.Empty, string.Empty, string.Empty, string.Empty),
+            new UiTreeRow("camera", "Main Camera", string.Empty, string.Empty, 1, ShowSelected, false, false, string.Empty, string.Empty, string.Empty, string.Empty),
             new UiTreeRow("lights", "Lighting", string.Empty, string.Empty, 1, false, true, false, string.Empty, string.Empty, string.Empty, string.Empty),
             new UiTreeRow("env", "Environment", string.Empty, string.Empty, 1, false, false, false, string.Empty, string.Empty, string.Empty, string.Empty),
         ]);
