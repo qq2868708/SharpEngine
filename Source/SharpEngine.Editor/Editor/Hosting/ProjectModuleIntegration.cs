@@ -45,6 +45,6 @@ internal static class ProjectModuleIntegration
         var Root = Path.GetDirectoryName(Environment.GetEnvironmentVariable("SHARPENGINE_PROJECT_MANIFEST"))!;
         Host.Start((Id, Type) => Type == "Editor"
             ? new EditorModuleContext(Root, Id, Runtime, Input)
-            : new ModuleContext(Root, Id, Type, Runtime.UiRuntime, Input, Runtime), OnStarting);
+            : new ModuleContext(Root, Id, Type, Runtime.UiRuntime, Input, Runtime, Runtime.AudioRuntime), OnStarting);
     }
 }

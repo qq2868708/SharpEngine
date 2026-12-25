@@ -99,7 +99,7 @@
       <EntryPointSymbol>wmainCRTStartup</EntryPointSymbol>
       <ImportLibrary>$(IntDir)$(TargetName).lib</ImportLibrary>
       <AdditionalLibraryDirectories>$(SharpUiBuildDir)\$(SharpUiConfiguration);$(SharpUiBuildDir)\FreeType\$(SharpUiConfiguration);$(SharpVulkanLibraryDirectory)%(AdditionalLibraryDirectories)</AdditionalLibraryDirectories>
-      <AdditionalDependencies Condition="'$(SharpEngineTarget)' != 'Server'">rmlui.lib;opengl32.lib;ole32.lib;uuid.lib;$(SharpFreeTypeLibrary);$(SharpVulkanLibraries)%(AdditionalDependencies)</AdditionalDependencies>
+      <AdditionalDependencies Condition="'$(SharpEngineTarget)' != 'Server'">rmlui.lib;opengl32.lib;ole32.lib;uuid.lib;winmm.lib;$(SharpFreeTypeLibrary);$(SharpVulkanLibraries)%(AdditionalDependencies)</AdditionalDependencies>
     </Link>
   </ItemDefinitionGroup>
   <ItemDefinitionGroup Condition="'$(Configuration)|$(Platform)'=='Debug|x64'">
@@ -144,6 +144,7 @@
   <ItemGroup>
     <ClInclude Include="SharpEngineResource.h" />
     <ClInclude Include="ManagedHost.h" />
+    <ClInclude Include="Audio\AudioOutput.h" />
     <ClInclude Include="Logging\EngineLog.h" />
     <ClInclude Include="Platform\Platform.h" />
     <ClInclude Include="Platform\PlatformTypes.h" />
@@ -194,6 +195,7 @@
     <ClCompile Include="RenderCore\Private\RenderBackend_Offscreen.cpp" />
     <ClCompile Include="RenderCore\Private\RenderBackend_NullRHI.cpp" />
     <ClCompile Include="ManagedHost.cpp" />
+    <ClCompile Include="Audio\AudioOutput.cpp" />
     <ClCompile Include="Logging\EngineLog.cpp" />
     <ClCompile Include="Platform\Windows\WindowsPlatform.cpp" />
     <ClCompile Include="Platform\Windows\Window\Win32Window.cpp" />

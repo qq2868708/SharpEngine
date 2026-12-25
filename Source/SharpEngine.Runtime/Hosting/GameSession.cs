@@ -2,8 +2,10 @@ using SharpEngine.Modules;
 using System.Text.Json;
 using System.Reflection;
 using SharpEngine.Assets;
+using SharpEngine.Audio;
 using SharpEngine.Components;
 using SharpEngine.Input;
+using SharpEngine.Interop;
 using SharpEngine.Logging;
 using SharpEngine.Settings;
 using SharpEngine.UI;
@@ -31,11 +33,22 @@ internal sealed class GameSession : IComponentRuntime, ISubsystemRuntime, IDispo
     public RuntimeWorld? RuntimeWorld { get; private set; }
     public AssetRegistry Assets { get; }
     public InputRuntimeService Input { get; }
+    public AudioRuntimeService Audio
+    {
+        get;
+    }
     public UiRuntimeService Ui { get; } = new();
     public WorldDocument World { get; private set; } = null!;
 
     public GameSession(string engineRoot, string manifestPath,
         IUiScreenHost? screenHost, params Assembly[] engineModuleAssemblies)
+        : this(engineRoot, manifestPath, screenHost, null, engineModuleAssemblies)
+    {
+    }
+
+    public GameSession(string engineRoot, string manifestPath,
+        IUiScreenHost? screenHost, NativeAudioBridge? audioBridge,
+        params Assembly[] engineModuleAssemblies)
     {
         if (string.IsNullOrWhiteSpace(manifestPath))
             throw new InvalidDataException("GAME_PROJECT_REQUIRED: Game requires --project <file.sharpproject>");
@@ -56,12 +69,13 @@ internal sealed class GameSession : IComponentRuntime, ISubsystemRuntime, IDispo
         Assets = AssetRegistry.Load(engineRoot, projectRoot, manifestPath);
         _ = CookBundleRuntime.VerifyProjectIfCooked(engineRoot, projectRoot, manifestPath, "Game", Assets);
         Input = InputRuntimeService.Load(Assets);
+        Audio = new AudioRuntimeService(Assets, audioBridge);
         // Project Modules choose the visible screen; bind the native presentation and
         // asset source before any Module starts so ModuleContext.Ui is usable.
         Ui.AttachScreenHost(screenHost, Assets);
         try
         {
-            Instance = new RuntimeInstance(Assets, SubsystemLifetime, Input, "game");
+            Instance = new RuntimeInstance(Assets, SubsystemLifetime, Input, "game", Audio);
             _settings = new DevelopmentSettingsRegistry(projectRoot, engineRoot);
             var registry = ComponentRegistry.CreateBuiltin();
             foreach (var EngineAsm in engineModuleAssemblies)
@@ -73,7 +87,7 @@ internal sealed class GameSession : IComponentRuntime, ISubsystemRuntime, IDispo
             }
             _engineModules = EngineModuleHost.Prepare("Game", engineModuleAssemblies);
             _engineModules.Start((id, type) =>
-                new ModuleContext(projectRoot, id, type, Ui, Input, this));
+                new ModuleContext(projectRoot, id, type, Ui, Input, this, Audio));
             _modules = ProjectModuleHost.Prepare() ?? throw new InvalidDataException("GAME_MODULES_REQUIRED");
             foreach (var (assembly, id, type, hash) in _modules.Assemblies)
             {
@@ -86,7 +100,7 @@ internal sealed class GameSession : IComponentRuntime, ISubsystemRuntime, IDispo
                 _settings.RegisterAssembly(assembly, SettingsScope.Project);
             }
             registry.ValidateRegistrations();
-            _modules.Start((id, type) => new ModuleContext(projectRoot, id, type, Ui, Input, this));
+            _modules.Start((id, type) => new ModuleContext(projectRoot, id, type, Ui, Input, this, Audio));
             World = WorldDocument.Load(worldPath, registry);
             if (World.ActiveCamera is null)
                 throw new InvalidDataException("GAME_CAMERA_REQUIRED: Startup World must contain an active camera");
@@ -112,6 +126,7 @@ internal sealed class GameSession : IComponentRuntime, ISubsystemRuntime, IDispo
         SubsystemLifetime.Update(Seconds);
         Instance!.Tick(Seconds);
         World.ApplyRuntimeFrame(RuntimeWorld!.Frame);
+        Audio.PumpOutput(Seconds);
     }
 
     /// <summary>Routes one native UI action (for example a click on a composed screen
@@ -140,6 +155,9 @@ internal sealed class GameSession : IComponentRuntime, ISubsystemRuntime, IDispo
         Instance?.Dispose();
         Instance = null;
         RuntimeWorld = null;
+        Audio?.StopAll();
+        Audio?.ClearNativeBuffer();
+        Audio?.Dispose();
         _modules?.Dispose(); _modules = null;
         _engineModules?.Dispose(); _engineModules = null;
         SubsystemLifetime.Dispose();

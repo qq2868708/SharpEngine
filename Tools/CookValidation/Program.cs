@@ -4,6 +4,7 @@ using System.Text.Json;
 using System.Text.Json.Nodes;
 using SharpEngine.Animation;
 using SharpEngine.Assets;
+using SharpEngine.Audio;
 using SharpEngine.Components;
 using SharpEngine.World;
 
@@ -251,6 +252,20 @@ try
         EngineRoot,
         Check);
 
+    VerifyCookBlocker(
+        ValidationRoot,
+        ProjectRoot,
+        "CorruptAudioWav",
+        ManifestPath,
+        "SECOOK_ASSET_INVALID",
+        CopyRoot =>
+        {
+            File.WriteAllBytes(Path.Combine(CopyRoot, "Content", "Audio", "Tone.wav"), "corrupt-wav-payload"u8.ToArray());
+        },
+        RunCookCli,
+        EngineRoot,
+        Check);
+
     // 2. Deterministic output & contentHash vs cookInputFingerprint separation.
     var CookDirA = Path.Combine(ValidationRoot, "CookA");
     var CookDirB = Path.Combine(ValidationRoot, "CookB");
@@ -276,6 +291,7 @@ try
         "project://meshes/crate",
         "project://materials/crate-mat",
         "project://prefabs/crate-actor",
+        "project://audio/tone",
     })
     {
         var GameAsset = GameCookManifest.Assets.Single(Entry => Entry.Id == SharedId);
@@ -574,6 +590,21 @@ static string CreateFixtureProject(string EngineRoot, string ProjectRoot)
     File.WriteAllText(Path.Combine(ProjectRoot, "Content", "Textures", "CrateAlbedo.stexture"),
         CrateAlbedoTexture.Serialize());
 
+    // Audio (.saudio + sidecar .wav)
+    Directory.CreateDirectory(Path.Combine(ProjectRoot, "Content", "Audio"));
+    File.WriteAllBytes(Path.Combine(ProjectRoot, "Content", "Audio", "Tone.wav"),
+        CreateTestPcm16WavBytes(48000, 128));
+    var ToneAudio = new AudioClipAsset(
+        "project://audio/tone",
+        "Tone",
+        "Audio/Tone.wav",
+        AudioBus.Sfx,
+        0.8f,
+        false,
+        AudioLoadMode.DecompressOnLoad);
+    File.WriteAllText(Path.Combine(ProjectRoot, "Content", "Audio", "Tone.saudio"),
+        ToneAudio.Serialize());
+
     void WriteMaterial(string FileName, string Name, float R, float G, float B, string? AlbedoMap = null)
     {
         var Node = new JsonObject
@@ -850,7 +881,12 @@ static string CreateFixtureProject(string EngineRoot, string ProjectRoot)
     };
     var Camera = MainWorld.CreateEntity(Components, "MainCamera");
     MainWorld.AddComponent(Components, Camera.EntityId, "engine.camera");
+    MainWorld.AddComponent(Components, Camera.EntityId, "engine.audio-listener");
     MainWorld.ActiveCameraId = Camera.EntityId;
+    var AmbientAudio = MainWorld.CreateEntity(Components, "AmbientAudio");
+    var AudioSourceAdded = MainWorld.AddComponent(Components, AmbientAudio.EntityId, "engine.audio-source");
+    var AudioSourceComp = AudioSourceAdded.Single(Component => Component.TypeId == "engine.audio-source");
+    AudioSourceComp.State["Clip"] = "project://audio/tone";
     var Sun = MainWorld.CreateEntity(Components, "Sun");
     MainWorld.AddComponent(Components, Sun.EntityId, "engine.directional-light");
     var Sky = MainWorld.CreateEntity(Components, "Sky");
@@ -896,6 +932,7 @@ static string CreateFixtureProject(string EngineRoot, string ProjectRoot)
             AssetEntry("controllers/hero", "AnimationStateMachine", "Hero Controller", "Controllers/Hero.sanimationstatemachine"),
             AssetEntry("materials/crate-mat", "Material", "Crate Mat", "Materials/CrateMat.smaterial"),
             AssetEntry("textures/crate-albedo", "Texture", "Crate Albedo", "Textures/CrateAlbedo.stexture"),
+            AssetEntry("audio/tone", "Audio", "Tone", "Audio/Tone.saudio"),
             AssetEntry("materials/override-mat", "Material", "Override Mat", "Materials/OverrideMat.smaterial"),
             AssetEntry("materials/skin-mat", "Material", "Skin Mat", "Materials/SkinMat.smaterial"),
             AssetEntry("materials/unused", "Material", "Unused Mat", "Materials/Unused.smaterial"),
@@ -1060,6 +1097,7 @@ static void VerifyPackagedLayoutAndStripping(string PackageRoot, string Target, 
         IdSet.Contains("project://meshes/crate") &&
         IdSet.Contains("project://materials/crate-mat") &&
         IdSet.Contains("project://textures/crate-albedo") &&
+        IdSet.Contains("project://audio/tone") &&
         IdSet.Contains("project://materials/override-mat") &&
         IdSet.Contains("project://data/starter-loadout") &&
         IdSet.Contains("project://materials/skin-mat"),
@@ -1116,6 +1154,11 @@ static void VerifyPackagedLayoutAndStripping(string PackageRoot, string Target, 
     var CookedCrateImage = Path.Combine(PackageRoot, "Project", "Content", "Textures", "CrateAlbedo.tga");
     Check(File.Exists(CookedCrateTexture) && File.Exists(CookedCrateImage),
         "Cooked package must include both canonical .stexture descriptor and its sidecar image file");
+
+    var CookedToneAudio = Path.Combine(PackageRoot, "Project", "Content", "Audio", "Tone.saudio");
+    var CookedToneWav = Path.Combine(PackageRoot, "Project", "Content", "Audio", "Tone.wav");
+    Check(File.Exists(CookedToneAudio) && File.Exists(CookedToneWav),
+        "Cooked package must include both canonical .saudio descriptor and its sidecar WAV file");
 
     var CookedHeroSkeleton = JsonNode.Parse(File.ReadAllText(
         Path.Combine(PackageRoot, "Project", "Content", "Skeletons", "Hero.sskeleton")))!.AsObject();
@@ -1198,6 +1241,33 @@ static void TryDeleteDirectory(string PathValue)
     catch
     {
     }
+}
+
+static byte[] CreateTestPcm16WavBytes(int SampleRate, int FrameCount)
+{
+    var DataBytes = FrameCount * 2;
+    using var Stream = new MemoryStream();
+    using var Writer = new BinaryWriter(Stream);
+    Writer.Write("RIFF"u8);
+    Writer.Write(36 + DataBytes);
+    Writer.Write("WAVE"u8);
+    Writer.Write("fmt "u8);
+    Writer.Write(16);
+    Writer.Write((ushort)1);
+    Writer.Write((ushort)1);
+    Writer.Write(SampleRate);
+    Writer.Write(SampleRate * 2);
+    Writer.Write((ushort)2);
+    Writer.Write((ushort)16);
+    Writer.Write("data"u8);
+    Writer.Write(DataBytes);
+    for (var Frame = 0; Frame < FrameCount; Frame++)
+    {
+        var Sample = (short)(Math.Sin(2.0 * Math.PI * 440.0 * Frame / SampleRate) * 16000.0);
+        Writer.Write(Sample);
+    }
+    Writer.Flush();
+    return Stream.ToArray();
 }
 
 static string FindEngineRoot(string Start)

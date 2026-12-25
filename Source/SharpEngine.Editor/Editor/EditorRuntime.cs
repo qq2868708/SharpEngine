@@ -10,6 +10,7 @@ using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using SharpEngine.Assets;
+using SharpEngine.Audio;
 using SharpEngine.Components;
 using SharpEngine.Editor.Layout;
 using SharpEngine.Logging;
@@ -30,6 +31,7 @@ public sealed partial class EditorRuntime
     private readonly NativeEngineApi _nativeApi;
     private readonly NativeGpuSceneBridge GpuSceneBridge;
     private readonly RenderTelemetry RenderTelemetryService;
+    private readonly AudioRuntimeService AudioRuntimeService;
     private bool GpuFallbackReported;
     private readonly EditorCommandRegistry _commands;
     private readonly EditorMenuRegistry _menus;
@@ -130,6 +132,7 @@ public sealed partial class EditorRuntime
         _nativeApi = new NativeEngineApi(nativeApi);
         GpuSceneBridge = new NativeGpuSceneBridge(nativeApi);
         RenderTelemetryService = new RenderTelemetry(nativeApi);
+        AudioRuntimeService = new AudioRuntimeService(null, new NativeAudioBridge(nativeApi));
         _commands = new EditorCommandRegistry(MarkExtensionUiDirty);
         _menus = new EditorMenuRegistry(_commands, MarkExtensionUiDirty);
         _toolbar = new EditorToolbarRegistry(_commands, MarkExtensionUiDirty);
@@ -233,6 +236,13 @@ public sealed partial class EditorRuntime
     public EditorAssetOpenerRegistry AssetOpeners { get; }
     public IUiRuntime UiRuntime => _uiRuntime;
     public IInputRuntime? InputRuntime => _inputRuntime;
+    public IAudioRuntime AudioRuntime
+    {
+        get
+        {
+            return AudioRuntimeService;
+        }
+    }
     public EditorSelection Selection => _selection;
     internal string EngineRoot => _engineRoot;
     internal string? ProjectManifest => _projectManifest;
@@ -555,6 +565,7 @@ public sealed partial class EditorRuntime
         ApplyEngineShortcuts(Force: true);
         ReportProgress?.Invoke(43, "AssetRegistry", "Scanning engine and project assets");
         _assets = AssetRegistry.Load(_engineRoot, _projectRoot, _projectManifest);
+        AudioRuntimeService.BindAssets(_assets);
         PieUiScreenHost.UpdateAssets(_assets);
         _uiRuntime.AttachScreenHost(PieUiScreenHost, _assets);
         ReportProgress?.Invoke(51, "EditorLayout", "Restoring editor layout and content browsers");
@@ -731,8 +742,10 @@ public sealed partial class EditorRuntime
         }
         if (PlayState == EditorPlayState.Playing && float.IsFinite(DeltaSeconds))
         {
-            _seconds += Math.Clamp(DeltaSeconds, 0, 0.1f);
-            UpdateComponentRuntime(Math.Clamp(DeltaSeconds, 0, 0.1f));
+            var ClampedDelta = Math.Clamp(DeltaSeconds, 0, 0.1f);
+            _seconds += ClampedDelta;
+            UpdateComponentRuntime(ClampedDelta);
+            AudioRuntimeService.PumpOutput(ClampedDelta);
         }
         if (_nativeApi.TryGetViewportRect(out var viewport))
         {
@@ -1296,6 +1309,10 @@ public sealed partial class EditorRuntime
                 {
                     BeginComponentPlay();
                 }
+                else if (PlayState == EditorPlayState.Paused)
+                {
+                    AudioRuntimeService.SetPaused(false);
+                }
                 PlayState = EditorPlayState.Playing;
                 if (actionHostId == "main" && !_uiRuntime.HasModalScreen)
                 {
@@ -1306,7 +1323,12 @@ public sealed partial class EditorRuntime
             case "editor.pause":
                 ReleasePlayInputCapture();
                 if (PlayState == EditorPlayState.Playing)
-                { PlayState = EditorPlayState.Paused; SetStatus("Simulation paused"); }
+                {
+                    PlayState = EditorPlayState.Paused;
+                    AudioRuntimeService.SetPaused(true);
+                    AudioRuntimeService.ClearNativeBuffer();
+                    SetStatus("Simulation paused");
+                }
                 break;
             case "editor.stop":
                 ReleasePlayInputCapture();
@@ -1420,6 +1442,7 @@ public sealed partial class EditorRuntime
         PropertyInspector.Clear();
         ShutdownDevelopmentSettings();
         SubsystemLifetime.Dispose();
+        AudioRuntimeService.Dispose();
         _contentManagers?.Dispose();
         _contextMenus.Clear();
         _toolbar.Clear();
@@ -2118,6 +2141,7 @@ public sealed partial class EditorRuntime
                     EditorLayoutDocument.CreateDefaultContentManagers();
                 var activeContent = _contentManagers?.ActivePaneId ?? EditorPaneIds.Content;
                 _assets = AssetRegistry.Load(_engineRoot, _projectRoot, _projectManifest);
+                AudioRuntimeService.BindAssets(_assets);
                 PieUiScreenHost.UpdateAssets(_assets);
                 _uiRuntime.UpdateAssets(_assets);
                 SetContentManagers(new ContentManagerCoordinator(_assets, contentStates,
@@ -2278,6 +2302,7 @@ public sealed partial class EditorRuntime
     internal void ReloadAssetRegistry()
     {
         _assets = AssetRegistry.Load(_engineRoot, _projectRoot, _projectManifest);
+        AudioRuntimeService.BindAssets(_assets);
         PieUiScreenHost.UpdateAssets(_assets);
         _uiRuntime.UpdateAssets(_assets);
         var ContentStates = _contentManagers?.Capture() ??

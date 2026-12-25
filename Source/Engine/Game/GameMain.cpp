@@ -9,6 +9,7 @@
 #include <string>
 #include <vector>
 #include "ManagedHost.h"
+#include "Audio/AudioOutput.h"
 #include "Platform/Windows/SharpEngineBranding.h"
 #include "Logging/EngineLog.h"
 #include "RenderCore/Public/RenderCore.h"
@@ -24,6 +25,38 @@ namespace
 {
     ManagedHost* Managed{};
     GameUiShell* Ui{};
+    AudioOutput* GAudio{};
+    uint8_t __cdecl AudioGetStatus(uint32_t* OutSampleRate, uint32_t* OutQueuedFrames)
+    {
+        if (!GAudio)
+        {
+            if (OutSampleRate)
+            {
+                *OutSampleRate = 48000;
+            }
+            if (OutQueuedFrames)
+            {
+                *OutQueuedFrames = 0;
+            }
+            return 0;
+        }
+        return GAudio->GetStatus(OutSampleRate, OutQueuedFrames) ? 1 : 0;
+    }
+    uint8_t __cdecl AudioSubmitSamples(const float* InterleavedStereo, uint32_t FrameCount)
+    {
+        if (!GAudio)
+        {
+            return 0;
+        }
+        return GAudio->SubmitSamples(InterleavedStereo, FrameCount) ? 1 : 0;
+    }
+    void __cdecl AudioClear()
+    {
+        if (GAudio)
+        {
+            GAudio->Clear();
+        }
+    }
     std::filesystem::path GEngineRoot;
     std::filesystem::path GProjectRoot;
     HWND Window{};
@@ -399,6 +432,7 @@ int wmain(int argc, wchar_t** argv)
     bool mcpStdio = false;
     bool renderOffscreen = false;
     bool nullRhi = false;
+    bool NoAudio = false;
     for (int i = 1; i < argc; ++i)
     {
         const std::wstring arg = argv[i];
@@ -437,6 +471,10 @@ int wmain(int argc, wchar_t** argv)
         else if (arg == L"--null-rhi" || arg == L"-NullRHI")
         {
             nullRhi = true;
+        }
+        else if (arg == L"--no-audio")
+        {
+            NoAudio = true;
         }
     }
     if (!renderError.empty())
@@ -566,6 +604,10 @@ int wmain(int argc, wchar_t** argv)
         return 3;
     }
     Ui = nullRhi ? nullptr : &ui;
+    AudioOutput Audio;
+    const bool AudioSilentMode = headless || hidden || limit > 0 || NoAudio;
+    Audio.Initialize(AudioSilentMode);
+    GAudio = &Audio;
     ManagedHost managed;
     ManagedHostApi api{};
     api.GetViewportRect = Viewport;
@@ -587,6 +629,9 @@ int wmain(int argc, wchar_t** argv)
     api.PublishUiSnapshot = Ui ? PublishUiSnapshot : nullptr;
     api.EnsureGpuTexture = EnsureGpuTexture;
     api.EnsureHostGpuTexture = nullptr;
+    api.AudioGetStatus = AudioGetStatus;
+    api.AudioSubmitSamples = AudioSubmitSamples;
+    api.AudioClear = AudioClear;
     if (Ui)
     {
         Ui->SetPresentHandler(RenderGameFrame);
@@ -638,6 +683,8 @@ int wmain(int argc, wchar_t** argv)
         !managed.Start(Window, RenderWidth, RenderHeight, &api))
     {
         managed.Shutdown();
+        GAudio = nullptr;
+        Audio.Shutdown();
         Ui = nullptr;
         ui.Shutdown();
         RC_Shutdown();
@@ -715,6 +762,8 @@ int wmain(int argc, wchar_t** argv)
     GameplayCapture.Release();
     Managed = nullptr;
     managed.Shutdown();
+    GAudio = nullptr;
+    Audio.Shutdown();
     Ui = nullptr;
     ui.Shutdown();
     NativeUiTextureRegistry::Shared().Clear();

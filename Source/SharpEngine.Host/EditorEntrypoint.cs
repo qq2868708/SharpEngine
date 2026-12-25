@@ -63,7 +63,7 @@ public static class HostEntrypoint
                 typeof(AnimationEditorModule).Assembly);
             s_engineModules.Start((Id, Type) => Type == "Editor"
                 ? new EditorModuleContext(ModuleRoot, Id, s_runtime, s_input)
-                : new ModuleContext(ModuleRoot, Id, Type, s_runtime.UiRuntime, s_input, s_runtime),
+                : new ModuleContext(ModuleRoot, Id, Type, s_runtime.UiRuntime, s_input, s_runtime, s_runtime.AudioRuntime),
                 (Id, Index, Count) => Progress.Report(70 + Index * 7 / Count, Id, "Starting engine module"));
             try
             {

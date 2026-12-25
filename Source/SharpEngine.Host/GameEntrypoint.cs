@@ -31,6 +31,7 @@ public static unsafe class HostEntrypoint
             NativeUiBridge.Attach(NativeApi);
             GpuSceneBridge = new NativeGpuSceneBridge(NativeApi);
             RenderTelemetryService = new RenderTelemetry(NativeApi);
+            var AudioBridge = new NativeAudioBridge(NativeApi);
             Game = new GameSession(Environment.GetEnvironmentVariable("SHARPENGINE_ROOT")!,
                 Environment.GetEnvironmentVariable("SHARPENGINE_PROJECT_MANIFEST") ?? "",
                 new NativeUiScreenHost(NativeApi, Action =>
@@ -41,6 +42,7 @@ public static unsafe class HostEntrypoint
                     }
                     return false;
                 }),
+                AudioBridge,
                 typeof(TimelineRuntimeModule).Assembly);
             ReleasePointerBinding = Game.Input.BindAction(InputRoute.Gameplay,
                 "engine://input/actions/player.release-pointer", int.MaxValue, Event =>

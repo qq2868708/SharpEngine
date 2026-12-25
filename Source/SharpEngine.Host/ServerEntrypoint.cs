@@ -2,6 +2,7 @@ using System.Runtime.InteropServices;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using SharpEngine.Assets;
+using SharpEngine.Audio;
 using SharpEngine.Components;
 using SharpEngine.Hosting;
 using SharpEngine.Logging;
@@ -60,9 +61,9 @@ public static class HostEntrypoint
             EngineModules = EngineModuleHost.Prepare("Server",
                 typeof(NetworkingModule).Assembly);
             EngineModules.Start((Id, Type) => new ModuleContext(ProjectRoot, Id, Type,
-                components: RuntimeContext));
+                components: RuntimeContext, audio: CurrentSession.Instance.Audio));
             ProjectModules.Start((Id, Type) => new ModuleContext(ProjectRoot, Id, Type,
-                components: RuntimeContext));
+                components: RuntimeContext, audio: CurrentSession.Instance.Audio));
             Session.StartWorld(Scene, Registry);
             var Port = CommandLineInteger("--network-port", 0);
             NetworkHost = new DedicatedServerNetworkHost(Session,
@@ -100,6 +101,11 @@ public static class HostEntrypoint
             if (Frame is not null)
             {
                 CommandExecutions += Frame.CommandResults.Count(Result => Result.Accepted && !Result.Duplicate);
+            }
+            var SilentAudio = Session?.Instance.Audio as AudioRuntimeService;
+            if (SilentAudio is not null)
+            {
+                SilentAudio.PumpOutput(RuntimeWorld.FixedDeltaSeconds);
             }
             Updates++;
         }

@@ -203,6 +203,10 @@ public static class ComponentValue
         {
             return "InputMappingContext";
         }
+        if (ReferenceType == typeof(SharpEngine.Assets.AudioClipAsset))
+        {
+            return "Audio";
+        }
         return ReferenceType.Name.Replace("Asset", "");
     }
     public static bool IsReference(Type type) => type == typeof(SharpEntity) || typeof(SharpComponent).IsAssignableFrom(type);

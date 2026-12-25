@@ -90,6 +90,7 @@ public sealed partial class RuntimeWorld : IDisposable
             Subsystems = new(this.Instance.Engine.Registry, SubsystemScope.World, this, this.Instance.Subsystems);
             CreateBatch(Scene.Entities);
             Boundary();
+            SyncAudio();
             Publish();
             this.Instance.Commit();
         }
@@ -343,6 +344,7 @@ public sealed partial class RuntimeWorld : IDisposable
         Boundary();
         Phase("LateUpdate", Active(), DeltaSeconds);
         Boundary();
+        SyncAudio();
         Publish();
     }
     public void Step() => Tick(FixedDeltaSeconds);
@@ -458,6 +460,7 @@ public sealed partial class RuntimeWorld : IDisposable
             {
                 Pending.Cancel();
             }
+            StopOwnedAudioVoices();
             Subsystems?.Dispose();
             _disposed = true;
             _draining = false;

@@ -851,11 +851,34 @@ internal static class ProjectCookPipeline
 
             if (string.Equals(Descriptor.Type, "Audio", StringComparison.OrdinalIgnoreCase))
             {
+                if (AudioClipAsset.IsDescriptorPath(SourcePath))
+                {
+                    var Audio = AssetContent.LoadAudioClip(Assets, Descriptor.Id);
+                    var AudioPath = Audio.ResolveAudioPath(Assets, Descriptor);
+                    _ = AudioWavDecoder.DecodeFile(AudioPath);
+                    var WavBytes = File.ReadAllBytes(AudioPath);
+                    if (WavBytes.Length == 0)
+                    {
+                        throw new CookException("SECOOK_ASSET_INVALID",
+                            $"Audio source '{Audio.SourcePath}' for '{Descriptor.Id}' cannot be empty.");
+                    }
+                    var SidecarKey = $"{Descriptor.Source}|{Descriptor.OwnerId ?? string.Empty}|{Audio.SourcePath}";
+                    SidecarFiles[SidecarKey] = new CookedSidecarFile(
+                        Descriptor.Source,
+                        Descriptor.OwnerId,
+                        Audio.SourcePath,
+                        WavBytes);
+                    return (NormalizeUtf8Lf(Audio.Serialize()), Descriptor.Type, RelativePath, Dependencies);
+                }
                 var Bytes = File.ReadAllBytes(SourcePath);
                 if (Bytes.Length == 0)
                 {
                     throw new CookException("SECOOK_ASSET_INVALID",
                         $"Binary asset '{Descriptor.Id}' cannot be empty.");
+                }
+                if (SourcePath.EndsWith(".wav", StringComparison.OrdinalIgnoreCase))
+                {
+                    _ = AudioWavDecoder.DecodeBytes(Bytes);
                 }
                 return (Bytes, Descriptor.Type, RelativePath, Dependencies);
             }

@@ -74,6 +74,12 @@ namespace SharpEngine.Interop;
             EnsureGpuTexture;
         public delegate* unmanaged[Cdecl]<byte*, NativeGpuTextureUpload*, byte>
             EnsureHostGpuTexture;
+        public delegate* unmanaged[Cdecl]<uint*, uint*, byte>
+            AudioGetStatus;
+        public delegate* unmanaged[Cdecl]<float*, uint, byte>
+            AudioSubmitSamples;
+        public delegate* unmanaged[Cdecl]<void>
+            AudioClear;
     }
 
     [StructLayout(LayoutKind.Sequential)]

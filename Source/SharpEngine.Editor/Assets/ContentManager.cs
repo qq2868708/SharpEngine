@@ -632,8 +632,8 @@ public sealed class ContentManager
             ".suistyle" => "UiStyle",
             ".xml" => "Xml",
             ".json" => "Json",
-            ".png" or ".jpg" or ".jpeg" or ".tga" or ".bmp" => "Texture",
-            ".wav" or ".ogg" or ".mp3" => "Audio",
+            ".stexture" or ".png" or ".jpg" or ".jpeg" or ".tga" or ".bmp" => "Texture",
+            ".saudio" or ".wav" or ".ogg" or ".mp3" => "Audio",
             _ => "File",
         };
     }

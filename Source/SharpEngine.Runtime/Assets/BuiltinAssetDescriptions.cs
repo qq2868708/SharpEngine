@@ -1,5 +1,6 @@
 using System.Text.Json;
 using SharpEngine.Animation;
+using SharpEngine.Audio;
 
 namespace SharpEngine.Assets;
 
@@ -268,6 +269,62 @@ public static class AssetContent
         var ResolvedImagePath = Asset.ResolveImagePath(Registry, Descriptor);
         var Image = TextureImageDecoder.DecodeFile(ResolvedImagePath);
         return new DecodedTextureAsset(Asset, Image, ResolvedImagePath);
+    }
+
+    public static AudioClipAsset LoadAudioClip(AssetRegistry Registry, string Id)
+    {
+        ArgumentNullException.ThrowIfNull(Registry);
+        var Descriptor = Registry.Find(Id) ?? throw new KeyNotFoundException(
+            $"Asset was not registered: '{Id}'");
+        if (!string.Equals(Descriptor.Type, "Audio", StringComparison.OrdinalIgnoreCase))
+        {
+            throw new InvalidDataException($"Asset '{Id}' is {Descriptor.Type}, expected Audio");
+        }
+        var FilePath = Registry.ResolvePath(Descriptor) ?? throw new InvalidDataException(
+            $"Asset '{Id}' has no resolved path");
+        if (!File.Exists(FilePath))
+        {
+            throw new FileNotFoundException($"Audio asset file was not found: '{Id}'", FilePath);
+        }
+
+        if (AudioClipAsset.IsDescriptorPath(FilePath))
+        {
+            var Parsed = AudioClipAsset.Parse(File.ReadAllText(FilePath), FilePath);
+            if (!string.Equals(Parsed.AssetId, Id, StringComparison.OrdinalIgnoreCase))
+            {
+                throw new InvalidDataException(
+                    $"Audio '{Id}' does not match its serialized assetId '{Parsed.AssetId}'");
+            }
+            return Parsed;
+        }
+
+        if (!AudioClipAsset.IsSupportedAudioExtension(FilePath))
+        {
+            throw new InvalidDataException(
+                $"Audio '{Id}' has unsupported file extension '{Path.GetExtension(FilePath)}'");
+        }
+
+        return new AudioClipAsset(
+            Descriptor.Id,
+            Descriptor.Name,
+            Descriptor.RelativePath.Replace('\\', '/'),
+            AudioBus.Sfx,
+            1.0f,
+            false,
+            AudioLoadMode.DecompressOnLoad,
+            SourceSha256: null,
+            IsLegacyRawAudio: true);
+    }
+
+    public static DecodedAudioClipAsset LoadDecodedAudioClip(AssetRegistry Registry, string Id)
+    {
+        ArgumentNullException.ThrowIfNull(Registry);
+        var Descriptor = Registry.Find(Id) ?? throw new KeyNotFoundException(
+            $"Asset was not registered: '{Id}'");
+        var Asset = LoadAudioClip(Registry, Id);
+        var ResolvedAudioPath = Asset.ResolveAudioPath(Registry, Descriptor);
+        var Data = AudioWavDecoder.DecodeFile(ResolvedAudioPath);
+        return new DecodedAudioClipAsset(Asset, Data, ResolvedAudioPath);
     }
 
     private static readonly HashSet<string> AllowedMaterialFields = new(StringComparer.Ordinal)

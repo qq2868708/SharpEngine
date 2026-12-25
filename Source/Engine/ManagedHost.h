@@ -138,10 +138,15 @@ using ManagedPublishUiSnapshotFn = void(__cdecl*)(const char* hostIdUtf8,
 using ManagedEnsureGpuTextureFn = uint8_t(__cdecl*)(const GpuTextureUpload* upload);
 using ManagedEnsureHostGpuTextureFn = uint8_t(__cdecl*)(const char* hostIdUtf8,
     const GpuTextureUpload* upload);
+using ManagedAudioGetStatusFn = uint8_t(__cdecl*)(uint32_t* outSampleRate,
+    uint32_t* outQueuedFrames);
+using ManagedAudioSubmitSamplesFn = uint8_t(__cdecl*)(const float* interleavedStereo,
+    uint32_t frameCount);
+using ManagedAudioClearFn = void(__cdecl*)();
 
 struct ManagedHostApi
 {
-    uint32_t Version = 24;
+    uint32_t Version = 25;
     ManagedSetWindowTitleFn SetWindowTitle = nullptr;
     ManagedBeginUiFn BeginUi = nullptr;
     ManagedUiPanelFn UiPanel = nullptr;
@@ -212,6 +217,10 @@ struct ManagedHostApi
     // Version 24 extends GpuScene ABI with UVs/tangents, PBR material maps, directional shadows, point/spot lights, and GPU textures.
     ManagedEnsureGpuTextureFn EnsureGpuTexture = nullptr;
     ManagedEnsureHostGpuTextureFn EnsureHostGpuTexture = nullptr;
+    // Version 25 appends push-based native audio output ring buffer hooks.
+    ManagedAudioGetStatusFn AudioGetStatus = nullptr;
+    ManagedAudioSubmitSamplesFn AudioSubmitSamples = nullptr;
+    ManagedAudioClearFn AudioClear = nullptr;
 };
 
 // Resolved from a root .sharpproject manifest. User Module loading remains in

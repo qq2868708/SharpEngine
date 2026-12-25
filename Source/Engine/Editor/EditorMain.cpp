@@ -10,6 +10,7 @@
 #include "Platform/Platform.h"
 #include "Platform/Windows/StartupSplash.h"
 #include "ManagedHost.h"
+#include "Audio/AudioOutput.h"
 #include "Logging/EngineLog.h"
 #include "UI/RmlUiShell.h"
 #include "UI/NativeUiCanvas.h"
@@ -21,6 +22,38 @@ namespace
     RmlUiShell* GUi{};
     ManagedHost* GManaged{};
     StartupSplash* GSplash{};
+    AudioOutput* GAudio{};
+    uint8_t __cdecl AudioGetStatus(uint32_t* OutSampleRate, uint32_t* OutQueuedFrames)
+    {
+        if (!GAudio)
+        {
+            if (OutSampleRate)
+            {
+                *OutSampleRate = 48000;
+            }
+            if (OutQueuedFrames)
+            {
+                *OutQueuedFrames = 0;
+            }
+            return 0;
+        }
+        return GAudio->GetStatus(OutSampleRate, OutQueuedFrames) ? 1 : 0;
+    }
+    uint8_t __cdecl AudioSubmitSamples(const float* InterleavedStereo, uint32_t FrameCount)
+    {
+        if (!GAudio)
+        {
+            return 0;
+        }
+        return GAudio->SubmitSamples(InterleavedStereo, FrameCount) ? 1 : 0;
+    }
+    void __cdecl AudioClear()
+    {
+        if (GAudio)
+        {
+            GAudio->Clear();
+        }
+    }
     void __cdecl ReportStartupProgress(int32_t Percent, const char* Module, const char* Detail)
     {
         if (GSplash)
@@ -392,6 +425,7 @@ int wmain(int argc,wchar_t** argv)
     bool NoSplash = false;
     bool BrowserRequested = false;
     bool RenderOffscreen = false;
+    bool NoAudio = false;
     for (int i=1;i<argc;++i)
     {
         const std::wstring_view argument(argv[i]);
@@ -417,6 +451,10 @@ int wmain(int argc,wchar_t** argv)
         else if (argument == L"--no-splash")
         {
             NoSplash = true;
+        }
+        else if (argument == L"--no-audio")
+        {
+            NoAudio = true;
         }
     }
     if (RenderOffscreen && renderOptions.BackendExplicit)
@@ -504,6 +542,10 @@ int wmain(int argc,wchar_t** argv)
         ui.Shutdown(); Platform::Shutdown(); return -1;
     }
     GUi=&ui;
+    AudioOutput Audio;
+    const bool AudioSilentMode = BrowserMode || RenderOffscreen || mcpIsolated || frameLimit > 0 || NoAudio;
+    Audio.Initialize(AudioSilentMode);
+    GAudio = &Audio;
     ManagedHost managed;
     GManaged=&managed;
     ManagedHostApi api{};
@@ -547,6 +589,9 @@ int wmain(int argc,wchar_t** argv)
     api.PublishUiSnapshot = PublishUiSnapshot;
     api.EnsureGpuTexture = EnsureGpuTexture;
     api.EnsureHostGpuTexture = EnsureHostGpuTexture;
+    api.AudioGetStatus = AudioGetStatus;
+    api.AudioSubmitSamples = AudioSubmitSamples;
+    api.AudioClear = AudioClear;
     Splash.Report(28, "CoreCLR / SharpEngine.Host", "Loading .NET runtime and managed host");
     const auto ManagedDirectory = BrowserMode ? executableDirectory.parent_path() / L"Tools" : executableDirectory;
     const bool loaded=managed.Initialize(
@@ -559,6 +604,8 @@ int wmain(int argc,wchar_t** argv)
     if (!Started)
     {
         EngineLog::Error("ManagedHost", "Initialization failed");
+        GAudio = nullptr;
+        Audio.Shutdown();
         GManaged = nullptr;
         GUi = nullptr;
         ui.Shutdown();
@@ -662,7 +709,11 @@ int wmain(int argc,wchar_t** argv)
     EngineLog::Info(BrowserMode ? "ProjectBrowser" : "Editor", "Frames rendered=" + std::to_string(frames));
     if (!screenshot.empty() && !ui.CaptureScreenshot(screenshot))
     { EngineLog::Error("RmlUi", "Screenshot write failed"); renderFailed=true; }
-    managed.Shutdown(); GUi=nullptr; ui.Shutdown();
+    managed.Shutdown();
+    GAudio = nullptr;
+    Audio.Shutdown();
+    GUi = nullptr;
+    ui.Shutdown();
     NativeUiTextureRegistry::Shared().Clear();
     UiFontAtlas::Shared().Shutdown();
     Platform::Shutdown();

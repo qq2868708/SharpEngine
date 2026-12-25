@@ -1,4 +1,5 @@
 using SharpEngine.Assets;
+using SharpEngine.Audio;
 using SharpEngine.Components;
 using SharpEngine.Input;
 
@@ -9,6 +10,7 @@ public sealed class RuntimeInstance : IDisposable
 {
     private readonly List<RuntimeWorld> ActiveWorlds = new();
     private readonly bool OwnsEngine;
+    private readonly bool OwnsAudio;
     private bool Disposed;
     private bool Disposing;
     private bool Updating;
@@ -32,6 +34,10 @@ public sealed class RuntimeInstance : IDisposable
     {
         get;
     }
+    public IAudioRuntime Audio
+    {
+        get;
+    }
     public SubsystemCollection Subsystems
     {
         get;
@@ -47,18 +53,20 @@ public sealed class RuntimeInstance : IDisposable
     }
 
     public RuntimeInstance(AssetRegistry? Assets = null, EngineLifetime? Engine = null)
-        : this(Assets, Engine, null, null)
+        : this(Assets, Engine, null, null, null)
     {
     }
 
     public RuntimeInstance(AssetRegistry? Assets, EngineLifetime? Engine,
-        IInputRuntime? Input, string? InputHostId)
+        IInputRuntime? Input, string? InputHostId, IAudioRuntime? Audio = null)
     {
         OwnsEngine = Engine is null;
+        OwnsAudio = Audio is null;
         this.Engine = Engine ?? new();
         this.Assets = Assets;
         this.Input = Input;
         this.InputHostId = InputHostId;
+        this.Audio = Audio ?? new AudioRuntimeService(Assets);
         try
         {
             Subsystems = new(this.Engine.Registry, SubsystemScope.Instance, this, this.Engine.Subsystems);
@@ -66,6 +74,10 @@ public sealed class RuntimeInstance : IDisposable
         }
         catch
         {
+            if (OwnsAudio)
+            {
+                this.Audio.Dispose();
+            }
             if (OwnsEngine)
             {
                 this.Engine.Dispose();
@@ -147,6 +159,10 @@ public sealed class RuntimeInstance : IDisposable
             World.Dispose();
         }
         Subsystems.Dispose();
+        if (OwnsAudio)
+        {
+            Audio.Dispose();
+        }
         Engine.Detach(this);
         Disposed = true;
         Disposing = false;

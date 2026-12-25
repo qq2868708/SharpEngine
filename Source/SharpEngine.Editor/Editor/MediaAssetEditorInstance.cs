@@ -12,6 +12,7 @@ internal sealed class MediaAssetEditorInstance : IAssetEditorInstance
     private SourceImagePreview? Image;
     private SourceAudioPreview? Audio;
     private TextureAsset? TextureDescriptor;
+    private AudioClipAsset? AudioDescriptor;
     private string Diagnostic = string.Empty;
     private long ByteLength;
     private float PollTime;
@@ -195,6 +196,14 @@ internal sealed class MediaAssetEditorInstance : IAssetEditorInstance
                 Field("Filter", TextureDescriptor.Filter.ToString());
                 Field("Generate Mipmaps", TextureDescriptor.GenerateMipmaps ? "True" : "False");
             }
+            if (AudioDescriptor is not null)
+            {
+                Field("Source Audio", AudioDescriptor.SourcePath);
+                Field("Default Bus", AudioDescriptor.DefaultBus.ToString());
+                Field("Default Volume", AudioDescriptor.DefaultVolume.ToString("0.###", CultureInfo.InvariantCulture));
+                Field("Default Loop", AudioDescriptor.DefaultLoop ? "True" : "False");
+                Field("Load Mode", AudioDescriptor.LoadMode.ToString());
+            }
             if (Image is not null)
             {
                 Field("Dimensions", $"{Image.Width} × {Image.Height}");
@@ -273,6 +282,14 @@ internal sealed class MediaAssetEditorInstance : IAssetEditorInstance
                 ["filter"] = TextureDescriptor.Filter.ToString(),
                 ["generateMipmaps"] = TextureDescriptor.GenerateMipmaps,
             },
+            ["audioAsset"] = AudioDescriptor is null ? null : new JsonObject
+            {
+                ["sourcePath"] = AudioDescriptor.SourcePath,
+                ["defaultBus"] = AudioDescriptor.DefaultBus.ToString(),
+                ["defaultVolume"] = AudioDescriptor.DefaultVolume,
+                ["defaultLoop"] = AudioDescriptor.DefaultLoop,
+                ["loadMode"] = AudioDescriptor.LoadMode.ToString(),
+            },
             ["canPlay"] = Audio?.CanPlay == true,
             ["playing"] = Audio?.Playing == true,
             ["duration"] = Audio?.Duration,
@@ -295,6 +312,7 @@ internal sealed class MediaAssetEditorInstance : IAssetEditorInstance
         Image = null;
         Audio = null;
         TextureDescriptor = null;
+        AudioDescriptor = null;
         Diagnostic = string.Empty;
         try
         {
@@ -326,7 +344,28 @@ internal sealed class MediaAssetEditorInstance : IAssetEditorInstance
             }
             else
             {
-                Audio = new SourceAudioPreview(Context.Path);
+                if (AudioClipAsset.IsDescriptorPath(Context.Path))
+                {
+                    AudioDescriptor = AudioClipAsset.Parse(File.ReadAllText(Context.Path), Context.Path);
+                    string AudioPath;
+                    if (Context.Assets is not null && !Context.IsSourceFile)
+                    {
+                        AudioPath = AudioDescriptor.ResolveAudioPath(Context.Assets, Asset);
+                    }
+                    else
+                    {
+                        var ContentRoot = Context.ProjectRoot is not null
+                            ? Path.Combine(Context.ProjectRoot, "Content")
+                            : Path.GetDirectoryName(Context.Path)!;
+                        AudioPath = Path.GetFullPath(Path.Combine(ContentRoot,
+                            AudioDescriptor.SourcePath.Replace('/', Path.DirectorySeparatorChar)));
+                    }
+                    Audio = new SourceAudioPreview(AudioPath);
+                }
+                else
+                {
+                    Audio = new SourceAudioPreview(Context.Path);
+                }
             }
         }
         catch (Exception Error) when (Error is IOException or UnauthorizedAccessException or InvalidDataException or

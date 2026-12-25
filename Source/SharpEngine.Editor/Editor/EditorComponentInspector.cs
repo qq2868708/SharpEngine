@@ -65,7 +65,9 @@ public sealed partial class EditorRuntime : IComponentRuntime
         _rightPointerDragging = false;
         _playAuthoringWorld = _world;
         _playSelection = SelectedEntityId;
-        Instance = new SharpEngine.Subsystems.RuntimeInstance(_assets, SubsystemLifetime, _inputRuntime, "main");
+        AudioRuntimeService.BindAssets(_assets);
+        AudioRuntimeService.SetPaused(false);
+        Instance = new SharpEngine.Subsystems.RuntimeInstance(_assets, SubsystemLifetime, _inputRuntime, "main", AudioRuntimeService);
         try
         {
             _runtimeWorld = Instance.CreateWorld(_world.Data, _world.Registry);
@@ -100,6 +102,9 @@ public sealed partial class EditorRuntime : IComponentRuntime
         _runtimeWorld?.Dispose(); _runtimeWorld = null;
         Instance?.Dispose();
         Instance = null;
+        AudioRuntimeService.StopAll();
+        AudioRuntimeService.SetPaused(false);
+        AudioRuntimeService.ClearNativeBuffer();
         if (_playAuthoringWorld is not null) _world = _playAuthoringWorld;
         _playAuthoringWorld = null;
         var restore = SelectedEntityId is { } selected && _world?.Entities.Any(e => e.Id == selected) == true ? selected :
@@ -384,6 +389,8 @@ public sealed partial class EditorRuntime : IComponentRuntime
                     "engine.mesh-renderer" => "mesh",
                     "engine.camera" => "camera",
                     "engine.light" => "light",
+                    "engine.audio-source" => "audio",
+                    "engine.audio-listener" => "audio",
                     _ => "data",
                 };
                 Markup.Append("<div class=\"component\" data-component-id=\"").Append(Id).Append("\" draggable=\"true\"><div class=\"component-title component-header\">")

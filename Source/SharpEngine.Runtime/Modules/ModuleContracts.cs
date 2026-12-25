@@ -1,3 +1,4 @@
+using SharpEngine.Audio;
 using SharpEngine.Components;
 using SharpEngine.UI;
 using SharpEngine.Input;
@@ -26,7 +27,8 @@ public interface ISharpEngineModule
 public class ModuleContext
 {
     protected internal ModuleContext(string projectRoot, string moduleId,
-        string moduleType, IUiRuntime? ui = null, IInputRuntime? input = null, IComponentRuntime? components = null)
+        string moduleType, IUiRuntime? ui = null, IInputRuntime? input = null,
+        IComponentRuntime? components = null, IAudioRuntime? audio = null)
     {
         ProjectRoot = projectRoot;
         ModuleId = moduleId;
@@ -34,6 +36,7 @@ public class ModuleContext
         Ui = ui;
         Input = input;
         Components = components;
+        Audio = audio;
         Logger = SharpLog.For(moduleId);
     }
 
@@ -43,6 +46,10 @@ public class ModuleContext
     public IUiRuntime? Ui { get; }
     public IInputRuntime? Input { get; }
     public IComponentRuntime? Components { get; }
+    public IAudioRuntime? Audio
+    {
+        get;
+    }
     public SharpEngine.Subsystems.ISubsystemRuntime? Subsystems
     {
         get
