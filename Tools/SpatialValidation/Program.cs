@@ -1,7 +1,9 @@
 using System.Numerics;
 using System.Text.Json.Nodes;
+using SharpEngine.Assets;
 using SharpEngine.Components;
 using SharpEngine.Editor;
+using SharpEngine.Physics;
 using SharpEngine.Spatial;
 using SharpEngine.World;
 
@@ -45,7 +47,8 @@ foreach (var TypeId in TypeIds)
     var Owner = Data.CreateEntity(Registry, TypeId, Root.EntityId);
     var Component = Data.AddComponent(Registry, Owner.EntityId, TypeId).Last();
     var Descriptor = Registry.Find(TypeId)!;
-    Check(Descriptor.SchemaVersion == 1 && Descriptor.Schema(Registry)["$schema"]!.GetValue<string>().Contains("2020-12"), TypeId + " schema discovery");
+    var ExpectedVersion = TypeId.EndsWith("-collider", StringComparison.Ordinal) ? 2 : 1;
+    Check(Descriptor.SchemaVersion == ExpectedVersion && Descriptor.Schema(Registry)["$schema"]!.GetValue<string>().Contains("2020-12"), TypeId + " schema discovery");
     Check(Component.State.Count == Descriptor.Fields.Count && Descriptor.Fields.All(Field => Component.State.ContainsKey(Field.Name)), TypeId + " explicit defaults");
 }
 var Defaults = Data.Serialize();
@@ -91,8 +94,9 @@ using (var Runtime = new RuntimeWorld(Data, Registry))
 }
 foreach (var TypeId in TypeIds)
 {
+    var Descriptor = Registry.Find(TypeId)!;
     var Future = Data.Clone();
-    Future.Entities.SelectMany(Entity => Entity.Components).Single(Component => Component.TypeId == TypeId).SchemaVersion = 2;
+    Future.Entities.SelectMany(Entity => Entity.Components).Single(Component => Component.TypeId == TypeId).SchemaVersion = Descriptor.SchemaVersion + 1;
     Reject(() => Future.Validate(Registry), TypeId + " rejects future schema");
     var Old = Data.Clone();
     Old.Entities.SelectMany(Entity => Entity.Components).Single(Component => Component.TypeId == TypeId).SchemaVersion = 0;
@@ -486,7 +490,113 @@ using (var Runtime = new RuntimeWorld(OwnCollider.Scene, Registry))
     Check(Runtime.Navigation.Agents.Single().Status == NavAgentStatus.Moving && Runtime.Navigation.Agents.Single().Path.Count == 2,
         "agent excludes its own collider from obstacle clearance");
 }
+
+// MeshCollider spatial raycasts, overlaps, navigation clearance, and PhysicsLayerMatrix filtering.
+var EngineRoot = FindEngineRoot();
+var SpatialAssets = AssetRegistry.Load(EngineRoot);
+{
+    var MeshScene = new SceneData
+    {
+        Name = "MeshSpatial",
+    };
+    var PlaneEnt = MeshScene.CreateEntity(Registry, "Plane");
+    PlaneEnt.Components[0].State["Scale"] = new JsonArray(10f, 1f, 10f);
+    var PlaneCol = MeshScene.AddComponent(Registry, PlaneEnt.EntityId, "engine.mesh-collider", new JsonObject
+    {
+        ["Mesh"] = "engine://meshes/plane",
+        ["DoubleSided"] = false,
+        ["Layer"] = 1,
+    }).Last();
+
+    var CubeEnt = MeshScene.CreateEntity(Registry, "Cube");
+    CubeEnt.Components[0].State["Position"] = new JsonArray(3f, 0.5f, 0f);
+    CubeEnt.Components[0].State["Scale"] = new JsonArray(2f, 1f, 2f);
+    var CubeCol = MeshScene.AddComponent(Registry, CubeEnt.EntityId, "engine.mesh-collider", new JsonObject
+    {
+        ["Mesh"] = "engine://meshes/cube",
+        ["Layer"] = 2,
+    }).Last();
+
+    var ProbeEnt = MeshScene.CreateEntity(Registry, "Probe");
+    ProbeEnt.Components[0].State["Position"] = new JsonArray(3f, 0.9f, 0f);
+    var ProbeCol = MeshScene.AddComponent(Registry, ProbeEnt.EntityId, "engine.sphere-collider", new JsonObject
+    {
+        ["Radius"] = 0.4f,
+        ["Layer"] = 3,
+    }).Last();
+
+    using var Runtime = new RuntimeWorld(MeshScene, Registry, SpatialAssets);
+    var FrontHit = Runtime.Collision.Raycast(new Vector3(0f, 5f, 0f), -Vector3.UnitY, 10f);
+    Check(FrontHit is not null && FrontHit.ComponentId == PlaneCol.ComponentId &&
+        Near(FrontHit.Distance, 5f) && FrontHit.Normal.Y > 0.99f,
+        "MeshCollider single-sided plane hits front face from above");
+    Check(Runtime.Collision.Raycast(new Vector3(0f, -5f, 0f), Vector3.UnitY, 10f) is null,
+        "MeshCollider single-sided plane culls back face from below");
+
+    Runtime.Patch(PlaneCol.ComponentId, new JsonObject
+    {
+        ["DoubleSided"] = true,
+    }, Runtime.Revision);
+    var BackHit = Runtime.Collision.Raycast(new Vector3(0f, -5f, 0f), Vector3.UnitY, 10f);
+    Check(BackHit is not null && BackHit.ComponentId == PlaneCol.ComponentId &&
+        Near(BackHit.Distance, 5f) && BackHit.Normal.Y < -0.99f,
+        "MeshCollider DoubleSided plane hits back face with opposing normal");
+
+    var CubeHit = Runtime.Collision.Raycast(new Vector3(3f, 5f, 0f), -Vector3.UnitY, 10f, LayerMask: 1u << 2);
+    Check(CubeHit is not null && CubeHit.ComponentId == CubeCol.ComponentId && Near(CubeHit.Distance, 4f),
+        "MeshCollider cube BVH raycast returns accurate world distance");
+
+    Check(Runtime.Collision.OverlapSphere(new Vector3(3f, 0.9f, 0f), 0.3f, LayerMask: 1u << 2).Any(C => C.ComponentId == CubeCol.ComponentId),
+        "CollisionSnapshot.OverlapSphere detects MeshCollider cube");
+    Check(Runtime.Collision.OverlapShape(ProbeCol.ComponentId).Any(C => C.ComponentId == CubeCol.ComponentId),
+        "CollisionSnapshot.OverlapShape detects primitive-vs-MeshCollider overlap");
+
+    // Layer matrix filtering in CollisionSnapshot queries.
+    Runtime.PhysicsLayerMatrix.SetLayerCollision(3, 2, false);
+    Check(Runtime.Collision.Raycast(new Vector3(3f, 5f, 0f), -Vector3.UnitY, 10f, LayerMask: 1u << 2, QueryLayer: 3) is null,
+        "CollisionSnapshot.Raycast respects PhysicsLayerMatrix when QueryLayer is specified");
+    Check(!Runtime.Collision.OverlapShape(ProbeCol.ComponentId).Any(C => C.ComponentId == CubeCol.ComponentId),
+        "CollisionSnapshot.OverlapShape respects PhysicsLayerMatrix");
+    Runtime.PhysicsLayerMatrix.SetLayerCollision(3, 2, true);
+    Runtime.Patch(CubeCol.ComponentId, new JsonObject
+    {
+        ["CollisionMask"] = ~(1u << 3),
+    }, Runtime.Revision);
+    Check(!Runtime.Collision.OverlapShape(ProbeCol.ComponentId).Any(C => C.ComponentId == CubeCol.ComponentId),
+        "CollisionSnapshot.OverlapShape respects per-collider CollisionMask");
+}
+
+{
+    var NavMeshObstacle = NavigationScene();
+    NavMeshObstacle.Scene.DestroyEntity(Registry, NavMeshObstacle.Wall.EntityId);
+    var MeshWall = NavMeshObstacle.Scene.CreateEntity(Registry, "MeshWall");
+    MeshWall.Components[0].State["Position"] = new JsonArray(0f, 1f, 0f);
+    MeshWall.Components[0].State["Scale"] = new JsonArray(1f, 2f, 5f);
+    NavMeshObstacle.Scene.AddComponent(Registry, MeshWall.EntityId, "engine.mesh-collider", new JsonObject
+    {
+        ["Mesh"] = "engine://meshes/cube",
+    });
+    using var Runtime = new RuntimeWorld(NavMeshObstacle.Scene, Registry, SpatialAssets);
+    var PathResult = Runtime.Navigation.FindPath(NavMeshObstacle.Surface.ComponentId, new Vector3(-4f, 0f, 0f), new Vector3(4f, 0f, 0f));
+    Check(PathResult.Success && PathResult.Points.Count > 2 && PathResult.Points.Any(Point => MathF.Abs(Point.Z) > 2.8f),
+        "Navigation A* detours around MeshCollider obstacle");
+}
+
 Console.WriteLine($"Spatial validation passed: {Count} assertions (including 600 seeded analytic queries).");
+
+static string FindEngineRoot()
+{
+    var Current = new DirectoryInfo(AppContext.BaseDirectory);
+    while (Current is not null)
+    {
+        if (File.Exists(Path.Combine(Current.FullName, "engine.json")))
+        {
+            return Current.FullName;
+        }
+        Current = Current.Parent;
+    }
+    return Directory.GetCurrentDirectory();
+}
 
 [ComponentTypeId("83f7ce19-934a-4205-bfa5-1573ff4593be"), ComponentSchemaVersion(1)]
 public sealed partial class FixedObstacle : SharpComponent

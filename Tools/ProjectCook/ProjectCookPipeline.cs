@@ -870,9 +870,9 @@ internal static class ProjectCookPipeline
                 {
                     var Audio = AssetContent.LoadAudioClip(Assets, Descriptor.Id);
                     var AudioPath = Audio.ResolveAudioPath(Assets, Descriptor);
-                    _ = AudioWavDecoder.DecodeFile(AudioPath);
-                    var WavBytes = File.ReadAllBytes(AudioPath);
-                    if (WavBytes.Length == 0)
+                    ValidateAudioFileForCook(AudioPath);
+                    var AudioBytes = File.ReadAllBytes(AudioPath);
+                    if (AudioBytes.Length == 0)
                     {
                         throw new CookException("SECOOK_ASSET_INVALID",
                             $"Audio source '{Audio.SourcePath}' for '{Descriptor.Id}' cannot be empty.");
@@ -882,7 +882,7 @@ internal static class ProjectCookPipeline
                         Descriptor.Source,
                         Descriptor.OwnerId,
                         Audio.SourcePath,
-                        WavBytes);
+                        AudioBytes);
                     return (NormalizeUtf8Lf(Audio.Serialize()), Descriptor.Type, RelativePath, Dependencies);
                 }
                 var Bytes = File.ReadAllBytes(SourcePath);
@@ -891,9 +891,9 @@ internal static class ProjectCookPipeline
                     throw new CookException("SECOOK_ASSET_INVALID",
                         $"Binary asset '{Descriptor.Id}' cannot be empty.");
                 }
-                if (SourcePath.EndsWith(".wav", StringComparison.OrdinalIgnoreCase))
+                if (AudioClipAsset.IsSupportedAudioExtension(SourcePath))
                 {
-                    _ = AudioWavDecoder.DecodeBytes(Bytes);
+                    ValidateAudioBytesForCook(Bytes, Path.GetExtension(SourcePath));
                 }
                 return (Bytes, Descriptor.Type, RelativePath, Dependencies);
             }
@@ -916,6 +916,31 @@ internal static class ProjectCookPipeline
         catch (Exception Exception) when (Exception is not CookException)
         {
             throw MapAssetValidationException(Exception, Descriptor.Id);
+        }
+    }
+
+    private static void ValidateAudioFileForCook(string AudioPath)
+    {
+        using var Stream = AudioFormatDecoder.OpenStreamFile(AudioPath);
+        DrainAudioStreamForValidation(Stream);
+    }
+
+    private static void ValidateAudioBytesForCook(byte[] AudioBytes, string Extension)
+    {
+        using var Stream = AudioFormatDecoder.OpenStreamBytes(AudioBytes, Extension);
+        DrainAudioStreamForValidation(Stream);
+    }
+
+    private static void DrainAudioStreamForValidation(IAudioStreamSource Stream)
+    {
+        var ChunkBuffer = new float[4096 * Stream.Channels];
+        while (true)
+        {
+            var FramesRead = Stream.ReadFrames(ChunkBuffer);
+            if (FramesRead <= 0)
+            {
+                break;
+            }
         }
     }
 

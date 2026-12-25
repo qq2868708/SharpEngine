@@ -6,7 +6,9 @@ using System.Text.Json.Nodes;
 using SharpEngine.Components;
 using SharpEngine.Assets;
 using SharpEngine.Hosting;
+using SharpEngine.SaveGame;
 using SharpEngine.World;
+using SharpEngine.Worlds;
 
 namespace SharpEngine.Editor;
 
@@ -67,13 +69,18 @@ public sealed partial class EditorRuntime : IComponentRuntime
         _playSelection = SelectedEntityId;
         AudioRuntimeService.BindAssets(_assets);
         AudioRuntimeService.SetPaused(false);
-        Instance = new SharpEngine.Subsystems.RuntimeInstance(_assets, SubsystemLifetime, _inputRuntime, "main", AudioRuntimeService);
+        var PieSaveGame = new SaveGameService(new MemorySaveGameStorage());
+        Instance = new SharpEngine.Subsystems.RuntimeInstance(_assets, SubsystemLifetime, _inputRuntime, "main", AudioRuntimeService, PieSaveGame);
+        Instance.OnClearRuntimeUi = _uiRuntime.ClearScreen;
+        Instance.WorldLoaded += HandlePieWorldLoaded;
         try
         {
             _runtimeWorld = Instance.CreateWorld(_world.Data, _world.Registry);
         }
         catch
         {
+            Instance.WorldLoaded -= HandlePieWorldLoaded;
+            Instance.OnClearRuntimeUi = null;
             Instance.Dispose();
             Instance = null;
             throw;
@@ -86,7 +93,8 @@ public sealed partial class EditorRuntime : IComponentRuntime
         PieUiScreenHost.EnterPlay(_assets, ViewportW, ViewportH);
         MarkExtensionUiDirty();
         RefreshExtensionUi();
-        RefreshLists(); RefreshComponentInspector(force: true);
+        RefreshLists();
+        RefreshComponentInspector(force: true);
     }
     private void EndComponentPlay()
     {
@@ -99,27 +107,89 @@ public sealed partial class EditorRuntime : IComponentRuntime
         }
         MarkExtensionUiDirty();
         RefreshExtensionUi();
-        _runtimeWorld?.Dispose(); _runtimeWorld = null;
+        if (Instance is not null)
+        {
+            Instance.WorldLoaded -= HandlePieWorldLoaded;
+            Instance.OnClearRuntimeUi = null;
+        }
+        _runtimeWorld?.Dispose();
+        _runtimeWorld = null;
         Instance?.Dispose();
         Instance = null;
         AudioRuntimeService.StopAll();
         AudioRuntimeService.SetPaused(false);
         AudioRuntimeService.ClearNativeBuffer();
-        if (_playAuthoringWorld is not null) _world = _playAuthoringWorld;
+        if (_playAuthoringWorld is not null)
+        {
+            _world = _playAuthoringWorld;
+        }
         _playAuthoringWorld = null;
         var restore = SelectedEntityId is { } selected && _world?.Entities.Any(e => e.Id == selected) == true ? selected :
             _playSelection is { } previous && _world?.Entities.Any(e => e.Id == previous) == true ? previous : null;
         _selection = restore is null ? EditorSelection.Scene : new(EditorSelectionKind.Entity, restore);
-        _inspectorEditing = false; _componentMarkup = "";
+        _inspectorEditing = false;
+        _componentMarkup = "";
+        RefreshWorldTitle();
         RefreshLists();
+        RefreshInspector();
+        RefreshComponentInspector(force: true);
+    }
+    private void HandlePieWorldLoaded(WorldTransitionEvent Event)
+    {
+        if (Instance is null)
+        {
+            return;
+        }
+        var NextRuntimeWorld = Instance.ActiveWorld;
+        if (NextRuntimeWorld is null)
+        {
+            return;
+        }
+        _runtimeWorld = NextRuntimeWorld;
+        var SourceLabel = string.IsNullOrWhiteSpace(Event.SourcePath) ? "<runtime>" : Event.SourcePath;
+        _world = new WorldDocument(NextRuntimeWorld.Frame, NextRuntimeWorld.Registry, "runtime:" + SourceLabel);
+        var CurrentSelection = SelectedEntityId;
+        if (CurrentSelection is not null && _world.Entities.All(Entity => Entity.Id != CurrentSelection))
+        {
+            _selection = EditorSelection.Scene;
+        }
+        _inspectorEditing = false;
+        _componentMarkup = string.Empty;
+        RefreshWorldTitle();
+        RefreshLists();
+        RefreshInspector();
+        RefreshComponentInspector(force: true);
     }
     private void UpdateComponentRuntime(float DeltaSeconds)
     {
-        if (_runtimeWorld is null || _world is null) return;
-        var PreviousIds = string.Join('|', _world.Entities.Select(e => e.Id));
-        Instance!.Tick(DeltaSeconds);
-        _world.ApplyRuntimeFrame(_runtimeWorld.Frame);
-        if (PreviousIds != string.Join('|', _world.Entities.Select(e => e.Id))) RefreshHierarchy();
+        if (_runtimeWorld is null || _world is null || Instance is null)
+        {
+            return;
+        }
+        var PreviousIds = string.Join('|', _world.Entities.Select(Entity => Entity.Id));
+        try
+        {
+            Instance.Tick(DeltaSeconds);
+        }
+        catch (InvalidDataException Error)
+        {
+            if (Instance.LastTransitionStatus == WorldTransitionStatus.Rejected)
+            {
+                SetStatus(Error.Message);
+            }
+            else
+            {
+                throw;
+            }
+        }
+        if (_runtimeWorld is not null && _world is not null)
+        {
+            _world.ApplyRuntimeFrame(_runtimeWorld.Frame);
+            if (PreviousIds != string.Join('|', _world.Entities.Select(Entity => Entity.Id)))
+            {
+                RefreshHierarchy();
+            }
+        }
     }
     private void CommitCameraNavigation(WorldEntity camera, WorldVector3 position, WorldVector3 rotation)
     {

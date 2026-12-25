@@ -777,7 +777,7 @@ public sealed partial class EditorRuntime
             if (GpuSubmitted)
             {
                 frame = WorldViewportRenderer.BuildOverlayFrame(_world, viewport,
-                    SelectedEntityId, _viewportTool, DebugDrawOptions, _runtimeWorld?.Navigation) with
+                    SelectedEntityId, _viewportTool, DebugDrawOptions, _runtimeWorld?.Navigation, _assets) with
                 {
                     Diagnostics = GpuFrame!.Diagnostics,
                 };

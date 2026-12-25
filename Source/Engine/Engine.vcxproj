@@ -181,6 +181,11 @@
     <ClInclude Include="Platform\Windows\SharpEngineBranding.h" />
     <ClInclude Include="Platform\Windows\StartupSplash.h" />
   </ItemGroup>
+  <ItemGroup Condition="'$(SharpEngineTarget)' != 'Server'">
+    <ClInclude Include="Platform\Windows\Input\XInputGamepad.h" />
+    <ClInclude Include="Platform\Windows\Window\BorderlessFullscreen.h" />
+    <ClInclude Include="Platform\Windows\Window\GameplayInputCapture.h" />
+  </ItemGroup>
   <ItemGroup>
     <ResourceCompile Include="SharpEngine.rc" />
   </ItemGroup>

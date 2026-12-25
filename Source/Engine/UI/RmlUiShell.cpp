@@ -20,6 +20,7 @@
 #include "RmlUi_Platform_Win32.h"
 #include "../RenderCore/Private/RenderBackend.h"
 #include "../RenderCore/Private/RenderCapture.h"
+#include "../Platform/Windows/Window/BorderlessFullscreen.h"
 #include "../Platform/Windows/Window/GameplayInputCapture.h"
 #include "../Logging/EngineLog.h"
 #include "../RenderCore/Public/RenderCore.h"
@@ -640,7 +641,8 @@ struct RmlUiShell::Impl
 
     HWND ViewportCaptureWindow{};
     SharpEngine::Windows::GameplayInputCapture GameplayCapture;
-    int GameplayCaptureRequest = -1;
+    SharpEngine::Windows::BorderlessFullscreenController Fullscreen;
+    int CursorModeRequest = -1;
 
     Host* FindHost(std::string_view id) const
     {
@@ -673,7 +675,7 @@ struct RmlUiShell::Impl
         {
             return;
         }
-        if (GameplayCaptureRequest < 0)
+        if (CursorModeRequest < 0)
         {
             RECT Bounds{};
             if (GameplayCapture.IsActive() && GameplayBounds(*Main, Bounds))
@@ -682,39 +684,68 @@ struct RmlUiShell::Impl
             }
             return;
         }
-        const bool Requested = GameplayCaptureRequest == 1;
-        GameplayCaptureRequest = -1;
+        const auto TargetMode = static_cast<SharpEngine::Windows::CursorMode>(CursorModeRequest);
+        CursorModeRequest = -1;
         RECT Bounds{};
-        if (Requested && GameplayBounds(*Main, Bounds) && GameplayCapture.Acquire(Main->Window, Bounds))
+        if (TargetMode == SharpEngine::Windows::CursorMode::Locked)
         {
-            // Gameplay owns the pointer now: drop any UI hover and capture state so
-            // dock drags and splitter resizes cannot be driven while Playing.
-            CancelSplitterDrag();
-            CancelDockDrag();
-            ViewportCaptureWindow = nullptr;
-            if (Main->Context)
+            if (GameplayBounds(*Main, Bounds) &&
+                GameplayCapture.SetCursorMode(Main->Window, Bounds, SharpEngine::Windows::CursorMode::Locked))
             {
-                Main->Context->ProcessMouseLeave();
+                // Gameplay owns the pointer now: drop any UI hover and capture state so
+                // dock drags and splitter resizes cannot be driven while Playing.
+                CancelSplitterDrag();
+                CancelDockDrag();
+                ViewportCaptureWindow = nullptr;
+                if (Main->Context)
+                {
+                    Main->Context->ProcessMouseLeave();
+                }
+                NotifyCanvasFocusLost(*Main);
+                auto* Viewport = Main->Document ? Main->Document->GetElementById("viewportCanvas") : nullptr;
+                if (Viewport)
+                {
+                    Viewport->Focus();
+                }
+                Main->PointerKnown = false;
             }
-            NotifyCanvasFocusLost(*Main);
-            Main->Document->GetElementById("viewportCanvas")->Focus();
-            Main->PointerKnown = false;
-        }
-        else
-        {
-            if (Requested)
+            else
             {
                 EngineLog::Warning("Input", "Gameplay capture acquisition failed: foreground=" +
                     std::to_string(GetForegroundWindow() == Main->Window) +
                     " visible=" + std::to_string(IsWindowVisible(Main->Window)) +
                     " error=" + std::to_string(GetLastError()));
+                GameplayCapture.Release();
+                NotifyCanvasFocusLost(*Main);
+                if (InputEvent)
+                {
+                    InputEvent("main", 8, 0, 0, 0, 0, 0, 0, 0, false, false);
+                }
             }
+        }
+        else if (TargetMode == SharpEngine::Windows::CursorMode::Hidden)
+        {
+            const bool WasLocked = GameplayCapture.IsActive();
+            GameplayBounds(*Main, Bounds);
+            GameplayCapture.SetCursorMode(Main->Window, Bounds, SharpEngine::Windows::CursorMode::Hidden);
+            if (WasLocked)
+            {
+                NotifyCanvasFocusLost(*Main);
+                if (InputEvent)
+                {
+                    InputEvent("main", 8, 0, 0, 0, 0, 0, 0, 0, false, false);
+                }
+            }
+        }
+        else
+        {
+            const bool WasLocked = GameplayCapture.IsActive();
             GameplayCapture.Release();
             // A global third-party hotkey on the release gesture can activate another
             // window while gameplay capture is dropped. The editor is still the window
             // the user is working in, so take activation back or every later shortcut
             // would be delivered somewhere else.
-            if (!Requested && IsWindowVisible(Main->Window) && !IsIconic(Main->Window) &&
+            if (WasLocked && IsWindowVisible(Main->Window) && !IsIconic(Main->Window) &&
                 GetForegroundWindow() != Main->Window)
             {
                 const bool Activated = SetForegroundWindow(Main->Window) != FALSE;
@@ -723,22 +754,26 @@ struct RmlUiShell::Impl
                     std::to_string(Activated) +
                     " foreground=" + std::to_string(GetForegroundWindow() == Main->Window));
             }
-            NotifyCanvasFocusLost(*Main);
-            auto* Focus = Main->Context ? Main->Context->GetFocusElement() : nullptr;
-            if (Focus)
+            if (WasLocked)
             {
-                Focus->Blur();
-            }
-            if (Main->Document)
-            {
-                if (auto* Viewport = Main->Document->GetElementById("viewportCanvas"))
+                NotifyCanvasFocusLost(*Main);
+                auto* Focus = Main->Context ? Main->Context->GetFocusElement() : nullptr;
+                if (Focus)
                 {
-                    Viewport->Focus();
+                    Focus->Blur();
                 }
-            }
-            if (InputEvent)
-            {
-                InputEvent("main", 8, 0, 0, 0, 0, 0, 0, 0, false, false);
+                if (Main->Document)
+                {
+                    auto* Viewport = Main->Document->GetElementById("viewportCanvas");
+                    if (Viewport)
+                    {
+                        Viewport->Focus();
+                    }
+                }
+                if (InputEvent)
+                {
+                    InputEvent("main", 8, 0, 0, 0, 0, 0, 0, 0, false, false);
+                }
             }
         }
         ++StateRevision;
@@ -3689,7 +3724,7 @@ bool RmlUiShell::DestroyEditorWindow(std::string_view rootId)
 void RmlUiShell::Shutdown()
 {
     auto& state = *State;
-    state.GameplayCaptureRequest = -1;
+    state.CursorModeRequest = -1;
     state.GameplayCapture.Release();
     state.CancelDockDrag();
     state.CancelPreviewPan();
@@ -3821,6 +3856,18 @@ LRESULT CALLBACK RmlUiShell::WindowProcedure(HWND window, UINT message,
         EndPaint(window, &paint);
         return 0;
     }
+    if (host->Id == "main")
+    {
+        LRESULT FullscreenResult = 0;
+        if (state.Fullscreen.HandleMessage(window, message, wParam, lParam, FullscreenResult))
+        {
+            return FullscreenResult;
+        }
+    }
+    if (message == WM_SETCURSOR && state.GameplayCapture.HandleSetCursor(window, lParam))
+    {
+        return TRUE;
+    }
     if (message == WM_INPUT && state.GameplayCapture.IsActive() &&
         state.GameplayCapture.Window() == window)
     {
@@ -3837,6 +3884,18 @@ LRESULT CALLBACK RmlUiShell::WindowProcedure(HWND window, UINT message,
     if (message == WM_ACTIVATE && LOWORD(wParam) == WA_INACTIVE)
     {
         state.HidePopups(*host);
+        if (host->Id == "main")
+        {
+            const bool WasLocked = state.GameplayCapture.IsActive();
+            if (state.GameplayCapture.HandleFocusLoss(window))
+            {
+                state.CursorModeRequest = -1;
+                if (WasLocked && state.InputEvent)
+                {
+                    state.InputEvent(host->Id.c_str(), 8, 0, 0, 0, 0, 0, 0, 0, false, false);
+                }
+            }
+        }
     }
     if (message == WM_KEYDOWN && wParam == VK_ESCAPE && state.HasOpenPopup(*host))
     {
@@ -3856,8 +3915,8 @@ LRESULT CALLBACK RmlUiShell::WindowProcedure(HWND window, UINT message,
     }
     if (message == WM_KILLFOCUS && host->Id == "main")
     {
-        state.GameplayCaptureRequest = -1;
-        state.GameplayCapture.Release();
+        state.CursorModeRequest = -1;
+        state.GameplayCapture.HandleFocusLoss(window);
     }
     bool viewportFocused = false;
     bool textFocused = host->Ime.IsComposing();
@@ -4283,7 +4342,7 @@ LRESULT CALLBACK RmlUiShell::WindowProcedure(HWND window, UINT message,
         });
         if (state.GameplayCapture.IsActive() && state.GameplayCapture.Window() == window)
         {
-            state.GameplayCaptureRequest = -1;
+            state.CursorModeRequest = -1;
             state.GameplayCapture.Release();
             if (state.InputEvent)
             {
@@ -4643,16 +4702,56 @@ bool RmlUiShell::GetRenderStats(RenderStats& stats) const
 }
 bool RmlUiShell::SetGameplayInputCapture(bool Enabled)
 {
-    if (!State->Ready)
-    {
-        return false;
-    }
-    State->GameplayCaptureRequest = Enabled ? 1 : 0;
-    return true;
+    return SetCursorMode(Enabled ? 2u : 0u);
 }
 bool RmlUiShell::IsGameplayInputCaptured() const
 {
     return State->GameplayCapture.IsActive();
+}
+bool RmlUiShell::SetCursorMode(uint32_t Mode)
+{
+    if (!State->Ready || Mode > 2u)
+    {
+        return false;
+    }
+    const auto TargetMode = static_cast<SharpEngine::Windows::CursorMode>(Mode);
+    const auto CurrentMode = State->GameplayCapture.GetCursorMode();
+    if (CurrentMode != SharpEngine::Windows::CursorMode::Locked &&
+        TargetMode != SharpEngine::Windows::CursorMode::Locked)
+    {
+        auto* Main = State->FindMainHost();
+        if (Main == nullptr || Main->Window == nullptr)
+        {
+            return false;
+        }
+        RECT Bounds{};
+        State->GameplayBounds(*Main, Bounds);
+        State->CursorModeRequest = -1;
+        return State->GameplayCapture.SetCursorMode(Main->Window, Bounds, TargetMode);
+    }
+    State->CursorModeRequest = static_cast<int>(Mode);
+    return true;
+}
+uint32_t RmlUiShell::GetCursorMode() const
+{
+    return static_cast<uint32_t>(State->GameplayCapture.GetCursorMode());
+}
+bool RmlUiShell::SetWindowMode(uint32_t Mode)
+{
+    if (!State->Ready || Mode > 1u)
+    {
+        return false;
+    }
+    auto* Main = State->FindMainHost();
+    if (Main == nullptr || Main->Window == nullptr)
+    {
+        return false;
+    }
+    return State->Fullscreen.SetMode(Main->Window, static_cast<SharpEngine::Windows::WindowMode>(Mode));
+}
+uint32_t RmlUiShell::GetWindowMode() const
+{
+    return static_cast<uint32_t>(State->Fullscreen.GetMode());
 }
 void RmlUiShell::SetText(const char* id, const char* utf8)
 {

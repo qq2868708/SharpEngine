@@ -56,7 +56,7 @@ public sealed class WorldViewportContent : IViewport3DContent
         var GpuFrame = GpuSceneBuilder.BuildPreviewFrame(World, Context.Bounds, Context.Camera,
             Assets, SelectedEntityId);
         ViewportFrame OverlayFrame = WorldViewportRenderer.BuildPreviewOverlayFrame(World,
-            Context.Bounds, Context.Camera) with
+            Context.Bounds, Context.Camera, Assets: Assets) with
         {
             Diagnostics = GpuFrame.Diagnostics,
         };

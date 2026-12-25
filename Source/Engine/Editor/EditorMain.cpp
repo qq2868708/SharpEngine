@@ -8,6 +8,7 @@
 #include <string_view>
 #include <thread>
 #include "Platform/Platform.h"
+#include "Platform/Windows/Input/XInputGamepad.h"
 #include "Platform/Windows/StartupSplash.h"
 #include "ManagedHost.h"
 #include "Audio/AudioOutput.h"
@@ -23,6 +24,35 @@ namespace
     ManagedHost* GManaged{};
     StartupSplash* GSplash{};
     AudioOutput* GAudio{};
+    SharpEngine::Windows::XInputGamepad GGamepad;
+    uint8_t __cdecl GetGamepadState(uint32_t UserIndex, NativeGamepadState* OutState)
+    {
+        if (OutState == nullptr)
+        {
+            return 0;
+        }
+        return GGamepad.GetState(UserIndex, *OutState) ? 1 : 0;
+    }
+    uint8_t __cdecl SetGamepadVibration(uint32_t UserIndex, float LeftMotor, float RightMotor)
+    {
+        return GGamepad.SetVibration(UserIndex, LeftMotor, RightMotor) ? 1 : 0;
+    }
+    uint8_t __cdecl SetCursorMode(uint32_t Mode)
+    {
+        return GUi && GUi->SetCursorMode(Mode) ? 1 : 0;
+    }
+    uint32_t __cdecl GetCursorMode()
+    {
+        return GUi ? GUi->GetCursorMode() : 0u;
+    }
+    uint8_t __cdecl SetWindowMode(uint32_t Mode)
+    {
+        return GUi && GUi->SetWindowMode(Mode) ? 1 : 0;
+    }
+    uint32_t __cdecl GetWindowMode()
+    {
+        return GUi ? GUi->GetWindowMode() : 0u;
+    }
     uint8_t __cdecl AudioGetStatus(uint32_t* OutSampleRate, uint32_t* OutQueuedFrames)
     {
         if (!GAudio)
@@ -592,6 +622,12 @@ int wmain(int argc,wchar_t** argv)
     api.AudioGetStatus = AudioGetStatus;
     api.AudioSubmitSamples = AudioSubmitSamples;
     api.AudioClear = AudioClear;
+    api.GetGamepadState = GetGamepadState;
+    api.SetGamepadVibration = SetGamepadVibration;
+    api.SetCursorMode = SetCursorMode;
+    api.GetCursorMode = GetCursorMode;
+    api.SetWindowMode = SetWindowMode;
+    api.GetWindowMode = GetWindowMode;
     Splash.Report(28, "CoreCLR / SharpEngine.Host", "Loading .NET runtime and managed host");
     const auto ManagedDirectory = BrowserMode ? executableDirectory.parent_path() / L"Tools" : executableDirectory;
     const bool loaded=managed.Initialize(
@@ -604,6 +640,7 @@ int wmain(int argc,wchar_t** argv)
     if (!Started)
     {
         EngineLog::Error("ManagedHost", "Initialization failed");
+        GGamepad.Shutdown();
         GAudio = nullptr;
         Audio.Shutdown();
         GManaged = nullptr;
@@ -710,6 +747,7 @@ int wmain(int argc,wchar_t** argv)
     if (!screenshot.empty() && !ui.CaptureScreenshot(screenshot))
     { EngineLog::Error("RmlUi", "Screenshot write failed"); renderFailed=true; }
     managed.Shutdown();
+    GGamepad.Shutdown();
     GAudio = nullptr;
     Audio.Shutdown();
     GUi = nullptr;

@@ -1,7 +1,9 @@
 using System.Numerics;
 using System.Text.Json;
 using System.Text.Json.Nodes;
+using SharpEngine.Assets;
 using SharpEngine.Components;
+using SharpEngine.Physics;
 using SharpEngine.Rendering;
 using SharpEngine.Spatial;
 using SharpEngine.UI;
@@ -34,6 +36,7 @@ public static class SceneDebugDrawer
     private const int CircleSegments = 24;
     private const int ArcSegments = 12;
     private const int MaxNavigationGridLinesPerAxis = 64;
+    private const int MaxMeshColliderEdges = 2048;
 
     private static readonly Vector4 SolidColliderColor = new(0.22f, 0.90f, 0.36f, 1.0f);
     private static readonly Vector4 TriggerColliderColor = new(1.00f, 0.78f, 0.16f, 1.0f);
@@ -54,7 +57,8 @@ public static class SceneDebugDrawer
         UiRect Bounds,
         Matrix4x4 ViewProjection,
         SceneDebugDrawOptions Options,
-        NavigationSnapshot? LiveNavigation = null)
+        NavigationSnapshot? LiveNavigation = null,
+        AssetRegistry? Assets = null)
     {
         ArgumentNullException.ThrowIfNull(Lines);
         ArgumentNullException.ThrowIfNull(World);
@@ -114,6 +118,12 @@ public static class SceneDebugDrawer
                     {
                         EnsureWorldMatrix(World, Entity, ref HasMatrix, ref WorldMatrix);
                         DrawCapsuleCollider(Lines, Component.State, WorldMatrix, ViewProjection, Bounds);
+                        continue;
+                    }
+                    if (Component.TypeId == "engine.mesh-collider")
+                    {
+                        EnsureWorldMatrix(World, Entity, ref HasMatrix, ref WorldMatrix);
+                        DrawMeshCollider(Lines, Component.State, WorldMatrix, ViewProjection, Bounds, Assets);
                         continue;
                     }
                 }
@@ -267,6 +277,67 @@ public static class SceneDebugDrawer
         var IsTrigger = ReadBool(State, "IsTrigger", false);
         var Color = IsTrigger ? TriggerColliderColor : SolidColliderColor;
         DrawTransformedCapsule(Lines, Center, Radius, Height, WorldMatrix, ViewProjection, Bounds, Color);
+    }
+
+    private static void DrawMeshCollider(
+        List<ViewportVertex> Lines,
+        JsonObject State,
+        Matrix4x4 WorldMatrix,
+        Matrix4x4 ViewProjection,
+        UiRect Bounds,
+        AssetRegistry? Assets)
+    {
+        if (Assets is null)
+        {
+            return;
+        }
+
+        var MeshNode = State["Mesh"] as JsonValue;
+        if (MeshNode is null || MeshNode.GetValueKind() != JsonValueKind.String)
+        {
+            return;
+        }
+        var MeshId = MeshNode.GetValue<string>();
+        var Bvh = PhysicsMeshBvhCache.Resolve(Assets, MeshId);
+        if (Bvh is null || Bvh.TriangleCount == 0)
+        {
+            return;
+        }
+
+        var Center = ReadVector3(State, "Center", Vector3.Zero);
+        var IsTrigger = ReadBool(State, "IsTrigger", false);
+        var Color = IsTrigger ? TriggerColliderColor : SolidColliderColor;
+
+        var Triangles = Bvh.Triangles;
+        var TotalEdges = Triangles.Count * 3;
+        var TriangleStride = TotalEdges <= MaxMeshColliderEdges
+            ? 1
+            : (int)MathF.Ceiling(TotalEdges / (float)MaxMeshColliderEdges);
+        var EdgesDrawn = 0;
+
+        for (var Index = 0; Index < Triangles.Count && EdgesDrawn < MaxMeshColliderEdges; Index += TriangleStride)
+        {
+            var Tri = Triangles[Index];
+            var W0 = Vector3.Transform(Tri.V0 + Center, WorldMatrix);
+            var W1 = Vector3.Transform(Tri.V1 + Center, WorldMatrix);
+            var W2 = Vector3.Transform(Tri.V2 + Center, WorldMatrix);
+
+            if (EdgesDrawn < MaxMeshColliderEdges)
+            {
+                AddLine(Lines, W0, W1, ViewProjection, Bounds, Color);
+                EdgesDrawn++;
+            }
+            if (EdgesDrawn < MaxMeshColliderEdges)
+            {
+                AddLine(Lines, W1, W2, ViewProjection, Bounds, Color);
+                EdgesDrawn++;
+            }
+            if (EdgesDrawn < MaxMeshColliderEdges)
+            {
+                AddLine(Lines, W2, W0, ViewProjection, Bounds, Color);
+                EdgesDrawn++;
+            }
+        }
     }
 
     private static void DrawDirectionalLight(

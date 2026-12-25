@@ -105,6 +105,10 @@ public:
     bool GetRenderStats(RenderStats& stats) const;
     bool SetGameplayInputCapture(bool enabled);
     bool IsGameplayInputCaptured() const;
+    bool SetCursorMode(uint32_t Mode);
+    uint32_t GetCursorMode() const;
+    bool SetWindowMode(uint32_t Mode);
+    uint32_t GetWindowMode() const;
     void SubmitTimelineScene(const UiSceneVertex* triangles, int triangleVertices,
                              const UiSceneVertex* lines, int lineVertices);
     void SubmitHostScene(std::string_view hostId, std::string_view kind,

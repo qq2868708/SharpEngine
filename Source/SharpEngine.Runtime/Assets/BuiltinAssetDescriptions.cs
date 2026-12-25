@@ -334,8 +334,18 @@ public static class AssetContent
             $"Asset was not registered: '{Id}'");
         var Asset = LoadAudioClip(Registry, Id);
         var ResolvedAudioPath = Asset.ResolveAudioPath(Registry, Descriptor);
-        var Data = AudioWavDecoder.DecodeFile(ResolvedAudioPath);
+        var Data = AudioFormatDecoder.DecodeFile(ResolvedAudioPath);
         return new DecodedAudioClipAsset(Asset, Data, ResolvedAudioPath);
+    }
+
+    public static IAudioStreamSource OpenAudioStream(AssetRegistry Registry, string Id)
+    {
+        ArgumentNullException.ThrowIfNull(Registry);
+        var Descriptor = Registry.Find(Id) ?? throw new KeyNotFoundException(
+            $"Asset was not registered: '{Id}'");
+        var Asset = LoadAudioClip(Registry, Id);
+        var ResolvedAudioPath = Asset.ResolveAudioPath(Registry, Descriptor);
+        return AudioFormatDecoder.OpenStreamFile(ResolvedAudioPath);
     }
 
     private static readonly HashSet<string> AllowedMaterialFields = new(StringComparer.Ordinal)

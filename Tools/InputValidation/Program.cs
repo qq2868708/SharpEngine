@@ -1,4 +1,7 @@
+using System.Runtime.CompilerServices;
+using System.Runtime.InteropServices;
 using SharpEngine.Input;
+using SharpEngine.Interop;
 using System.Text.Json;
 using SharpEngine.Assets;
 using SharpEngine.Host;
@@ -484,6 +487,318 @@ finally
 {
     LiveTemporary.Delete(true);
 }
+
+// ManagedHostApi v27 ABI size & field-offset checks.
+Check(NativeInputWindowAbi.MinimumApiVersion == 27,
+    "Native input/window bridge must require ManagedHostApi v27");
+Check(Marshal.SizeOf<NativeGamepadState>() == 40 &&
+    NativeInputWindowAbi.GamepadStateSize == 40,
+    "NativeGamepadState ABI must be exactly 40 bytes");
+Check(Unsafe.SizeOf<NativeEngineApiTable>() == 464 &&
+    NativeInputWindowAbi.HostApiTableSize == 464,
+    "ManagedHostApi v27 ABI must be exactly 464 bytes");
+Check(NativeInputWindowAbi.GetGamepadStateOffset == 416 &&
+    NativeInputWindowAbi.SetGamepadVibrationOffset == 424 &&
+    NativeInputWindowAbi.SetCursorModeOffset == 432 &&
+    NativeInputWindowAbi.GetCursorModeOffset == 440 &&
+    NativeInputWindowAbi.SetWindowModeOffset == 448 &&
+    NativeInputWindowAbi.GetWindowModeOffset == 456,
+    "ManagedHostApi v27 function pointer offsets must match native ABI 416..456");
+
+// Headless / Server safety with null native API pointer.
+var HeadlessBridge = new NativeInputWindowBridge(nint.Zero);
+Check(!HeadlessBridge.IsGamepadApiAvailable &&
+    !HeadlessBridge.IsCursorApiAvailable &&
+    !HeadlessBridge.IsWindowApiAvailable,
+    "Null native API pointer must report all v27 capabilities unavailable");
+Check(!HeadlessBridge.TryGetGamepadState(0, out var HeadlessPad) &&
+    !HeadlessPad.Connected &&
+    !HeadlessBridge.SetGamepadVibration(0, 0.5f, 0.5f) &&
+    !HeadlessBridge.SetCursorMode(CursorMode.Locked) &&
+    HeadlessBridge.GetCursorMode() == CursorMode.Normal &&
+    !HeadlessBridge.SetWindowMode(WindowMode.BorderlessFullscreen) &&
+    HeadlessBridge.GetWindowMode() == WindowMode.Windowed,
+    "Headless bridge calls must degrade gracefully without throwing");
+
+var HeadlessRuntime = InputRuntimeService.CreateForValidation(actions, contexts);
+HeadlessRuntime.AttachNativeBridge(HeadlessBridge);
+HeadlessRuntime.SetRouteEnabled(InputRoute.Gameplay, true);
+Check(!HeadlessRuntime.SetCursorMode(CursorMode.Hidden) &&
+    HeadlessRuntime.CursorMode == CursorMode.Normal &&
+    !HeadlessRuntime.SetWindowMode(WindowMode.BorderlessFullscreen) &&
+    HeadlessRuntime.WindowMode == WindowMode.Windowed &&
+    !HeadlessRuntime.SetGamepadVibration(0, 0.5f, 0.5f),
+    "InputRuntimeService with headless bridge must degrade safely and keep default modes");
+HeadlessRuntime.AdvanceFrame(1f / 60f);
+var HeadlessSnapshot = HeadlessRuntime.CaptureSnapshot();
+Check(HeadlessSnapshot.SchemaVersion == 1 &&
+    HeadlessSnapshot.CursorMode == CursorMode.Normal &&
+    HeadlessSnapshot.WindowMode == WindowMode.Windowed &&
+    HeadlessSnapshot.Gamepads.Count == 4 &&
+    HeadlessSnapshot.Gamepads.All(Slot => !Slot.Connected),
+    "Headless snapshot must expose 4 disconnected gamepad slots and default window/cursor modes");
+
+// Gamepad actions, bindings, automatic bridge polling, cursor/window transitions, and snapshots.
+var GamepadActions = new[]
+{
+    new InputActionDefinition(1, "project://input/actions/pad.jump",
+        InputActionValueType.Button, false),
+    new InputActionDefinition(1, "project://input/actions/pad.move",
+        InputActionValueType.Axis2D, true),
+    new InputActionDefinition(1, "project://input/actions/pad.accelerate",
+        InputActionValueType.Axis1D, true),
+    new InputActionDefinition(1, "project://input/actions/pad.sprint",
+        InputActionValueType.Button, false),
+};
+var GamepadContexts = new[]
+{
+    new InputMappingContextDefinition(1, "project://input/contexts/pad.gameplay",
+        InputRoute.Gameplay, 10, true, new[]
+        {
+            new InputBindingDefinition("project://input/actions/pad.jump",
+                "Gamepad/South", 1f, 0f, Array.Empty<string>(), false),
+            new InputBindingDefinition("project://input/actions/pad.move",
+                "Gamepad/LeftStick", 1f, 1f, Array.Empty<string>(), false),
+            new InputBindingDefinition("project://input/actions/pad.accelerate",
+                "Gamepad/RightTrigger", 1f, 0f, Array.Empty<string>(), false),
+            new InputBindingDefinition("project://input/actions/pad.sprint",
+                "Gamepad/LeftStickButton", 1f, 0f, Array.Empty<string>(), false),
+        }),
+};
+
+var PadRuntime = InputRuntimeService.CreateForValidation(GamepadActions, GamepadContexts);
+var MockBridge = new MockInputWindowBridge();
+PadRuntime.AttachNativeBridge(MockBridge);
+PadRuntime.SetRouteEnabled(InputRoute.Gameplay, true);
+
+var JumpPadEvents = new List<InputActionEvent>();
+var MovePadEvents = new List<InputActionEvent>();
+var TriggerPadEvents = new List<InputActionEvent>();
+var SprintPadEvents = new List<InputActionEvent>();
+using var JumpPadHandler = PadRuntime.BindAction(InputRoute.Gameplay,
+    "project://input/actions/pad.jump", 0, Value =>
+    {
+        JumpPadEvents.Add(Value);
+        return true;
+    });
+using var MovePadHandler = PadRuntime.BindAction(InputRoute.Gameplay,
+    "project://input/actions/pad.move", 0, Value =>
+    {
+        MovePadEvents.Add(Value);
+        return true;
+    });
+using var TriggerPadHandler = PadRuntime.BindAction(InputRoute.Gameplay,
+    "project://input/actions/pad.accelerate", 0, Value =>
+    {
+        TriggerPadEvents.Add(Value);
+        return true;
+    });
+using var SprintPadHandler = PadRuntime.BindAction(InputRoute.Gameplay,
+    "project://input/actions/pad.sprint", 0, Value =>
+    {
+        SprintPadEvents.Add(Value);
+        return true;
+    });
+
+MockBridge.Slots[0] = new GamepadState(
+    0,
+    true,
+    1,
+    (1u << (int)GamepadButton.South) | (1u << (int)GamepadButton.LeftStick),
+    0.5f,
+    -0.75f,
+    0f,
+    0f,
+    0f,
+    0.8f);
+PadRuntime.AdvanceFrame(1f / 60f);
+
+Check(PadRuntime.GetGamepadState(0).Connected &&
+    PadRuntime.GetGamepadState(0).IsButtonPressed(GamepadButton.South) &&
+    PadRuntime.GetGamepadState(0).IsButtonPressed(GamepadButton.LeftStick) &&
+    !PadRuntime.GetGamepadState(0).IsButtonPressed(GamepadButton.North) &&
+    MathF.Abs(PadRuntime.GetGamepadState(0).GetAxis(GamepadAxis.LeftStickX) - 0.5f) < 0.001f &&
+    MathF.Abs(PadRuntime.GetGamepadState(0).GetAxis(GamepadAxis.LeftStickY) - (-0.75f)) < 0.001f &&
+    MathF.Abs(PadRuntime.GetGamepadState(0).GetAxis(GamepadAxis.RightTrigger) - 0.8f) < 0.001f,
+    "AdvanceFrame must automatically poll connected gamepad state through the native bridge");
+Check(JumpPadEvents.Any(Event => Event.Phase == InputActionPhase.Performed &&
+        Event.Device == InputDeviceKind.Gamepad &&
+        Event.DeviceId == "gamepad:0" &&
+        Event.Control == "Gamepad/South"),
+    "Gamepad South button must trigger bound Button action with gamepad:0 device ID");
+Check(SprintPadEvents.Any(Event => Event.Phase == InputActionPhase.Performed &&
+        Event.Control == "Gamepad/LeftStickButton"),
+    "Gamepad LeftStickButton must trigger independently of 2D LeftStick axis");
+Check(MovePadEvents.Any(Event => Event.Phase == InputActionPhase.Performed &&
+        Event.Value == new InputActionValue(0.5f, -0.75f) &&
+        Event.Device == InputDeviceKind.Gamepad),
+    "Gamepad LeftStick must drive Axis2D actions with both X and Y components");
+Check(TriggerPadEvents.Any(Event => Event.Phase == InputActionPhase.Performed &&
+        MathF.Abs(Event.Value.X - 0.8f) < 0.001f),
+    "Gamepad RightTrigger must drive Axis1D actions");
+
+Check(PadRuntime.SetGamepadVibration(0, 0.6f, 0.3f) &&
+    MathF.Abs(MockBridge.LastVibrationLeft - 0.6f) < 0.001f &&
+    MathF.Abs(MockBridge.LastVibrationRight - 0.3f) < 0.001f &&
+    !PadRuntime.SetGamepadVibration(9, 1f, 1f),
+    "Gamepad vibration must forward valid slots and reject out-of-range slots");
+
+// CursorMode and WindowMode transitions + external native state sync.
+Check(PadRuntime.SetCursorMode(CursorMode.Hidden) &&
+    PadRuntime.CursorMode == CursorMode.Hidden &&
+    MockBridge.CurrentCursorMode == CursorMode.Hidden,
+    "SetCursorMode(Hidden) must transition runtime and native bridge");
+Check(PadRuntime.SetCursorMode(CursorMode.Locked) &&
+    PadRuntime.CursorMode == CursorMode.Locked &&
+    MockBridge.CurrentCursorMode == CursorMode.Locked,
+    "SetCursorMode(Locked) must transition runtime and native bridge");
+MockBridge.CurrentCursorMode = CursorMode.Normal;
+Check(PadRuntime.SetWindowMode(WindowMode.BorderlessFullscreen) &&
+    PadRuntime.WindowMode == WindowMode.BorderlessFullscreen &&
+    MockBridge.CurrentWindowMode == WindowMode.BorderlessFullscreen,
+    "SetWindowMode(BorderlessFullscreen) must transition runtime and native bridge");
+MockBridge.CurrentWindowMode = WindowMode.Windowed;
+
+// Disconnecting gamepad cancels held actions and AdvanceFrame picks up native mode changes.
+MockBridge.Slots[0] = GamepadState.Disconnected(0);
+PadRuntime.AdvanceFrame(1f / 60f);
+Check(!PadRuntime.GetGamepadState(0).Connected &&
+    JumpPadEvents[^1].Phase == InputActionPhase.Canceled &&
+    MovePadEvents[^1].Phase == InputActionPhase.Canceled &&
+    TriggerPadEvents[^1].Phase == InputActionPhase.Canceled,
+    "Disconnecting a gamepad must cancel all held gamepad actions");
+Check(PadRuntime.CursorMode == CursorMode.Normal &&
+    PadRuntime.WindowMode == WindowMode.Windowed,
+    "AdvanceFrame must synchronize external native cursor and window mode changes");
+
+// Multi-slot device ID check (slot 1).
+MockBridge.Slots[1] = new GamepadState(1, true, 2, 1u << (int)GamepadButton.South, 0f, 0f, 0f, 0f, 0f, 0f);
+PadRuntime.AdvanceFrame(1f / 60f);
+Check(JumpPadEvents[^1].Phase == InputActionPhase.Performed &&
+    JumpPadEvents[^1].DeviceId == "gamepad:1",
+    "Secondary gamepad slot must report device ID gamepad:1");
+
+var PadSnapshot = PadRuntime.CaptureSnapshot();
+Check(PadSnapshot.SchemaVersion == 1 &&
+    PadSnapshot.CursorMode == CursorMode.Normal &&
+    PadSnapshot.WindowMode == WindowMode.Windowed &&
+    PadSnapshot.Gamepads.Count == 4 &&
+    PadSnapshot.Gamepads[1].Connected &&
+    PadSnapshot.ActiveContexts.Contains("project://input/contexts/pad.gameplay"),
+    "CaptureSnapshot must include live cursor mode, window mode, gamepad slots, and active contexts");
+
+using var PadJson = JsonDocument.Parse(PadRuntime.DescribeJson());
+var PadRoot = PadJson.RootElement;
+Check(PadRoot.GetProperty("cursorMode").GetString() == "Normal" &&
+    PadRoot.GetProperty("windowMode").GetString() == "Windowed" &&
+    PadRoot.GetProperty("gamepads").GetArrayLength() == 4 &&
+    PadRoot.GetProperty("gamepads")[1].GetProperty("connected").GetBoolean(),
+    "DescribeJson must expose cursorMode, windowMode, and 4 gamepad slot descriptors");
+
+// Validate Gamepad/* controls are accepted by serialized InputMappingContext assets.
+var ContextDescriptor = new AssetDescriptor
+{
+    Id = "project://input/contexts/pad.ctx",
+    Type = "InputMappingContext",
+    Name = "PadCtx",
+    RelativePath = "PadCtx.sinputmappingcontext",
+    Source = AssetSource.Project,
+};
+var ParsedContext = InputRuntimeService.ParseMappingContextAsset(
+    "{\"schemaVersion\":1,\"contextId\":\"project://input/contexts/pad.ctx\",\"route\":\"Gameplay\",\"priority\":0,\"activateByDefault\":true,\"bindings\":[{\"action\":\"project://input/actions/pad.move\",\"control\":\"Gamepad/LeftStick\",\"scaleX\":1,\"scaleY\":1,\"modifiers\":[],\"exactModifiers\":false}]}",
+    ContextDescriptor,
+    new[]
+    {
+        "project://input/actions/pad.move",
+    });
+Check(ParsedContext.Bindings.Count == 1 &&
+    ParsedContext.Bindings[0].Control == "Gamepad/LeftStick",
+    "InputMappingContext parser must accept Gamepad/* controls");
+
 Console.WriteLine($"PASS: {assertions} unified input assertions");
+
+sealed class MockInputWindowBridge : INativeInputWindowBridge
+{
+    public GamepadState[] Slots =
+    {
+        GamepadState.Disconnected(0),
+        GamepadState.Disconnected(1),
+        GamepadState.Disconnected(2),
+        GamepadState.Disconnected(3),
+    };
+
+    public CursorMode CurrentCursorMode = CursorMode.Normal;
+    public WindowMode CurrentWindowMode = WindowMode.Windowed;
+    public float LastVibrationLeft;
+    public float LastVibrationRight;
+
+    public bool IsGamepadApiAvailable
+    {
+        get
+        {
+            return true;
+        }
+    }
+
+    public bool IsCursorApiAvailable
+    {
+        get
+        {
+            return true;
+        }
+    }
+
+    public bool IsWindowApiAvailable
+    {
+        get
+        {
+            return true;
+        }
+    }
+
+    public bool TryGetGamepadState(int UserIndex, out GamepadState State)
+    {
+        if (UserIndex < 0 || UserIndex >= Slots.Length)
+        {
+            State = GamepadState.Disconnected(UserIndex);
+            return false;
+        }
+        State = Slots[UserIndex];
+        return true;
+    }
+
+    public bool SetGamepadVibration(int UserIndex, float LeftMotor, float RightMotor)
+    {
+        if (UserIndex < 0 || UserIndex >= Slots.Length)
+        {
+            return false;
+        }
+        LastVibrationLeft = LeftMotor;
+        LastVibrationRight = RightMotor;
+        return true;
+    }
+
+    public bool SetCursorMode(CursorMode Mode)
+    {
+        CurrentCursorMode = Mode;
+        return true;
+    }
+
+    public CursorMode GetCursorMode()
+    {
+        return CurrentCursorMode;
+    }
+
+    public bool SetWindowMode(WindowMode Mode)
+    {
+        CurrentWindowMode = Mode;
+        return true;
+    }
+
+    public WindowMode GetWindowMode()
+    {
+        return CurrentWindowMode;
+    }
+}
 
 

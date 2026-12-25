@@ -19,6 +19,15 @@ public sealed partial class RuntimeWorld
         }
     }
 
+    public PhysicsLayerMatrix PhysicsLayerMatrix
+    {
+        get
+        {
+            CheckThread();
+            return PhysicsDomain.LayerMatrix;
+        }
+    }
+
     public PhysicsSnapshot Physics
     {
         get

@@ -1,4 +1,6 @@
+using SharpEngine.Assets;
 using SharpEngine.Audio;
+using SharpEngine.Physics;
 
 namespace SharpEngine.Components.Domains;
 
@@ -41,6 +43,16 @@ internal interface IRuntimeWorldDomainHost
     }
 
     IAudioRuntime AudioRuntime
+    {
+        get;
+    }
+
+    AssetRegistry? Assets
+    {
+        get;
+    }
+
+    PhysicsLayerMatrix PhysicsLayerMatrix
     {
         get;
     }

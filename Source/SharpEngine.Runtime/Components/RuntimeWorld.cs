@@ -592,6 +592,22 @@ public sealed partial class RuntimeWorld : IDisposable
             }
         }
 
+        public SharpEngine.Assets.AssetRegistry? Assets
+        {
+            get
+            {
+                return Owner.Assets;
+            }
+        }
+
+        public SharpEngine.Physics.PhysicsLayerMatrix PhysicsLayerMatrix
+        {
+            get
+            {
+                return Owner.PhysicsDomain.LayerMatrix;
+            }
+        }
+
         public IReadOnlyCollection<SharpEntity> LiveEntities
         {
             get

@@ -19,7 +19,7 @@ public sealed class RigidBodyFrameState : ComponentFrameState
     }
 }
 
-[ComponentTypeId("engine.rigid-body"), ComponentSchemaVersion(1), DisallowMultipleComponent,
+[ComponentTypeId("engine.rigid-body"), ComponentSchemaVersion(2), DisallowMultipleComponent,
     AddComponentMenu("Physics/Rigid Body"), RequireComponent(typeof(TransformComponent))]
 public sealed partial class RigidBodyComponent : SharpComponent
 {
@@ -37,6 +37,7 @@ public sealed partial class RigidBodyComponent : SharpComponent
     public bool FreezeRotationX;
     public bool FreezeRotationY;
     public bool FreezeRotationZ;
+    public bool EnableCcd = false;
 
     private Vector3 LinearVelocityValue;
     private Vector3 AngularVelocityValue;
@@ -165,6 +166,33 @@ public sealed partial class RigidBodyComponent : SharpComponent
         {
             Diagnostics.Error("PHYSICS_GRAVITY_SCALE_INVALID", nameof(GravityScale), "RigidBody gravity scale must be finite.");
         }
+    }
+
+    public static JsonObject Migrate(int FromVersion, JsonObject State, IReadOnlyList<ComponentRecord> Components)
+    {
+        var HasAllV1Fields = State.ContainsKey("BodyType") &&
+            State.ContainsKey("Mass") &&
+            State.ContainsKey("LinearDamping") &&
+            State.ContainsKey("AngularDamping") &&
+            State.ContainsKey("GravityScale") &&
+            State.ContainsKey("UseGravity") &&
+            State.ContainsKey("Restitution") &&
+            State.ContainsKey("Friction") &&
+            State.ContainsKey("FreezePositionX") &&
+            State.ContainsKey("FreezePositionY") &&
+            State.ContainsKey("FreezePositionZ") &&
+            State.ContainsKey("FreezeRotationX") &&
+            State.ContainsKey("FreezeRotationY") &&
+            State.ContainsKey("FreezeRotationZ");
+        if (FromVersion != 1 || State.Count != 14 || !HasAllV1Fields)
+        {
+            throw new ComponentValidationException(
+                "RIGID_BODY_MIGRATION",
+                "state",
+                "Only complete RigidBody v1 state can migrate to v2.");
+        }
+        State["EnableCcd"] = false;
+        return State;
     }
 
     public void SetVelocity(Vector3 Velocity)

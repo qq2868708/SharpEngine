@@ -80,6 +80,33 @@ namespace SharpEngine.Interop;
             AudioSubmitSamples;
         public delegate* unmanaged[Cdecl]<void>
             AudioClear;
+        public delegate* unmanaged[Cdecl]<uint, NativeGamepadState*, byte>
+            GetGamepadState;
+        public delegate* unmanaged[Cdecl]<uint, float, float, byte>
+            SetGamepadVibration;
+        public delegate* unmanaged[Cdecl]<uint, byte>
+            SetCursorMode;
+        public delegate* unmanaged[Cdecl]<uint>
+            GetCursorMode;
+        public delegate* unmanaged[Cdecl]<uint, byte>
+            SetWindowMode;
+        public delegate* unmanaged[Cdecl]<uint>
+            GetWindowMode;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    internal struct NativeGamepadState
+    {
+        public uint Connected;
+        public uint PacketNumber;
+        public uint Buttons;
+        public float LeftStickX;
+        public float LeftStickY;
+        public float RightStickX;
+        public float RightStickY;
+        public float LeftTrigger;
+        public float RightTrigger;
+        public uint Reserved;
     }
 
     [StructLayout(LayoutKind.Sequential)]

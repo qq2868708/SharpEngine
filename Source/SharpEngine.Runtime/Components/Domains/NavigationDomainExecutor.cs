@@ -26,12 +26,15 @@ internal sealed class NavigationDomainExecutor : RuntimeWorldDomainExecutorBase
 
     public CollisionSnapshot BuildCollisionSnapshot()
     {
-        return new CollisionSnapshot(new SpatialScene(Host.SnapshotScene(), Host.Registry), Host.Revision);
+        return new CollisionSnapshot(
+            new SpatialScene(Host.SnapshotScene(), Host.Registry, Host.Assets),
+            Host.Revision,
+            Host.PhysicsLayerMatrix);
     }
 
     public NavigationSnapshot BuildNavigationSnapshot()
     {
-        var Scene = new SpatialScene(Host.SnapshotScene(), Host.Registry);
+        var Scene = new SpatialScene(Host.SnapshotScene(), Host.Registry, Host.Assets);
         var Observations = new List<NavAgentObservation>();
         foreach (var Entity in Scene.Data.Entities)
         {
@@ -145,7 +148,7 @@ internal sealed class NavigationDomainExecutor : RuntimeWorldDomainExecutorBase
             AgentPaths.Clear();
             return;
         }
-        var Scene = new SpatialScene(Host.CaptureScene(), Host.Registry);
+        var Scene = new SpatialScene(Host.CaptureScene(), Host.Registry, Host.Assets);
         NavigationSnapshot Navigation;
         try
         {

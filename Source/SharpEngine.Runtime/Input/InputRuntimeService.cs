@@ -3,6 +3,7 @@ using System.Text.Json.Nodes;
 using System.Text.Json.Serialization;
 using System.Text.RegularExpressions;
 using SharpEngine.Assets;
+using SharpEngine.Interop;
 using SharpEngine.Logging;
 using SharpEngine.Modules;
 
@@ -30,9 +31,50 @@ internal sealed class InputRuntimeService : IInputRuntime
     private static readonly Regex ControlPattern = new(
         "^(Keyboard|Mouse|Gamepad)/[A-Za-z0-9._-]+$",
         RegexOptions.CultureInvariant);
+    private const int MaxGamepadSlotCount = 4;
+    private static readonly (GamepadButton Button, string Control)[] GamepadButtonControls =
+    {
+        (GamepadButton.DPadUp, "Gamepad/DPadUp"),
+        (GamepadButton.DPadDown, "Gamepad/DPadDown"),
+        (GamepadButton.DPadLeft, "Gamepad/DPadLeft"),
+        (GamepadButton.DPadRight, "Gamepad/DPadRight"),
+        (GamepadButton.Start, "Gamepad/Start"),
+        (GamepadButton.Back, "Gamepad/Back"),
+        (GamepadButton.LeftStick, "Gamepad/LeftStickButton"),
+        (GamepadButton.RightStick, "Gamepad/RightStickButton"),
+        (GamepadButton.LeftShoulder, "Gamepad/LeftShoulder"),
+        (GamepadButton.RightShoulder, "Gamepad/RightShoulder"),
+        (GamepadButton.South, "Gamepad/South"),
+        (GamepadButton.East, "Gamepad/East"),
+        (GamepadButton.West, "Gamepad/West"),
+        (GamepadButton.North, "Gamepad/North"),
+    };
+    private static readonly string[] GamepadAxisControls =
+    {
+        "Gamepad/LeftStick",
+        "Gamepad/RightStick",
+        "Gamepad/LeftStickX",
+        "Gamepad/LeftStickY",
+        "Gamepad/RightStickX",
+        "Gamepad/RightStickY",
+        "Gamepad/LeftTrigger",
+        "Gamepad/RightTrigger",
+    };
     private static readonly HashSet<string> SupportedControls = Enumerable.Range(1, 255)
-        .Select(key => KeyControl((uint)key)).Concat(new[] { "Mouse/Left", "Mouse/Right",
-            "Mouse/Middle", "Mouse/Button3", "Mouse/Button4", "Mouse/Delta", "Mouse/Position", "Mouse/Wheel" })
+        .Select(key => KeyControl((uint)key))
+        .Concat(new[]
+        {
+            "Mouse/Left",
+            "Mouse/Right",
+            "Mouse/Middle",
+            "Mouse/Button3",
+            "Mouse/Button4",
+            "Mouse/Delta",
+            "Mouse/Position",
+            "Mouse/Wheel",
+        })
+        .Concat(GamepadButtonControls.Select(Item => Item.Control))
+        .Concat(GamepadAxisControls)
         .ToHashSet(StringComparer.Ordinal);
     private static readonly JsonSerializerOptions SnapshotJsonOptions = new(
         JsonSerializerDefaults.Web)
@@ -60,7 +102,18 @@ internal sealed class InputRuntimeService : IInputRuntime
     private readonly HashSet<string> _gameSuppressedControls = new(StringComparer.Ordinal);
     private readonly Dictionary<string, string> _capturedControls =
         new(StringComparer.Ordinal);
-    private readonly Dictionary<(string Context, string Action), (InputDeviceKind Device, string Control, string Host)> _sources = new();
+    private readonly Dictionary<(string Context, string Action), (InputDeviceKind Device, string Control, string Host, string DeviceId)> _sources = new();
+    private readonly GamepadState[] GamepadSlots =
+    {
+        GamepadState.Disconnected(0),
+        GamepadState.Disconnected(1),
+        GamepadState.Disconnected(2),
+        GamepadState.Disconnected(3),
+    };
+    private readonly GamepadState[] PollBuffer = new GamepadState[MaxGamepadSlotCount];
+    private INativeInputWindowBridge? NativeBridge;
+    private CursorMode CurrentCursorMode = CursorMode.Normal;
+    private WindowMode CurrentWindowMode = WindowMode.Windowed;
     private readonly int _ownerThread = Environment.CurrentManagedThreadId;
     private bool _evaluating;
     private readonly Dictionary<(string Context, string Action), InputActionValue> _values = new();
@@ -112,6 +165,347 @@ internal sealed class InputRuntimeService : IInputRuntime
 
     public IReadOnlyList<InputActionDefinition> Actions => _actions;
     public IReadOnlyList<InputMappingContextDefinition> MappingContexts => _contexts;
+
+    public CursorMode CursorMode
+    {
+        get
+        {
+            CheckThread();
+            return CurrentCursorMode;
+        }
+    }
+
+    public WindowMode WindowMode
+    {
+        get
+        {
+            CheckThread();
+            return CurrentWindowMode;
+        }
+    }
+
+    public IReadOnlyList<GamepadState> Gamepads
+    {
+        get
+        {
+            CheckThread();
+            return Array.AsReadOnly(GamepadSlots.ToArray());
+        }
+    }
+
+    public GamepadState GetGamepadState(int UserIndex)
+    {
+        CheckThread();
+        if (UserIndex < 0 || UserIndex >= MaxGamepadSlotCount)
+        {
+            return GamepadState.Disconnected(UserIndex);
+        }
+        return GamepadSlots[UserIndex];
+    }
+
+    public bool SetGamepadVibration(int UserIndex, float LeftMotor, float RightMotor)
+    {
+        CheckThread();
+        if (UserIndex < 0 || UserIndex >= MaxGamepadSlotCount)
+        {
+            return false;
+        }
+        if (NativeBridge is null || !NativeBridge.IsGamepadApiAvailable)
+        {
+            return false;
+        }
+        return NativeBridge.SetGamepadVibration(UserIndex, LeftMotor, RightMotor);
+    }
+
+    public bool SetCursorMode(CursorMode Mode)
+    {
+        CheckThread();
+        if (!Enum.IsDefined(Mode))
+        {
+            return false;
+        }
+        if (NativeBridge is not null)
+        {
+            if (!NativeBridge.IsCursorApiAvailable)
+            {
+                return false;
+            }
+            var Applied = NativeBridge.SetCursorMode(Mode);
+            if (!Applied)
+            {
+                return false;
+            }
+        }
+        if (CurrentCursorMode != Mode)
+        {
+            CurrentCursorMode = Mode;
+            _stateRevision++;
+        }
+        return true;
+    }
+
+    public bool SetWindowMode(WindowMode Mode)
+    {
+        CheckThread();
+        if (!Enum.IsDefined(Mode))
+        {
+            return false;
+        }
+        if (NativeBridge is not null)
+        {
+            if (!NativeBridge.IsWindowApiAvailable)
+            {
+                return false;
+            }
+            var Applied = NativeBridge.SetWindowMode(Mode);
+            if (!Applied)
+            {
+                return false;
+            }
+        }
+        if (CurrentWindowMode != Mode)
+        {
+            CurrentWindowMode = Mode;
+            _stateRevision++;
+        }
+        return true;
+    }
+
+    public RuntimeInputSnapshot CaptureSnapshot()
+    {
+        CheckThread();
+        return new RuntimeInputSnapshot(
+            1,
+            _stateRevision,
+            _frameId,
+            _lastHostId,
+            CurrentCursorMode,
+            CurrentWindowMode,
+            GameplayCaptured,
+            Array.AsReadOnly(GamepadSlots.ToArray()),
+            Array.AsReadOnly(ActiveContexts().Select(Context => Context.Id).ToArray()),
+            Array.AsReadOnly(_recentEvents.ToArray()));
+    }
+
+    internal void AttachNativeBridge(INativeInputWindowBridge? Bridge)
+    {
+        CheckThread();
+        NativeBridge = Bridge;
+        if (Bridge is not null)
+        {
+            if (Bridge.IsCursorApiAvailable)
+            {
+                CurrentCursorMode = Bridge.GetCursorMode();
+            }
+            if (Bridge.IsWindowApiAvailable)
+            {
+                CurrentWindowMode = Bridge.GetWindowMode();
+            }
+        }
+        _stateRevision++;
+    }
+
+    internal void UpdateGamepad(GamepadState State)
+    {
+        CheckThread();
+        UpdateGamepads(new[]
+        {
+            State,
+        });
+    }
+
+    internal void UpdateGamepads(IReadOnlyList<GamepadState> States)
+    {
+        CheckThread();
+        ArgumentNullException.ThrowIfNull(States);
+        if (_evaluating)
+        {
+            throw new InvalidOperationException("Recursive input dispatch is not supported");
+        }
+
+        var AnySlotChanged = false;
+        for (var Index = 0; Index < States.Count; Index++)
+        {
+            var Incoming = States[Index];
+            if (Incoming.UserIndex < 0 || Incoming.UserIndex >= MaxGamepadSlotCount)
+            {
+                continue;
+            }
+            var Normalized = NormalizeGamepadState(Incoming);
+            if (GamepadSlots[Incoming.UserIndex] != Normalized)
+            {
+                GamepadSlots[Incoming.UserIndex] = Normalized;
+                AnySlotChanged = true;
+            }
+        }
+
+        var AnyControlChanged = false;
+        for (var ButtonIndex = 0; ButtonIndex < GamepadButtonControls.Length; ButtonIndex++)
+        {
+            var Entry = GamepadButtonControls[ButtonIndex];
+            var Pressed = false;
+            var SourceSlot = 0;
+            for (var SlotIndex = 0; SlotIndex < MaxGamepadSlotCount; SlotIndex++)
+            {
+                if (GamepadSlots[SlotIndex].IsButtonPressed(Entry.Button))
+                {
+                    Pressed = true;
+                    SourceSlot = SlotIndex;
+                    break;
+                }
+            }
+            var NextValue = Pressed ? new InputActionValue(1f) : default;
+            if (ApplyGamepadControlValue(Entry.Control, NextValue, $"gamepad:{SourceSlot}"))
+            {
+                AnyControlChanged = true;
+            }
+        }
+
+        if (UpdateGamepadStickControl("Gamepad/LeftStick", true))
+        {
+            AnyControlChanged = true;
+        }
+        if (UpdateGamepadStickControl("Gamepad/RightStick", false))
+        {
+            AnyControlChanged = true;
+        }
+        if (UpdateGamepadAxisControl("Gamepad/LeftStickX", GamepadAxis.LeftStickX))
+        {
+            AnyControlChanged = true;
+        }
+        if (UpdateGamepadAxisControl("Gamepad/LeftStickY", GamepadAxis.LeftStickY))
+        {
+            AnyControlChanged = true;
+        }
+        if (UpdateGamepadAxisControl("Gamepad/RightStickX", GamepadAxis.RightStickX))
+        {
+            AnyControlChanged = true;
+        }
+        if (UpdateGamepadAxisControl("Gamepad/RightStickY", GamepadAxis.RightStickY))
+        {
+            AnyControlChanged = true;
+        }
+        if (UpdateGamepadAxisControl("Gamepad/LeftTrigger", GamepadAxis.LeftTrigger))
+        {
+            AnyControlChanged = true;
+        }
+        if (UpdateGamepadAxisControl("Gamepad/RightTrigger", GamepadAxis.RightTrigger))
+        {
+            AnyControlChanged = true;
+        }
+
+        if (AnySlotChanged || AnyControlChanged)
+        {
+            _stateRevision++;
+        }
+    }
+
+    private static GamepadState NormalizeGamepadState(GamepadState State)
+    {
+        if (!State.Connected)
+        {
+            return GamepadState.Disconnected(State.UserIndex);
+        }
+        return new GamepadState(
+            State.UserIndex,
+            true,
+            State.PacketNumber,
+            State.ButtonsMask & 0x3FFFu,
+            ClampAxis(State.LeftStickX),
+            ClampAxis(State.LeftStickY),
+            ClampAxis(State.RightStickX),
+            ClampAxis(State.RightStickY),
+            ClampTrigger(State.LeftTrigger),
+            ClampTrigger(State.RightTrigger));
+    }
+
+    private static float ClampAxis(float Value)
+    {
+        if (!float.IsFinite(Value))
+        {
+            return 0f;
+        }
+        return Math.Clamp(Value, -1f, 1f);
+    }
+
+    private static float ClampTrigger(float Value)
+    {
+        if (!float.IsFinite(Value))
+        {
+            return 0f;
+        }
+        return Math.Clamp(Value, 0f, 1f);
+    }
+
+    private bool UpdateGamepadStickControl(string ControlName, bool LeftStick)
+    {
+        InputActionValue NextValue = default;
+        var SourceSlot = 0;
+        for (var SlotIndex = 0; SlotIndex < MaxGamepadSlotCount; SlotIndex++)
+        {
+            var Slot = GamepadSlots[SlotIndex];
+            if (!Slot.Connected)
+            {
+                continue;
+            }
+            var X = LeftStick ? Slot.LeftStickX : Slot.RightStickX;
+            var Y = LeftStick ? Slot.LeftStickY : Slot.RightStickY;
+            var Candidate = new InputActionValue(X, Y);
+            if (!Candidate.IsZero)
+            {
+                NextValue = Candidate;
+                SourceSlot = SlotIndex;
+                break;
+            }
+        }
+        return ApplyGamepadControlValue(ControlName, NextValue, $"gamepad:{SourceSlot}");
+    }
+
+    private bool UpdateGamepadAxisControl(string ControlName, GamepadAxis Axis)
+    {
+        InputActionValue NextValue = default;
+        var SourceSlot = 0;
+        for (var SlotIndex = 0; SlotIndex < MaxGamepadSlotCount; SlotIndex++)
+        {
+            var Slot = GamepadSlots[SlotIndex];
+            if (!Slot.Connected)
+            {
+                continue;
+            }
+            var Value = Slot.GetAxis(Axis);
+            var Candidate = new InputActionValue(Value);
+            if (!Candidate.IsZero)
+            {
+                NextValue = Candidate;
+                SourceSlot = SlotIndex;
+                break;
+            }
+        }
+        return ApplyGamepadControlValue(ControlName, NextValue, $"gamepad:{SourceSlot}");
+    }
+
+    private bool ApplyGamepadControlValue(string ControlName, InputActionValue NextValue,
+        string DeviceId)
+    {
+        var HadPrevious = _controls.TryGetValue(ControlName, out var PreviousValue);
+        if (!HadPrevious && NextValue.IsZero)
+        {
+            return false;
+        }
+        if (HadPrevious && PreviousValue == NextValue)
+        {
+            return false;
+        }
+        _controls[ControlName] = NextValue;
+        if (NextValue.IsZero)
+        {
+            _uiSuppressedControls.Remove(ControlName);
+            _gameSuppressedControls.Remove(ControlName);
+            _capturedControls.Remove(ControlName);
+        }
+        _ = EvaluateAll(ControlName, InputDeviceKind.Gamepad, true, DeviceId);
+        return true;
+    }
 
     /// <summary>Replaces the bindings of one active mapping context, for example to apply
     /// engine-owned shortcut settings. Validated atomically; invalid input changes nothing.</summary>
@@ -406,6 +800,10 @@ internal sealed class InputRuntimeService : IInputRuntime
             _uiSuppressedControls.Clear();
             _gameSuppressedControls.Clear();
             _capturedControls.Clear();
+            if (kind == NativeInputEventKind.FocusLost || CurrentCursorMode == CursorMode.Locked)
+            {
+                CurrentCursorMode = CursorMode.Normal;
+            }
             _stateRevision++;
             return EvaluateAll("Window/Focus", InputDeviceKind.Keyboard);
         }
@@ -497,6 +895,7 @@ internal sealed class InputRuntimeService : IInputRuntime
         CheckThread();
         if (!float.IsFinite(deltaSeconds) || deltaSeconds < 0)
             throw new ArgumentOutOfRangeException(nameof(deltaSeconds));
+        PollNativeBridge();
         _frameId++;
         _stateRevision++;
         foreach (var context in ActiveContexts().ToArray())
@@ -510,8 +909,43 @@ internal sealed class InputRuntimeService : IInputRuntime
                     !_actionsById[actionId].Continuous) continue;
                 var source = _sources[key];
                 _ = Dispatch(context, _actionsById[actionId], InputActionPhase.Performed,
-                    value, source.Device, source.Control);
+                    value, source.Device, source.Control, source.DeviceId);
             }
+        }
+    }
+
+    private void PollNativeBridge()
+    {
+        if (NativeBridge is null)
+        {
+            return;
+        }
+        if (NativeBridge.IsCursorApiAvailable)
+        {
+            var NativeCursor = NativeBridge.GetCursorMode();
+            if (NativeCursor != CurrentCursorMode)
+            {
+                CurrentCursorMode = NativeCursor;
+                _stateRevision++;
+            }
+        }
+        if (NativeBridge.IsWindowApiAvailable)
+        {
+            var NativeWindow = NativeBridge.GetWindowMode();
+            if (NativeWindow != CurrentWindowMode)
+            {
+                CurrentWindowMode = NativeWindow;
+                _stateRevision++;
+            }
+        }
+        if (NativeBridge.IsGamepadApiAvailable)
+        {
+            for (var Index = 0; Index < MaxGamepadSlotCount; Index++)
+            {
+                var ReadOk = NativeBridge.TryGetGamepadState(Index, out var State);
+                PollBuffer[Index] = ReadOk ? State : GamepadState.Disconnected(Index);
+            }
+            UpdateGamepads(PollBuffer);
         }
     }
 
@@ -529,7 +963,22 @@ internal sealed class InputRuntimeService : IInputRuntime
                 ["hostId"] = CaptureHost,
                 ["active"] = GameplayCaptured,
             },
+            ["cursorMode"] = CurrentCursorMode.ToString(),
+            ["windowMode"] = CurrentWindowMode.ToString(),
             ["pointer"] = new JsonObject { ["x"] = _pointerX, ["y"] = _pointerY },
+            ["gamepads"] = new JsonArray(GamepadSlots.Select(Slot => (JsonNode?)new JsonObject
+            {
+                ["userIndex"] = Slot.UserIndex,
+                ["connected"] = Slot.Connected,
+                ["packetNumber"] = Slot.PacketNumber,
+                ["buttons"] = Slot.ButtonsMask,
+                ["leftStickX"] = Slot.LeftStickX,
+                ["leftStickY"] = Slot.LeftStickY,
+                ["rightStickX"] = Slot.RightStickX,
+                ["rightStickY"] = Slot.RightStickY,
+                ["leftTrigger"] = Slot.LeftTrigger,
+                ["rightTrigger"] = Slot.RightTrigger,
+            }).ToArray()),
             ["actions"] = JsonSerializer.SerializeToNode(_actions, SnapshotJsonOptions),
             ["contexts"] = new JsonArray(_contexts.Select(context => (JsonNode?)new JsonObject
             {
@@ -561,10 +1010,11 @@ internal sealed class InputRuntimeService : IInputRuntime
     }
 
     private bool EvaluateAll(string sourceControl, InputDeviceKind device,
-        bool captureOnHandled = false)
+        bool captureOnHandled = false, string? deviceId = null)
     {
         if (_evaluating) return false;
         _evaluating = true;
+        var ResolvedDeviceId = deviceId ?? DefaultDeviceId(device);
         try
         {
         var handled = false;
@@ -589,18 +1039,18 @@ internal sealed class InputRuntimeService : IInputRuntime
                 _values[key] = after;
                 if (before.IsZero && !after.IsZero)
                 {
-                    _sources[key] = (device, sourceControl, _lastHostId);
+                    _sources[key] = (device, sourceControl, _lastHostId, ResolvedDeviceId);
                     actionHandled |= Dispatch(context, action, InputActionPhase.Started,
-                        after, device, sourceControl);
+                        after, device, sourceControl, ResolvedDeviceId);
                     actionHandled |= Dispatch(context, action, InputActionPhase.Performed,
-                        after, device, sourceControl);
+                        after, device, sourceControl, ResolvedDeviceId);
                 }
                 else if (!before.IsZero && after.IsZero)
                     actionHandled |= Dispatch(context, action, InputActionPhase.Canceled,
-                        after, device, sourceControl);
+                        after, device, sourceControl, ResolvedDeviceId);
                 else if (!after.IsZero && before != after)
                     actionHandled |= Dispatch(context, action, InputActionPhase.Performed,
-                        after, device, sourceControl);
+                        after, device, sourceControl, ResolvedDeviceId);
                 handled |= actionHandled;
                 if (actionHandled && captureOnHandled && !after.IsZero)
                 {
@@ -645,7 +1095,8 @@ internal sealed class InputRuntimeService : IInputRuntime
             if (!_controls.TryGetValue(binding.Control, out var value)) continue;
             if (action.ValueType == InputActionValueType.Axis2D)
             {
-                if (binding.Control is "Mouse/Delta" or "Mouse/Wheel" or "Mouse/Position")
+                if (binding.Control is "Mouse/Delta" or "Mouse/Wheel" or "Mouse/Position" or
+                    "Gamepad/LeftStick" or "Gamepad/RightStick")
                 {
                     x += value.X * binding.ScaleX;
                     y += value.Y * binding.ScaleY;
@@ -668,13 +1119,22 @@ internal sealed class InputRuntimeService : IInputRuntime
 
     private bool Dispatch(InputMappingContextDefinition context,
         InputActionDefinition action, InputActionPhase phase, InputActionValue value,
-        InputDeviceKind device, string control)
+        InputDeviceKind device, string control, string? deviceId = null)
     {
-        if (_sources.TryGetValue((context.Id, action.Id), out var origin))
-        { device = origin.Device; control = origin.Control; }
+        var ResolvedDeviceId = deviceId ?? DefaultDeviceId(device);
+        var HasOrigin = _sources.TryGetValue((context.Id, action.Id), out var origin);
+        if (HasOrigin)
+        {
+            device = origin.Device;
+            control = origin.Control;
+            if (!string.IsNullOrEmpty(origin.DeviceId))
+            {
+                ResolvedDeviceId = origin.DeviceId;
+            }
+        }
         var input = new InputActionEvent(_frameId, ++_sequence, origin.Host ?? _lastHostId, context.Id,
             action.Id, context.Route, phase, value, device,
-            device == InputDeviceKind.Mouse ? "mouse:0" : "keyboard:0", control);
+            ResolvedDeviceId, control);
         _recentEvents.Enqueue(input);
         while (_recentEvents.Count > RecentEventLimit) _recentEvents.Dequeue();
         _stateRevision++;
@@ -935,6 +1395,16 @@ internal sealed class InputRuntimeService : IInputRuntime
             0x28 => "Keyboard/Down",
             0x2E => "Keyboard/Delete",
             _ => $"Keyboard/VK{key:X2}",
+        };
+    }
+
+    private static string DefaultDeviceId(InputDeviceKind Device)
+    {
+        return Device switch
+        {
+            InputDeviceKind.Mouse => "mouse:0",
+            InputDeviceKind.Gamepad => "gamepad:0",
+            _ => "keyboard:0",
         };
     }
 

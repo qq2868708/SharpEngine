@@ -19,6 +19,8 @@
 #include "UI/GameUiShell.h"
 #include "UI/NativeUiCanvas.h"
 #include "UI/UiFontAtlas.h"
+#include "Platform/Windows/Input/XInputGamepad.h"
+#include "Platform/Windows/Window/BorderlessFullscreen.h"
 #include "Platform/Windows/Window/GameplayInputCapture.h"
 
 namespace
@@ -65,13 +67,64 @@ namespace
     POINT LastPointer{};
     bool PointerKnown{};
     SharpEngine::Windows::GameplayInputCapture GameplayCapture;
-    bool CaptureRequested = false;
+    SharpEngine::Windows::XInputGamepad GGamepad;
+    SharpEngine::Windows::BorderlessFullscreenController GFullscreen;
+    SharpEngine::Windows::CursorMode RequestedCursorMode = SharpEngine::Windows::CursorMode::Normal;
     uint8_t __cdecl SetGameplayCapture(uint8_t Enabled)
     {
-        CaptureRequested = Enabled != 0;
+        RequestedCursorMode = Enabled != 0
+            ? SharpEngine::Windows::CursorMode::Locked
+            : SharpEngine::Windows::CursorMode::Normal;
         return Window ? 1 : 0;
     }
     uint8_t __cdecl GetGameplayCapture() { return GameplayCapture.IsActive() ? 1 : 0; }
+    uint8_t __cdecl GetGamepadState(uint32_t UserIndex, NativeGamepadState* OutState)
+    {
+        if (OutState == nullptr)
+        {
+            return 0;
+        }
+        return GGamepad.GetState(UserIndex, *OutState) ? 1 : 0;
+    }
+    uint8_t __cdecl SetGamepadVibration(uint32_t UserIndex, float LeftMotor, float RightMotor)
+    {
+        return GGamepad.SetVibration(UserIndex, LeftMotor, RightMotor) ? 1 : 0;
+    }
+    uint8_t __cdecl SetCursorMode(uint32_t Mode)
+    {
+        if (Mode > 2u || Window == nullptr)
+        {
+            return 0;
+        }
+        const auto TargetMode = static_cast<SharpEngine::Windows::CursorMode>(Mode);
+        RequestedCursorMode = TargetMode;
+        const auto CurrentMode = GameplayCapture.GetCursorMode();
+        if (CurrentMode != SharpEngine::Windows::CursorMode::Locked &&
+            TargetMode != SharpEngine::Windows::CursorMode::Locked)
+        {
+            RECT Bounds{};
+            GetClientRect(Window, &Bounds);
+            MapWindowPoints(Window, nullptr, reinterpret_cast<POINT*>(&Bounds), 2);
+            return GameplayCapture.SetCursorMode(Window, Bounds, TargetMode) ? 1 : 0;
+        }
+        return 1;
+    }
+    uint32_t __cdecl GetCursorMode()
+    {
+        return static_cast<uint32_t>(GameplayCapture.GetCursorMode());
+    }
+    uint8_t __cdecl SetWindowMode(uint32_t Mode)
+    {
+        if (Mode > 1u || Window == nullptr)
+        {
+            return 0;
+        }
+        return GFullscreen.SetMode(Window, static_cast<SharpEngine::Windows::WindowMode>(Mode)) ? 1 : 0;
+    }
+    uint32_t __cdecl GetWindowMode()
+    {
+        return static_cast<uint32_t>(GFullscreen.GetMode());
+    }
     std::vector<UiSceneVertex> Triangles, Lines;
     GpuSceneFrameStorage GpuScene;
     uint8_t __cdecl Viewport(float* x, float* y, float* w, float* h)
@@ -241,14 +294,31 @@ namespace
             RECT Bounds{};
             GetClientRect(Window, &Bounds);
             MapWindowPoints(Window, nullptr, reinterpret_cast<POINT*>(&Bounds), 2);
-            if (CaptureRequested && !GameplayCapture.IsActive())
+            const auto CurrentMode = GameplayCapture.GetCursorMode();
+            if (RequestedCursorMode == SharpEngine::Windows::CursorMode::Locked &&
+                !GameplayCapture.IsActive())
             {
-                CaptureRequested = GameplayCapture.Acquire(Window, Bounds);
+                if (!GameplayCapture.SetCursorMode(Window, Bounds, SharpEngine::Windows::CursorMode::Locked))
+                {
+                    RequestedCursorMode = SharpEngine::Windows::CursorMode::Normal;
+                }
             }
-            else if (!CaptureRequested && GameplayCapture.IsActive())
+            else if (RequestedCursorMode == SharpEngine::Windows::CursorMode::Hidden &&
+                CurrentMode != SharpEngine::Windows::CursorMode::Hidden)
             {
+                const bool WasLocked = GameplayCapture.IsActive();
+                GameplayCapture.SetCursorMode(Window, Bounds, SharpEngine::Windows::CursorMode::Hidden);
+                if (WasLocked && Managed)
+                {
+                    Managed->InputEvent("game", 8, 0, 0, 0, 0, 0, 0, 0, 0, 0);
+                }
+            }
+            else if (RequestedCursorMode == SharpEngine::Windows::CursorMode::Normal &&
+                CurrentMode != SharpEngine::Windows::CursorMode::Normal)
+            {
+                const bool WasLocked = GameplayCapture.IsActive();
                 GameplayCapture.Release();
-                if (Managed)
+                if (WasLocked && Managed)
                 {
                     Managed->InputEvent("game", 8, 0, 0, 0, 0, 0, 0, 0, 0, 0);
                 }
@@ -287,6 +357,15 @@ namespace
     }
     LRESULT CALLBACK Procedure(HWND window, UINT message, WPARAM wp, LPARAM lp)
     {
+        LRESULT FullscreenResult = 0;
+        if (GFullscreen.HandleMessage(window, message, wp, lp, FullscreenResult))
+        {
+            return FullscreenResult;
+        }
+        if (message == WM_SETCURSOR && GameplayCapture.HandleSetCursor(window, lp))
+        {
+            return TRUE;
+        }
         const bool uiHandled = Ui && Ui->HandleMessage(message, wp, lp, GameplayCapture.IsActive());
         if (message == WM_CLOSE)
         {
@@ -296,6 +375,19 @@ namespace
         if (message == WM_ERASEBKGND)
         {
             return 1;
+        }
+        if (message == WM_ACTIVATE && LOWORD(wp) == WA_INACTIVE)
+        {
+            const bool WasLocked = GameplayCapture.IsActive();
+            if (GameplayCapture.HandleFocusLoss(window))
+            {
+                RequestedCursorMode = SharpEngine::Windows::CursorMode::Normal;
+                PointerKnown = false;
+                if (WasLocked && Managed)
+                {
+                    Managed->InputEvent("game", 8, 0, 0, 0, 0, 0, 0, 0, 0, 0);
+                }
+            }
         }
         if (Managed)
         {
@@ -394,8 +486,8 @@ namespace
             if (message == WM_KILLFOCUS)
             {
                 kind = 6;
-                CaptureRequested = false;
-                GameplayCapture.Release();
+                RequestedCursorMode = SharpEngine::Windows::CursorMode::Normal;
+                GameplayCapture.HandleFocusLoss(window);
                 PointerKnown = false;
             }
             if (message == WM_CAPTURECHANGED)
@@ -403,7 +495,7 @@ namespace
                 kind = 7;
                 if (GameplayCapture.IsActive() && reinterpret_cast<HWND>(lp) != window)
                 {
-                    CaptureRequested = false;
+                    RequestedCursorMode = SharpEngine::Windows::CursorMode::Normal;
                     GameplayCapture.Release();
                     kind = 8;
                 }
@@ -632,6 +724,12 @@ int wmain(int argc, wchar_t** argv)
     api.AudioGetStatus = AudioGetStatus;
     api.AudioSubmitSamples = AudioSubmitSamples;
     api.AudioClear = AudioClear;
+    api.GetGamepadState = GetGamepadState;
+    api.SetGamepadVibration = SetGamepadVibration;
+    api.SetCursorMode = SetCursorMode;
+    api.GetCursorMode = GetCursorMode;
+    api.SetWindowMode = SetWindowMode;
+    api.GetWindowMode = GetWindowMode;
     if (Ui)
     {
         Ui->SetPresentHandler(RenderGameFrame);
@@ -683,6 +781,7 @@ int wmain(int argc, wchar_t** argv)
         !managed.Start(Window, RenderWidth, RenderHeight, &api))
     {
         managed.Shutdown();
+        GGamepad.Shutdown();
         GAudio = nullptr;
         Audio.Shutdown();
         Ui = nullptr;
@@ -698,7 +797,9 @@ int wmain(int argc, wchar_t** argv)
     if (Window && !hidden)
     {
         ShowWindow(Window, SW_SHOW);
-        CaptureRequested = !renderOffscreen;
+        RequestedCursorMode = !renderOffscreen
+            ? SharpEngine::Windows::CursorMode::Locked
+            : SharpEngine::Windows::CursorMode::Normal;
     }
     auto last = std::chrono::steady_clock::now();
     uint32_t frames = 0;
@@ -758,10 +859,11 @@ int wmain(int argc, wchar_t** argv)
                                 std::to_string(stats.FramesSubmitted) + " triangles=" + std::to_string(stats.TriangleVertices) +
                                 " lines=" + std::to_string(stats.LineVertices) +
                                 " framebuffer=" + std::to_string(stats.HasFramebuffer));
-    CaptureRequested = false;
+    RequestedCursorMode = SharpEngine::Windows::CursorMode::Normal;
     GameplayCapture.Release();
     Managed = nullptr;
     managed.Shutdown();
+    GGamepad.Shutdown();
     GAudio = nullptr;
     Audio.Shutdown();
     Ui = nullptr;

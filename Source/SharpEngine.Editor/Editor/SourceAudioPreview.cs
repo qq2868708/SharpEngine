@@ -54,6 +54,10 @@ internal sealed class SourceAudioPreview : IDisposable
         {
             ReadWave();
         }
+        else if (Extension == ".ogg")
+        {
+            ReadOgg();
+        }
     }
 
     public void Play()
@@ -142,6 +146,16 @@ internal sealed class SourceAudioPreview : IDisposable
         SampleRate = Decoded.SampleRate;
         BitsPerSample = Decoded.BitsPerSample;
         Peaks = Decoded.ComputeWaveformPeaks(128);
+    }
+
+    private void ReadOgg()
+    {
+        var ComputedPeaks = AudioOggDecoder.ProbeWithWaveformPeaks(Path, out var Info, 128);
+        Duration = Info.DurationSeconds;
+        Channels = Info.Channels;
+        SampleRate = Info.SampleRate;
+        BitsPerSample = Info.BitsPerSample;
+        Peaks = ComputedPeaks;
     }
 
     private static string Send(string Command)

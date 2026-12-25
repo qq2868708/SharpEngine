@@ -17,6 +17,7 @@ public static class HostEntrypoint
     private static ProjectModuleHost? s_modules;
     private static ProjectCodeService? s_projectCode;
     private static InputRuntimeService? s_input;
+    private static NativeInputWindowBridge? InputWindowBridge;
     private static readonly List<IDisposable> s_inputHandlers = new();
 
     [UnmanagedCallersOnly]
@@ -41,6 +42,8 @@ public static class HostEntrypoint
                 Path.GetDirectoryName(typeof(HostEntrypoint).Assembly.Location)!);
             s_input = InputRuntimeService.Load(s_runtime.Assets ??
                 throw new InvalidOperationException("The asset registry is unavailable"));
+            InputWindowBridge = new NativeInputWindowBridge(NativeApi);
+            s_input.AttachNativeBridge(InputWindowBridge);
             s_runtime.AttachInputRuntime(s_input);
             RegisterEditorInput(s_runtime, s_input);
             var ModuleRoot = Path.GetDirectoryName(s_runtime.ProjectManifest ??
@@ -93,6 +96,8 @@ public static class HostEntrypoint
             s_engineModules?.Dispose();
             s_engineModules = null;
             DisposeInputHandlers();
+            s_input?.AttachNativeBridge(null);
+            InputWindowBridge = null;
             s_runtime?.AttachInputRuntime(null);
             s_input = null;
             s_runtime?.Shutdown();
@@ -138,6 +143,8 @@ public static class HostEntrypoint
             s_engineModules?.Dispose();
             s_engineModules = null;
             DisposeInputHandlers();
+            s_input?.AttachNativeBridge(null);
+            InputWindowBridge = null;
             s_runtime?.AttachInputRuntime(null);
             s_input = null;
             s_runtime?.Shutdown();
@@ -150,6 +157,7 @@ public static class HostEntrypoint
         {
             s_modules = null;
             s_input = null;
+            InputWindowBridge = null;
             s_runtime = null;
             SharpLog.Shutdown();
         }

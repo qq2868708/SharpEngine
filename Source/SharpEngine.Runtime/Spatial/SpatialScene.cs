@@ -1,5 +1,6 @@
 using System.Numerics;
 using System.Text.Json.Nodes;
+using SharpEngine.Assets;
 using SharpEngine.Components;
 using SharpEngine.Mathematics;
 
@@ -10,14 +11,16 @@ internal sealed class SpatialScene
 {
     internal readonly SceneData Data;
     internal readonly ComponentRegistry Registry;
+    internal readonly AssetRegistry? Assets;
     internal readonly Dictionary<string, Matrix4x4> Matrices = new(StringComparer.Ordinal);
     internal readonly Dictionary<string, EntityRecord> Entities;
     internal readonly HashSet<string> Active = new(StringComparer.Ordinal);
 
-    internal SpatialScene(SceneData Data, ComponentRegistry Registry)
+    internal SpatialScene(SceneData Data, ComponentRegistry Registry, AssetRegistry? Assets = null)
     {
         this.Data = Data;
         this.Registry = Registry;
+        this.Assets = Assets;
         Entities = Data.Entities.ToDictionary(Entity => Entity.EntityId, StringComparer.Ordinal);
         foreach (var Entity in Data.Entities)
         {

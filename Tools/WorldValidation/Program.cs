@@ -265,6 +265,8 @@ var SpotAwayFrame = WorldViewportRenderer.BuildFrame(LightingWorld(
     "{\"entityId\":\"sp\",\"name\":\"sp\",\"parentId\":null,\"activeSelf\":true,\"components\":[{\"componentId\":\"sp-transform\",\"typeId\":\"engine.transform\",\"schemaVersion\":1,\"enabled\":true,\"state\":{\"Position\":[0,0,2],\"Rotation\":[0,180,0],\"Scale\":[1,1,1]}},{\"componentId\":\"sp-light\",\"typeId\":\"engine.spot-light\",\"schemaVersion\":1,\"enabled\":true,\"state\":{\"Color\":[0,0.5,1,1],\"Intensity\":6,\"Range\":15,\"InnerConeAngle\":15,\"OuterConeAngle\":35}}]}"), lightingBounds);
 Check(IsBlack(SpotAwayFrame), "Spot Light aimed away from mesh contributes zero illumination");
 
+WorldTransitionSaveGameValidation.Run(sourceRoot, validationAssets, Check);
+
 Console.WriteLine($"[WorldValidation] PASS: {assertions} assertions; " +
     $"sample={frame.TriangleCount} triangles/{frame.LineCount} lines, " +
     $"near-clipped={clipped.TriangleCount} triangles; vertex ABI=28 bytes.");

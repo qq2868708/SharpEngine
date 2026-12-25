@@ -5,6 +5,7 @@ using System.Runtime.CompilerServices;
 using System.Collections.Concurrent;
 using System.Text.Json;
 using SharpEngine.Assets;
+using SharpEngine.Physics;
 using SharpEngine.Spatial;
 using SharpEngine.UI;
 
@@ -23,8 +24,11 @@ public static class WorldViewportRenderer
     {
         var frame = SceneRenderer.BuildFrame(world, bounds, assets, selectedEntityId);
         var Overlay = BuildOverlayFrame(world, bounds, selectedEntityId,
-            transformTool, DebugDraw, LiveNavigation);
-        return frame with { Lines = frame.Lines.Concat(Overlay.Lines).ToArray() };
+            transformTool, DebugDraw, LiveNavigation, assets);
+        return frame with
+        {
+            Lines = frame.Lines.Concat(Overlay.Lines).ToArray(),
+        };
     }
 
     public static WorldViewportFrame BuildPreviewFrame(WorldDocument World, UiRect Bounds,
@@ -32,7 +36,7 @@ public static class WorldViewportRenderer
         SceneDebugDrawOptions DebugDraw = default, NavigationSnapshot? LiveNavigation = null)
     {
         var Frame = SceneRenderer.BuildFrame(World, Bounds, Assets, ViewCamera: Camera);
-        var Overlay = BuildPreviewOverlayFrame(World, Bounds, Camera, DebugDraw, LiveNavigation);
+        var Overlay = BuildPreviewOverlayFrame(World, Bounds, Camera, DebugDraw, LiveNavigation, Assets);
         return Overlay.Lines.Length == 0 ? Frame : Frame with
         {
             Lines = Frame.Lines.Concat(Overlay.Lines).ToArray(),
@@ -41,7 +45,8 @@ public static class WorldViewportRenderer
 
     public static WorldViewportFrame BuildPreviewOverlayFrame(WorldDocument World,
         UiRect Bounds, Camera3D Camera,
-        SceneDebugDrawOptions DebugDraw = default, NavigationSnapshot? LiveNavigation = null)
+        SceneDebugDrawOptions DebugDraw = default, NavigationSnapshot? LiveNavigation = null,
+        AssetRegistry? Assets = null)
     {
         if (Bounds.Width <= 0 || Bounds.Height <= 0)
         {
@@ -54,7 +59,7 @@ public static class WorldViewportRenderer
             Camera.Right, Camera.Up, Camera.Forward, Bounds);
         if (DebugDraw.AnyEnabled)
         {
-            SceneDebugDrawer.AppendOverlayLines(Lines, World, Bounds, ViewProjection, DebugDraw, LiveNavigation);
+            SceneDebugDrawer.AppendOverlayLines(Lines, World, Bounds, ViewProjection, DebugDraw, LiveNavigation, Assets);
         }
         return new(Bounds, [], Lines.ToArray(), World.Entities.Count, World.MeshCount,
             "viewport-observer");
@@ -78,7 +83,8 @@ public static class WorldViewportRenderer
 
     public static WorldViewportFrame BuildOverlayFrame(WorldDocument world,
         UiRect bounds, string? selectedEntityId = null, string transformTool = "move",
-        SceneDebugDrawOptions DebugDraw = default, NavigationSnapshot? LiveNavigation = null)
+        SceneDebugDrawOptions DebugDraw = default, NavigationSnapshot? LiveNavigation = null,
+        AssetRegistry? Assets = null)
     {
         var camera = world.ActiveCamera;
         if (camera is null || bounds.Width <= 0 || bounds.Height <= 0)
@@ -99,7 +105,7 @@ public static class WorldViewportRenderer
             WorldDirection(world, camera, Vector3.UnitY), WorldDirection(world, camera, -Vector3.UnitZ), bounds);
         if (DebugDraw.AnyEnabled)
         {
-            SceneDebugDrawer.AppendOverlayLines(lines, world, bounds, viewProjection, DebugDraw, LiveNavigation);
+            SceneDebugDrawer.AppendOverlayLines(lines, world, bounds, viewProjection, DebugDraw, LiveNavigation, Assets);
         }
         return new(bounds, [], lines.ToArray(), world.Entities.Count,
             world.MeshCount, camera.Id);
@@ -107,7 +113,11 @@ public static class WorldViewportRenderer
     public static bool TryPick(WorldDocument world, UiRect bounds, float x, float y,
         out WorldEntity? entity, AssetRegistry? assets = null) =>
         SceneRenderer.TryPick(world, bounds, x, y, out entity, assets);
-    public static void InvalidateAssets(AssetRegistry assets) => SceneRenderer.InvalidateAssets(assets);
+    public static void InvalidateAssets(AssetRegistry assets)
+    {
+        SceneRenderer.InvalidateAssets(assets);
+        PhysicsMeshBvhCache.Invalidate(assets);
+    }
     public static bool TryPickTransformGizmo(WorldDocument World, UiRect Bounds,
         string? SelectedEntityId, float X, float Y, out TransformGizmoHandle Handle,
         string TransformTool = "move")

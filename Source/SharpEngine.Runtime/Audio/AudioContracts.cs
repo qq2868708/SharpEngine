@@ -67,7 +67,8 @@ public readonly record struct AudioRuntimeSnapshot(
     bool NativeOutputActive,
     bool Paused,
     AudioListenerPose Listener,
-    IReadOnlyList<AudioBusState> Buses);
+    IReadOnlyList<AudioBusState> Buses,
+    int StreamingVoiceCount = 0);
 
 /// <summary>Deterministic runtime audio mixing and playback contract.</summary>
 public interface IAudioRuntime : IDisposable

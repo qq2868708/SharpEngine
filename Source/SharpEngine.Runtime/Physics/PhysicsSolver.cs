@@ -27,6 +27,7 @@ internal static class PhysicsSolver
         public readonly float Friction;
         public readonly Vector3 PendingForce;
         public readonly Vector3 PendingTorque;
+        public readonly bool EnableCcd;
 
         public Vector3 Position;
         public Quaternion Orientation;
@@ -38,6 +39,7 @@ internal static class PhysicsSolver
         public bool IsSleeping;
         public float SleepTimer;
         public bool ForcesApplied;
+        public bool CcdHandled;
 
         public bool IsDynamic
         {
@@ -89,6 +91,7 @@ internal static class PhysicsSolver
             Friction = float.IsFinite(Source.Friction) && Source.Friction >= 0f ? Source.Friction : 0f;
             PendingForce = VectorMath.IsFinite(Source.PendingForce) ? Source.PendingForce : Vector3.Zero;
             PendingTorque = VectorMath.IsFinite(Source.PendingTorque) ? Source.PendingTorque : Vector3.Zero;
+            EnableCcd = Source.EnableCcd;
 
             if (EffectiveBodyType == RigidBodyType.Dynamic)
             {
@@ -393,6 +396,7 @@ internal static class PhysicsSolver
         }
 
         // Step 4: Broad-phase + Narrow-phase manifolds & triggers.
+        var LayerMatrix = Input.LayerMatrix ?? PhysicsLayerMatrix.CreateDefault();
         var Manifolds = new List<PhysicsManifold>();
         var Triggers = new List<PhysicsTriggerOutput>();
 
@@ -405,6 +409,15 @@ internal static class PhysicsSolver
             {
                 var ColliderB = Colliders[IndexB];
                 if (string.Equals(ColliderA.Input.EntityId, ColliderB.Input.EntityId, StringComparison.Ordinal))
+                {
+                    continue;
+                }
+
+                if (!LayerMatrix.CanCollide(
+                    ColliderA.Input.Layer,
+                    ColliderA.Input.CollisionMask,
+                    ColliderB.Input.Layer,
+                    ColliderB.Input.CollisionMask))
                 {
                     continue;
                 }
@@ -457,37 +470,28 @@ internal static class PhysicsSolver
             SolveVelocityIteration(Constraints);
         }
 
-        // Step 6: Semi-implicit integration for awake dynamic bodies.
+        // Step 5.5: Swept CCD substepping for fast dynamic bodies with EnableCcd.
+        var CcdContacts = new List<PhysicsContactOutput>();
+        RunCcdSubsteps(
+            ExplicitBodies,
+            BodyByEntity,
+            SolidCollidersByEntity,
+            Colliders,
+            LayerMatrix,
+            DeltaSeconds,
+            CcdContacts,
+            Triggers);
+
+        // Step 6: Semi-implicit integration for awake dynamic bodies not already integrated by CCD.
         for (var Index = 0; Index < ExplicitBodies.Count; Index++)
         {
             var Body = ExplicitBodies[Index];
-            if (!Body.IsDynamic || Body.IsSleeping)
+            if (!Body.IsDynamic || Body.IsSleeping || Body.CcdHandled)
             {
                 continue;
             }
 
-            Body.LinearVelocity *= Body.PositionMask;
-            Body.AngularVelocity *= Body.RotationMask;
-            Body.Position += Body.LinearVelocity * DeltaSeconds;
-
-            var AngularSpeedSq = Body.AngularVelocity.LengthSquared();
-            if (AngularSpeedSq > 1e-12f)
-            {
-                var AngularSpeed = MathF.Sqrt(AngularSpeedSq);
-                var Axis = Body.AngularVelocity / AngularSpeed;
-                var Angle = AngularSpeed * DeltaSeconds;
-                if (Angle > 1e-6f)
-                {
-                    var DeltaQ = Quaternion.CreateFromAxisAngle(Axis, Angle);
-                    var Composed = Quaternion.Concatenate(Body.Orientation, DeltaQ);
-                    var NormalizedOk = TryNormalizeQuaternion(Composed, out var Normalized);
-                    if (NormalizedOk)
-                    {
-                        Body.Orientation = Normalized;
-                        Body.OrientationChanged = true;
-                    }
-                }
-            }
+            IntegrateBodyPose(Body, DeltaSeconds);
         }
 
         // Step 7: Split-impulse positional penetration correction.
@@ -634,10 +638,323 @@ internal static class PhysicsSolver
                 TotalImpulse));
         }
 
+        for (var Index = 0; Index < CcdContacts.Count; Index++)
+        {
+            ContactOutputs.Add(CcdContacts[Index]);
+        }
+
         ContactOutputs.Sort((Left, Right) => Left.Pair.CompareTo(Right.Pair));
-        Triggers.Sort((Left, Right) => Left.Pair.CompareTo(Right.Pair));
+        Triggers = DeduplicateAndSortTriggers(Triggers);
 
         return new PhysicsStepOutput(BodyOutputs, ContactOutputs, Triggers, Diagnostics);
+    }
+
+    private static void IntegrateBodyPose(SolverBodyState Body, float StepDelta)
+    {
+        Body.LinearVelocity *= Body.PositionMask;
+        Body.AngularVelocity *= Body.RotationMask;
+        Body.Position += Body.LinearVelocity * StepDelta;
+
+        var AngularSpeedSq = Body.AngularVelocity.LengthSquared();
+        if (AngularSpeedSq > 1e-12f)
+        {
+            var AngularSpeed = MathF.Sqrt(AngularSpeedSq);
+            var Axis = Body.AngularVelocity / AngularSpeed;
+            var Angle = AngularSpeed * StepDelta;
+            if (Angle > 1e-6f)
+            {
+                var DeltaQ = Quaternion.CreateFromAxisAngle(Axis, Angle);
+                var Composed = Quaternion.Concatenate(Body.Orientation, DeltaQ);
+                var NormalizedOk = TryNormalizeQuaternion(Composed, out var Normalized);
+                if (NormalizedOk)
+                {
+                    Body.Orientation = Normalized;
+                    Body.OrientationChanged = true;
+                    Body.InvInertiaWorld = PhysicsShapes.ComputeWorldInverseInertia(
+                        Body.InvInertiaLocal,
+                        Body.Orientation,
+                        Body.RotationMask);
+                }
+            }
+        }
+    }
+
+    private static void RunCcdSubsteps(
+        List<SolverBodyState> ExplicitBodies,
+        Dictionary<string, SolverBodyState> BodyByEntity,
+        Dictionary<string, List<PhysicsColliderGeometry>> SolidCollidersByEntity,
+        List<PhysicsColliderGeometry> AllColliders,
+        PhysicsLayerMatrix LayerMatrix,
+        float DeltaSeconds,
+        List<PhysicsContactOutput> CcdContacts,
+        List<PhysicsTriggerOutput> Triggers)
+    {
+        Vector3 GetTargetLinearVelocity(string EntityId)
+        {
+            var Found = BodyByEntity.TryGetValue(EntityId, out var Target);
+            if (!Found || Target!.IsSleeping || Target.EffectiveBodyType == RigidBodyType.Static)
+            {
+                return Vector3.Zero;
+            }
+            return Target.LinearVelocity;
+        }
+
+        for (var BodyIndex = 0; BodyIndex < ExplicitBodies.Count; BodyIndex++)
+        {
+            var Body = ExplicitBodies[BodyIndex];
+            if (!Body.IsDynamic || Body.IsSleeping || !Body.EnableCcd)
+            {
+                continue;
+            }
+
+            var HasColliders = SolidCollidersByEntity.TryGetValue(Body.EntityId, out var InitialColliders);
+            if (!HasColliders || InitialColliders!.Count == 0)
+            {
+                continue;
+            }
+
+            var MinRadius = float.PositiveInfinity;
+            for (var Index = 0; Index < InitialColliders.Count; Index++)
+            {
+                var Radius = InitialColliders[Index].GetMinCharacteristicRadius();
+                if (Radius > 0f && Radius < MinRadius)
+                {
+                    MinRadius = Radius;
+                }
+            }
+
+            if (!float.IsFinite(MinRadius))
+            {
+                continue;
+            }
+
+            Body.LinearVelocity *= Body.PositionMask;
+            Body.AngularVelocity *= Body.RotationMask;
+            if (!PhysicsCcd.ShouldRunCcd(Body.EnableCcd, Body.LinearVelocity, DeltaSeconds, MinRadius))
+            {
+                continue;
+            }
+
+            var CurrentColliders = new List<PhysicsColliderGeometry>(InitialColliders);
+            var RemainingTime = DeltaSeconds;
+
+            for (var Substep = 0; Substep < PhysicsCcd.MaxSubsteps && RemainingTime > 1e-5f; Substep++)
+            {
+                var BodyDisplacement = Body.LinearVelocity * RemainingTime;
+                if (BodyDisplacement.LengthSquared() <= 1e-12f)
+                {
+                    IntegrateBodyPose(Body, RemainingTime);
+                    RemainingTime = 0f;
+                    break;
+                }
+
+                var HitFound = PhysicsCcd.TryFindEarliestHit(
+                    CurrentColliders,
+                    Body.Position,
+                    Body.Orientation,
+                    BodyDisplacement,
+                    Body.AngularVelocity,
+                    RemainingTime,
+                    AllColliders,
+                    LayerMatrix,
+                    GetTargetLinearVelocity,
+                    out var Hit);
+
+                var SweepFraction = HitFound ? Hit.OverlapT : 1.0f;
+                PhysicsCcd.CollectSweptTriggers(
+                    CurrentColliders,
+                    Body.Position,
+                    Body.Orientation,
+                    BodyDisplacement,
+                    Body.AngularVelocity,
+                    RemainingTime,
+                    SweepFraction,
+                    AllColliders,
+                    LayerMatrix,
+                    Triggers);
+
+                if (!HitFound)
+                {
+                    IntegrateBodyPose(Body, RemainingTime);
+                    RemainingTime = 0f;
+                    break;
+                }
+
+                var AdvanceTime = Hit.Toi * RemainingTime;
+                var OldPos = Body.Position;
+                var OldOri = Body.Orientation;
+                if (AdvanceTime > 0f)
+                {
+                    IntegrateBodyPose(Body, AdvanceTime);
+                }
+
+                var TargetBody = BodyByEntity[Hit.TargetCollider.Input.EntityId];
+                if (TargetBody.IsDynamic && TargetBody.IsSleeping)
+                {
+                    TargetBody.IsSleeping = false;
+                    TargetBody.SleepTimer = 0f;
+                }
+
+                var ContactOutput = SolveCcdImpactImpulse(Body, TargetBody, Hit.Manifold);
+                CcdContacts.Add(ContactOutput);
+
+                // Ensure clean separation if we started touching at t = 0 so the next substep can slide/rebound.
+                if (Hit.Toi <= 1e-4f && Hit.Manifold.MaxPenetration > 0f)
+                {
+                    Body.Position -= Hit.Manifold.Normal * (Hit.Manifold.MaxPenetration + 1e-4f) * Body.PositionMask;
+                }
+
+                var DeltaTranslation = Body.Position - OldPos;
+                var DeltaRotation = Quaternion.Concatenate(Quaternion.Inverse(OldOri), Body.Orientation);
+                for (var ColliderIndex = 0; ColliderIndex < CurrentColliders.Count; ColliderIndex++)
+                {
+                    CurrentColliders[ColliderIndex] = CurrentColliders[ColliderIndex].WithRigidDelta(
+                        OldPos,
+                        DeltaTranslation,
+                        DeltaRotation);
+                }
+
+                RemainingTime -= AdvanceTime;
+                if (Body.LinearVelocity.LengthSquared() <= 1e-10f)
+                {
+                    break;
+                }
+            }
+
+            Body.CcdHandled = true;
+        }
+    }
+
+    private static PhysicsContactOutput SolveCcdImpactImpulse(
+        SolverBodyState BodyA,
+        SolverBodyState BodyB,
+        PhysicsManifold Manifold)
+    {
+        var Normal = Manifold.Normal;
+        var RefAxis = MathF.Abs(Normal.X) < 0.57735f ? Vector3.UnitX : Vector3.UnitY;
+        var Tangent1 = Vector3.Normalize(Vector3.Cross(Normal, RefAxis));
+        var Tangent2 = Vector3.Cross(Normal, Tangent1);
+
+        var Restitution = MathF.Max(BodyA.Restitution, BodyB.Restitution);
+        var Friction = MathF.Sqrt(MathF.Max(0f, BodyA.Friction) * MathF.Max(0f, BodyB.Friction));
+
+        var ConstraintPoints = new ContactConstraintPoint[Manifold.Points.Length];
+        for (var PointIndex = 0; PointIndex < Manifold.Points.Length; PointIndex++)
+        {
+            var Contact = Manifold.Points[PointIndex];
+            var LeverA = Contact.Position - BodyA.Position;
+            var LeverB = Contact.Position - BodyB.Position;
+
+            var VelA = BodyA.LinearVelocity + Vector3.Cross(BodyA.AngularVelocity, LeverA);
+            var VelB = BodyB.LinearVelocity + Vector3.Cross(BodyB.AngularVelocity, LeverB);
+            var RelVel0 = VelB - VelA;
+            var Vn0 = Vector3.Dot(RelVel0, Normal);
+
+            var RestitutionBias = -Vn0 > PhysicsSettings.RestitutionVelocityThreshold
+                ? -Restitution * Vn0
+                : 0f;
+
+            var NormalMass = ComputeEffectiveMass(BodyA, BodyB, LeverA, LeverB, Normal);
+            var Tangent1Mass = ComputeEffectiveMass(BodyA, BodyB, LeverA, LeverB, Tangent1);
+            var Tangent2Mass = ComputeEffectiveMass(BodyA, BodyB, LeverA, LeverB, Tangent2);
+
+            ConstraintPoints[PointIndex] = new ContactConstraintPoint(
+                Contact.Position,
+                Contact.Penetration,
+                LeverA,
+                LeverB,
+                NormalMass,
+                Tangent1Mass,
+                Tangent2Mass,
+                RestitutionBias,
+                RelVel0);
+        }
+
+        var SingleList = new List<ManifoldConstraint>(1)
+        {
+            new ManifoldConstraint(
+                Manifold,
+                BodyA,
+                BodyB,
+                Normal,
+                Tangent1,
+                Tangent2,
+                Friction,
+                true,
+                ConstraintPoints),
+        };
+
+        for (var Iteration = 0; Iteration < PhysicsSettings.SolverVelocityIterations; Iteration++)
+        {
+            SolveVelocityIteration(SingleList);
+        }
+
+        var TotalImpulse = 0f;
+        var WeightedPosition = Vector3.Zero;
+        var ArithmeticPosition = Vector3.Zero;
+        var DeepestIndex = 0;
+        var DeepestPenetration = -1f;
+
+        for (var PointIndex = 0; PointIndex < ConstraintPoints.Length; PointIndex++)
+        {
+            var Point = ConstraintPoints[PointIndex];
+            TotalImpulse += Point.AccNormal;
+            WeightedPosition += Point.Position * Point.AccNormal;
+            ArithmeticPosition += Point.Position;
+            if (Point.Penetration > DeepestPenetration)
+            {
+                DeepestPenetration = Point.Penetration;
+                DeepestIndex = PointIndex;
+            }
+        }
+
+        var RepresentativePosition = TotalImpulse > 1e-8f
+            ? WeightedPosition / TotalImpulse
+            : ArithmeticPosition / MathF.Max(1, ConstraintPoints.Length);
+        var RepresentativeRelVel = ConstraintPoints[DeepestIndex].PreSolveRelativeVelocity;
+
+        var CanonicalPair = PhysicsPairKey.Create(Manifold.ColliderA.Input.ColliderId, Manifold.ColliderB.Input.ColliderId);
+        var SameOrder = string.Equals(CanonicalPair.ColliderIdA, Manifold.ColliderA.Input.ColliderId, StringComparison.Ordinal);
+        if (SameOrder)
+        {
+            return new PhysicsContactOutput(
+                CanonicalPair,
+                BodyA.EntityId,
+                BodyB.EntityId,
+                RepresentativePosition,
+                Normal,
+                Manifold.MaxPenetration,
+                RepresentativeRelVel,
+                TotalImpulse);
+        }
+
+        return new PhysicsContactOutput(
+            CanonicalPair,
+            BodyB.EntityId,
+            BodyA.EntityId,
+            RepresentativePosition,
+            -Normal,
+            Manifold.MaxPenetration,
+            -RepresentativeRelVel,
+            TotalImpulse);
+    }
+
+    private static List<PhysicsTriggerOutput> DeduplicateAndSortTriggers(List<PhysicsTriggerOutput> Triggers)
+    {
+        if (Triggers.Count <= 1)
+        {
+            return Triggers;
+        }
+        Triggers.Sort((Left, Right) => Left.Pair.CompareTo(Right.Pair));
+        var Deduplicated = new List<PhysicsTriggerOutput>(Triggers.Count);
+        for (var Index = 0; Index < Triggers.Count; Index++)
+        {
+            if (Deduplicated.Count == 0 || Deduplicated[Deduplicated.Count - 1].Pair != Triggers[Index].Pair)
+            {
+                Deduplicated.Add(Triggers[Index]);
+            }
+        }
+        return Deduplicated;
     }
 
     private static void PropagateContactWake(

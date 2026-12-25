@@ -15,7 +15,7 @@ var cycleRegistry = ComponentRegistry.CreateBuiltin();
 cycleRegistry.Register(new("test.a", 1, typeof(Other), "", false, [typeof(Fault)], [], () => new Other(), _ => new()), "test", "test");
 cycleRegistry.Register(new("test.b", 1, typeof(Fault), "", false, [typeof(Other)], [], () => new Fault(), _ => new()), "test", "test");
 Reject(() => cycleRegistry.ValidateRegistrations(), "dependency cycles rejected before instantiation");
-Check(registry.Types.Count == 29, "built-in and generated project descriptors register");
+Check(registry.Types.Count == 30, "built-in and generated project descriptors register");
 var SkyLightType = registry.Get(typeof(SkyLightComponent));
 var SkyLightDefaults = SkyLightType.CreateDefaultState(registry);
 Check(SkyLightType.SchemaVersion == 2 &&
@@ -153,6 +153,53 @@ Check(MigratedDirComp.SchemaVersion == 2 &&
     Math.Abs(MigratedDirComp.State["ShadowBias"]!.GetValue<float>() - 0.0015f) < 0.00001f &&
     Math.Abs(MigratedDirComp.State["ShadowNormalBias"]!.GetValue<float>() - 0.02f) < 0.00001f,
     "Directional Light v1 migrates cleanly to v2 with default shadow settings");
+
+var LegacyPhysicsCollidersJson = "{\"schemaVersion\":3,\"kind\":\"world\",\"worldId\":\"phys-mig\",\"name\":\"PhysMig\",\"activeCameraId\":null,\"entities\":[{\"entityId\":\"e1\",\"name\":\"E1\",\"parentId\":null,\"activeSelf\":true,\"components\":[{\"componentId\":\"t1\",\"typeId\":\"engine.transform\",\"schemaVersion\":1,\"enabled\":true,\"state\":{\"Position\":[0,0,0],\"Rotation\":[0,0,0],\"Scale\":[1,1,1]}},{\"componentId\":\"box1\",\"typeId\":\"engine.box-collider\",\"schemaVersion\":1,\"enabled\":true,\"state\":{\"Center\":[0,0,0],\"Layer\":2,\"IsTrigger\":false,\"BlocksNavigation\":true,\"Size\":[2,2,2]}},{\"componentId\":\"sph1\",\"typeId\":\"engine.sphere-collider\",\"schemaVersion\":1,\"enabled\":true,\"state\":{\"Center\":[0,0,0],\"Layer\":3,\"IsTrigger\":true,\"BlocksNavigation\":false,\"Radius\":0.75}},{\"componentId\":\"cap1\",\"typeId\":\"engine.capsule-collider\",\"schemaVersion\":1,\"enabled\":true,\"state\":{\"Center\":[0,1,0],\"Layer\":4,\"IsTrigger\":false,\"BlocksNavigation\":true,\"Radius\":0.5,\"Height\":2}},{\"componentId\":\"rb1\",\"typeId\":\"engine.rigid-body\",\"schemaVersion\":1,\"enabled\":true,\"state\":{\"BodyType\":\"Dynamic\",\"Mass\":2,\"LinearDamping\":0.1,\"AngularDamping\":0.2,\"GravityScale\":1,\"UseGravity\":true,\"Restitution\":0.3,\"Friction\":0.5,\"FreezePositionX\":false,\"FreezePositionY\":false,\"FreezePositionZ\":false,\"FreezeRotationX\":false,\"FreezeRotationY\":false,\"FreezeRotationZ\":false}}]}]}";
+var MigratedPhysicsScene = SceneData.Parse(LegacyPhysicsCollidersJson, registry);
+var MigratedBox = MigratedPhysicsScene.Entities.Single().Components.Single(C => C.TypeId == "engine.box-collider");
+var MigratedSphere = MigratedPhysicsScene.Entities.Single().Components.Single(C => C.TypeId == "engine.sphere-collider");
+var MigratedCapsule = MigratedPhysicsScene.Entities.Single().Components.Single(C => C.TypeId == "engine.capsule-collider");
+var MigratedRb = MigratedPhysicsScene.Entities.Single().Components.Single(C => C.TypeId == "engine.rigid-body");
+Check(MigratedBox.SchemaVersion == 2 && MigratedBox.State["CollisionMask"]!.GetValue<uint>() == uint.MaxValue &&
+    MigratedSphere.SchemaVersion == 2 && MigratedSphere.State["CollisionMask"]!.GetValue<uint>() == uint.MaxValue &&
+    MigratedCapsule.SchemaVersion == 2 && MigratedCapsule.State["CollisionMask"]!.GetValue<uint>() == uint.MaxValue &&
+    MigratedRb.SchemaVersion == 2 && !MigratedRb.State["EnableCcd"]!.GetValue<bool>(),
+    "Box/Sphere/Capsule colliders and RigidBody v1 migrate cleanly to v2");
+var IncompleteBoxV1Json = "{\"schemaVersion\":3,\"kind\":\"world\",\"worldId\":\"box-mig-bad\",\"name\":\"BoxMigBad\",\"activeCameraId\":null,\"entities\":[{\"entityId\":\"e1\",\"name\":\"E1\",\"parentId\":null,\"activeSelf\":true,\"components\":[{\"componentId\":\"t1\",\"typeId\":\"engine.transform\",\"schemaVersion\":1,\"enabled\":true,\"state\":{\"Position\":[0,0,0],\"Rotation\":[0,0,0],\"Scale\":[1,1,1]}},{\"componentId\":\"box1\",\"typeId\":\"engine.box-collider\",\"schemaVersion\":1,\"enabled\":true,\"state\":{\"Center\":[0,0,0],\"Layer\":0,\"IsTrigger\":false,\"BlocksNavigation\":true}}]}]}";
+Reject(() => SceneData.Parse(IncompleteBoxV1Json, registry), "BoxCollider v1 migration rejects incomplete v1 state");
+var IncompleteRbV1Json = "{\"schemaVersion\":3,\"kind\":\"world\",\"worldId\":\"rb-mig-bad\",\"name\":\"RbMigBad\",\"activeCameraId\":null,\"entities\":[{\"entityId\":\"e1\",\"name\":\"E1\",\"parentId\":null,\"activeSelf\":true,\"components\":[{\"componentId\":\"t1\",\"typeId\":\"engine.transform\",\"schemaVersion\":1,\"enabled\":true,\"state\":{\"Position\":[0,0,0],\"Rotation\":[0,0,0],\"Scale\":[1,1,1]}},{\"componentId\":\"rb1\",\"typeId\":\"engine.rigid-body\",\"schemaVersion\":1,\"enabled\":true,\"state\":{\"BodyType\":\"Dynamic\",\"Mass\":1}}]}]}";
+Reject(() => SceneData.Parse(IncompleteRbV1Json, registry), "RigidBody v1 migration rejects incomplete v1 state");
+
+var MeshColliderType = registry.Get(typeof(MeshColliderComponent));
+var MeshColliderDefaults = MeshColliderType.CreateDefaultState(registry);
+Check(MeshColliderType.TypeId == "engine.mesh-collider" &&
+    MeshColliderType.SchemaVersion == 1 &&
+    MeshColliderType.MenuPath == "Collision/Mesh" &&
+    MeshColliderDefaults["Mesh"] is null &&
+    !MeshColliderDefaults["DoubleSided"]!.GetValue<bool>() &&
+    MeshColliderDefaults["CollisionMask"]!.GetValue<uint>() == uint.MaxValue,
+    "MeshCollider schema v1 registers with expected defaults");
+var MeshColliderScene = new SceneData
+{
+    Name = "MeshCollider",
+};
+var MeshColliderEnt = MeshColliderScene.CreateEntity(registry, "MeshEnt");
+var MeshColliderRec = MeshColliderScene.AddComponent(registry, MeshColliderEnt.EntityId, MeshColliderType.TypeId).Last();
+MeshColliderRec.State["Mesh"] = "engine://meshes/cube";
+MeshColliderRec.State["DoubleSided"] = true;
+MeshColliderRec.State["CollisionMask"] = 0x0Fu;
+MeshColliderScene.Validate(registry);
+var MeshColliderSerialized = MeshColliderScene.Serialize();
+Check(SceneData.Parse(MeshColliderSerialized, registry).Serialize() == MeshColliderSerialized,
+    "MeshCollider non-default state round trips deterministically");
+using (var MeshColliderRuntime = new RuntimeWorld(MeshColliderScene, registry))
+{
+    var LiveMeshCollider = (MeshColliderComponent)MeshColliderRuntime.FindComponent(MeshColliderRec.ComponentId)!;
+    Check(LiveMeshCollider.Mesh.Id == "engine://meshes/cube" &&
+        LiveMeshCollider.DoubleSided &&
+        LiveMeshCollider.CollisionMask == 0x0Fu,
+        "Authoring MeshCollider state reconstructs in Runtime");
+}
 
 var PointLightType = registry.Get(typeof(PointLightComponent));
 var PointDefaults = PointLightType.CreateDefaultState(registry);

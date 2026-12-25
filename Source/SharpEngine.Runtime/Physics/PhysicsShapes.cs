@@ -8,6 +8,7 @@ internal enum PhysicsShapeKind
     Box = 0,
     Sphere = 1,
     Capsule = 2,
+    Mesh = 3,
 }
 
 internal readonly struct SymmetricMatrix3x3
@@ -47,6 +48,7 @@ internal sealed class PhysicsColliderGeometry
     public readonly bool IsValid;
     public readonly bool UseGjkFallback;
     public readonly Matrix4x4 TransposeWorldMatrix;
+    public readonly Matrix4x4 InverseWorldMatrix;
     public readonly Vector3 WorldCenter;
     public readonly Vector3 AxisX;
     public readonly Vector3 AxisY;
@@ -61,6 +63,8 @@ internal sealed class PhysicsColliderGeometry
     public readonly Vector3 LocalHalfSize;
     public readonly float LocalRadius;
     public readonly float LocalHalfSegment;
+    public readonly PhysicsMeshBvh? MeshBvh;
+    public readonly bool DoubleSided;
 
     public PhysicsColliderGeometry(PhysicsColliderInput Input)
     {
@@ -81,6 +85,10 @@ internal sealed class PhysicsColliderGeometry
         {
             Kind = PhysicsShapeKind.Capsule;
         }
+        else if (Input.TypeId == "engine.mesh-collider")
+        {
+            Kind = PhysicsShapeKind.Mesh;
+        }
         else
         {
             IsValid = false;
@@ -94,10 +102,47 @@ internal sealed class PhysicsColliderGeometry
             return;
         }
 
-        var Invertible = TransformMath.TryInverse(Input.WorldMatrix, out _);
+        var Invertible = TransformMath.TryInverse(Input.WorldMatrix, out InverseWorldMatrix);
         if (!Invertible)
         {
             IsValid = false;
+            return;
+        }
+
+        if (Kind == PhysicsShapeKind.Mesh)
+        {
+            if (Input.MeshBvh is null || Input.MeshBvh.TriangleCount <= 0)
+            {
+                IsValid = false;
+                return;
+            }
+
+            MeshBvh = Input.MeshBvh;
+            DoubleSided = Input.DoubleSided;
+            TransposeWorldMatrix = Matrix4x4.Transpose(Input.WorldMatrix);
+            UseGjkFallback = false;
+
+            var LocalMin = MeshBvh.BoundsMin + Input.Center;
+            var LocalMax = MeshBvh.BoundsMax + Input.Center;
+            var LocalMid = (LocalMin + LocalMax) * 0.5f;
+            WorldCenter = Vector3.Transform(LocalMid, Input.WorldMatrix);
+
+            var WorldMin = new Vector3(float.PositiveInfinity, float.PositiveInfinity, float.PositiveInfinity);
+            var WorldMax = new Vector3(float.NegativeInfinity, float.NegativeInfinity, float.NegativeInfinity);
+            for (var Corner = 0; Corner < 8; Corner++)
+            {
+                var LocalCorner = new Vector3(
+                    (Corner & 1) != 0 ? LocalMax.X : LocalMin.X,
+                    (Corner & 2) != 0 ? LocalMax.Y : LocalMin.Y,
+                    (Corner & 4) != 0 ? LocalMax.Z : LocalMin.Z);
+                var WorldCorner = Vector3.Transform(LocalCorner, Input.WorldMatrix);
+                WorldMin = Vector3.Min(WorldMin, WorldCorner);
+                WorldMax = Vector3.Max(WorldMax, WorldCorner);
+            }
+
+            AabbMin = WorldMin;
+            AabbMax = WorldMax;
+            IsValid = VectorMath.IsFinite(WorldCenter) && VectorMath.IsFinite(AabbMin) && VectorMath.IsFinite(AabbMax);
             return;
         }
 
@@ -245,6 +290,58 @@ internal sealed class PhysicsColliderGeometry
         return HalfExtents.Z;
     }
 
+    public float GetMinCharacteristicRadius()
+    {
+        if (Kind == PhysicsShapeKind.Mesh)
+        {
+            return 0f;
+        }
+        if (!UseGjkFallback)
+        {
+            if (Kind == PhysicsShapeKind.Box)
+            {
+                return MathF.Min(HalfExtents.X, MathF.Min(HalfExtents.Y, HalfExtents.Z));
+            }
+            return WorldRadius;
+        }
+        var Extent = (AabbMax - AabbMin) * 0.5f;
+        return MathF.Min(Extent.X, MathF.Min(Extent.Y, Extent.Z));
+    }
+
+    public PhysicsColliderGeometry WithWorldTranslationOffset(Vector3 Delta)
+    {
+        var Shifted = Input.WorldMatrix;
+        Shifted.M41 += Delta.X;
+        Shifted.M42 += Delta.Y;
+        Shifted.M43 += Delta.Z;
+        var Updated = Input with
+        {
+            WorldMatrix = Shifted,
+        };
+        return new PhysicsColliderGeometry(Updated);
+    }
+
+    public PhysicsColliderGeometry WithRigidDelta(Vector3 PivotWorld, Vector3 DeltaTranslation, Quaternion DeltaRotation)
+    {
+        var HasRotation = MathF.Abs(DeltaRotation.X) > 1e-6f ||
+            MathF.Abs(DeltaRotation.Y) > 1e-6f ||
+            MathF.Abs(DeltaRotation.Z) > 1e-6f;
+        if (!HasRotation)
+        {
+            return WithWorldTranslationOffset(DeltaTranslation);
+        }
+
+        var MovedMatrix = Input.WorldMatrix *
+            Matrix4x4.CreateTranslation(-PivotWorld) *
+            Matrix4x4.CreateFromQuaternion(DeltaRotation) *
+            Matrix4x4.CreateTranslation(PivotWorld + DeltaTranslation);
+        var Updated = Input with
+        {
+            WorldMatrix = MovedMatrix,
+        };
+        return new PhysicsColliderGeometry(Updated);
+    }
+
     private static Vector3 NormalizeOrUnitX(Vector3 Value)
     {
         var LengthSquared = Value.LengthSquared();
@@ -351,6 +448,11 @@ internal static class PhysicsShapes
 
     private static float EstimateVolume(PhysicsColliderGeometry Collider)
     {
+        if (Collider.Kind == PhysicsShapeKind.Mesh)
+        {
+            var Extent = Collider.AabbMax - Collider.AabbMin;
+            return MathF.Max(Extent.X * Extent.Y * Extent.Z, 1e-6f);
+        }
         var Scale = ExtractAxisLengths(Collider.Input.WorldMatrix);
         if (Collider.Kind == PhysicsShapeKind.Box)
         {
@@ -376,6 +478,15 @@ internal static class PhysicsShapes
 
     private static Vector3 ComputeShapePrincipalInertia(PhysicsColliderGeometry Collider, float PartMass)
     {
+        if (Collider.Kind == PhysicsShapeKind.Mesh)
+        {
+            var Extent = Collider.AabbMax - Collider.AabbMin;
+            var Factor = PartMass / 12f;
+            return new Vector3(
+                Factor * (Extent.Y * Extent.Y + Extent.Z * Extent.Z),
+                Factor * (Extent.X * Extent.X + Extent.Z * Extent.Z),
+                Factor * (Extent.X * Extent.X + Extent.Y * Extent.Y));
+        }
         var Scale = ExtractAxisLengths(Collider.Input.WorldMatrix);
         if (Collider.Kind == PhysicsShapeKind.Box)
         {

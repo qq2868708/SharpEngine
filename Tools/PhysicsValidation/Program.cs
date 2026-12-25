@@ -1,8 +1,10 @@
 using System.Numerics;
 using System.Text.Json.Nodes;
+using SharpEngine.Assets;
 using SharpEngine.Components;
 using SharpEngine.Editor;
 using SharpEngine.Physics;
+using SharpEngine.UI;
 using SharpEngine.World;
 
 var Count = 0;
@@ -58,14 +60,14 @@ Registry.ValidateRegistrations();
 // =========================================================================
 var RigidBodyDescriptor = Registry.Find("engine.rigid-body");
 Check(RigidBodyDescriptor is not null &&
-    RigidBodyDescriptor.SchemaVersion == 1 &&
+    RigidBodyDescriptor.SchemaVersion == 2 &&
     RigidBodyDescriptor.Single &&
     RigidBodyDescriptor.MenuPath == "Physics/Rigid Body" &&
     RigidBodyDescriptor.Requires.Contains(typeof(TransformComponent)),
-    "engine.rigid-body v1 registers with expected metadata and Transform requirement");
+    "engine.rigid-body v2 registers with expected metadata and Transform requirement");
 
 var DefaultState = RigidBodyDescriptor!.CreateDefaultState(Registry);
-Check(DefaultState.Count == 14 &&
+Check(DefaultState.Count == 15 &&
     DefaultState["BodyType"]!.GetValue<string>() == "Dynamic" &&
     Near(DefaultState["Mass"]!.GetValue<float>(), 1.0f) &&
     Near(DefaultState["LinearDamping"]!.GetValue<float>(), 0.05f) &&
@@ -79,8 +81,9 @@ Check(DefaultState.Count == 14 &&
     !DefaultState["FreezePositionZ"]!.GetValue<bool>() &&
     !DefaultState["FreezeRotationX"]!.GetValue<bool>() &&
     !DefaultState["FreezeRotationY"]!.GetValue<bool>() &&
-    !DefaultState["FreezeRotationZ"]!.GetValue<bool>(),
-    "engine.rigid-body explicit defaults match contract");
+    !DefaultState["FreezeRotationZ"]!.GetValue<bool>() &&
+    !DefaultState["EnableCcd"]!.GetValue<bool>(),
+    "engine.rigid-body explicit defaults match v2 contract");
 
 var RigidBodySchema = RigidBodyDescriptor.Schema(Registry);
 var SchemaProps = RigidBodySchema["properties"]!.AsObject();
@@ -91,7 +94,7 @@ var ExpectedBodyTypes = new[]
     "Static",
 };
 Check(RigidBodySchema["$schema"]!.GetValue<string>().Contains("2020-12") &&
-    SchemaProps.Count == 14 &&
+    SchemaProps.Count == 15 &&
     SchemaProps["BodyType"]!["enum"]!.AsArray().Select(Node => Node!.GetValue<string>()).SequenceEqual(ExpectedBodyTypes) &&
     Near((float)SchemaProps["Mass"]!["minimum"]!.GetValue<double>(), 0.001f),
     "engine.rigid-body publishes complete JSON Schema discovery");
@@ -128,6 +131,7 @@ var NonDefaultRbRecord = NonDefaultScene.AddComponent(Registry, NonDefaultEntity
     ["FreezeRotationX"] = false,
     ["FreezeRotationY"] = true,
     ["FreezeRotationZ"] = false,
+    ["EnableCcd"] = true,
 }).Last();
 NonDefaultScene.Validate(Registry, cook: true);
 var NonDefaultJson = NonDefaultScene.Serialize();
@@ -146,19 +150,27 @@ using (var Reconstructed = new RuntimeWorld(NonDefaultScene, Registry))
         Near(LiveRb.Restitution, 0.75f) &&
         Near(LiveRb.Friction, 1.25f) &&
         LiveRb.FreezePositionX && !LiveRb.FreezePositionY && LiveRb.FreezePositionZ &&
-        !LiveRb.FreezeRotationX && LiveRb.FreezeRotationY && !LiveRb.FreezeRotationZ,
+        !LiveRb.FreezeRotationX && LiveRb.FreezeRotationY && !LiveRb.FreezeRotationZ &&
+        LiveRb.EnableCcd,
         "non-default RigidBodyComponent reconstructs accurately in RuntimeWorld");
     Check(Reconstructed.Snapshot().Serialize() == NonDefaultJson,
         "RuntimeWorld snapshot matches authoritative non-default scene without leaking transient state");
 }
 
-// Schema v0 and v2 rejection
+// Schema v0 and v3 rejection, plus v1 -> v2 migration
 var V0Scene = DefaultScene.Clone();
 V0Scene.Entities.Single().Components.Single(C => C.TypeId == "engine.rigid-body").SchemaVersion = 0;
 Reject(() => V0Scene.Validate(Registry), "engine.rigid-body rejects schema v0");
-var V2Scene = DefaultScene.Clone();
-V2Scene.Entities.Single().Components.Single(C => C.TypeId == "engine.rigid-body").SchemaVersion = 2;
-Reject(() => V2Scene.Validate(Registry), "engine.rigid-body rejects schema v2");
+var V3Scene = DefaultScene.Clone();
+V3Scene.Entities.Single().Components.Single(C => C.TypeId == "engine.rigid-body").SchemaVersion = 3;
+Reject(() => V3Scene.Validate(Registry), "engine.rigid-body rejects schema v3");
+var LegacyRbJson = "{\"schemaVersion\":3,\"kind\":\"world\",\"worldId\":\"rb-v1\",\"name\":\"RbV1\",\"activeCameraId\":null,\"entities\":[{\"entityId\":\"b1\",\"name\":\"B1\",\"parentId\":null,\"activeSelf\":true,\"components\":[{\"componentId\":\"t1\",\"typeId\":\"engine.transform\",\"schemaVersion\":1,\"enabled\":true,\"state\":{\"Position\":[0,0,0],\"Rotation\":[0,0,0],\"Scale\":[1,1,1]}},{\"componentId\":\"rb1\",\"typeId\":\"engine.rigid-body\",\"schemaVersion\":1,\"enabled\":true,\"state\":{\"BodyType\":\"Dynamic\",\"Mass\":2.5,\"LinearDamping\":0.05,\"AngularDamping\":0.05,\"GravityScale\":1,\"UseGravity\":true,\"Restitution\":0.4,\"Friction\":0.5,\"FreezePositionX\":false,\"FreezePositionY\":false,\"FreezePositionZ\":false,\"FreezeRotationX\":false,\"FreezeRotationY\":false,\"FreezeRotationZ\":false}}]}]}";
+var MigratedRbScene = SceneData.Parse(LegacyRbJson, Registry);
+var MigratedRbRec = MigratedRbScene.Entities.Single().Components.Single(C => C.TypeId == "engine.rigid-body");
+Check(MigratedRbRec.SchemaVersion == 2 &&
+    Near(MigratedRbRec.State["Mass"]!.GetValue<float>(), 2.5f) &&
+    !MigratedRbRec.State["EnableCcd"]!.GetValue<bool>(),
+    "engine.rigid-body v1 migrates cleanly to v2 with EnableCcd=false");
 
 // Range and enum validation
 void RejectField(string FieldName, JsonNode Value, string? Code = null)
@@ -1291,8 +1303,365 @@ foreach (var (DynamicShape, StaticShape, Label) in ShapePairs)
         InitialPhysics.Bodies.Count == 1 &&
         InitialJson["schemaVersion"]!.GetValue<int>() == 1 &&
         InitialJson["context"]!.GetValue<string>() == "runtime" &&
+        InitialJson["layerMatrix"] is JsonArray LayerArray &&
+        LayerArray.Count == 32 &&
         InitialJson["bodies"]!.AsArray().Count == 1,
-        "World.Physics snapshot is valid immediately after RuntimeWorld construction before first Step()");
+        "World.Physics snapshot is valid immediately after RuntimeWorld construction with 32-layer matrix");
+}
+
+// =========================================================================
+// 10. PhysicsLayerMatrix & Per-Collider CollisionMask Filtering
+// =========================================================================
+{
+    var Matrix = new PhysicsLayerMatrix();
+    Check(Matrix.CanLayersCollide(1, 2) && Matrix.CanLayersCollide(2, 1),
+        "PhysicsLayerMatrix defaults to all layers colliding");
+    Matrix.SetLayerCollision(1, 2, false);
+    Check(!Matrix.CanLayersCollide(1, 2) && !Matrix.CanLayersCollide(2, 1) && Matrix.CanLayersCollide(1, 3),
+        "PhysicsLayerMatrix enforces 32x32 symmetry on SetLayerCollision");
+    var RoundTripped = PhysicsLayerMatrix.FromJson(Matrix.ToJson());
+    Check(!RoundTripped.CanLayersCollide(1, 2) && !RoundTripped.CanLayersCollide(2, 1) && RoundTripped.CanLayersCollide(0, 0),
+        "PhysicsLayerMatrix JSON round-trips deterministically");
+    var AsymmetricJson = Matrix.ToJson();
+    AsymmetricJson[1] = JsonValue.Create(uint.MaxValue);
+    Reject(() => PhysicsLayerMatrix.FromJson(AsymmetricJson), "PhysicsLayerMatrix rejects asymmetric JSON");
+    Reject(() => Matrix.SetLayerCollision(-1, 0, false), "PhysicsLayerMatrix rejects negative layer");
+    Reject(() => Matrix.SetLayerCollision(0, 32, false), "PhysicsLayerMatrix rejects layer >= 32");
+    Matrix.ResetAll();
+    Check(Matrix.CanLayersCollide(1, 2), "PhysicsLayerMatrix.ResetAll restores full matrix");
+
+    var LayerScene = new SceneData
+    {
+        Name = "LayerMatrixFiltering",
+    };
+    var Floor = LayerScene.CreateEntity(Registry, "Floor");
+    Floor.Components[0].State["Position"] = new JsonArray(0f, -0.5f, 0f);
+    LayerScene.AddComponent(Registry, Floor.EntityId, "engine.box-collider", new JsonObject
+    {
+        ["Size"] = new JsonArray(10f, 1f, 10f),
+        ["Layer"] = 1,
+    });
+    var Ball = LayerScene.CreateEntity(Registry, "Ball");
+    Ball.Components[0].State["Position"] = new JsonArray(0f, 1.0f, 0f);
+    LayerScene.AddComponent(Registry, Ball.EntityId, "engine.sphere-collider", new JsonObject
+    {
+        ["Radius"] = 0.5f,
+        ["Layer"] = 2,
+    });
+    LayerScene.AddComponent(Registry, Ball.EntityId, "engine.rigid-body", new JsonObject
+    {
+        ["UseGravity"] = true,
+    });
+    LayerScene.AddComponent(Registry, Ball.EntityId, Registry.Get(typeof(PhysicsEventProbe)).TypeId);
+
+    using (var PassWorld = new RuntimeWorld(LayerScene, Registry))
+    {
+        PassWorld.PhysicsLayerMatrix.SetLayerCollision(1, 2, false);
+        var Probe = PassWorld.FindEntity(Ball.EntityId)!.GetComponent<PhysicsEventProbe>()!;
+        for (var Step = 0; Step < 45; Step++)
+        {
+            PassWorld.Step();
+        }
+        var FinalY = PassWorld.FindEntity(Ball.EntityId)!.GetComponent<TransformComponent>()!.Position.Y;
+        var MatrixJson = PassWorld.Physics.ToJson()["layerMatrix"]!.AsArray();
+        Check(FinalY < -1.0f && Probe.CollisionEnters.Count == 0 &&
+            (MatrixJson[1]!.GetValue<uint>() & (1u << 2)) == 0u,
+            "Disabled layer pair in PhysicsLayerMatrix lets body pass through floor without events and publishes in snapshot");
+    }
+
+    // Per-collider CollisionMask filtering even when layer matrix allows collision.
+    var MaskScene = LayerScene.Clone();
+    MaskScene.Entities.Single(E => E.EntityId == Ball.EntityId)
+        .Components.Single(C => C.TypeId == "engine.sphere-collider")
+        .State["CollisionMask"] = ~(1u << 1);
+    using (var MaskWorld = new RuntimeWorld(MaskScene, Registry))
+    {
+        var Probe = MaskWorld.FindEntity(Ball.EntityId)!.GetComponent<PhysicsEventProbe>()!;
+        for (var Step = 0; Step < 45; Step++)
+        {
+            MaskWorld.Step();
+        }
+        var FinalY = MaskWorld.FindEntity(Ball.EntityId)!.GetComponent<TransformComponent>()!.Position.Y;
+        Check(FinalY < -1.0f && Probe.CollisionEnters.Count == 0,
+            "Per-collider CollisionMask filters out disallowed layer even when layer matrix permits it");
+    }
+}
+
+// =========================================================================
+// 11. MeshColliderComponent, PhysicsMeshBvh, Dynamic Diagnostic, Debug Wireframe
+// =========================================================================
+{
+    var EngineRoot = FindEngineRoot();
+    var Assets = AssetRegistry.Load(EngineRoot);
+
+    // BVH skips degenerate triangles and produces deterministic fingerprint.
+    var DegeneratePositions = new Vector3[]
+    {
+        new(0f, 0f, 0f),
+        new(1f, 0f, 0f),
+        new(2f, 0f, 0f),
+        new(0f, 0f, 1f),
+    };
+    var DegenerateIndices = new[]
+    {
+        0, 1, 2,
+        0, 3, 1,
+    };
+    var BvhA = PhysicsMeshBvh.Build(DegeneratePositions, DegenerateIndices);
+    var BvhB = PhysicsMeshBvh.Build(DegeneratePositions, DegenerateIndices);
+    Check(BvhA is not null && BvhB is not null &&
+        BvhA.TriangleCount == 1 &&
+        BvhA.GeometryFingerprint == BvhB.GeometryFingerprint,
+        "PhysicsMeshBvh skips degenerate triangles and builds deterministic BVH");
+
+    // Sphere, Box, and Capsule resting on static MeshCollider plane.
+    var MeshFloorScene = new SceneData
+    {
+        Name = "MeshColliderFloor",
+    };
+    var Floor = MeshFloorScene.CreateEntity(Registry, "MeshFloor");
+    Floor.Components[0].State["Scale"] = new JsonArray(20f, 1f, 20f);
+    MeshFloorScene.AddComponent(Registry, Floor.EntityId, "engine.mesh-collider", new JsonObject
+    {
+        ["Mesh"] = "engine://meshes/plane",
+    });
+
+    var SphereEnt = MeshFloorScene.CreateEntity(Registry, "MeshSphere");
+    SphereEnt.Components[0].State["Position"] = new JsonArray(-3f, 1.5f, 0f);
+    MeshFloorScene.AddComponent(Registry, SphereEnt.EntityId, "engine.sphere-collider", new JsonObject
+    {
+        ["Radius"] = 0.5f,
+    });
+    MeshFloorScene.AddComponent(Registry, SphereEnt.EntityId, "engine.rigid-body");
+    MeshFloorScene.AddComponent(Registry, SphereEnt.EntityId, Registry.Get(typeof(PhysicsEventProbe)).TypeId);
+
+    var BoxEnt = MeshFloorScene.CreateEntity(Registry, "MeshBox");
+    BoxEnt.Components[0].State["Position"] = new JsonArray(0f, 1.5f, 0f);
+    MeshFloorScene.AddComponent(Registry, BoxEnt.EntityId, "engine.box-collider", new JsonObject
+    {
+        ["Size"] = new JsonArray(1f, 1f, 1f),
+    });
+    MeshFloorScene.AddComponent(Registry, BoxEnt.EntityId, "engine.rigid-body");
+    MeshFloorScene.AddComponent(Registry, BoxEnt.EntityId, Registry.Get(typeof(PhysicsEventProbe)).TypeId);
+
+    var CapsuleEnt = MeshFloorScene.CreateEntity(Registry, "MeshCapsule");
+    CapsuleEnt.Components[0].State["Position"] = new JsonArray(3f, 2.0f, 0f);
+    MeshFloorScene.AddComponent(Registry, CapsuleEnt.EntityId, "engine.capsule-collider", new JsonObject
+    {
+        ["Radius"] = 0.4f,
+        ["Height"] = 1.6f,
+    });
+    MeshFloorScene.AddComponent(Registry, CapsuleEnt.EntityId, "engine.rigid-body");
+    MeshFloorScene.AddComponent(Registry, CapsuleEnt.EntityId, Registry.Get(typeof(PhysicsEventProbe)).TypeId);
+
+    using (var World = new RuntimeWorld(MeshFloorScene, Registry, Assets))
+    {
+        for (var Step = 0; Step < 90; Step++)
+        {
+            World.Step();
+        }
+        var SphereY = World.FindEntity(SphereEnt.EntityId)!.GetComponent<TransformComponent>()!.Position.Y;
+        var BoxY = World.FindEntity(BoxEnt.EntityId)!.GetComponent<TransformComponent>()!.Position.Y;
+        var CapsuleY = World.FindEntity(CapsuleEnt.EntityId)!.GetComponent<TransformComponent>()!.Position.Y;
+        var SphereProbe = World.FindEntity(SphereEnt.EntityId)!.GetComponent<PhysicsEventProbe>()!;
+        var BoxProbe = World.FindEntity(BoxEnt.EntityId)!.GetComponent<PhysicsEventProbe>()!;
+        var CapsuleProbe = World.FindEntity(CapsuleEnt.EntityId)!.GetComponent<PhysicsEventProbe>()!;
+        Check(Near(SphereY, 0.5f, 0.08f) && SphereProbe.CollisionEnters.Count >= 1,
+            "Dynamic Sphere lands cleanly on MeshCollider plane (Y=" + SphereY + ")");
+        Check(Near(BoxY, 0.5f, 0.08f) && BoxProbe.CollisionEnters.Count >= 1,
+            "Dynamic Box lands cleanly on MeshCollider plane (Y=" + BoxY + ")");
+        Check(Near(CapsuleY, 0.8f, 0.08f) && CapsuleProbe.CollisionEnters.Count >= 1,
+            "Dynamic Capsule lands cleanly on MeshCollider plane (Y=" + CapsuleY + ")");
+    }
+
+    // Dynamic RigidBody with MeshCollider emits PHYSICS_MESH_COLLIDER_DYNAMIC_UNSUPPORTED and skips.
+    var DynMeshScene = new SceneData
+    {
+        Name = "DynamicMeshDiagnostic",
+    };
+    var DynEnt = DynMeshScene.CreateEntity(Registry, "DynMesh");
+    DynMeshScene.AddComponent(Registry, DynEnt.EntityId, "engine.mesh-collider", new JsonObject
+    {
+        ["Mesh"] = "engine://meshes/cube",
+    });
+    DynMeshScene.AddComponent(Registry, DynEnt.EntityId, "engine.rigid-body", new JsonObject
+    {
+        ["BodyType"] = "Dynamic",
+    });
+    using (var World = new RuntimeWorld(DynMeshScene, Registry, Assets))
+    {
+        World.Step();
+        Check(World.Physics.Diagnostics.Any(Diag => Diag.Code == "PHYSICS_MESH_COLLIDER_DYNAMIC_UNSUPPORTED"),
+            "MeshCollider on dynamic RigidBody emits PHYSICS_MESH_COLLIDER_DYNAMIC_UNSUPPORTED");
+    }
+
+    // SceneDebugDrawer emits wireframe lines for MeshCollider when Assets provided.
+    var DebugScene = new SceneData
+    {
+        Name = "MeshDebugDraw",
+    };
+    var Cam = DebugScene.CreateEntity(Registry, "Cam");
+    Cam.Components[0].State["Position"] = new JsonArray(0f, 2f, 6f);
+    DebugScene.AddComponent(Registry, Cam.EntityId, "engine.camera");
+    DebugScene.ActiveCameraId = Cam.EntityId;
+    var MeshDebugEnt = DebugScene.CreateEntity(Registry, "MeshCube");
+    DebugScene.AddComponent(Registry, MeshDebugEnt.EntityId, "engine.mesh-collider", new JsonObject
+    {
+        ["Mesh"] = "engine://meshes/cube",
+    });
+    var DebugDoc = new WorldDocument(DebugScene, Registry);
+    var Bounds = new UiRect(0f, 0f, 800f, 600f);
+    var WithoutColliders = WorldViewportRenderer.BuildOverlayFrame(
+        DebugDoc,
+        Bounds,
+        DebugDraw: new SceneDebugDrawOptions(ShowColliders: false),
+        Assets: Assets);
+    var WithColliders = WorldViewportRenderer.BuildOverlayFrame(
+        DebugDoc,
+        Bounds,
+        DebugDraw: new SceneDebugDrawOptions(ShowColliders: true),
+        Assets: Assets);
+    Check(WithColliders.LineCount > WithoutColliders.LineCount,
+        "SceneDebugDrawer renders MeshCollider wireframe overlay lines");
+}
+
+// =========================================================================
+// 12. Swept CCD Anti-Tunneling (Thin Wall & Zero-Thickness MeshCollider)
+// =========================================================================
+{
+    var EngineRoot = FindEngineRoot();
+    var Assets = AssetRegistry.Load(EngineRoot);
+
+    SceneData BuildThinWallScene(bool EnableCcd, bool UseBoxProjectile)
+    {
+        var Scene = new SceneData
+        {
+            Name = EnableCcd ? "CcdThinWall" : "DiscreteThinWall",
+        };
+        var Wall = Scene.CreateEntity(Registry, "ThinWall");
+        Wall.Components[0].State["Position"] = new JsonArray(1.0f, 0f, 0f);
+        Scene.AddComponent(Registry, Wall.EntityId, "engine.box-collider", new JsonObject
+        {
+            ["Size"] = new JsonArray(0.1f, 4.0f, 4.0f),
+        });
+
+        var Projectile = Scene.CreateEntity(Registry, "Projectile");
+        Projectile.Components[0].State["Position"] = new JsonArray(0f, 0f, 0f);
+        if (UseBoxProjectile)
+        {
+            Scene.AddComponent(Registry, Projectile.EntityId, "engine.box-collider", new JsonObject
+            {
+                ["Size"] = new JsonArray(0.4f, 0.4f, 0.4f),
+            });
+        }
+        else
+        {
+            Scene.AddComponent(Registry, Projectile.EntityId, "engine.sphere-collider", new JsonObject
+            {
+                ["Radius"] = 0.25f,
+            });
+        }
+        Scene.AddComponent(Registry, Projectile.EntityId, "engine.rigid-body", new JsonObject
+        {
+            ["UseGravity"] = false,
+            ["LinearDamping"] = 0.0f,
+            ["Restitution"] = 0.5f,
+            ["EnableCcd"] = EnableCcd,
+        });
+        Scene.AddComponent(Registry, Projectile.EntityId, Registry.Get(typeof(PhysicsEventProbe)).TypeId);
+        return Scene;
+    }
+
+    // Without CCD: fast sphere (120 m/s -> 2.0 m/step) tunnels right past 0.1m thin wall at x=1.0.
+    var DiscreteScene = BuildThinWallScene(false, false);
+    using (var DiscreteWorld = new RuntimeWorld(DiscreteScene, Registry))
+    {
+        var Proj = DiscreteWorld.Entities.Single(E => E.Name == "Projectile");
+        Proj.GetComponent<RigidBodyComponent>()!.SetVelocity(new Vector3(120f, 0f, 0f));
+        DiscreteWorld.Step();
+        var X = Proj.GetComponent<TransformComponent>()!.Position.X;
+        Check(X > 1.5f, "Baseline discrete integration tunnels past 0.1m thin wall at 120 m/s (X=" + X + ")");
+    }
+
+    // With CCD: fast sphere stops/bounces on near side of 0.1m thin wall and emits OnCollisionEnter.
+    var CcdSphereScene = BuildThinWallScene(true, false);
+    string CcdSnapA;
+    string CcdPhysA;
+    using (var CcdWorld = new RuntimeWorld(CcdSphereScene, Registry))
+    {
+        var Proj = CcdWorld.Entities.Single(E => E.Name == "Projectile");
+        var Rb = Proj.GetComponent<RigidBodyComponent>()!;
+        var Probe = Proj.GetComponent<PhysicsEventProbe>()!;
+        Rb.SetVelocity(new Vector3(120f, 0f, 0f));
+        CcdWorld.Step();
+        var X = Proj.GetComponent<TransformComponent>()!.Position.X;
+        Check(X < 0.95f && Rb.LinearVelocity.X <= 0f && Probe.CollisionEnters.Count >= 1,
+            "Swept CCD prevents fast sphere tunneling through 0.1m thin wall and emits collision event (X=" + X + ", Vx=" + Rb.LinearVelocity.X + ")");
+        CcdSnapA = CcdWorld.Snapshot().Serialize();
+        CcdPhysA = CcdWorld.Physics.ToJson().ToJsonString();
+    }
+
+    // Determinism check for CCD.
+    using (var CcdWorldB = new RuntimeWorld(CcdSphereScene, Registry))
+    {
+        var Proj = CcdWorldB.Entities.Single(E => E.Name == "Projectile");
+        Proj.GetComponent<RigidBodyComponent>()!.SetVelocity(new Vector3(120f, 0f, 0f));
+        CcdWorldB.Step();
+        Check(CcdWorldB.Snapshot().Serialize() == CcdSnapA &&
+            CcdWorldB.Physics.ToJson().ToJsonString() == CcdPhysA,
+            "Swept CCD simulation is bit-for-bit deterministic across independent runs");
+    }
+
+    // With CCD: fast box hitting 0.1m thin wall.
+    var CcdBoxScene = BuildThinWallScene(true, true);
+    using (var CcdWorld = new RuntimeWorld(CcdBoxScene, Registry))
+    {
+        var Proj = CcdWorld.Entities.Single(E => E.Name == "Projectile");
+        var Rb = Proj.GetComponent<RigidBodyComponent>()!;
+        var Probe = Proj.GetComponent<PhysicsEventProbe>()!;
+        Rb.SetVelocity(new Vector3(100f, 0f, 0f));
+        CcdWorld.Step();
+        var X = Proj.GetComponent<TransformComponent>()!.Position.X;
+        Check(X < 0.95f && Rb.LinearVelocity.X <= 0f && Probe.CollisionEnters.Count >= 1,
+            "Swept CCD prevents fast box tunneling through 0.1m thin wall (X=" + X + ", Vx=" + Rb.LinearVelocity.X + ")");
+    }
+
+    // With CCD: fast sphere hitting zero-thickness MeshCollider plane.
+    var CcdMeshScene = new SceneData
+    {
+        Name = "CcdMeshPlane",
+    };
+    var Plane = CcdMeshScene.CreateEntity(Registry, "Plane");
+    Plane.Components[0].State["Scale"] = new JsonArray(20f, 1f, 20f);
+    CcdMeshScene.AddComponent(Registry, Plane.EntityId, "engine.mesh-collider", new JsonObject
+    {
+        ["Mesh"] = "engine://meshes/plane",
+    });
+    var Bullet = CcdMeshScene.CreateEntity(Registry, "Bullet");
+    Bullet.Components[0].State["Position"] = new JsonArray(0f, 1.0f, 0f);
+    CcdMeshScene.AddComponent(Registry, Bullet.EntityId, "engine.sphere-collider", new JsonObject
+    {
+        ["Radius"] = 0.25f,
+    });
+    CcdMeshScene.AddComponent(Registry, Bullet.EntityId, "engine.rigid-body", new JsonObject
+    {
+        ["UseGravity"] = false,
+        ["LinearDamping"] = 0.0f,
+        ["Restitution"] = 0.5f,
+        ["EnableCcd"] = true,
+    });
+    CcdMeshScene.AddComponent(Registry, Bullet.EntityId, Registry.Get(typeof(PhysicsEventProbe)).TypeId);
+    using (var CcdWorld = new RuntimeWorld(CcdMeshScene, Registry, Assets))
+    {
+        var BulletEnt = CcdWorld.FindEntity(Bullet.EntityId)!;
+        var Rb = BulletEnt.GetComponent<RigidBodyComponent>()!;
+        var Probe = BulletEnt.GetComponent<PhysicsEventProbe>()!;
+        Rb.SetVelocity(new Vector3(0f, -150f, 0f));
+        CcdWorld.Step();
+        var Y = BulletEnt.GetComponent<TransformComponent>()!.Position.Y;
+        Check(Y >= 0.2f && Rb.LinearVelocity.Y >= 0f && Probe.CollisionEnters.Count >= 1,
+            "Swept CCD prevents fast sphere tunneling through zero-thickness MeshCollider plane (Y=" + Y + ", Vy=" + Rb.LinearVelocity.Y + ")");
+    }
 }
 
 {

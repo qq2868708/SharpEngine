@@ -63,6 +63,11 @@ internal static class PhysicsCollision
         {
             return false;
         }
+        if (First.Kind == PhysicsShapeKind.Mesh || Second.Kind == PhysicsShapeKind.Mesh)
+        {
+            var MeshManifold = GenerateManifold(First, Second);
+            return MeshManifold is not null;
+        }
         if (First.UseGjkFallback || Second.UseGjkFallback)
         {
             return TryRunGjk(First, Second, out _);
@@ -76,6 +81,19 @@ internal static class PhysicsCollision
         if (!OverlapsAabb(First, Second))
         {
             return null;
+        }
+
+        if (First.Kind == PhysicsShapeKind.Mesh && Second.Kind == PhysicsShapeKind.Mesh)
+        {
+            return null;
+        }
+        if (First.Kind != PhysicsShapeKind.Mesh && Second.Kind == PhysicsShapeKind.Mesh)
+        {
+            return CollidePrimitiveMesh(First, Second);
+        }
+        if (First.Kind == PhysicsShapeKind.Mesh && Second.Kind != PhysicsShapeKind.Mesh)
+        {
+            return FlipManifold(CollidePrimitiveMesh(Second, First), First, Second);
         }
 
         if (First.UseGjkFallback || Second.UseGjkFallback)
@@ -1777,6 +1795,694 @@ internal static class PhysicsCollision
     {
         var Reference = MathF.Abs(Vector.X) < 0.57735f ? Vector3.UnitX : Vector3.UnitY;
         return NormalizeOrFallback(Vector3.Cross(Vector, Reference), Vector3.UnitZ);
+    }
+
+    internal static void TransformWorldAabbToMeshLocal(
+        Vector3 WorldMin,
+        Vector3 WorldMax,
+        PhysicsColliderGeometry Mesh,
+        out Vector3 LocalMin,
+        out Vector3 LocalMax)
+    {
+        LocalMin = new Vector3(float.PositiveInfinity, float.PositiveInfinity, float.PositiveInfinity);
+        LocalMax = new Vector3(float.NegativeInfinity, float.NegativeInfinity, float.NegativeInfinity);
+
+        for (var Corner = 0; Corner < 8; Corner++)
+        {
+            var WorldCorner = new Vector3(
+                (Corner & 1) != 0 ? WorldMax.X : WorldMin.X,
+                (Corner & 2) != 0 ? WorldMax.Y : WorldMin.Y,
+                (Corner & 4) != 0 ? WorldMax.Z : WorldMin.Z);
+            var LocalCorner = Vector3.Transform(WorldCorner, Mesh.InverseWorldMatrix) - Mesh.Input.Center;
+            LocalMin = Vector3.Min(LocalMin, LocalCorner);
+            LocalMax = Vector3.Max(LocalMax, LocalCorner);
+        }
+    }
+
+    private readonly record struct MeshCandidateContact(Vector3 Position, float Penetration, Vector3 NormalPrimitiveToMesh);
+
+    private static PhysicsManifold? CollidePrimitiveMesh(PhysicsColliderGeometry Primitive, PhysicsColliderGeometry Mesh)
+    {
+        var Bvh = Mesh.MeshBvh;
+        if (Bvh is null || Bvh.TriangleCount == 0)
+        {
+            return null;
+        }
+
+        TransformWorldAabbToMeshLocal(Primitive.AabbMin, Primitive.AabbMax, Mesh, out var LocalMin, out var LocalMax);
+        var CandidateTriangles = new List<int>(16);
+        Bvh.QueryAabb(LocalMin, LocalMax, CandidateTriangles);
+        if (CandidateTriangles.Count == 0)
+        {
+            return null;
+        }
+
+        var Contacts = new List<MeshCandidateContact>(16);
+
+        for (var Index = 0; Index < CandidateTriangles.Count; Index++)
+        {
+            var Tri = Bvh.GetTriangle(CandidateTriangles[Index]);
+            var W0 = Vector3.Transform(Tri.V0 + Mesh.Input.Center, Mesh.Input.WorldMatrix);
+            var W1 = Vector3.Transform(Tri.V1 + Mesh.Input.Center, Mesh.Input.WorldMatrix);
+            var W2 = Vector3.Transform(Tri.V2 + Mesh.Input.Center, Mesh.Input.WorldMatrix);
+
+            var Cross = Vector3.Cross(W1 - W0, W2 - W0);
+            var CrossLenSq = Cross.LengthSquared();
+            if (!float.IsFinite(CrossLenSq) || CrossLenSq <= 1e-12f)
+            {
+                continue;
+            }
+            var TriNormal = Cross / MathF.Sqrt(CrossLenSq);
+
+            if (!Primitive.UseGjkFallback && Primitive.Kind == PhysicsShapeKind.Sphere)
+            {
+                CollectSphereTriangleContact(Primitive, W0, W1, W2, TriNormal, Mesh.DoubleSided, Contacts);
+            }
+            else if (!Primitive.UseGjkFallback && Primitive.Kind == PhysicsShapeKind.Capsule)
+            {
+                CollectCapsuleTriangleContact(Primitive, W0, W1, W2, TriNormal, Mesh.DoubleSided, Contacts);
+            }
+            else if (!Primitive.UseGjkFallback && Primitive.Kind == PhysicsShapeKind.Box)
+            {
+                CollectBoxTriangleContacts(Primitive, W0, W1, W2, TriNormal, Mesh.DoubleSided, Contacts);
+            }
+            else
+            {
+                CollectGjkPrimitiveTriangleContact(Primitive, W0, W1, W2, TriNormal, Mesh.DoubleSided, Contacts);
+            }
+        }
+
+        if (Contacts.Count == 0)
+        {
+            return null;
+        }
+
+        var DeepestIndex = 0;
+        var DeepestDepth = Contacts[0].Penetration;
+        for (var Index = 1; Index < Contacts.Count; Index++)
+        {
+            if (Contacts[Index].Penetration > DeepestDepth)
+            {
+                DeepestDepth = Contacts[Index].Penetration;
+                DeepestIndex = Index;
+            }
+        }
+
+        var AnchorNormal = Contacts[DeepestIndex].NormalPrimitiveToMesh;
+        var NormalAccum = Vector3.Zero;
+        for (var Index = 0; Index < Contacts.Count; Index++)
+        {
+            var Candidate = Contacts[Index];
+            if (Vector3.Dot(Candidate.NormalPrimitiveToMesh, AnchorNormal) >= 0.5f)
+            {
+                var Weight = MathF.Max(Candidate.Penetration, 1e-4f);
+                NormalAccum += Candidate.NormalPrimitiveToMesh * Weight;
+            }
+        }
+        var FinalNormal = NormalizeOrFallback(NormalAccum, AnchorNormal);
+
+        var FilteredPoints = new List<PhysicsContactPoint>(Contacts.Count);
+        for (var Index = 0; Index < Contacts.Count; Index++)
+        {
+            var Candidate = Contacts[Index];
+            if (Vector3.Dot(Candidate.NormalPrimitiveToMesh, FinalNormal) >= 0.5f)
+            {
+                FilteredPoints.Add(new PhysicsContactPoint(Candidate.Position, MathF.Max(0f, Candidate.Penetration)));
+            }
+        }
+
+        if (FilteredPoints.Count == 0)
+        {
+            var Deepest = Contacts[DeepestIndex];
+            FilteredPoints.Add(new PhysicsContactPoint(Deepest.Position, MathF.Max(0f, Deepest.Penetration)));
+        }
+
+        var FinalPoints = FilteredPoints.Count <= 4
+            ? DeduplicateContacts(FilteredPoints)
+            : ReduceManifoldToFour(FilteredPoints, FinalNormal);
+
+        var Pair = new PhysicsPairKey(Primitive.Input.ColliderId, Mesh.Input.ColliderId);
+        return new PhysicsManifold(Pair, Primitive, Mesh, FinalNormal, FinalPoints);
+    }
+
+    private static PhysicsContactPoint[] DeduplicateContacts(List<PhysicsContactPoint> Points)
+    {
+        var Unique = new List<PhysicsContactPoint>(Points.Count);
+        for (var Index = 0; Index < Points.Count; Index++)
+        {
+            AddUniqueIndex(Unique, Points, Index);
+        }
+        return Unique.ToArray();
+    }
+
+    private static void CollectSphereTriangleContact(
+        PhysicsColliderGeometry Sphere,
+        Vector3 W0,
+        Vector3 W1,
+        Vector3 W2,
+        Vector3 TriNormal,
+        bool DoubleSided,
+        List<MeshCandidateContact> OutContacts)
+    {
+        var Closest = ClosestPointOnTriangle(Sphere.WorldCenter, W0, W1, W2);
+        var Delta = Sphere.WorldCenter - Closest;
+        var DistSq = Delta.LengthSquared();
+        var Radius = Sphere.WorldRadius;
+        if (DistSq > Radius * Radius)
+        {
+            return;
+        }
+
+        var SignedPlaneDist = Vector3.Dot(Sphere.WorldCenter - W0, TriNormal);
+        if (!DoubleSided && SignedPlaneDist < -0.05f * Radius)
+        {
+            return;
+        }
+
+        Vector3 NormalTriToSphere;
+        float Depth;
+        if (DistSq > 1e-12f)
+        {
+            var Dist = MathF.Sqrt(DistSq);
+            NormalTriToSphere = Delta / Dist;
+            if (!DoubleSided && Vector3.Dot(NormalTriToSphere, TriNormal) < 0f)
+            {
+                NormalTriToSphere = TriNormal;
+            }
+            Depth = Radius - Dist;
+        }
+        else
+        {
+            NormalTriToSphere = DoubleSided && SignedPlaneDist < 0f ? -TriNormal : TriNormal;
+            Depth = Radius;
+        }
+
+        var ContactPos = Closest + NormalTriToSphere * (Depth * 0.5f);
+        OutContacts.Add(new MeshCandidateContact(ContactPos, MathF.Max(0f, Depth), -NormalTriToSphere));
+    }
+
+    private static void CollectCapsuleTriangleContact(
+        PhysicsColliderGeometry Capsule,
+        Vector3 W0,
+        Vector3 W1,
+        Vector3 W2,
+        Vector3 TriNormal,
+        bool DoubleSided,
+        List<MeshCandidateContact> OutContacts)
+    {
+        ClosestPointSegmentTriangle(
+            Capsule.SegmentA,
+            Capsule.SegmentB,
+            W0,
+            W1,
+            W2,
+            TriNormal,
+            out var ClosestSeg,
+            out var ClosestTri);
+
+        var Delta = ClosestSeg - ClosestTri;
+        var DistSq = Delta.LengthSquared();
+        var Radius = Capsule.WorldRadius;
+        if (DistSq > Radius * Radius)
+        {
+            return;
+        }
+
+        var SignedPlaneDist = Vector3.Dot(ClosestSeg - W0, TriNormal);
+        if (!DoubleSided && SignedPlaneDist < -0.05f * Radius)
+        {
+            return;
+        }
+
+        Vector3 NormalTriToCapsule;
+        float Depth;
+        if (DistSq > 1e-12f)
+        {
+            var Dist = MathF.Sqrt(DistSq);
+            NormalTriToCapsule = Delta / Dist;
+            if (!DoubleSided && Vector3.Dot(NormalTriToCapsule, TriNormal) < 0f)
+            {
+                NormalTriToCapsule = TriNormal;
+            }
+            Depth = Radius - Dist;
+        }
+        else
+        {
+            var CenterSide = Vector3.Dot(Capsule.WorldCenter - W0, TriNormal);
+            NormalTriToCapsule = DoubleSided && CenterSide < 0f ? -TriNormal : TriNormal;
+            Depth = Radius + MathF.Max(0f, -Vector3.Dot(ClosestSeg - W0, NormalTriToCapsule));
+        }
+
+        var ContactPos = ClosestTri + NormalTriToCapsule * (Depth * 0.5f);
+        OutContacts.Add(new MeshCandidateContact(ContactPos, MathF.Max(0f, Depth), -NormalTriToCapsule));
+    }
+
+    private static void CollectBoxTriangleContacts(
+        PhysicsColliderGeometry Box,
+        Vector3 W0,
+        Vector3 W1,
+        Vector3 W2,
+        Vector3 WorldTriNormal,
+        bool DoubleSided,
+        List<MeshCandidateContact> OutContacts)
+    {
+        var LocalV0 = WorldToBoxLocal(W0, Box);
+        var LocalV1 = WorldToBoxLocal(W1, Box);
+        var LocalV2 = WorldToBoxLocal(W2, Box);
+
+        var LocalTriNormal = NormalizeOrFallback(Vector3.Cross(LocalV1 - LocalV0, LocalV2 - LocalV0), Vector3.UnitY);
+        var Half = Box.HalfExtents;
+
+        // Axis 0: Triangle face normal.
+        var BoxRadiusTri = Half.X * MathF.Abs(LocalTriNormal.X) +
+            Half.Y * MathF.Abs(LocalTriNormal.Y) +
+            Half.Z * MathF.Abs(LocalTriNormal.Z);
+        var TriProj = Vector3.Dot(LocalV0, LocalTriNormal);
+
+        if (!DoubleSided && TriProj > 0.05f * BoxRadiusTri)
+        {
+            return;
+        }
+
+        float TriFaceOverlap;
+        Vector3 TriFacePushDir;
+        if (!DoubleSided)
+        {
+            TriFaceOverlap = BoxRadiusTri + TriProj;
+            if (TriFaceOverlap < 0f)
+            {
+                return;
+            }
+            TriFacePushDir = LocalTriNormal;
+        }
+        else
+        {
+            var OverlapFront = BoxRadiusTri + TriProj;
+            var OverlapBack = BoxRadiusTri - TriProj;
+            if (OverlapFront < 0f || OverlapBack < 0f)
+            {
+                return;
+            }
+            if (OverlapFront <= OverlapBack)
+            {
+                TriFaceOverlap = OverlapFront;
+                TriFacePushDir = LocalTriNormal;
+            }
+            else
+            {
+                TriFaceOverlap = OverlapBack;
+                TriFacePushDir = -LocalTriNormal;
+            }
+        }
+
+        var BestOverlap = TriFaceOverlap;
+        var BestPushDir = TriFacePushDir;
+
+        // Axes 1..3: Box face axes.
+        var TriMin = Vector3.Min(LocalV0, Vector3.Min(LocalV1, LocalV2));
+        var TriMax = Vector3.Max(LocalV0, Vector3.Max(LocalV1, LocalV2));
+
+        for (var Axis = 0; Axis < 3; Axis++)
+        {
+            var Extent = GetComponent(Half, Axis);
+            var MinC = GetComponent(TriMin, Axis);
+            var MaxC = GetComponent(TriMax, Axis);
+            var OverlapPos = Extent - MinC;
+            var OverlapNeg = MaxC + Extent;
+            if (OverlapPos < 0f || OverlapNeg < 0f)
+            {
+                return;
+            }
+
+            float AxisOverlap;
+            var PushDir = Vector3.Zero;
+            if (OverlapPos <= OverlapNeg)
+            {
+                AxisOverlap = OverlapPos;
+                SetComponent(ref PushDir, Axis, -1f);
+            }
+            else
+            {
+                AxisOverlap = OverlapNeg;
+                SetComponent(ref PushDir, Axis, 1f);
+            }
+
+            if (AxisOverlap * BoxFaceAxisPreference + 1e-5f < BestOverlap)
+            {
+                if (DoubleSided || Vector3.Dot(PushDir, LocalTriNormal) >= -0.05f)
+                {
+                    BestOverlap = AxisOverlap;
+                    BestPushDir = PushDir;
+                }
+            }
+        }
+
+        // Axes 4..12: Cross products of Box axes and Triangle edges.
+        var Edges = new Vector3[]
+        {
+            LocalV1 - LocalV0,
+            LocalV2 - LocalV1,
+            LocalV0 - LocalV2,
+        };
+        var BoxAxes = new Vector3[]
+        {
+            Vector3.UnitX,
+            Vector3.UnitY,
+            Vector3.UnitZ,
+        };
+
+        for (var BoxAxisIndex = 0; BoxAxisIndex < 3; BoxAxisIndex++)
+        {
+            var BoxAxis = BoxAxes[BoxAxisIndex];
+            for (var EdgeIndex = 0; EdgeIndex < 3; EdgeIndex++)
+            {
+                var Cross = Vector3.Cross(BoxAxis, Edges[EdgeIndex]);
+                var CrossLenSq = Cross.LengthSquared();
+                if (CrossLenSq < ParallelAxisEpsilon)
+                {
+                    continue;
+                }
+                var Axis = Cross / MathF.Sqrt(CrossLenSq);
+                var R = Half.X * MathF.Abs(Axis.X) + Half.Y * MathF.Abs(Axis.Y) + Half.Z * MathF.Abs(Axis.Z);
+                var P0 = Vector3.Dot(LocalV0, Axis);
+                var P1 = Vector3.Dot(LocalV1, Axis);
+                var P2 = Vector3.Dot(LocalV2, Axis);
+                var MinP = MathF.Min(P0, MathF.Min(P1, P2));
+                var MaxP = MathF.Max(P0, MathF.Max(P1, P2));
+                var OverlapPos = R - MinP;
+                var OverlapNeg = MaxP + R;
+                if (OverlapPos < 0f || OverlapNeg < 0f)
+                {
+                    return;
+                }
+
+                float AxisOverlap;
+                Vector3 PushDir;
+                if (OverlapPos <= OverlapNeg)
+                {
+                    AxisOverlap = OverlapPos;
+                    PushDir = -Axis;
+                }
+                else
+                {
+                    AxisOverlap = OverlapNeg;
+                    PushDir = Axis;
+                }
+
+                if (AxisOverlap * BoxFaceAxisPreference + 1e-5f < BestOverlap)
+                {
+                    if (DoubleSided || Vector3.Dot(PushDir, LocalTriNormal) >= -0.05f)
+                    {
+                        BestOverlap = AxisOverlap;
+                        BestPushDir = PushDir;
+                    }
+                }
+            }
+        }
+
+        var WorldNormalTriToBox = NormalizeOrFallback(
+            BestPushDir.X * Box.AxisX + BestPushDir.Y * Box.AxisY + BestPushDir.Z * Box.AxisZ,
+            WorldTriNormal);
+        var NormalBoxToMesh = -WorldNormalTriToBox;
+
+        // Collect contact points by clipping box incident face against triangle prism AND triangle against box AABB.
+        var LocalContacts = new List<PhysicsContactPoint>(8);
+
+        // 1. Incident box face clipped to triangle edge planes.
+        var IncidentAxis = FindDominantAxis(BestPushDir);
+        var IncidentSign = GetComponent(BestPushDir, IncidentAxis) >= 0f ? -1f : 1f;
+        var UAxis = (IncidentAxis + 1) % 3;
+        var VAxis = (IncidentAxis + 2) % 3;
+        var FaceCenter = Vector3.Zero;
+        SetComponent(ref FaceCenter, IncidentAxis, GetComponent(Half, IncidentAxis) * IncidentSign);
+        var UVec = Vector3.Zero;
+        var VVec = Vector3.Zero;
+        SetComponent(ref UVec, UAxis, GetComponent(Half, UAxis));
+        SetComponent(ref VVec, VAxis, GetComponent(Half, VAxis));
+
+        var BoxFace = new List<Vector3>(4)
+        {
+            FaceCenter + UVec + VVec,
+            FaceCenter - UVec + VVec,
+            FaceCenter - UVec - VVec,
+            FaceCenter + UVec - VVec,
+        };
+
+        var EdgePlaneNormal0 = Vector3.Cross(LocalV1 - LocalV0, LocalTriNormal);
+        var EdgePlaneNormal1 = Vector3.Cross(LocalV2 - LocalV1, LocalTriNormal);
+        var EdgePlaneNormal2 = Vector3.Cross(LocalV0 - LocalV2, LocalTriNormal);
+        var ClippedFace = ClipPolygonAgainstPlane(BoxFace, LocalV0, EdgePlaneNormal0);
+        ClippedFace = ClipPolygonAgainstPlane(ClippedFace, LocalV1, EdgePlaneNormal1);
+        ClippedFace = ClipPolygonAgainstPlane(ClippedFace, LocalV2, EdgePlaneNormal2);
+
+        for (var Index = 0; Index < ClippedFace.Count; Index++)
+        {
+            var Vertex = ClippedFace[Index];
+            var Separation = Vector3.Dot(Vertex - LocalV0, BestPushDir);
+            if (Separation <= 1e-4f)
+            {
+                var Depth = MathF.Max(0f, -Separation);
+                var ContactLocal = Vertex - BestPushDir * (Separation * 0.5f);
+                LocalContacts.Add(new PhysicsContactPoint(ContactLocal, MathF.Min(Depth, BestOverlap + 0.05f)));
+            }
+        }
+
+        // 2. Triangle clipped to Box AABB planes (handles sharp triangle vertices poking into box).
+        var ClippedTri = new List<Vector3>(3)
+        {
+            LocalV0,
+            LocalV1,
+            LocalV2,
+        };
+        ClippedTri = ClipPolygonAgainstPlane(ClippedTri, new Vector3(Half.X, 0f, 0f), Vector3.UnitX);
+        ClippedTri = ClipPolygonAgainstPlane(ClippedTri, new Vector3(-Half.X, 0f, 0f), -Vector3.UnitX);
+        ClippedTri = ClipPolygonAgainstPlane(ClippedTri, new Vector3(0f, Half.Y, 0f), Vector3.UnitY);
+        ClippedTri = ClipPolygonAgainstPlane(ClippedTri, new Vector3(0f, -Half.Y, 0f), -Vector3.UnitY);
+        ClippedTri = ClipPolygonAgainstPlane(ClippedTri, new Vector3(0f, 0f, Half.Z), Vector3.UnitZ);
+        ClippedTri = ClipPolygonAgainstPlane(ClippedTri, new Vector3(0f, 0f, -Half.Z), -Vector3.UnitZ);
+
+        var BoxSupportMin = -(Half.X * MathF.Abs(BestPushDir.X) + Half.Y * MathF.Abs(BestPushDir.Y) + Half.Z * MathF.Abs(BestPushDir.Z));
+        for (var Index = 0; Index < ClippedTri.Count; Index++)
+        {
+            var Vertex = ClippedTri[Index];
+            var Depth = Vector3.Dot(Vertex, BestPushDir) - BoxSupportMin;
+            if (Depth >= -1e-4f)
+            {
+                LocalContacts.Add(new PhysicsContactPoint(Vertex, Math.Clamp(Depth, 0f, BestOverlap)));
+            }
+        }
+
+        if (LocalContacts.Count == 0)
+        {
+            var FallbackLocal = ClampToAabb((LocalV0 + LocalV1 + LocalV2) * (1f / 3f), Half);
+            LocalContacts.Add(new PhysicsContactPoint(FallbackLocal, MathF.Max(0f, BestOverlap)));
+        }
+
+        for (var Index = 0; Index < LocalContacts.Count; Index++)
+        {
+            var Point = LocalContacts[Index];
+            var WorldPoint = BoxLocalToWorld(Point.Position, Box);
+            OutContacts.Add(new MeshCandidateContact(WorldPoint, Point.Penetration, NormalBoxToMesh));
+        }
+    }
+
+    private static void CollectGjkPrimitiveTriangleContact(
+        PhysicsColliderGeometry Primitive,
+        Vector3 W0,
+        Vector3 W1,
+        Vector3 W2,
+        Vector3 WorldTriNormal,
+        bool DoubleSided,
+        List<MeshCandidateContact> OutContacts)
+    {
+        var LocalV0 = Vector3.Transform(W0, Primitive.InverseWorldMatrix) - Primitive.Input.Center;
+        var LocalV1 = Vector3.Transform(W1, Primitive.InverseWorldMatrix) - Primitive.Input.Center;
+        var LocalV2 = Vector3.Transform(W2, Primitive.InverseWorldMatrix) - Primitive.Input.Center;
+
+        var LocalTriNormal = NormalizeOrFallback(Vector3.Cross(LocalV1 - LocalV0, LocalV2 - LocalV0), Vector3.UnitY);
+        Vector3 ClosestOnPrimitiveLocal;
+        Vector3 ClosestOnTriangleLocal;
+
+        if (Primitive.Kind == PhysicsShapeKind.Capsule && Primitive.LocalHalfSegment > 0f)
+        {
+            var SegA = new Vector3(0f, -Primitive.LocalHalfSegment, 0f);
+            var SegB = new Vector3(0f, Primitive.LocalHalfSegment, 0f);
+            ClosestPointSegmentTriangle(
+                SegA,
+                SegB,
+                LocalV0,
+                LocalV1,
+                LocalV2,
+                LocalTriNormal,
+                out ClosestOnPrimitiveLocal,
+                out ClosestOnTriangleLocal);
+        }
+        else
+        {
+            ClosestOnPrimitiveLocal = Vector3.Zero;
+            ClosestOnTriangleLocal = ClosestPointOnTriangle(Vector3.Zero, LocalV0, LocalV1, LocalV2);
+        }
+
+        var LocalDelta = ClosestOnPrimitiveLocal - ClosestOnTriangleLocal;
+        var LocalDistSq = LocalDelta.LengthSquared();
+        var LocalRadius = Primitive.LocalRadius;
+        if (LocalDistSq > LocalRadius * LocalRadius)
+        {
+            return;
+        }
+
+        var SignedPlane = Vector3.Dot(Primitive.WorldCenter - W0, WorldTriNormal);
+        if (!DoubleSided && SignedPlane < 0f)
+        {
+            return;
+        }
+
+        var WorldClosestTri = Vector3.Transform(ClosestOnTriangleLocal + Primitive.Input.Center, Primitive.Input.WorldMatrix);
+        Vector3 LocalNormal;
+        if (LocalDistSq > 1e-12f)
+        {
+            LocalNormal = LocalDelta / MathF.Sqrt(LocalDistSq);
+        }
+        else
+        {
+            LocalNormal = LocalTriNormal;
+        }
+
+        var WorldSurfacePoint = Vector3.Transform(
+            ClosestOnPrimitiveLocal - LocalNormal * LocalRadius + Primitive.Input.Center,
+            Primitive.Input.WorldMatrix);
+        var PenetrationVec = WorldClosestTri - WorldSurfacePoint;
+        var Depth = PenetrationVec.Length();
+        var NormalTriToPrimitive = NormalizeOrFallback(
+            Vector3.TransformNormal(LocalNormal, Matrix4x4.Transpose(Primitive.InverseWorldMatrix)),
+            DoubleSided && SignedPlane < 0f ? -WorldTriNormal : WorldTriNormal);
+        if (!DoubleSided && Vector3.Dot(NormalTriToPrimitive, WorldTriNormal) < 0f)
+        {
+            NormalTriToPrimitive = WorldTriNormal;
+        }
+
+        OutContacts.Add(new MeshCandidateContact(WorldClosestTri, MathF.Max(0f, Depth), -NormalTriToPrimitive));
+    }
+
+    private static Vector3 ClosestPointOnTriangle(Vector3 Point, Vector3 A, Vector3 B, Vector3 C)
+    {
+        var Ab = B - A;
+        var Ac = C - A;
+        var Ap = Point - A;
+
+        var D1 = Vector3.Dot(Ab, Ap);
+        var D2 = Vector3.Dot(Ac, Ap);
+        if (D1 <= 0f && D2 <= 0f)
+        {
+            return A;
+        }
+
+        var Bp = Point - B;
+        var D3 = Vector3.Dot(Ab, Bp);
+        var D4 = Vector3.Dot(Ac, Bp);
+        if (D3 >= 0f && D4 <= D3)
+        {
+            return B;
+        }
+
+        var Vc = D1 * D4 - D3 * D2;
+        if (Vc <= 0f && D1 >= 0f && D3 <= 0f)
+        {
+            var V = D1 / (D1 - D3);
+            return A + Ab * V;
+        }
+
+        var Cp = Point - C;
+        var D5 = Vector3.Dot(Ab, Cp);
+        var D6 = Vector3.Dot(Ac, Cp);
+        if (D6 >= 0f && D5 <= D6)
+        {
+            return C;
+        }
+
+        var Vb = D5 * D2 - D1 * D6;
+        if (Vb <= 0f && D2 >= 0f && D6 <= 0f)
+        {
+            var W = D2 / (D2 - D6);
+            return A + Ac * W;
+        }
+
+        var Va = D3 * D6 - D5 * D4;
+        if (Va <= 0f && (D4 - D3) >= 0f && (D5 - D6) >= 0f)
+        {
+            var W = (D4 - D3) / ((D4 - D3) + (D5 - D6));
+            return B + (C - B) * W;
+        }
+
+        var Denom = 1f / (Va + Vb + Vc);
+        var VCoord = Vb * Denom;
+        var WCoord = Vc * Denom;
+        return A + Ab * VCoord + Ac * WCoord;
+    }
+
+    private static void ClosestPointSegmentTriangle(
+        Vector3 SegA,
+        Vector3 SegB,
+        Vector3 V0,
+        Vector3 V1,
+        Vector3 V2,
+        Vector3 TriNormal,
+        out Vector3 BestSeg,
+        out Vector3 BestTri)
+    {
+        var SegDir = SegB - SegA;
+        var Denom = Vector3.Dot(SegDir, TriNormal);
+        if (MathF.Abs(Denom) > 1e-8f)
+        {
+            var T = Vector3.Dot(V0 - SegA, TriNormal) / Denom;
+            if (T >= 0f && T <= 1f)
+            {
+                var PlanePoint = SegA + SegDir * T;
+                var Clamped = ClosestPointOnTriangle(PlanePoint, V0, V1, V2);
+                if (Vector3.DistanceSquared(PlanePoint, Clamped) <= 1e-10f)
+                {
+                    BestSeg = PlanePoint;
+                    BestTri = Clamped;
+                    return;
+                }
+            }
+        }
+
+        BestSeg = SegA;
+        BestTri = ClosestPointOnTriangle(SegA, V0, V1, V2);
+        var BestDistSq = Vector3.DistanceSquared(BestSeg, BestTri);
+
+        var TriFromB = ClosestPointOnTriangle(SegB, V0, V1, V2);
+        var DistSqB = Vector3.DistanceSquared(SegB, TriFromB);
+        if (DistSqB < BestDistSq)
+        {
+            BestDistSq = DistSqB;
+            BestSeg = SegB;
+            BestTri = TriFromB;
+        }
+
+        TestSegmentEdgeCandidate(SegA, SegB, V0, V1, ref BestDistSq, ref BestSeg, ref BestTri);
+        TestSegmentEdgeCandidate(SegA, SegB, V1, V2, ref BestDistSq, ref BestSeg, ref BestTri);
+        TestSegmentEdgeCandidate(SegA, SegB, V2, V0, ref BestDistSq, ref BestSeg, ref BestTri);
+    }
+
+    private static void TestSegmentEdgeCandidate(
+        Vector3 SegA,
+        Vector3 SegB,
+        Vector3 EdgeA,
+        Vector3 EdgeB,
+        ref float BestDistSq,
+        ref Vector3 BestSeg,
+        ref Vector3 BestTri)
+    {
+        ClosestPointsBetweenSegments(SegA, SegB, EdgeA, EdgeB, out var CandidateSeg, out var CandidateEdge);
+        var DistSq = Vector3.DistanceSquared(CandidateSeg, CandidateEdge);
+        if (DistSq < BestDistSq)
+        {
+            BestDistSq = DistSq;
+            BestSeg = CandidateSeg;
+            BestTri = CandidateEdge;
+        }
     }
 
     private static Vector3 NormalizeOrFallback(Vector3 Value, Vector3 Fallback)

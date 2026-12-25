@@ -1,6 +1,8 @@
 using SharpEngine.Assets;
 using SharpEngine.Components;
+using SharpEngine.SaveGame;
 using SharpEngine.Subsystems;
+using SharpEngine.Worlds;
 
 namespace SharpEngine.Networking;
 
@@ -31,12 +33,13 @@ public sealed class NetworkServerFrame
 }
 
 /// <summary>Transport-neutral authoritative host for one RuntimeInstance.</summary>
-public sealed class DedicatedServerSession : IDisposable
+public sealed class DedicatedServerSession : IWorldTransitionRuntime, IDisposable
 {
     private readonly List<NetworkCommandEnvelope> PendingCommands = [];
     private bool Disposed;
     private readonly bool OwnsEngine;
     private RuntimeWorld? CurrentWorld;
+    private ComponentRegistry? WorldRegistry;
 
     public DedicatedServerSession(SceneData Scene, ComponentRegistry Registry,
         NetworkSchemaCatalog Schema, AssetRegistry? Assets = null, EngineLifetime? Engine = null)
@@ -62,6 +65,8 @@ public sealed class DedicatedServerSession : IDisposable
         Replication = new NetworkReplicationFrameBuilder(Schema);
         OwnsEngine = Engine is null;
         Instance = new RuntimeInstance(Assets, Engine);
+        Instance.WorldUnloading += HandleWorldUnloading;
+        Instance.WorldLoaded += HandleWorldLoaded;
     }
 
     public void StartWorld(SceneData Scene, ComponentRegistry Registry)
@@ -71,6 +76,7 @@ public sealed class DedicatedServerSession : IDisposable
         {
             throw new InvalidOperationException("SERVER_WORLD_ALREADY_STARTED: A session starts one World.");
         }
+        WorldRegistry = Registry;
         CurrentWorld = Instance.CreateWorld(Scene, Registry);
     }
 
@@ -94,6 +100,14 @@ public sealed class DedicatedServerSession : IDisposable
         get;
     }
 
+    public ISaveGameRuntime SaveGame
+    {
+        get
+        {
+            return Instance.SaveGame;
+        }
+    }
+
     public RuntimeWorld World
     {
         get
@@ -110,10 +124,63 @@ public sealed class DedicatedServerSession : IDisposable
         }
     }
 
+    public bool HasPendingWorldTransition
+    {
+        get
+        {
+            return !Disposed && Instance.HasPendingWorldTransition;
+        }
+    }
+
+    public WorldTransitionStatus LastTransitionStatus
+    {
+        get
+        {
+            return Disposed ? WorldTransitionStatus.None : Instance.LastTransitionStatus;
+        }
+    }
+
+    public string? LastTransitionError
+    {
+        get
+        {
+            return Disposed ? null : Instance.LastTransitionError;
+        }
+    }
+
+    public event Action<WorldTransitionEvent>? WorldUnloading;
+
+    public event Action<WorldTransitionEvent>? WorldLoaded;
+
     public ulong ServerTick
     {
         get;
         private set;
+    }
+
+    public WorldTransitionRequest RequestLoadWorld(
+        string WorldIdOrPath,
+        bool ClearRuntimeUi = true,
+        bool StopAllAudio = false)
+    {
+        ObjectDisposedException.ThrowIf(Disposed, this);
+        return Instance.RequestLoadWorld(WorldIdOrPath, ClearRuntimeUi, StopAllAudio);
+    }
+
+    public WorldTransitionRequest RequestLoadWorld(
+        SceneData Scene,
+        ComponentRegistry? Registry = null,
+        string? SourcePath = null,
+        bool ClearRuntimeUi = true,
+        bool StopAllAudio = false)
+    {
+        ObjectDisposedException.ThrowIf(Disposed, this);
+        return Instance.RequestLoadWorld(
+            Scene,
+            Registry ?? WorldRegistry,
+            SourcePath,
+            ClearRuntimeUi,
+            StopAllAudio);
     }
 
     public void Enqueue(NetworkCommandEnvelope Command)
@@ -165,6 +232,23 @@ public sealed class DedicatedServerSession : IDisposable
         return Replication.Build(World.Frame, Baseline, RelevantEntityIds);
     }
 
+    private void HandleWorldUnloading(WorldTransitionEvent Event)
+    {
+        PendingCommands.Clear();
+        WorldUnloading?.Invoke(Event);
+    }
+
+    private void HandleWorldLoaded(WorldTransitionEvent Event)
+    {
+        PendingCommands.Clear();
+        CurrentWorld = Instance.ActiveWorld;
+        if (CurrentWorld is not null)
+        {
+            WorldRegistry = CurrentWorld.Registry;
+        }
+        WorldLoaded?.Invoke(Event);
+    }
+
     public void Dispose()
     {
         if (Disposed)
@@ -172,6 +256,8 @@ public sealed class DedicatedServerSession : IDisposable
             return;
         }
 
+        Instance.WorldUnloading -= HandleWorldUnloading;
+        Instance.WorldLoaded -= HandleWorldLoaded;
         Instance.Dispose();
         CurrentWorld = null;
         Disposed = true;

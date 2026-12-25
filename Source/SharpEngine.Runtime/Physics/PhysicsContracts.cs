@@ -102,6 +102,8 @@ public sealed record PhysicsDiagnostic(
 /// <summary>Immutable, derived runtime physics view for one committed runtime revision.</summary>
 public sealed class PhysicsSnapshot
 {
+    private readonly PhysicsLayerMatrix LayerMatrixValue;
+
     public ulong Revision
     {
         get;
@@ -110,6 +112,14 @@ public sealed class PhysicsSnapshot
     public Vector3 Gravity
     {
         get;
+    }
+
+    public PhysicsLayerMatrix LayerMatrix
+    {
+        get
+        {
+            return LayerMatrixValue.Clone();
+        }
     }
 
     public IReadOnlyList<PhysicsBodyObservation> Bodies
@@ -138,7 +148,8 @@ public sealed class PhysicsSnapshot
         IReadOnlyList<PhysicsBodyObservation> Bodies,
         IReadOnlyList<PhysicsContactObservation> Contacts,
         IReadOnlyList<PhysicsTriggerObservation> Triggers,
-        IReadOnlyList<PhysicsDiagnostic> Diagnostics)
+        IReadOnlyList<PhysicsDiagnostic> Diagnostics,
+        PhysicsLayerMatrix? LayerMatrix = null)
     {
         this.Revision = Revision;
         this.Gravity = Gravity;
@@ -146,6 +157,7 @@ public sealed class PhysicsSnapshot
         this.Contacts = Contacts;
         this.Triggers = Triggers;
         this.Diagnostics = Diagnostics;
+        LayerMatrixValue = LayerMatrix is null ? PhysicsLayerMatrix.CreateDefault() : LayerMatrix.Clone();
     }
 
     internal static PhysicsSnapshot Empty(ulong Revision, Vector3 Gravity)
@@ -156,7 +168,8 @@ public sealed class PhysicsSnapshot
             Array.Empty<PhysicsBodyObservation>(),
             Array.Empty<PhysicsContactObservation>(),
             Array.Empty<PhysicsTriggerObservation>(),
-            Array.Empty<PhysicsDiagnostic>());
+            Array.Empty<PhysicsDiagnostic>(),
+            PhysicsLayerMatrix.CreateDefault());
     }
 
     public JsonObject ToJson()
@@ -235,6 +248,7 @@ public sealed class PhysicsSnapshot
             ["context"] = "runtime",
             ["revision"] = Revision,
             ["gravity"] = VectorToJson(Gravity),
+            ["layerMatrix"] = LayerMatrixValue.ToJson(),
             ["bodies"] = BodyNodes,
             ["contacts"] = ContactNodes,
             ["triggers"] = TriggerNodes,
@@ -304,7 +318,8 @@ internal sealed record PhysicsBodyInput(
     bool FreezeRotationZ,
     bool IsSleeping,
     float SleepTimer,
-    bool ForceWake);
+    bool ForceWake,
+    bool EnableCcd = false);
 
 internal sealed record PhysicsColliderInput(
     string EntityId,
@@ -316,13 +331,17 @@ internal sealed record PhysicsColliderInput(
     float Radius,
     float Height,
     int Layer,
-    bool IsTrigger);
+    bool IsTrigger,
+    uint CollisionMask = uint.MaxValue,
+    PhysicsMeshBvh? MeshBvh = null,
+    bool DoubleSided = false);
 
 internal sealed record PhysicsStepInput(
     float DeltaSeconds,
     Vector3 Gravity,
     IReadOnlyList<PhysicsBodyInput> Bodies,
-    IReadOnlyList<PhysicsColliderInput> Colliders);
+    IReadOnlyList<PhysicsColliderInput> Colliders,
+    PhysicsLayerMatrix? LayerMatrix = null);
 
 internal sealed record PhysicsBodyOutput(
     string EntityId,

@@ -12,7 +12,7 @@ public enum AudioLoadMode : uint
     Stream = 2,
 }
 
-/// <summary>Canonical runtime representation of a .saudio asset (schema v1) or synthesized legacy raw WAV audio.</summary>
+/// <summary>Canonical runtime representation of a .saudio asset (schema v1) or synthesized legacy raw WAV/OGG audio.</summary>
 public sealed class AudioClipAsset
 {
     public const int CurrentSchemaVersion = 1;
@@ -127,7 +127,8 @@ public sealed class AudioClipAsset
         var Extension = PathOrExtension.StartsWith('.')
             ? PathOrExtension
             : Path.GetExtension(PathOrExtension);
-        return string.Equals(Extension, ".wav", StringComparison.OrdinalIgnoreCase);
+        return string.Equals(Extension, ".wav", StringComparison.OrdinalIgnoreCase) ||
+            string.Equals(Extension, ".ogg", StringComparison.OrdinalIgnoreCase);
     }
 
     public static bool IsDescriptorPath(string FilePath)
@@ -299,7 +300,7 @@ public sealed class AudioClipAsset
         if (!IsSupportedAudioExtension(Trimmed))
         {
             throw new InvalidDataException(
-                $"Audio '{AssetId}' sourcePath must reference a supported WAV file (.wav)");
+                $"Audio '{AssetId}' sourcePath must reference a supported audio file (.wav, .ogg)");
         }
         return Trimmed;
     }

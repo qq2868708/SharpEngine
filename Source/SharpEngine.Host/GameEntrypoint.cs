@@ -16,6 +16,7 @@ public static unsafe class HostEntrypoint
     private static GameSession? Game;
     private static NativeEngineApiTable* Api;
     private static NativeGpuSceneBridge? GpuSceneBridge;
+    private static NativeInputWindowBridge? InputWindowBridge;
     private static RenderTelemetry? RenderTelemetryService;
     private static bool GpuFallbackReported;
     private static int Frames;
@@ -32,6 +33,7 @@ public static unsafe class HostEntrypoint
             GpuSceneBridge = new NativeGpuSceneBridge(NativeApi);
             RenderTelemetryService = new RenderTelemetry(NativeApi);
             var AudioBridge = new NativeAudioBridge(NativeApi);
+            InputWindowBridge = new NativeInputWindowBridge(NativeApi);
             Game = new GameSession(Environment.GetEnvironmentVariable("SHARPENGINE_ROOT")!,
                 Environment.GetEnvironmentVariable("SHARPENGINE_PROJECT_MANIFEST") ?? "",
                 new NativeUiScreenHost(NativeApi, Action =>
@@ -44,13 +46,20 @@ public static unsafe class HostEntrypoint
                 }),
                 AudioBridge,
                 typeof(TimelineRuntimeModule).Assembly);
+            Game.Input.AttachNativeBridge(InputWindowBridge);
             ReleasePointerBinding = Game.Input.BindAction(InputRoute.Gameplay,
                 "engine://input/actions/player.release-pointer", int.MaxValue, Event =>
                 {
-                    if (Event.Phase == InputActionPhase.Performed && Api->Version >= 17 &&
-                        Api->SetGameplayInputCapture != null)
+                    if (Event.Phase == InputActionPhase.Performed)
                     {
-                        Api->SetGameplayInputCapture(0);
+                        if (InputWindowBridge is not null && InputWindowBridge.IsCursorApiAvailable)
+                        {
+                            Game.Input.SetCursorMode(CursorMode.Normal);
+                        }
+                        else if (Api->Version >= 17 && Api->SetGameplayInputCapture != null)
+                        {
+                            Api->SetGameplayInputCapture(0);
+                        }
                     }
                     return true;
                 });
@@ -302,6 +311,7 @@ public static unsafe class HostEntrypoint
             ReleasePointerBinding?.Dispose();
             ReleasePointerBinding = null;
             Mcp = null;
+            Game?.Input.AttachNativeBridge(null);
             Game?.Dispose();
         }
         finally
@@ -314,6 +324,7 @@ public static unsafe class HostEntrypoint
             Game = null;
             Api = null;
             GpuSceneBridge = null;
+            InputWindowBridge = null;
             RenderTelemetryService = null;
             GpuFallbackReported = false;
             SharpLog.Shutdown();

@@ -3,6 +3,8 @@ using SharpEngine.Components;
 using SharpEngine.UI;
 using SharpEngine.Input;
 using SharpEngine.Logging;
+using SharpEngine.SaveGame;
+using SharpEngine.Worlds;
 
 namespace SharpEngine.Modules;
 
@@ -26,9 +28,13 @@ public interface ISharpEngineModule
 
 public class ModuleContext
 {
+    private readonly IWorldTransitionRuntime? WorldsRuntime;
+    private readonly ISaveGameRuntime? SaveGameRuntime;
+
     protected internal ModuleContext(string projectRoot, string moduleId,
         string moduleType, IUiRuntime? ui = null, IInputRuntime? input = null,
-        IComponentRuntime? components = null, IAudioRuntime? audio = null)
+        IComponentRuntime? components = null, IAudioRuntime? audio = null,
+        IWorldTransitionRuntime? Worlds = null, ISaveGameRuntime? SaveGame = null)
     {
         ProjectRoot = projectRoot;
         ModuleId = moduleId;
@@ -37,6 +43,8 @@ public class ModuleContext
         Input = input;
         Components = components;
         Audio = audio;
+        WorldsRuntime = Worlds;
+        SaveGameRuntime = SaveGame;
         Logger = SharpLog.For(moduleId);
     }
 
@@ -55,6 +63,33 @@ public class ModuleContext
         get
         {
             return Components as SharpEngine.Subsystems.ISubsystemRuntime;
+        }
+    }
+    public IWorldTransitionRuntime? Worlds
+    {
+        get
+        {
+            if (WorldsRuntime is not null)
+            {
+                return WorldsRuntime;
+            }
+            var DirectWorlds = Components as IWorldTransitionRuntime;
+            if (DirectWorlds is not null)
+            {
+                return DirectWorlds;
+            }
+            return Subsystems?.Instance;
+        }
+    }
+    public ISaveGameRuntime? SaveGame
+    {
+        get
+        {
+            if (SaveGameRuntime is not null)
+            {
+                return SaveGameRuntime;
+            }
+            return Subsystems?.Instance?.SaveGame;
         }
     }
     /// <summary>Structured logger scoped to this module id.</summary>

@@ -58,6 +58,18 @@ internal unsafe readonly struct NativeEngineApi
     private readonly delegate* unmanaged[Cdecl]<byte> GetGameplayInputCaptureFunction;
     private readonly delegate* unmanaged[Cdecl]<byte*, byte*, byte*, byte*, byte>
         SetHostUiPropertyFunction;
+    private readonly delegate* unmanaged[Cdecl]<uint, NativeGamepadState*, byte>
+        GetGamepadStateFunction;
+    private readonly delegate* unmanaged[Cdecl]<uint, float, float, byte>
+        SetGamepadVibrationFunction;
+    private readonly delegate* unmanaged[Cdecl]<uint, byte>
+        SetCursorModeFunction;
+    private readonly delegate* unmanaged[Cdecl]<uint>
+        GetCursorModeFunction;
+    private readonly delegate* unmanaged[Cdecl]<uint, byte>
+        SetWindowModeFunction;
+    private readonly delegate* unmanaged[Cdecl]<uint>
+        GetWindowModeFunction;
 
     public bool HasDocumentUi => _setUiText != null && _getViewportRect != null;
     public bool HasDockHosts => _createDockWindow != null && _destroyDockWindow != null &&
@@ -158,6 +170,15 @@ internal unsafe readonly struct NativeEngineApi
         {
             SetHostUiPropertyFunction = api->SetHostUiProperty;
         }
+        if (api->Version >= 27)
+        {
+            GetGamepadStateFunction = api->GetGamepadState;
+            SetGamepadVibrationFunction = api->SetGamepadVibration;
+            SetCursorModeFunction = api->SetCursorMode;
+            GetCursorModeFunction = api->GetCursorMode;
+            SetWindowModeFunction = api->SetWindowMode;
+            GetWindowModeFunction = api->GetWindowMode;
+        }
         NativeUiBridge.Attach(table);
     }
 
@@ -165,6 +186,63 @@ internal unsafe readonly struct NativeEngineApi
     {
         return SetGameplayInputCaptureFunction != null &&
             SetGameplayInputCaptureFunction(Enabled ? (byte)1 : (byte)0) != 0;
+    }
+
+    internal bool SetCursorMode(SharpEngine.Input.CursorMode Mode)
+    {
+        if (SetCursorModeFunction == null || !Enum.IsDefined(Mode))
+        {
+            return false;
+        }
+        return SetCursorModeFunction((uint)Mode) != 0;
+    }
+
+    internal SharpEngine.Input.CursorMode GetCursorMode()
+    {
+        if (GetCursorModeFunction == null)
+        {
+            return SharpEngine.Input.CursorMode.Normal;
+        }
+        var RawMode = GetCursorModeFunction();
+        if (RawMode <= (uint)SharpEngine.Input.CursorMode.Locked)
+        {
+            return (SharpEngine.Input.CursorMode)RawMode;
+        }
+        return SharpEngine.Input.CursorMode.Normal;
+    }
+
+    internal bool SetWindowMode(SharpEngine.Input.WindowMode Mode)
+    {
+        if (SetWindowModeFunction == null || !Enum.IsDefined(Mode))
+        {
+            return false;
+        }
+        return SetWindowModeFunction((uint)Mode) != 0;
+    }
+
+    internal SharpEngine.Input.WindowMode GetWindowMode()
+    {
+        if (GetWindowModeFunction == null)
+        {
+            return SharpEngine.Input.WindowMode.Windowed;
+        }
+        var RawMode = GetWindowModeFunction();
+        if (RawMode <= (uint)SharpEngine.Input.WindowMode.BorderlessFullscreen)
+        {
+            return (SharpEngine.Input.WindowMode)RawMode;
+        }
+        return SharpEngine.Input.WindowMode.Windowed;
+    }
+
+    internal bool SetGamepadVibration(int UserIndex, float LeftMotor, float RightMotor)
+    {
+        if (SetGamepadVibrationFunction == null || UserIndex < 0 || UserIndex >= 4)
+        {
+            return false;
+        }
+        var ClampedLeft = float.IsFinite(LeftMotor) ? Math.Clamp(LeftMotor, 0f, 1f) : 0f;
+        var ClampedRight = float.IsFinite(RightMotor) ? Math.Clamp(RightMotor, 0f, 1f) : 0f;
+        return SetGamepadVibrationFunction((uint)UserIndex, ClampedLeft, ClampedRight) != 0;
     }
 
     internal JsonObject? ReadHostUiElementLayout(string HostId, string ElementId)

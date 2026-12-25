@@ -144,9 +144,33 @@ using ManagedAudioSubmitSamplesFn = uint8_t(__cdecl*)(const float* interleavedSt
     uint32_t frameCount);
 using ManagedAudioClearFn = void(__cdecl*)();
 
+struct NativeGamepadState
+{
+    uint32_t Connected = 0;
+    uint32_t PacketNumber = 0;
+    uint32_t Buttons = 0;
+    float LeftStickX = 0.0f;
+    float LeftStickY = 0.0f;
+    float RightStickX = 0.0f;
+    float RightStickY = 0.0f;
+    float LeftTrigger = 0.0f;
+    float RightTrigger = 0.0f;
+    uint32_t Reserved = 0;
+};
+static_assert(sizeof(NativeGamepadState) == 40, "NativeGamepadState ABI must remain 40 bytes");
+
+using ManagedGetGamepadStateFn = uint8_t(__cdecl*)(uint32_t userIndex,
+    NativeGamepadState* outState);
+using ManagedSetGamepadVibrationFn = uint8_t(__cdecl*)(uint32_t userIndex,
+    float leftMotor, float rightMotor);
+using ManagedSetCursorModeFn = uint8_t(__cdecl*)(uint32_t mode);
+using ManagedGetCursorModeFn = uint32_t(__cdecl*)();
+using ManagedSetWindowModeFn = uint8_t(__cdecl*)(uint32_t mode);
+using ManagedGetWindowModeFn = uint32_t(__cdecl*)();
+
 struct ManagedHostApi
 {
-    uint32_t Version = 26;
+    uint32_t Version = 27;
     ManagedSetWindowTitleFn SetWindowTitle = nullptr;
     ManagedBeginUiFn BeginUi = nullptr;
     ManagedUiPanelFn UiPanel = nullptr;
@@ -223,7 +247,17 @@ struct ManagedHostApi
     ManagedAudioClearFn AudioClear = nullptr;
     // Version 26 extends GpuSceneFrame with sky dome and fog environment fields
     // and adds blend/unlit MaterialFlags.
+    // Version 27 appends XInput gamepad polling/rumble, cursor mode control
+    // (0=Normal, 1=Hidden, 2=Locked), and borderless fullscreen window mode
+    // (0=Windowed, 1=BorderlessFullscreen).
+    ManagedGetGamepadStateFn GetGamepadState = nullptr;
+    ManagedSetGamepadVibrationFn SetGamepadVibration = nullptr;
+    ManagedSetCursorModeFn SetCursorMode = nullptr;
+    ManagedGetCursorModeFn GetCursorMode = nullptr;
+    ManagedSetWindowModeFn SetWindowMode = nullptr;
+    ManagedGetWindowModeFn GetWindowMode = nullptr;
 };
+static_assert(sizeof(ManagedHostApi) == 464, "ManagedHostApi v27 ABI must remain 464 bytes");
 
 // Resolved from a root .sharpproject manifest. User Module loading remains in
 // the engine-owned managed bootstrap; native code resolves only project/engine roots.

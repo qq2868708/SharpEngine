@@ -24,7 +24,13 @@ public sealed partial class EditorRuntime
         _runtimeWorld?.ClearPlayerInput();
         var Service = _inputRuntime as SharpEngine.Input.InputRuntimeService;
         Service?.SetRouteEnabled(SharpEngine.Input.InputRoute.Gameplay, false);
+        Service?.SetCursorMode(SharpEngine.Input.CursorMode.Normal);
+        _nativeApi.SetCursorMode(SharpEngine.Input.CursorMode.Normal);
         _nativeApi.SetGameplayInputCapture(false);
+        for (var Slot = 0; Slot < 4; Slot++)
+        {
+            _nativeApi.SetGamepadVibration(Slot, 0f, 0f);
+        }
     }
 
     internal void NotifyPlayInputCaptureLost()
@@ -33,5 +39,6 @@ public sealed partial class EditorRuntime
         _runtimeWorld?.ClearPlayerInput();
         var Service = _inputRuntime as SharpEngine.Input.InputRuntimeService;
         Service?.SetRouteEnabled(SharpEngine.Input.InputRoute.Gameplay, false);
+        Service?.SetCursorMode(SharpEngine.Input.CursorMode.Normal);
     }
 }

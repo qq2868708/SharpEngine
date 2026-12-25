@@ -9,6 +9,7 @@ namespace SharpEngine.Components.Domains;
 internal sealed class PhysicsDomainExecutor : RuntimeWorldDomainExecutorBase
 {
     private Vector3 GravityValue = PhysicsSettings.DefaultGravity;
+    private readonly PhysicsLayerMatrix LayerMatrixValue = new();
     private readonly Dictionary<string, KinematicPoseState> PreviousKinematicPoses = new(StringComparer.Ordinal);
     private readonly Dictionary<string, BodyTrackingState> PhysicsBodyTrackers = new(StringComparer.Ordinal);
     private readonly Dictionary<string, Matrix4x4> LastColliderWorldMatrices = new(StringComparer.Ordinal);
@@ -39,6 +40,14 @@ internal sealed class PhysicsDomainExecutor : RuntimeWorldDomainExecutorBase
                 throw new ArgumentOutOfRangeException(nameof(value), "Physics gravity must be finite.");
             }
             GravityValue = value;
+        }
+    }
+
+    public PhysicsLayerMatrix LayerMatrix
+    {
+        get
+        {
+            return LayerMatrixValue;
         }
     }
 
@@ -116,7 +125,8 @@ internal sealed class PhysicsDomainExecutor : RuntimeWorldDomainExecutorBase
             Array.AsReadOnly(BodyObservations.ToArray()),
             LastPhysicsContacts,
             LastPhysicsTriggers,
-            LastPhysicsDiagnostics);
+            LastPhysicsDiagnostics,
+            LayerMatrixValue);
     }
 
     public override void OnFixedPostUpdate(in RuntimeWorldDomainContext Context)
@@ -157,6 +167,12 @@ internal sealed class PhysicsDomainExecutor : RuntimeWorldDomainExecutorBase
             PhysicsBodyTrackers.Remove(StaleId);
         }
 
+        var StepDiagnostics = new List<PhysicsDiagnostic>();
+        var DynamicBodyEntities = ActiveBodies
+            .Where(Body => Body.BodyType == RigidBodyType.Dynamic)
+            .Select(Body => Body.Entity.EntityId)
+            .ToHashSet(StringComparer.Ordinal);
+
         var ColliderInputs = new List<PhysicsColliderInput>(ActiveColliders.Length);
         var CurrentColliderMatrices = new Dictionary<string, Matrix4x4>(ActiveColliders.Length, StringComparer.Ordinal);
         var CurrentSolidColliderMatrices = new Dictionary<string, Matrix4x4>(ActiveColliders.Length, StringComparer.Ordinal);
@@ -171,6 +187,7 @@ internal sealed class PhysicsDomainExecutor : RuntimeWorldDomainExecutorBase
             var Box = Collider as BoxColliderComponent;
             var Sphere = Collider as SphereColliderComponent;
             var Capsule = Collider as CapsuleColliderComponent;
+            var MeshCollider = Collider as MeshColliderComponent;
             if (Box is not null)
             {
                 ColliderInputs.Add(new PhysicsColliderInput(
@@ -183,7 +200,8 @@ internal sealed class PhysicsDomainExecutor : RuntimeWorldDomainExecutorBase
                     0f,
                     0f,
                     Box.Layer,
-                    Box.IsTrigger));
+                    Box.IsTrigger,
+                    Box.CollisionMask));
             }
             else if (Sphere is not null)
             {
@@ -197,7 +215,8 @@ internal sealed class PhysicsDomainExecutor : RuntimeWorldDomainExecutorBase
                     Sphere.Radius,
                     0f,
                     Sphere.Layer,
-                    Sphere.IsTrigger));
+                    Sphere.IsTrigger,
+                    Sphere.CollisionMask));
             }
             else if (Capsule is not null)
             {
@@ -211,11 +230,53 @@ internal sealed class PhysicsDomainExecutor : RuntimeWorldDomainExecutorBase
                     Capsule.Radius,
                     Capsule.Height,
                     Capsule.Layer,
-                    Capsule.IsTrigger));
+                    Capsule.IsTrigger,
+                    Capsule.CollisionMask));
+            }
+            else if (MeshCollider is not null)
+            {
+                if (DynamicBodyEntities.Contains(Collider.Entity.EntityId))
+                {
+                    StepDiagnostics.Add(new PhysicsDiagnostic(
+                        "PHYSICS_MESH_COLLIDER_DYNAMIC_UNSUPPORTED",
+                        Collider.Entity.EntityId,
+                        Collider.ComponentId,
+                        "MeshColliderComponent is supported only on static or kinematic entities; skipped for dynamic RigidBody."));
+                    continue;
+                }
+
+                var MeshBvh = PhysicsMeshBvhCache.Resolve(Host.Assets, MeshCollider.Mesh.Id);
+                if (MeshBvh is null)
+                {
+                    if (!string.IsNullOrWhiteSpace(MeshCollider.Mesh.Id))
+                    {
+                        StepDiagnostics.Add(new PhysicsDiagnostic(
+                            "PHYSICS_MESH_COLLIDER_UNRESOLVED",
+                            Collider.Entity.EntityId,
+                            Collider.ComponentId,
+                            $"MeshColliderComponent could not resolve static mesh asset '{MeshCollider.Mesh.Id}'."));
+                    }
+                    continue;
+                }
+
+                ColliderInputs.Add(new PhysicsColliderInput(
+                    Collider.Entity.EntityId,
+                    Collider.ComponentId,
+                    MeshCollider.TypeId,
+                    WorldMatrix,
+                    MeshCollider.Center,
+                    Vector3.Zero,
+                    0f,
+                    0f,
+                    MeshCollider.Layer,
+                    MeshCollider.IsTrigger,
+                    MeshCollider.CollisionMask,
+                    MeshBvh,
+                    MeshCollider.DoubleSided));
             }
         }
 
-        var StepDiagnostics = new List<PhysicsDiagnostic>();
+        var LayerMatrixFingerprint = LayerMatrixValue.ComputeFingerprint();
         var BodyInputs = new List<PhysicsBodyInput>(ActiveBodies.Length);
         var BodyLookup = new Dictionary<string, PreparedBodyContext>(ActiveBodies.Length, StringComparer.Ordinal);
 
@@ -285,7 +346,7 @@ internal sealed class PhysicsDomainExecutor : RuntimeWorldDomainExecutorBase
             var InputSleeping = Body.IsSleeping;
             var InputSleepTimer = Body.SleepTimer;
             var ForceWake = Body.ConsumeForceWake();
-            var ConfigFingerprint = BuildBodyConfigFingerprint(Body, GravityValue);
+            var ConfigFingerprint = BuildBodyConfigFingerprint(Body, GravityValue, LayerMatrixFingerprint);
 
             if (EffectiveBodyType == RigidBodyType.Kinematic)
             {
@@ -394,7 +455,8 @@ internal sealed class PhysicsDomainExecutor : RuntimeWorldDomainExecutorBase
                 Body.FreezeRotationZ,
                 InputSleeping,
                 InputSleepTimer,
-                ForceWake);
+                ForceWake,
+                Body.EnableCcd);
 
             BodyInputs.Add(BodyInput);
             BodyLookup[Body.ComponentId] = new PreparedBodyContext(
@@ -411,7 +473,12 @@ internal sealed class PhysicsDomainExecutor : RuntimeWorldDomainExecutorBase
                 Tracker!);
         }
 
-        var StepInput = new PhysicsStepInput(DeltaSeconds, GravityValue, BodyInputs, ColliderInputs);
+        var StepInput = new PhysicsStepInput(
+            DeltaSeconds,
+            GravityValue,
+            BodyInputs,
+            ColliderInputs,
+            LayerMatrixValue.Clone());
         var StepOutput = PhysicsSolver.Step(StepInput);
 
         foreach (var SolverDiagnostic in StepOutput.Diagnostics)
@@ -1055,11 +1122,11 @@ internal sealed class PhysicsDomainExecutor : RuntimeWorldDomainExecutorBase
         return false;
     }
 
-    private static string BuildBodyConfigFingerprint(RigidBodyComponent Body, Vector3 Gravity)
+    private static string BuildBodyConfigFingerprint(RigidBodyComponent Body, Vector3 Gravity, string LayerMatrixFingerprint)
     {
         return string.Create(
             CultureInfo.InvariantCulture,
-            $"{(int)Body.BodyType}|{Body.Mass:R}|{Body.LinearDamping:R}|{Body.AngularDamping:R}|{Body.GravityScale:R}|{Body.UseGravity}|{Body.Restitution:R}|{Body.Friction:R}|{Body.FreezePositionX}|{Body.FreezePositionY}|{Body.FreezePositionZ}|{Body.FreezeRotationX}|{Body.FreezeRotationY}|{Body.FreezeRotationZ}|{Gravity.X:R}|{Gravity.Y:R}|{Gravity.Z:R}");
+            $"{(int)Body.BodyType}|{Body.Mass:R}|{Body.LinearDamping:R}|{Body.AngularDamping:R}|{Body.GravityScale:R}|{Body.UseGravity}|{Body.Restitution:R}|{Body.Friction:R}|{Body.FreezePositionX}|{Body.FreezePositionY}|{Body.FreezePositionZ}|{Body.FreezeRotationX}|{Body.FreezeRotationY}|{Body.FreezeRotationZ}|{Body.EnableCcd}|{Gravity.X:R}|{Gravity.Y:R}|{Gravity.Z:R}|{LayerMatrixFingerprint}");
     }
 
     private static void AddContactPartner(Dictionary<string, HashSet<string>> Map, string EntityId, string PartnerColliderId)

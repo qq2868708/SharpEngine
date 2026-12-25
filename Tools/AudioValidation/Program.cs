@@ -1,10 +1,12 @@
 using System.Buffers.Binary;
+using System.Diagnostics;
 using System.Numerics;
 using System.Security.Cryptography;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using SharpEngine.Assets;
 using SharpEngine.Audio;
+using SharpEngine.AudioValidation;
 using SharpEngine.Components;
 using SharpEngine.Editor;
 using SharpEngine.Subsystems;
@@ -51,13 +53,16 @@ Directory.CreateDirectory(ValidationRoot);
 try
 {
     RunWavDecoderTests();
+    RunOggDecoderAndStreamTests(ValidationRoot);
     RunAudioClipAssetTests(EngineRoot, ValidationRoot);
     RunSoftwareMixerTests();
     RunBusAndVoiceLifecycleTests();
+    RunStreamingAudioRuntimeTests(EngineRoot, ValidationRoot);
     RunComponentAndWorldTests(EngineRoot, ValidationRoot);
     RunEditorPieAndPreviewTests(EngineRoot, ValidationRoot);
+    RunCookOggTests(EngineRoot, ValidationRoot);
 
-    Console.WriteLine($"PASS: {Assertions} audio runtime, asset, mixer, component, and PIE assertions");
+    Console.WriteLine($"PASS: {Assertions} audio runtime, OGG streaming, asset, mixer, component, PIE, and Cook assertions");
 }
 finally
 {
@@ -173,7 +178,20 @@ void RunAudioClipAssetTests(string Root, string TempRoot)
     var LegacyWavPath = Path.Combine(AssetProject, "Content", "Audio", "Legacy.wav");
     File.WriteAllBytes(LegacyWavPath, WavBytes);
 
-    // 1. Round-trip parse/serialize (.saudio v1)
+    var OggBytes = OggFixture.CreateBgm48kStereoBytes();
+    var OggPath = Path.Combine(AssetProject, "Content", "Audio", "Bgm.ogg");
+    File.WriteAllBytes(OggPath, OggBytes);
+    var OggSha256 = Convert.ToHexString(SHA256.HashData(OggBytes));
+    var LegacyOggPath = Path.Combine(AssetProject, "Content", "Audio", "LegacyBgm.ogg");
+    File.WriteAllBytes(LegacyOggPath, OggBytes);
+
+    Check(AudioClipAsset.IsSupportedAudioExtension(".wav") &&
+        AudioClipAsset.IsSupportedAudioExtension(".ogg") &&
+        AudioClipAsset.IsSupportedAudioExtension("Audio/Bgm.OGG") &&
+        !AudioClipAsset.IsSupportedAudioExtension(".mp3"),
+        "IsSupportedAudioExtension must accept .wav and .ogg and reject unsupported formats");
+
+    // 1. Round-trip parse/serialize (.saudio v1) for WAV and OGG
     var Original = new AudioClipAsset(
         "project://audio/beep",
         "Beep",
@@ -198,6 +216,21 @@ void RunAudioClipAssetTests(string Root, string TempRoot)
         !Parsed.IsLegacyRawAudio,
         ".saudio schema v1 must round-trip all fields cleanly");
 
+    var OggAsset = new AudioClipAsset(
+        "project://audio/bgm-ogg",
+        "Bgm Ogg",
+        "Audio/Bgm.ogg",
+        AudioBus.Music,
+        0.8f,
+        true,
+        AudioLoadMode.Stream,
+        OggSha256);
+    var ParsedOgg = AudioClipAsset.Parse(OggAsset.Serialize(), "Bgm.saudio");
+    Check(ParsedOgg.SourcePath == "Audio/Bgm.ogg" &&
+        ParsedOgg.LoadMode == AudioLoadMode.Stream &&
+        ParsedOgg.SourceSha256 == OggSha256,
+        ".saudio schema v1 must accept .ogg sourcePath with Stream loadMode");
+
     // 2. Strict unknown/duplicate/bad schema rejection
     CheckThrows<InvalidDataException>(() => AudioClipAsset.Parse(
         """{"schemaVersion":2,"kind":"audio","assetId":"project://audio/a","name":"A","sourcePath":"Audio/Beep.wav"}"""),
@@ -210,9 +243,9 @@ void RunAudioClipAssetTests(string Root, string TempRoot)
         "Duplicate JSON key must be rejected");
     CheckThrows<InvalidDataException>(() => AudioClipAsset.Parse(
         """{"schemaVersion":1,"kind":"audio","assetId":"project://audio/a","name":"A","sourcePath":"Audio/Beep.mp3"}"""),
-        "Non-.wav sourcePath must be rejected");
+        "Unsupported .mp3 sourcePath must be rejected");
 
-    // 3. Registry load: .saudio + SHA256 verify + SHA256 mismatch + legacy raw .wav
+    // 3. Registry load: .saudio (WAV & OGG) + SHA256 verify + SHA256 mismatch + legacy raw .wav/.ogg
     var BadShaAudio = new AudioClipAsset(
         "project://audio/bad-sha",
         "BadSha",
@@ -220,13 +253,16 @@ void RunAudioClipAssetTests(string Root, string TempRoot)
         SourceSha256: new string('A', 64));
     File.WriteAllText(Path.Combine(AssetProject, "Content", "Audio", "Beep.saudio"), Serialized);
     File.WriteAllText(Path.Combine(AssetProject, "Content", "Audio", "BadSha.saudio"), BadShaAudio.Serialize());
+    File.WriteAllText(Path.Combine(AssetProject, "Content", "Audio", "Bgm.saudio"), OggAsset.Serialize());
     File.WriteAllText(Path.Combine(AssetProject, "Content", "Assets", "assets.json"), """
         {
           "schemaVersion": 2,
           "assets": [
             { "id": "audio/beep", "type": "Audio", "name": "Beep", "path": "Audio/Beep.saudio" },
             { "id": "audio/bad-sha", "type": "Audio", "name": "BadSha", "path": "Audio/BadSha.saudio" },
-            { "id": "audio/legacy", "type": "Audio", "name": "Legacy", "path": "Audio/Legacy.wav" }
+            { "id": "audio/legacy", "type": "Audio", "name": "Legacy", "path": "Audio/Legacy.wav" },
+            { "id": "audio/bgm-ogg", "type": "Audio", "name": "Bgm Ogg", "path": "Audio/Bgm.saudio" },
+            { "id": "audio/legacy-ogg", "type": "Audio", "name": "Legacy Ogg", "path": "Audio/LegacyBgm.ogg" }
           ]
         }
         """);
@@ -253,6 +289,30 @@ void RunAudioClipAssetTests(string Root, string TempRoot)
         "LoadAudioClip must synthesize legacy AudioClipAsset for raw .wav");
     var DecodedLegacy = AssetContent.LoadDecodedAudioClip(Registry, "project://audio/legacy");
     Check(DecodedLegacy.Data.FrameCount == 256, "LoadDecodedAudioClip must decode legacy raw .wav");
+
+    var LoadedOggClip = AssetContent.LoadDecodedAudioClip(Registry, "project://audio/bgm-ogg");
+    Check(!LoadedOggClip.Asset.IsLegacyRawAudio &&
+        LoadedOggClip.Data.SampleRate == OggFixture.BgmSampleRate &&
+        LoadedOggClip.Data.Channels == OggFixture.BgmChannels &&
+        LoadedOggClip.Data.FrameCount == OggFixture.BgmExpectedFrames,
+        "LoadDecodedAudioClip must decode canonical .saudio OGG and verify SHA256");
+
+    using (var OggStream = AssetContent.OpenAudioStream(Registry, "project://audio/bgm-ogg"))
+    {
+        Check(OggStream.SampleRate == OggFixture.BgmSampleRate &&
+            OggStream.Channels == OggFixture.BgmChannels &&
+            OggStream.TotalFrames == OggFixture.BgmExpectedFrames,
+            "AssetContent.OpenAudioStream must open canonical .ogg stream");
+        var ProbeChunk = new float[512 * OggStream.Channels];
+        var ReadCount = OggStream.ReadFrames(ProbeChunk);
+        Check(ReadCount == 512 && ProbeChunk.Any(Sample => MathF.Abs(Sample) > 0.05f),
+            "AssetContent.OpenAudioStream must decode non-zero OGG frames");
+    }
+
+    var LegacyOggClip = AssetContent.LoadDecodedAudioClip(Registry, "project://audio/legacy-ogg");
+    Check(LegacyOggClip.Asset.IsLegacyRawAudio &&
+        LegacyOggClip.Data.FrameCount == OggFixture.BgmExpectedFrames,
+        "LoadDecodedAudioClip must support legacy raw .ogg files");
 
     CheckThrows<InvalidDataException>(() => AssetContent.LoadDecodedAudioClip(Registry, "project://audio/bad-sha"),
         "SHA256 mismatch must fail on ResolveAudioPath");
@@ -678,6 +738,19 @@ void RunEditorPieAndPreviewTests(string Root, string TempRoot)
         AudioLoadMode.DecompressOnLoad);
     File.WriteAllText(Path.Combine(PieProject, "Content", "Audio", "LoopTone.saudio"), ClipAsset.Serialize());
     File.WriteAllText(Path.Combine(PieProject, "Content", "Audio", "Unregistered.saudio"), ClipAsset.Serialize());
+
+    var OggBytes = OggFixture.CreateBgm48kStereoBytes();
+    File.WriteAllBytes(Path.Combine(PieProject, "Content", "Audio", "BgmStream.ogg"), OggBytes);
+    var BgmOggAsset = new AudioClipAsset(
+        "project://audio/bgm-stream",
+        "Bgm Stream",
+        "Audio/BgmStream.ogg",
+        AudioBus.Music,
+        0.85f,
+        true,
+        AudioLoadMode.Stream);
+    File.WriteAllText(Path.Combine(PieProject, "Content", "Audio", "BgmStream.saudio"), BgmOggAsset.Serialize());
+
     Directory.CreateDirectory(Path.Combine(PieProject, "Content", "Textures"));
     File.WriteAllText(Path.Combine(PieProject, "Content", "Textures", "Unregistered.stexture"), "{}");
 
@@ -708,7 +781,8 @@ void RunEditorPieAndPreviewTests(string Root, string TempRoot)
           "schemaVersion": 2,
           "assets": [
             { "id": "worlds/main", "type": "World", "name": "Main", "path": "Worlds/Main.sworld" },
-            { "id": "audio/loop-tone", "type": "Audio", "name": "Loop Tone", "path": "Audio/LoopTone.saudio" }
+            { "id": "audio/loop-tone", "type": "Audio", "name": "Loop Tone", "path": "Audio/LoopTone.saudio" },
+            { "id": "audio/bgm-stream", "type": "Audio", "name": "Bgm Stream", "path": "Audio/BgmStream.saudio" }
           ]
         }
         """);
@@ -769,6 +843,25 @@ void RunEditorPieAndPreviewTests(string Root, string TempRoot)
                 AudioEditorState["bitsPerSample"]?.GetValue<int>() == 16 &&
                 AudioEditorState["waveform"]!.AsArray().Count == 128,
                 "MediaAssetEditorInstance must decode WAV metadata and 128-bin waveform via AudioWavDecoder");
+
+            // Open OGG-backed .saudio in MediaAssetEditorInstance via SourceAudioPreview
+            var OpenedOgg = Editor.OpenAsset("project://audio/bgm-stream");
+            Check(OpenedOgg.Success, $"Editor must open OGG .saudio asset: {OpenedOgg.Code} {OpenedOgg.Message}");
+            var EditorSnapshotOgg = JsonNode.Parse(Editor.DescribeEditorJson())!.AsObject();
+            var OpenOggEditor = EditorSnapshotOgg["assetTools"]!["editors"]!.AsArray()
+                .Select(Item => Item!.AsObject())
+                .Single(Item => Item["assetId"]?.GetValue<string>() == "project://audio/bgm-stream");
+            var OggEditorState = OpenOggEditor["document"]?.AsObject() ?? OpenOggEditor["state"]?.AsObject() ?? OpenOggEditor;
+            var OggWaveform = OggEditorState["waveform"]!.AsArray();
+            var OggPeakMax = OggWaveform.Select(Node => Node!.GetValue<double>()).Max();
+            Check(OggEditorState["sampleRate"]?.GetValue<int>() == OggFixture.BgmSampleRate &&
+                OggEditorState["channels"]?.GetValue<int>() == OggFixture.BgmChannels &&
+                OggEditorState["bitsPerSample"]?.GetValue<int>() == AudioOggDecoder.DecodedBitsPerSample &&
+                OggEditorState["duration"]?.GetValue<double>() > 0.4 &&
+                OggEditorState["canPlay"]?.GetValue<bool>() == false &&
+                OggWaveform.Count == 128 &&
+                OggPeakMax > 0.25,
+                $"MediaAssetEditorInstance must probe OGG metadata and 128-bin waveform peaks via SourceAudioPreview; got {OpenOggEditor.ToJsonString()}");
 
             // PIE Play -> voice starts
             Editor.InvokeUiAction("editor.play");
@@ -920,5 +1013,658 @@ static void TryDeleteDirectory(string PathValue)
     }
     catch
     {
+    }
+}
+
+void RunOggDecoderAndStreamTests(string TempRoot)
+{
+    var OggDir = Path.Combine(TempRoot, "OggTests");
+    Directory.CreateDirectory(OggDir);
+
+    var BgmBytes = OggFixture.CreateBgm48kStereoBytes();
+    var BgmPath = Path.Combine(OggDir, "Bgm48k.ogg");
+    File.WriteAllBytes(BgmPath, BgmBytes);
+
+    var Clip44Bytes = OggFixture.CreateClip44kStereoBytes();
+    var Clip44Path = Path.Combine(OggDir, "Clip44k.ogg");
+    File.WriteAllBytes(Clip44Path, Clip44Bytes);
+
+    // 1. Magic detection & header probing
+    Check(AudioOggDecoder.HasOggMagic(BgmBytes) && AudioFormatDecoder.HasOggMagic(BgmBytes),
+        "Valid OGG bytes must satisfy HasOggMagic");
+    Check(!AudioOggDecoder.HasOggMagic("RIFF"u8), "RIFF bytes must not satisfy HasOggMagic");
+
+    var ProbeMem = AudioOggDecoder.ProbeBytes(BgmBytes);
+    var ProbeDisk = AudioOggDecoder.ProbeFile(BgmPath);
+    var ProbeDispatch = AudioFormatDecoder.ProbeFile(BgmPath);
+    Check(ProbeMem.SampleRate == OggFixture.BgmSampleRate &&
+        ProbeMem.Channels == OggFixture.BgmChannels &&
+        ProbeMem.BitsPerSample == AudioOggDecoder.DecodedBitsPerSample &&
+        ProbeMem.TotalFrames == OggFixture.BgmExpectedFrames &&
+        ProbeMem.DurationSeconds > 0.4,
+        "AudioOggDecoder.ProbeBytes must report exact OGG metadata");
+    Check(ProbeDisk == ProbeMem && ProbeDispatch == ProbeMem,
+        "ProbeFile via AudioOggDecoder and AudioFormatDecoder must agree");
+
+    // 2. Full decode (file, bytes, dispatcher) + sample validity
+    var DecodedBytes = AudioOggDecoder.DecodeBytes(BgmBytes);
+    var DecodedFile = AudioOggDecoder.DecodeFile(BgmPath);
+    var DecodedDispatch = AudioFormatDecoder.DecodeFile(BgmPath);
+    var DecodedMagicOnly = AudioFormatDecoder.DecodeBytes(BgmBytes, HintExtension: null);
+    Check(DecodedBytes.SampleRate == OggFixture.BgmSampleRate &&
+        DecodedBytes.Channels == OggFixture.BgmChannels &&
+        DecodedBytes.FrameCount == OggFixture.BgmExpectedFrames &&
+        DecodedFile.FrameCount == DecodedBytes.FrameCount &&
+        DecodedDispatch.FrameCount == DecodedBytes.FrameCount &&
+        DecodedMagicOnly.FrameCount == DecodedBytes.FrameCount,
+        "OGG full decode must match expected frame count across all entry points");
+
+    var MaxAbsL = 0.0f;
+    var MaxAbsR = 0.0f;
+    for (var Frame = 0; Frame < DecodedBytes.FrameCount; Frame++)
+    {
+        var SampleL = DecodedBytes.Samples[Frame * 2];
+        var SampleR = DecodedBytes.Samples[Frame * 2 + 1];
+        if (!float.IsFinite(SampleL) || !float.IsFinite(SampleR) ||
+            SampleL < -1.0f || SampleL > 1.0f || SampleR < -1.0f || SampleR > 1.0f)
+        {
+            throw new InvalidOperationException($"OGG sample out of finite [-1, 1] range at frame {Frame}");
+        }
+        MaxAbsL = MathF.Max(MaxAbsL, MathF.Abs(SampleL));
+        MaxAbsR = MathF.Max(MaxAbsR, MathF.Abs(SampleR));
+    }
+    Assertions++;
+    Check(MaxAbsL > 0.4f && MaxAbsR > 0.25f,
+        $"OGG fixture must decode to strong non-zero stereo signal (Lmax={MaxAbsL}, Rmax={MaxAbsR})");
+
+    var StreamPeaks = AudioOggDecoder.ComputeWaveformPeaks(BgmPath, 128);
+    Check(StreamPeaks.Length == 128 && StreamPeaks.Max() > 0.4,
+        "Streaming OGG waveform peak computation must return 128 valid bins");
+
+    // 3. OggAudioStreamSource chunked reading, FramePosition, Reset(), and Dispose()
+    using (var OggStream = new OggAudioStreamSource(BgmPath))
+    {
+        var Chunk = new float[1024 * OggStream.Channels];
+        var StreamedSamples = new List<float>(DecodedBytes.Samples.Length);
+        while (true)
+        {
+            var FramesRead = OggStream.ReadFrames(Chunk);
+            if (FramesRead <= 0)
+            {
+                break;
+            }
+            for (var Index = 0; Index < FramesRead * OggStream.Channels; Index++)
+            {
+                StreamedSamples.Add(Chunk[Index]);
+            }
+        }
+        Check(StreamedSamples.Count == DecodedBytes.Samples.Length &&
+            OggStream.FramePosition == OggFixture.BgmExpectedFrames,
+            "OggAudioStreamSource must stream exact sample count and track FramePosition");
+        for (var Index = 0; Index < StreamedSamples.Count; Index++)
+        {
+            if (MathF.Abs(StreamedSamples[Index] - DecodedBytes.Samples[Index]) > 1e-6f)
+            {
+                throw new InvalidOperationException($"Streamed OGG sample mismatch at {Index}");
+            }
+        }
+        Assertions++;
+
+        OggStream.Reset();
+        Check(OggStream.FramePosition == 0, "OggAudioStreamSource.Reset must reset FramePosition to 0");
+        var FirstLoopFrames = OggStream.ReadFrames(Chunk);
+        Check(FirstLoopFrames == 1024 &&
+            MathF.Abs(Chunk[0] - DecodedBytes.Samples[0]) < 1e-6f &&
+            MathF.Abs(Chunk[1] - DecodedBytes.Samples[1]) < 1e-6f,
+            "OggAudioStreamSource.Reset must replay bit-identical audio from frame 0");
+    }
+
+    var DisposedOggStream = new OggAudioStreamSource(BgmBytes);
+    DisposedOggStream.Dispose();
+    DisposedOggStream.Dispose();
+    CheckThrows<ObjectDisposedException>(() => DisposedOggStream.ReadFrames(new float[16]),
+        "Disposed OggAudioStreamSource must reject ReadFrames");
+
+    // 4. WavAudioStreamSource chunked parity with AudioWavDecoder + Reset()
+    var WavBytes = CreateToneWavBytes(48000, 6000, 440.0);
+    var WavPath = Path.Combine(OggDir, "Tone.wav");
+    File.WriteAllBytes(WavPath, WavBytes);
+    var ExpectedWav = AudioWavDecoder.DecodeBytes(WavBytes);
+    var WavProbe = AudioFormatDecoder.ProbeFile(WavPath);
+    Check(WavProbe.SampleRate == 48000 && WavProbe.Channels == 1 &&
+        WavProbe.BitsPerSample == 16 && WavProbe.TotalFrames == 6000,
+        "AudioFormatDecoder.ProbeFile must probe WAV header accurately");
+
+    using (var WavStream = AudioFormatDecoder.OpenStreamFile(WavPath))
+    {
+        var Chunk = new float[777];
+        var Collected = new List<float>(ExpectedWav.Samples.Length);
+        while (true)
+        {
+            var FramesRead = WavStream.ReadFrames(Chunk);
+            if (FramesRead <= 0)
+            {
+                break;
+            }
+            for (var Index = 0; Index < FramesRead; Index++)
+            {
+                Collected.Add(Chunk[Index]);
+            }
+        }
+        Check(Collected.Count == ExpectedWav.Samples.Length && WavStream.FramePosition == 6000,
+            "WavAudioStreamSource must stream exact frame count");
+        for (var Index = 0; Index < Collected.Count; Index++)
+        {
+            if (MathF.Abs(Collected[Index] - ExpectedWav.Samples[Index]) > 1e-6f)
+            {
+                throw new InvalidOperationException($"WavAudioStreamSource sample mismatch at {Index}");
+            }
+        }
+        Assertions++;
+
+        WavStream.Reset();
+        var Replayed = WavStream.ReadFrames(Chunk);
+        Check(Replayed == 777 && MathF.Abs(Chunk[0] - ExpectedWav.Samples[0]) < 1e-6f,
+            "WavAudioStreamSource.Reset must replay cleanly from frame 0");
+    }
+
+    // 5. Corrupt / truncated / invalid OGG rejection
+    CheckThrows<InvalidDataException>(() => AudioOggDecoder.DecodeBytes([]), "Empty OGG must fail");
+    CheckThrows<InvalidDataException>(() => AudioOggDecoder.DecodeBytes("NOT_OGG_STREAM"u8), "Non-OGG bytes must fail");
+    CheckThrows<InvalidDataException>(() => AudioOggDecoder.DecodeBytes(OggFixture.CreateCorruptOggBytes()),
+        "Corrupt OGG page must fail");
+    CheckThrows<InvalidDataException>(() => AudioOggDecoder.DecodeBytes(BgmBytes.AsSpan(0, 48)),
+        "Truncated OGG header must fail");
+    CheckThrows<InvalidDataException>(() => AudioOggDecoder.DecodeBytes(OggFixture.CreatePatchedHeaderOggBytes(6, 48000)),
+        "6-channel OGG must be rejected");
+    CheckThrows<InvalidDataException>(() => AudioOggDecoder.DecodeBytes(OggFixture.CreatePatchedHeaderOggBytes(2, 4000)),
+        "SampleRate < 8000 OGG must be rejected");
+    CheckThrows<InvalidDataException>(() => AudioOggDecoder.DecodeBytes(OggFixture.CreatePatchedHeaderOggBytes(2, 384000)),
+        "SampleRate > 192000 OGG must be rejected");
+}
+
+void RunStreamingAudioRuntimeTests(string Root, string TempRoot)
+{
+    var BgmBytes = OggFixture.CreateBgm48kStereoBytes();
+    var BgmDecoded = AudioOggDecoder.DecodeBytes(BgmBytes);
+    var Clip44Bytes = OggFixture.CreateClip44kStereoBytes();
+
+    // 1. RegisterStreamFactory: bounded chunk reads, gapless looping > RingCapacityFrames, StreamingVoiceCount
+    var CreatedTrackers = new List<TrackingAudioStreamSource>();
+    using (var Mixer = new AudioRuntimeService())
+    {
+        Mixer.RegisterStreamFactory("stream://bgm", () =>
+        {
+            var Tracker = new TrackingAudioStreamSource(new OggAudioStreamSource(BgmBytes));
+            CreatedTrackers.Add(Tracker);
+            return Tracker;
+        });
+        Mixer.RegisterStreamFactory("stream://clip44", () =>
+        {
+            var Tracker = new TrackingAudioStreamSource(new OggAudioStreamSource(Clip44Bytes));
+            CreatedTrackers.Add(Tracker);
+            return Tracker;
+        });
+
+        var BgmVoice = Mixer.PlayClip("stream://bgm", AudioBus.Music, Volume: 1.0f, Loop: true, Spatial: false);
+        Check(BgmVoice.IsValid && Mixer.IsVoicePlaying(BgmVoice), "Streaming BGM voice must start playing");
+        var SnapStart = Mixer.Describe();
+        Check(SnapStart.ActiveVoiceCount == 1 && SnapStart.StreamingVoiceCount == 1,
+            "AudioRuntimeSnapshot must report StreamingVoiceCount == 1 for streaming voice");
+
+        var BgmTracker = CreatedTrackers[0];
+        Check(BgmTracker.MaxSingleReadFrames <= AudioRuntimeService.DecodeChunkFrames,
+            $"Streaming reads must stay bounded <= {AudioRuntimeService.DecodeChunkFrames} frames");
+
+        // Render 2.5 full loops (58,000 frames > 2.5 * 22,976) in 1024-frame blocks and compare sample-for-sample!
+        const int TotalLoopTestFrames = 58000;
+        const int BlockFrames = 1024;
+        var RenderBlock = new float[BlockFrames * 2];
+        var RenderedFrames = 0;
+        var MaxSeamError = 0.0f;
+        var LoopBoundaryEnergy = 0.0f;
+
+        while (RenderedFrames < TotalLoopTestFrames)
+        {
+            var CurrentBlockFrames = Math.Min(BlockFrames, TotalLoopTestFrames - RenderedFrames);
+            var BlockSpan = RenderBlock.AsSpan(0, CurrentBlockFrames * 2);
+            Mixer.RenderAudioBlock(BlockSpan, 48000);
+
+            for (var Frame = 0; Frame < CurrentBlockFrames; Frame++)
+            {
+                var GlobalFrame = RenderedFrames + Frame;
+                var RefFrame = GlobalFrame % BgmDecoded.FrameCount;
+                var ExpectedL = BgmDecoded.Samples[RefFrame * 2];
+                var ExpectedR = BgmDecoded.Samples[RefFrame * 2 + 1];
+                var ActualL = BlockSpan[Frame * 2];
+                var ActualR = BlockSpan[Frame * 2 + 1];
+
+                var Error = MathF.Max(MathF.Abs(ActualL - ExpectedL), MathF.Abs(ActualR - ExpectedR));
+                if (Error > MaxSeamError)
+                {
+                    MaxSeamError = Error;
+                }
+                if (GlobalFrame >= BgmDecoded.FrameCount - 16 && GlobalFrame <= BgmDecoded.FrameCount + 16)
+                {
+                    LoopBoundaryEnergy += MathF.Abs(ActualL) + MathF.Abs(ActualR);
+                }
+            }
+
+            RenderedFrames += CurrentBlockFrames;
+        }
+
+        Check(Mixer.IsVoicePlaying(BgmVoice) && Mixer.Describe().StreamingVoiceCount == 1,
+            "Looping streaming BGM must stay active across multiple full loops");
+        Check(BgmTracker.ResetCount >= 2,
+            $"Looping 58000 frames of 22976-frame BGM must trigger Reset() at least twice (got {BgmTracker.ResetCount})");
+        Check(BgmTracker.MaxSingleReadFrames <= AudioRuntimeService.DecodeChunkFrames,
+            "All streaming chunk reads must remain bounded by DecodeChunkFrames");
+        Check(MaxSeamError < 1e-4f && LoopBoundaryEnergy > 1.0f,
+            $"Gapless streaming loop must match reference looped PCM with zero gap (maxErr={MaxSeamError}, seamEnergy={LoopBoundaryEnergy})");
+
+        // StopVoice must dispose the stream immediately
+        Mixer.StopVoice(BgmVoice);
+        Check(BgmTracker.DisposeCount == 1 && Mixer.Describe().StreamingVoiceCount == 0,
+            "StopVoice must immediately dispose streaming voice source and decrement StreamingVoiceCount");
+
+        // 2. Linear resampling in streaming mode (44100 Hz -> 48000 Hz) + auto-dispose on EOF
+        var ResampleVoice = Mixer.PlayClip("stream://clip44", AudioBus.Sfx, Volume: 1.0f, Loop: false, Spatial: false);
+        Check(ResampleVoice.IsValid && Mixer.Describe().StreamingVoiceCount == 1,
+            "44.1 kHz streaming voice must start cleanly");
+        var Clip44Tracker = CreatedTrackers[1];
+        var ResampledEnergy = 0.0f;
+        var ResampledFramesConsumed = 0;
+        var ResampleBuf = new float[512 * 2];
+        while (Mixer.IsVoicePlaying(ResampleVoice) && ResampledFramesConsumed < 12000)
+        {
+            Mixer.RenderAudioBlock(ResampleBuf, 48000);
+            for (var Index = 0; Index < ResampleBuf.Length; Index++)
+            {
+                if (!float.IsFinite(ResampleBuf[Index]))
+                {
+                    throw new InvalidOperationException("Resampled streaming output must remain finite");
+                }
+                ResampledEnergy += MathF.Abs(ResampleBuf[Index]);
+            }
+            ResampledFramesConsumed += 512;
+        }
+        Assertions++;
+        // Expected resampled frames ~= 4976 * (48000 / 44100) = ~5416 frames
+        Check(!Mixer.IsVoicePlaying(ResampleVoice) &&
+            ResampledFramesConsumed >= 5120 && ResampledFramesConsumed <= 6144 &&
+            ResampledEnergy > 100.0f,
+            $"44.1 kHz -> 48 kHz streaming voice must resample accurately and finish at EOF (consumed={ResampledFramesConsumed}, energy={ResampledEnergy})");
+        Check(Clip44Tracker.DisposeCount == 1 && Mixer.Describe().StreamingVoiceCount == 0,
+            "Non-looping streaming voice must immediately dispose IAudioStreamSource on EOF");
+
+        // 3. StopAll() disposes all active streaming voices
+        _ = Mixer.PlayClip("stream://bgm", AudioBus.Music, Loop: true);
+        _ = Mixer.PlayClip("stream://clip44", AudioBus.Sfx, Loop: true);
+        Check(Mixer.Describe().StreamingVoiceCount == 2, "Two concurrent streaming voices must be reported");
+        Mixer.StopAll();
+        Check(CreatedTrackers[2].DisposeCount == 1 && CreatedTrackers[3].DisposeCount == 1 &&
+            Mixer.Describe().StreamingVoiceCount == 0,
+            "StopAll must immediately dispose all active streaming sources");
+
+        // 4. AudioRuntimeService.Dispose() disposes remaining streaming voices
+        _ = Mixer.PlayClip("stream://bgm", AudioBus.Music, Loop: true);
+        Check(CreatedTrackers[4].DisposeCount == 0, "Active stream must stay open while playing");
+    }
+    Check(CreatedTrackers[4].DisposeCount == 1,
+        "AudioRuntimeService.Dispose must immediately dispose all remaining streaming voices");
+
+    // 5. AssetRegistry LoadMode contract: DecompressOnLoad vs CompressedInMemory vs Stream (with OS file-lock release verification)
+    var ModeProject = Path.Combine(TempRoot, "LoadModeProject");
+    Directory.CreateDirectory(Path.Combine(ModeProject, "Content", "Audio"));
+    Directory.CreateDirectory(Path.Combine(ModeProject, "Content", "Assets"));
+
+    var DecompressOggPath = Path.Combine(ModeProject, "Content", "Audio", "Decompress.ogg");
+    var CompressedOggPath = Path.Combine(ModeProject, "Content", "Audio", "Compressed.ogg");
+    var StreamOggPath = Path.Combine(ModeProject, "Content", "Audio", "StreamBgm.ogg");
+    File.WriteAllBytes(DecompressOggPath, BgmBytes);
+    File.WriteAllBytes(CompressedOggPath, BgmBytes);
+    File.WriteAllBytes(StreamOggPath, BgmBytes);
+
+    File.WriteAllText(Path.Combine(ModeProject, "Content", "Audio", "Decompress.saudio"),
+        new AudioClipAsset("project://audio/decompress", "Decompress", "Audio/Decompress.ogg",
+            AudioBus.Sfx, 1.0f, false, AudioLoadMode.DecompressOnLoad).Serialize());
+    File.WriteAllText(Path.Combine(ModeProject, "Content", "Audio", "Compressed.saudio"),
+        new AudioClipAsset("project://audio/compressed", "Compressed", "Audio/Compressed.ogg",
+            AudioBus.Sfx, 1.0f, false, AudioLoadMode.CompressedInMemory).Serialize());
+    File.WriteAllText(Path.Combine(ModeProject, "Content", "Audio", "StreamBgm.saudio"),
+        new AudioClipAsset("project://audio/stream-bgm", "StreamBgm", "Audio/StreamBgm.ogg",
+            AudioBus.Music, 1.0f, true, AudioLoadMode.Stream).Serialize());
+
+    File.WriteAllText(Path.Combine(ModeProject, "Content", "Assets", "assets.json"), """
+        {
+          "schemaVersion": 2,
+          "assets": [
+            { "id": "audio/decompress", "type": "Audio", "name": "Decompress", "path": "Audio/Decompress.saudio" },
+            { "id": "audio/compressed", "type": "Audio", "name": "Compressed", "path": "Audio/Compressed.saudio" },
+            { "id": "audio/stream-bgm", "type": "Audio", "name": "StreamBgm", "path": "Audio/StreamBgm.saudio" }
+          ]
+        }
+        """);
+    var ModeManifest = Path.Combine(ModeProject, "LoadMode.sharpproject");
+    File.WriteAllText(ModeManifest, """
+        {
+          "schemaVersion": 3,
+          "projectId": "audio-load-mode-test",
+          "engine": { "id": "SharpEngine", "version": "0.2.0-dev", "association": "audio-load-mode-test", "manifest": "engine.json" },
+          "modules": [],
+          "plugins": [],
+          "disabledPlugins": [],
+          "assets": { "manifest": "Content/Assets/assets.json" }
+        }
+        """);
+
+    var ModeRegistry = AssetRegistry.Load(Root, ModeProject, ModeManifest);
+    using var ModeMixer = new AudioRuntimeService(ModeRegistry);
+    var ProbeBlock = new float[256 * 2];
+
+    // 5a. DecompressOnLoad: cached PCM, StreamingVoiceCount == 0
+    var DecompressVoice = ModeMixer.PlayClip("project://audio/decompress", AudioBus.Sfx, Volume: 1.0f);
+    Check(DecompressVoice.IsValid && ModeMixer.Describe().ActiveVoiceCount == 1 && ModeMixer.Describe().StreamingVoiceCount == 0,
+        "DecompressOnLoad .ogg must play as cached PCM voice with StreamingVoiceCount == 0");
+    ModeMixer.RenderAudioBlock(ProbeBlock, 48000);
+    Check(ProbeBlock.Any(Sample => MathF.Abs(Sample) > 0.05f),
+        "DecompressOnLoad .ogg voice must render non-zero audio");
+    ModeMixer.StopVoice(DecompressVoice);
+
+    // 5b. CompressedInMemory: cached compressed bytes, MemoryStream-backed streaming voice (works even after file deletion!)
+    var CompressedVoice1 = ModeMixer.PlayClip("project://audio/compressed", AudioBus.Sfx, Volume: 1.0f);
+    Check(CompressedVoice1.IsValid && ModeMixer.Describe().StreamingVoiceCount == 1,
+        "CompressedInMemory .ogg must play via MemoryStream-backed streaming voice");
+    ModeMixer.RenderAudioBlock(ProbeBlock, 48000);
+    Check(ProbeBlock.Any(Sample => MathF.Abs(Sample) > 0.05f),
+        "CompressedInMemory .ogg voice must render non-zero audio");
+    ModeMixer.StopVoice(CompressedVoice1);
+
+    File.Delete(CompressedOggPath);
+    var CompressedVoice2 = ModeMixer.PlayClip("project://audio/compressed", AudioBus.Sfx, Volume: 1.0f);
+    Check(CompressedVoice2.IsValid && ModeMixer.Describe().StreamingVoiceCount == 1,
+        "CompressedInMemory .ogg must replay from cached compressed bytes without re-reading disk");
+    ModeMixer.RenderAudioBlock(ProbeBlock, 48000);
+    Check(ProbeBlock.Any(Sample => MathF.Abs(Sample) > 0.05f),
+        "Second CompressedInMemory playback must render non-zero audio");
+    ModeMixer.StopVoice(CompressedVoice2);
+
+    // 5c. Stream: file-backed streaming voice, zero full-file cache, OS file handle released immediately on StopVoice
+    var StreamVoice = ModeMixer.PlayClip("project://audio/stream-bgm", AudioBus.Music, Volume: 1.0f, Loop: true);
+    Check(StreamVoice.IsValid && ModeMixer.Describe().StreamingVoiceCount == 1,
+        "Stream .ogg must play via file-backed streaming voice");
+    ModeMixer.RenderAudioBlock(ProbeBlock, 48000);
+    Check(ProbeBlock.Any(Sample => MathF.Abs(Sample) > 0.05f),
+        "Stream .ogg voice must render non-zero audio");
+    ModeMixer.StopVoice(StreamVoice);
+    Check(ModeMixer.Describe().StreamingVoiceCount == 0,
+        "Stopping Stream .ogg voice must decrement StreamingVoiceCount to 0");
+
+    // Deleting the file immediately proves zero leaked OS FileStream handles on Windows!
+    File.Delete(StreamOggPath);
+    Check(!File.Exists(StreamOggPath),
+        "Stopping Stream .ogg voice must immediately release OS file handle so file can be deleted");
+    var StreamAfterDelete = ModeMixer.PlayClip("project://audio/stream-bgm", AudioBus.Music, Volume: 1.0f, Loop: true);
+    Check(!StreamAfterDelete.IsValid,
+        "Stream loadMode must not cache full audio in memory after source file is removed");
+}
+
+void RunCookOggTests(string Root, string TempRoot)
+{
+    var CookDll = Path.Combine(Root, "Tools", "ProjectCook", "bin", "Debug", "net8.0", "SharpEngine.ProjectCook.dll");
+    if (!File.Exists(CookDll))
+    {
+        var CookCsproj = Path.Combine(Root, "Tools", "ProjectCook", "SharpEngine.ProjectCook.csproj");
+        var BuildResult = RunProcess("dotnet", ["build", CookCsproj, "-c", "Debug"], Root);
+        Check(BuildResult.ExitCode == 0 && File.Exists(CookDll),
+            $"ProjectCook must build for OGG cook validation: {BuildResult.Output}{BuildResult.Errors}");
+    }
+
+    var CookProject = Path.Combine(TempRoot, "CookOggProject");
+    Directory.CreateDirectory(Path.Combine(CookProject, "Content", "Audio"));
+    Directory.CreateDirectory(Path.Combine(CookProject, "Content", "Assets"));
+    Directory.CreateDirectory(Path.Combine(CookProject, "Content", "Worlds"));
+
+    var BgmBytes = OggFixture.CreateBgm48kStereoBytes();
+    var BgmSha = Convert.ToHexString(SHA256.HashData(BgmBytes));
+    File.WriteAllBytes(Path.Combine(CookProject, "Content", "Audio", "Bgm.ogg"), BgmBytes);
+    var BgmDescriptor = new AudioClipAsset(
+        "project://audio/bgm-ogg",
+        "Bgm Ogg",
+        "Audio/Bgm.ogg",
+        AudioBus.Music,
+        0.9f,
+        true,
+        AudioLoadMode.Stream,
+        BgmSha);
+    File.WriteAllText(Path.Combine(CookProject, "Content", "Audio", "Bgm.saudio"), BgmDescriptor.Serialize());
+
+    var RawClipBytes = OggFixture.CreateClip44kStereoBytes();
+    File.WriteAllBytes(Path.Combine(CookProject, "Content", "Audio", "RawClip.ogg"), RawClipBytes);
+
+    var Components = ComponentRegistry.CreateBuiltin();
+    var World = new SceneData
+    {
+        WorldId = "cook_ogg_world",
+        Name = "Cook Ogg World",
+    };
+    var Cam = World.CreateEntity(Components, "MainCamera");
+    World.AddComponent(Components, Cam.EntityId, "engine.camera");
+    World.ActiveCameraId = Cam.EntityId;
+
+    var MusicEntity = World.CreateEntity(Components, "BgmEmitter");
+    var SourceComp = World.AddComponent(Components, MusicEntity.EntityId, "engine.audio-source")
+        .Single(Item => Item.TypeId == "engine.audio-source");
+    SourceComp.State["Clip"] = "project://audio/bgm-ogg";
+    SourceComp.State["Bus"] = "Music";
+    SourceComp.State["Loop"] = true;
+    SourceComp.State["PlayOnStart"] = true;
+    File.WriteAllText(Path.Combine(CookProject, "Content", "Worlds", "Main.sworld"), World.Serialize());
+
+    File.WriteAllText(Path.Combine(CookProject, "Content", "Assets", "assets.json"), """
+        {
+          "schemaVersion": 2,
+          "assets": [
+            { "id": "worlds/main", "type": "World", "name": "Main", "path": "Worlds/Main.sworld" },
+            { "id": "audio/bgm-ogg", "type": "Audio", "name": "Bgm Ogg", "path": "Audio/Bgm.saudio" },
+            { "id": "audio/raw-ogg", "type": "Audio", "name": "Raw Ogg", "path": "Audio/RawClip.ogg" }
+          ]
+        }
+        """);
+
+    var ManifestPath = Path.Combine(CookProject, "CookOgg.sharpproject");
+    File.WriteAllText(ManifestPath, """
+        {
+          "schemaVersion": 3,
+          "projectId": "cook-ogg-test",
+          "engine": { "id": "SharpEngine", "version": "0.2.0-dev", "association": "cook-ogg-test", "manifest": "engine.json" },
+          "modules": [],
+          "plugins": [],
+          "disabledPlugins": [],
+          "assets": { "manifest": "Content/Assets/assets.json" },
+          "world": { "startup": "Content/Worlds/Main.sworld" }
+        }
+        """);
+
+    var ManifestHash = CookBundleRuntime.ComputeFileSha256Hex(ManifestPath);
+    var ModulesDir = Path.Combine(CookProject, "Binaries", "Win64", "Debug", "Game");
+    Directory.CreateDirectory(ModulesDir);
+    var RuntimeModulesJson = new JsonObject
+    {
+        ["schemaVersion"] = 2,
+        ["platform"] = "Win64",
+        ["configuration"] = "Debug",
+        ["target"] = "Game",
+        ["engineId"] = "SharpEngine",
+        ["engineVersion"] = "0.2.0-dev",
+        ["projectManifestHash"] = ManifestHash,
+        ["files"] = new JsonArray(),
+        ["modules"] = new JsonArray(),
+    };
+    File.WriteAllText(Path.Combine(ModulesDir, "modules.runtime.json"),
+        RuntimeModulesJson.ToJsonString(new JsonSerializerOptions
+        {
+            WriteIndented = true,
+        }));
+
+    // 1. Positive cook: .saudio + .ogg sidecar AND legacy raw .ogg
+    var CookOutDir = Path.Combine(TempRoot, "CookOggOut");
+    var CookOk = RunProcess("dotnet",
+    [
+        CookDll,
+        "cook",
+        ManifestPath,
+        "--target", "Game",
+        "--configuration", "Debug",
+        "--platform", "Win64",
+        "--engine-root", Root,
+        "--additional-root", "project://audio/raw-ogg",
+        "--output", CookOutDir,
+    ], Root);
+    Check(CookOk.ExitCode == 0,
+        $"ProjectCook must cook .saudio OGG and legacy raw .ogg cleanly: {CookOk.Output}{CookOk.Errors}");
+
+    var CookedBgmDescriptorPath = Path.Combine(CookOutDir, "Project", "Content", "Audio", "Bgm.saudio");
+    var CookedBgmOggPath = Path.Combine(CookOutDir, "Project", "Content", "Audio", "Bgm.ogg");
+    var CookedRawOggPath = Path.Combine(CookOutDir, "Project", "Content", "Audio", "RawClip.ogg");
+    var CookedManifestPath = Path.Combine(CookOutDir, "cook-manifest.json");
+    Check(File.Exists(CookedManifestPath) &&
+        File.Exists(CookedBgmDescriptorPath) &&
+        File.Exists(CookedBgmOggPath) &&
+        File.Exists(CookedRawOggPath),
+        "Cook output must contain cook-manifest.json, cooked Bgm.saudio, sidecar Bgm.ogg, and legacy RawClip.ogg");
+    Check(File.ReadAllBytes(CookedBgmOggPath).SequenceEqual(BgmBytes) &&
+        File.ReadAllBytes(CookedRawOggPath).SequenceEqual(RawClipBytes),
+        "Cooked .ogg sidecar and legacy .ogg bytes must match source verbatim");
+
+    // 2. Negative cook: corrupt .ogg must be rejected with SECOOK_ASSET_INVALID
+    File.WriteAllBytes(Path.Combine(CookProject, "Content", "Audio", "RawClip.ogg"), OggFixture.CreateCorruptOggBytes());
+    var CookFailOutDir = Path.Combine(TempRoot, "CookOggFailOut");
+    var CookFail = RunProcess("dotnet",
+    [
+        CookDll,
+        "cook",
+        ManifestPath,
+        "--target", "Game",
+        "--configuration", "Debug",
+        "--platform", "Win64",
+        "--engine-root", Root,
+        "--additional-root", "project://audio/raw-ogg",
+        "--output", CookFailOutDir,
+    ], Root);
+    Check(CookFail.ExitCode != 0 &&
+        CookFail.Errors.Contains("SECOOK_ASSET_INVALID", StringComparison.Ordinal),
+        $"ProjectCook must reject corrupt .ogg with SECOOK_ASSET_INVALID; got exit={CookFail.ExitCode} err={CookFail.Errors}");
+}
+
+static (int ExitCode, string Output, string Errors) RunProcess(string FileName, IReadOnlyList<string> Arguments, string WorkingDirectory)
+{
+    var StartInfo = new ProcessStartInfo
+    {
+        FileName = FileName,
+        WorkingDirectory = WorkingDirectory,
+        RedirectStandardOutput = true,
+        RedirectStandardError = true,
+        UseShellExecute = false,
+        CreateNoWindow = true,
+    };
+    for (var Index = 0; Index < Arguments.Count; Index++)
+    {
+        StartInfo.ArgumentList.Add(Arguments[Index]);
+    }
+    using var Process = System.Diagnostics.Process.Start(StartInfo)
+        ?? throw new InvalidOperationException($"Failed to start process '{FileName}'");
+    var Output = Process.StandardOutput.ReadToEnd();
+    var Errors = Process.StandardError.ReadToEnd();
+    Process.WaitForExit();
+    return (Process.ExitCode, Output, Errors);
+}
+
+sealed class TrackingAudioStreamSource : IAudioStreamSource
+{
+    private readonly IAudioStreamSource Inner;
+
+    public TrackingAudioStreamSource(IAudioStreamSource Inner)
+    {
+        this.Inner = Inner;
+    }
+
+    public int ReadCalls
+    {
+        get;
+        private set;
+    }
+
+    public int ResetCount
+    {
+        get;
+        private set;
+    }
+
+    public int DisposeCount
+    {
+        get;
+        private set;
+    }
+
+    public int MaxSingleReadFrames
+    {
+        get;
+        private set;
+    }
+
+    public int SampleRate
+    {
+        get
+        {
+            return Inner.SampleRate;
+        }
+    }
+
+    public int Channels
+    {
+        get
+        {
+            return Inner.Channels;
+        }
+    }
+
+    public long TotalFrames
+    {
+        get
+        {
+            return Inner.TotalFrames;
+        }
+    }
+
+    public long FramePosition
+    {
+        get
+        {
+            return Inner.FramePosition;
+        }
+    }
+
+    public int ReadFrames(Span<float> InterleavedBuffer)
+    {
+        ReadCalls++;
+        var RequestedFrames = InterleavedBuffer.Length / Channels;
+        if (RequestedFrames > MaxSingleReadFrames)
+        {
+            MaxSingleReadFrames = RequestedFrames;
+        }
+        return Inner.ReadFrames(InterleavedBuffer);
+    }
+
+    public void Reset()
+    {
+        ResetCount++;
+        Inner.Reset();
+    }
+
+    public void Dispose()
+    {
+        DisposeCount++;
+        Inner.Dispose();
     }
 }
