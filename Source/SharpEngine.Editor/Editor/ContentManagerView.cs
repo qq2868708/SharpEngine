@@ -46,10 +46,10 @@ internal sealed class ContentManagerView : IDisposable
 
     internal static string ContextAttribute(string Kind, string Source, string? Target, bool AddOnly = false)
     {
-        return WebUtility.HtmlEncode(ContextPayload(Kind, Source, Target, AddOnly));
+        return WebUtility.HtmlEncode(BuildContextPayload(Kind, Source, Target, AddOnly));
     }
 
-    private static string ContextPayload(string Kind, string Source, string? Target, bool AddOnly = false)
+    internal static string BuildContextPayload(string Kind, string Source, string? Target, bool AddOnly = false)
     {
         var Payload = new JsonObject
         {
@@ -67,7 +67,7 @@ internal sealed class ContentManagerView : IDisposable
         var Tile = Model.ViewMode == ContentViewMode.Tile;
         var Root = new XElement("div",
             new XAttribute("class", "content-context " + (Tile ? "tile-view" : "list-view")),
-            new XAttribute("data-ui-context", ContextPayload("content", SourceName, null)));
+            new XAttribute("data-ui-context", BuildContextPayload("content", SourceName, null)));
         foreach (var Entry in Model.VisibleEntries.Where(Entry => Entry.Source == Source))
         {
             var Selected = Model.SelectedSource == Source &&
@@ -79,7 +79,7 @@ internal sealed class ContentManagerView : IDisposable
                 new XAttribute("class", "asset-item " + (Tile ? "tile-item" : "list-item") +
                     (Selected ? " selected" : "") + (Entry.Exists ? "" : " missing")),
                 new XAttribute("data-action", Action),
-                new XAttribute("data-ui-context", ContextPayload(Entry.IsDirectory ? "folder" : "asset",
+                new XAttribute("data-ui-context", BuildContextPayload(Entry.IsDirectory ? "folder" : "asset",
                     SourceName, Entry.AssetId ?? Entry.RelativePath)),
                 new XAttribute("title", $"{Entry.RelativePath} ({Entry.Type})"),
                 XElement.Parse(EditorResourceUris.ItemIcon(Entry.IsDirectory ? "Folder" : Entry.Type)),

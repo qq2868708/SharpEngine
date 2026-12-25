@@ -3,14 +3,19 @@ using System.Runtime.InteropServices;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
+using SharpEngine.Assets;
 using SharpEngine.Interop;
 using SharpEngine.Logging;
+using SharpEngine.UI;
 
 namespace SharpEngine.ProjectSelector;
 
-/// <summary>The existing native RmlUi host runs this tool without constructing an Editor.</summary>
+/// <summary>The native UI host runs the Project Browser Retained UI without constructing an Editor.</summary>
 public static unsafe class BrowserEntrypoint
 {
+    private const string BrowserHostId = "main";
+    private const string BrowserCanvasElementId = "browserCanvas";
+
     private sealed class WindowOwner(nint Value) : IWin32Window
     {
         public nint Handle
@@ -25,6 +30,11 @@ public static unsafe class BrowserEntrypoint
     private static NativeEngineApiTable* Api;
     private static nint Window;
     private static BrowserUiApplication? ApplicationState;
+    private static UiHost? BrowserHost;
+    private static UiScreenInstance? BrowserScreen;
+    private static ProjectBrowserController? BrowserController;
+    private static float LastCanvasWidth;
+    private static float LastCanvasHeight;
     private static readonly ConcurrentQueue<string> Actions = new();
     private static string? ObservationDirectory;
     private static ulong PublishedRevision;
@@ -38,10 +48,14 @@ public static unsafe class BrowserEntrypoint
             ApplicationConfiguration.Initialize();
             Window = WindowHandle;
             Api = (NativeEngineApiTable*)NativeApi;
-            if (Api == null || Api->Version < 9 || Api->SetUiMarkup == null)
+            if (Api == null || Api->Version < 23 || Api->SubmitUiCanvas == null)
             {
-                throw new InvalidOperationException("Project Browser requires the engine RmlUi bridge");
+                throw new InvalidOperationException("Project Browser requires Native Host API v23+ Retained UI canvas bridge");
             }
+
+            NativeUiBridge.Attach(NativeApi);
+            UiControllerRegistry.RegisterAssembly(typeof(BrowserEntrypoint).Assembly);
+
             var EngineRoot = Environment.GetEnvironmentVariable("SHARPENGINE_ROOT") ??
                 throw new InvalidOperationException("SHARPENGINE_ROOT is required");
             var ProcessDirectory = Path.GetDirectoryName(Environment.ProcessPath!)!;
@@ -55,18 +69,50 @@ public static unsafe class BrowserEntrypoint
                     "--configuration", Configuration,
                 ], null, true);
             });
+
             var Selected = Option("--browser-project");
             if (Selected is not null)
             {
                 ApplicationState.Handle("browser.input.manifest:" + Selected);
                 ApplicationState.Handle("browser.load-path");
             }
+
             ObservationDirectory = Option("--browser-observation");
             PublishedRevision = 0;
-            SetMarkup(ApplicationState.Render());
+
+            var Assets = AssetRegistry.Load(EngineRoot, null);
+            var Instantiator = new UiScreenInstantiator(Assets);
+            var Document = ProjectBrowserController.LoadDocument(EngineRoot);
+            BrowserScreen = Instantiator.Instantiate(Document);
+            BrowserController = BrowserScreen.GetController<ProjectBrowserController>();
+            BrowserHost = new UiHost(BrowserHostId, ProjectBrowserController.SlotId);
+            BrowserHost.Root = BrowserScreen.Root;
+
+            var InitialWidth = MathF.Max(1.0f, Width);
+            var InitialHeight = MathF.Max(1.0f, Height > 32 ? Height - 32 : Height);
+            UiRect CanvasRect;
+            var HasRect = TryGetBrowserCanvasRect(out CanvasRect);
+            if (HasRect && CanvasRect.Width > 1.0f && CanvasRect.Height > 1.0f)
+            {
+                InitialWidth = CanvasRect.Width;
+                InitialHeight = CanvasRect.Height;
+            }
+            LastCanvasWidth = InitialWidth;
+            LastCanvasHeight = InitialHeight;
+
+            if (BrowserController is not null)
+            {
+                BrowserController.Attach(ApplicationState, FlushBrowserUi);
+                BrowserController.ApplyResponsiveLayout(LastCanvasWidth, LastCanvasHeight);
+                BrowserController.SyncFromState(true);
+            }
+
+            NativeUiBridge.SetInputHandlers(HandleCanvasPointer, HandleCanvasKey);
+            BrowserHost.Update(0.0f, LastCanvasWidth, LastCanvasHeight);
+
             Mcp = new UiMcpSessionHost(NativeApi, "project-browser", DescribeState,
                 CommandDefinition, ExecuteCommand);
-            SharpLog.Info("ProjectBrowser", "RmlUi project selector ready; no EditorRuntime or project Modules initialized");
+            SharpLog.Info("ProjectBrowser", "Retained UI project selector ready; no EditorRuntime or project Modules initialized");
             return 0;
         }
         catch (Exception Error)
@@ -86,18 +132,24 @@ public static unsafe class BrowserEntrypoint
             {
                 return;
             }
-            var Before = State.Revision;
+
             Mcp?.Pump();
-            var Render = State.Tick() || State.Revision != Before;
-            while (Actions.TryDequeue(out var Action))
+            State.Tick();
+            DrainPendingActions(State);
+
+            UiRect CanvasRect;
+            var HasRect = TryGetBrowserCanvasRect(out CanvasRect);
+            if (HasRect && CanvasRect.Width > 1.0f && CanvasRect.Height > 1.0f)
             {
-                State.Handle(Action);
-                Render |= !Action.StartsWith("browser.input.", StringComparison.Ordinal);
+                LastCanvasWidth = CanvasRect.Width;
+                LastCanvasHeight = CanvasRect.Height;
             }
-            if (Render)
-            {
-                SetMarkup(State.Render());
-            }
+
+            BrowserController?.ApplyResponsiveLayout(LastCanvasWidth, LastCanvasHeight);
+            BrowserScreen?.Tick(DeltaSeconds);
+            BrowserController?.SyncFromState(false);
+            BrowserHost?.Update(DeltaSeconds, LastCanvasWidth, LastCanvasHeight);
+
             if (ObservationDirectory is not null && PublishedRevision != State.Revision)
             {
                 PublishObservation(State);
@@ -111,6 +163,84 @@ public static unsafe class BrowserEntrypoint
         {
             SharpLog.Error("ProjectBrowser", "Update failed", Error);
             ObservationDirectory = null;
+        }
+    }
+
+    [UnmanagedCallersOnly]
+    public static uint UiCanvasPointer(
+        nint HostIdUtf8,
+        nint SlotIdUtf8,
+        uint EventKind,
+        int X,
+        int Y,
+        uint Button,
+        uint Buttons,
+        uint Modifiers,
+        float WheelX,
+        float WheelY,
+        nint ExpectedElementIdUtf8,
+        byte* OutAccepted,
+        byte* OutHandled,
+        byte* ResultFragment,
+        uint FragmentCapacity)
+    {
+        try
+        {
+            return NativeUiBridge.InvokePointer(
+                HostIdUtf8,
+                SlotIdUtf8,
+                EventKind,
+                X,
+                Y,
+                Button,
+                Buttons,
+                Modifiers,
+                WheelX,
+                WheelY,
+                ExpectedElementIdUtf8,
+                OutAccepted,
+                OutHandled,
+                ResultFragment,
+                FragmentCapacity);
+        }
+        catch (Exception Error)
+        {
+            SharpLog.Error("ProjectBrowser", "UiCanvasPointer failed", Error);
+            return 0;
+        }
+    }
+
+    [UnmanagedCallersOnly]
+    public static uint UiCanvasKey(
+        nint HostIdUtf8,
+        nint SlotIdUtf8,
+        uint EventKind,
+        uint KeyCode,
+        uint Modifiers,
+        nint TextUtf8,
+        byte* OutAccepted,
+        byte* OutHandled,
+        byte* ResultFragment,
+        uint FragmentCapacity)
+    {
+        try
+        {
+            return NativeUiBridge.InvokeKey(
+                HostIdUtf8,
+                SlotIdUtf8,
+                EventKind,
+                KeyCode,
+                Modifiers,
+                TextUtf8,
+                OutAccepted,
+                OutHandled,
+                ResultFragment,
+                FragmentCapacity);
+        }
+        catch (Exception Error)
+        {
+            SharpLog.Error("ProjectBrowser", "UiCanvasKey failed", Error);
+            return 0;
         }
     }
 
@@ -151,13 +281,171 @@ public static unsafe class BrowserEntrypoint
     [UnmanagedCallersOnly]
     public static void Shutdown()
     {
+        NativeUiBridge.SetInputHandlers(null, null);
+        BrowserHost?.ClearNativeSubmission();
+        BrowserScreen?.Dispose();
+        BrowserHost = null;
+        BrowserScreen = null;
+        BrowserController = null;
+        NativeUiBridge.Attach(0);
         Mcp?.Dispose();
         Mcp = null;
         ApplicationState = null;
         Api = null;
         Window = 0;
+        LastCanvasWidth = 0.0f;
+        LastCanvasHeight = 0.0f;
         while (Actions.TryDequeue(out _))
         {
+        }
+    }
+
+    private static bool HandleCanvasPointer(
+        string HostId,
+        string SlotId,
+        uint EventKind,
+        int X,
+        int Y,
+        uint Button,
+        uint Buttons,
+        uint Modifiers,
+        float WheelX,
+        float WheelY,
+        string ExpectedElementId,
+        out bool Handled,
+        out string ResultFragment)
+    {
+        var Host = BrowserHost;
+        if (Host is null || !string.Equals(SlotId, ProjectBrowserController.SlotId, StringComparison.Ordinal))
+        {
+            Handled = false;
+            ResultFragment = "UI_HOST_NOT_FOUND|slot|" + SlotId + "|none|0";
+            return false;
+        }
+
+        SyncCanvasSizeIfNeeded();
+        var Accepted = Host.DispatchPointer(
+            EventKind,
+            X,
+            Y,
+            Button,
+            Buttons,
+            Modifiers,
+            WheelX,
+            WheelY,
+            ExpectedElementId,
+            out Handled,
+            out ResultFragment);
+        if (Accepted && Handled)
+        {
+            AfterInputFlush();
+        }
+        return Accepted;
+    }
+
+    private static bool HandleCanvasKey(
+        string HostId,
+        string SlotId,
+        uint EventKind,
+        uint KeyCode,
+        uint Modifiers,
+        string TextUtf8,
+        out bool Handled,
+        out string ResultFragment)
+    {
+        var Host = BrowserHost;
+        if (Host is null || !string.Equals(SlotId, ProjectBrowserController.SlotId, StringComparison.Ordinal))
+        {
+            Handled = false;
+            ResultFragment = "UI_HOST_NOT_FOUND|slot|" + SlotId + "|none|0";
+            return false;
+        }
+
+        SyncCanvasSizeIfNeeded();
+        var Accepted = Host.DispatchKey(
+            EventKind,
+            KeyCode,
+            Modifiers,
+            TextUtf8,
+            out Handled,
+            out ResultFragment);
+        if (Accepted && Handled)
+        {
+            AfterInputFlush();
+        }
+        return Accepted;
+    }
+
+    private static void AfterInputFlush()
+    {
+        var State = ApplicationState;
+        if (State is not null)
+        {
+            DrainPendingActions(State);
+        }
+        FlushBrowserUi();
+    }
+
+    private static void FlushBrowserUi()
+    {
+        SyncCanvasSizeIfNeeded();
+        BrowserController?.SyncFromState(false);
+        if (BrowserHost is not null && LastCanvasWidth > 1.0f && LastCanvasHeight > 1.0f)
+        {
+            BrowserHost.Update(0.0f, LastCanvasWidth, LastCanvasHeight);
+        }
+    }
+
+    private static void SyncCanvasSizeIfNeeded()
+    {
+        UiRect CanvasRect;
+        var HasRect = TryGetBrowserCanvasRect(out CanvasRect);
+        if (!HasRect || CanvasRect.Width <= 1.0f || CanvasRect.Height <= 1.0f)
+        {
+            return;
+        }
+        if (MathF.Abs(CanvasRect.Width - LastCanvasWidth) > 0.25f ||
+            MathF.Abs(CanvasRect.Height - LastCanvasHeight) > 0.25f)
+        {
+            LastCanvasWidth = CanvasRect.Width;
+            LastCanvasHeight = CanvasRect.Height;
+            BrowserController?.ApplyResponsiveLayout(LastCanvasWidth, LastCanvasHeight);
+        }
+    }
+
+    private static bool TryGetBrowserCanvasRect(out UiRect Bounds)
+    {
+        Bounds = default;
+        if (Api == null || Api->GetHostUiElementRect == null)
+        {
+            return false;
+        }
+        var HostBytes = Encoding.UTF8.GetBytes(BrowserHostId + "\0");
+        var ElementBytes = Encoding.UTF8.GetBytes(BrowserCanvasElementId + "\0");
+        float X = 0.0f;
+        float Y = 0.0f;
+        float Width = 0.0f;
+        float Height = 0.0f;
+        byte Ok;
+        fixed (byte* HostPtr = HostBytes)
+        fixed (byte* ElementPtr = ElementBytes)
+        {
+            Ok = Api->GetHostUiElementRect(HostPtr, ElementPtr, &X, &Y, &Width, &Height);
+        }
+        if (Ok == 0)
+        {
+            return false;
+        }
+        Bounds = new UiRect(X, Y, Width, Height);
+        return true;
+    }
+
+    private static void DrainPendingActions(BrowserUiApplication State)
+    {
+        string? Action;
+        while (Actions.TryDequeue(out Action))
+        {
+            State.Handle(Action);
         }
     }
 
@@ -189,17 +477,6 @@ public static unsafe class BrowserEntrypoint
             UseDescriptionForTitle = true,
         };
         return Dialog.ShowDialog(new WindowOwner(Window)) == DialogResult.OK ? Dialog.SelectedPath : null;
-    }
-
-    private static void SetMarkup(string Markup)
-    {
-        var Id = Encoding.UTF8.GetBytes("browser-content\0");
-        var Bytes = Encoding.UTF8.GetBytes(Markup + "\0");
-        fixed (byte* IdPointer = Id)
-        fixed (byte* MarkupPointer = Bytes)
-        {
-            Api->SetUiMarkup(IdPointer, MarkupPointer);
-        }
     }
 
     private static JsonNode DescribeState()
@@ -246,28 +523,41 @@ public static unsafe class BrowserEntrypoint
         switch (Operation)
         {
             case "preview":
+            {
                 State.Handle("browser.input.manifest:" + Required("path"));
                 State.Handle("browser.load-path");
                 break;
+            }
             case "show-create":
+            {
                 State.Handle("browser.show-create");
                 break;
+            }
             case "create":
+            {
                 var Name = Required("name");
                 var Parent = Required("parent");
                 State.Handle("browser.input.name:" + Name);
                 State.Handle("browser.input.parent:" + Parent);
                 State.Handle("browser.create");
                 break;
+            }
             case "open":
+            {
                 State.Handle("browser.open");
                 break;
+            }
             case "close":
+            {
                 State.RequestClose();
                 break;
+            }
             default:
+            {
                 throw new ArgumentException($"Unknown Browser operation: {Operation}");
+            }
         }
+        FlushBrowserUi();
         return DescribeState();
     }
 

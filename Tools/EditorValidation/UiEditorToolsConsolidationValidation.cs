@@ -2,6 +2,7 @@ using System.IO;
 using System.Text.Json.Nodes;
 using SharpEngine.Assets;
 using SharpEngine.Editor;
+using SharpEngine.Editor.Layout;
 using SharpEngine.Logging;
 using SharpEngine.UI;
 
@@ -297,7 +298,7 @@ internal static class UiEditorToolsConsolidationValidation
 
             var Assets = Runtime.GetAssetRegistryOrFallback();
             var Instantiator = new UiScreenInstantiator(Assets);
-            foreach (var DocFile in new[] { "CommandConsole.sui", "OutputLog.sui", "StatsProfiler.sui" })
+            foreach (var DocFile in new[] { "CommandConsole.sui", "OutputLog.sui", "StatsProfiler.sui", "SceneHierarchy.sui", "ContentManager.sui" })
             {
                 var DiskPath = Path.Combine(EngineRootPath, "Content", "UI", "Editor", DocFile);
                 AssertCheck(File.Exists(DiskPath), $"Consolidation: Built-in tool UI document exists on disk ({DocFile})");
@@ -374,6 +375,269 @@ internal static class UiEditorToolsConsolidationValidation
                 Check(LogController.FilteredEntryCount >= AllCount,
                     "Consolidation: OutputLog ResetFilters restores all captured records");
             }
+
+            ValidateSceneHierarchyAndContentManagerTools(Runtime, AssertCheck);
+        }
+
+        void ValidateSceneHierarchyAndContentManagerTools(
+            EditorRuntime Runtime,
+            Action<bool, string> AssertCheck)
+        {
+            var HierarchyController = Runtime.BuiltInRetainedTools.SceneHierarchy;
+            var HierarchyHost = Runtime.BuiltInRetainedTools.HierarchyUiHost;
+            AssertCheck(HierarchyController is not null && HierarchyHost is not null,
+                "Consolidation: EditorRuntime mounts retained SceneHierarchy controller and UiHost");
+
+            var ContentControllers = new Dictionary<string, EditorContentManagerController>(StringComparer.Ordinal);
+            foreach (var PaneId in EditorPaneIds.ContentManagers)
+            {
+                var Controller = Runtime.BuiltInRetainedTools.GetContentManager(PaneId);
+                var Host = Runtime.BuiltInRetainedTools.GetContentManagerUiHost(PaneId);
+                AssertCheck(Controller is not null && Host is not null,
+                    $"Consolidation: EditorRuntime mounts retained ContentManager controller and UiHost for '{PaneId}'");
+                if (Controller is not null)
+                {
+                    ContentControllers[PaneId] = Controller;
+                }
+            }
+
+            if (HierarchyHost is not null && HierarchyController is not null)
+            {
+                HierarchyController.SyncIfNeeded(true);
+                HierarchyHost.Update(0.016f, 280.0f, 420.0f);
+
+                var Search = HierarchyHost.FindById("hierarchySearch") as TextInputWidget;
+                var AddBtn = HierarchyHost.FindById("hierarchyAddEntity") as ButtonWidget;
+                var PlayerBtn = HierarchyHost.FindById("entity-player") as ButtonWidget;
+                var CrateBtn = HierarchyHost.FindById("entity-crate") as ButtonWidget;
+                AssertCheck(Search is not null && string.Equals(Search.Role, "input", StringComparison.Ordinal) &&
+                      AddBtn is not null && string.Equals(AddBtn.ActionName, "editor.component-create-entity", StringComparison.Ordinal) &&
+                      PlayerBtn is not null && string.Equals(PlayerBtn.ActionName, "editor.select-entity:player", StringComparison.Ordinal) &&
+                      CrateBtn is not null && string.Equals(CrateBtn.ActionName, "editor.select-entity:crate", StringComparison.Ordinal),
+                    "Consolidation: SceneHierarchy exposes mandatory MCP IDs and ActionNames");
+
+                var InitialRowCount = HierarchyController.VisibleRowCount;
+                Runtime.SetHierarchySearchFromRetained("player");
+                HierarchyHost.Update(0.016f, 280.0f, 420.0f);
+                AssertCheck(HierarchyController.VisibleRowCount > 0 && HierarchyController.VisibleRowCount < InitialRowCount,
+                    "Consolidation: SceneHierarchy search filters visible entity rows");
+                Runtime.SetHierarchySearchFromRetained(string.Empty);
+                HierarchyHost.Update(0.016f, 280.0f, 420.0f);
+                AssertCheck(HierarchyController.VisibleRowCount == InitialRowCount,
+                    "Consolidation: Clearing SceneHierarchy search restores all entity rows");
+
+                PlayerBtn = HierarchyHost.FindById("entity-player") as ButtonWidget;
+                CrateBtn = HierarchyHost.FindById("entity-crate") as ButtonWidget;
+                if (PlayerBtn is not null && CrateBtn is not null)
+                {
+                    var PlayerX = (int)(PlayerBtn.ArrangedBounds.X + PlayerBtn.ArrangedBounds.Width * 0.5f);
+                    var PlayerY = (int)(PlayerBtn.ArrangedBounds.Y + PlayerBtn.ArrangedBounds.Height * 0.5f);
+                    var CrateX = (int)(CrateBtn.ArrangedBounds.X + CrateBtn.ArrangedBounds.Width * 0.5f);
+                    var CrateY = (int)(CrateBtn.ArrangedBounds.Y + CrateBtn.ArrangedBounds.Height * 0.5f);
+
+                    bool Handled;
+                    string Fragment;
+                    HierarchyHost.DispatchPointer(1, PlayerX, PlayerY, 1, 1, 0, 0.0f, 0.0f, string.Empty, out Handled, out Fragment);
+                    HierarchyHost.DispatchPointer(0, PlayerX + 10, PlayerY, 0, 1, 0, 0.0f, 0.0f, string.Empty, out Handled, out Fragment);
+                    HierarchyHost.DispatchPointer(0, CrateX, CrateY, 0, 1, 0, 0.0f, 0.0f, string.Empty, out Handled, out Fragment);
+                    HierarchyHost.DispatchPointer(2, CrateX, CrateY, 1, 0, 0, 0.0f, 0.0f, string.Empty, out Handled, out Fragment);
+                    HierarchyHost.Update(0.016f, 280.0f, 420.0f);
+
+                    var PlayerEntity = Runtime.World!.Entities.First(E => E.Id == "player");
+                    var ToggleBtn = HierarchyHost.FindById("entityToggle-crate") as ButtonWidget;
+                    AssertCheck(string.Equals(PlayerEntity.ParentId, "crate", StringComparison.Ordinal) &&
+                          ToggleBtn is not null &&
+                          string.Equals(ToggleBtn.ActionName, "editor.hierarchy-toggle:crate", StringComparison.Ordinal),
+                        "Consolidation: SceneHierarchy drag-reparent updates entity parent and exposes entityToggle-{Id}");
+
+                    Runtime.InvokeUiAction("editor.undo");
+                    HierarchyHost.Update(0.016f, 280.0f, 420.0f);
+                    AssertCheck(string.IsNullOrEmpty(PlayerEntity.ParentId),
+                        "Consolidation: Undo restores entity hierarchy after retained drag-reparent");
+                }
+            }
+
+            var ContentHost = Runtime.BuiltInRetainedTools.GetContentManagerUiHost(EditorPaneIds.Content);
+            var ContentController = Runtime.BuiltInRetainedTools.GetContentManager(EditorPaneIds.Content);
+            if (ContentHost is not null && ContentController is not null)
+            {
+                Runtime.InvokeUiAction("editor.content.source:content:engine");
+                ContentController.SyncIfNeeded(true);
+                ContentHost.Update(0.016f, 270.0f, 260.0f);
+
+                var MandatoryIds = new[]
+                {
+                    "content-add",
+                    "content-search",
+                    "content-view-tile",
+                    "content-view-list",
+                    "content-up",
+                    "content-breadcrumb",
+                    "content-source-all",
+                    "content-source-project",
+                    "content-source-engine",
+                    "content-type-all",
+                    "content-type-mesh",
+                    "content-type-material",
+                    "content-type-world",
+                    "content-summary",
+                    "content-results",
+                    "content-path",
+                };
+                var AllPresent = MandatoryIds.All(Id => ContentHost.FindById(Id) is not null);
+                var TileBtn = ContentHost.FindById("content-view-tile") as ButtonWidget;
+                var ListBtn = ContentHost.FindById("content-view-list") as ButtonWidget;
+                var SearchBox = ContentHost.FindById("content-search") as TextInputWidget;
+                AssertCheck(AllPresent &&
+                      SearchBox is not null && string.Equals(SearchBox.Role, "input", StringComparison.Ordinal) &&
+                      TileBtn is not null && TileBtn.ArrangedBounds.Right <= 270.5f && TileBtn.ArrangedBounds.Width > 10.0f &&
+                      ListBtn is not null && ListBtn.ArrangedBounds.Right <= 270.5f && ListBtn.ArrangedBounds.Width > 10.0f &&
+                      ContentController.VisibleItemCount >= 2,
+                    "Consolidation: ContentManager exposes all mandatory IDs and fits narrow 270px dock layout cleanly");
+
+                Runtime.InvokeUiAction("editor.content.view:content:list");
+                ContentController.SyncIfNeeded(true);
+                ContentHost.Update(0.016f, 270.0f, 220.0f);
+                var ResultsScroll = ContentHost.FindById("content-results") as ScrollViewWidget;
+                var SearchYBefore = SearchBox?.ArrangedBounds.Y ?? 0.0f;
+                var FirstItem = ContentHost.FindById("content-item-0");
+                var FirstItemYBefore = FirstItem?.ArrangedBounds.Y ?? 0.0f;
+                if (ResultsScroll is not null && FirstItem is not null)
+                {
+                    bool Handled;
+                    string Fragment;
+                    ContentHost.DispatchPointer(
+                        4,
+                        (int)(ResultsScroll.ArrangedBounds.X + 20.0f),
+                        (int)(ResultsScroll.ArrangedBounds.Y + 20.0f),
+                        0,
+                        0,
+                        0,
+                        0.0f,
+                        3.0f,
+                        string.Empty,
+                        out Handled,
+                        out Fragment);
+                    ContentHost.Update(0.016f, 270.0f, 220.0f);
+                    AssertCheck(Handled &&
+                          SearchBox is not null && MathF.Abs(SearchBox.ArrangedBounds.Y - SearchYBefore) < 0.1f &&
+                          FirstItem.ArrangedBounds.Y < FirstItemYBefore,
+                        "Consolidation: ContentManager wheel scrolling moves entries while leaving search fixed");
+                }
+
+                Runtime.InvokeUiAction("editor.content.view:content:tile");
+                Runtime.InvokeUiAction("editor.content.source:content:engine");
+                ContentController.SyncIfNeeded(true);
+                ContentHost.Update(0.016f, 640.0f, 260.0f);
+                var AssetsFolderBtn = FindByAction(ContentHost.Root, "editor.content.select-folder:content:engine|Assets") as ButtonWidget;
+                if (AssetsFolderBtn is not null)
+                {
+                    var Fx = (int)(AssetsFolderBtn.ArrangedBounds.X + AssetsFolderBtn.ArrangedBounds.Width * 0.5f);
+                    var Fy = (int)(AssetsFolderBtn.ArrangedBounds.Y + AssetsFolderBtn.ArrangedBounds.Height * 0.5f);
+                    bool Handled;
+                    string Fragment;
+                    ContentHost.DispatchPointer(1, Fx, Fy, 1, 1, 0, 0.0f, 0.0f, string.Empty, out Handled, out Fragment);
+                    ContentHost.DispatchPointer(2, Fx, Fy, 1, 0, 0, 0.0f, 0.0f, string.Empty, out Handled, out Fragment);
+                    ContentHost.DispatchPointer(1, Fx, Fy, 1, 1, 0, 0.0f, 0.0f, string.Empty, out Handled, out Fragment);
+                    ContentHost.DispatchPointer(2, Fx, Fy, 1, 0, 0, 0.0f, 0.0f, string.Empty, out Handled, out Fragment);
+                    ContentController.SyncIfNeeded(true);
+                    ContentHost.Update(0.016f, 640.0f, 260.0f);
+                    AssertCheck(string.Equals(Runtime.ContentManagers?.Get(EditorPaneIds.Content).CurrentFolder, "Assets", StringComparison.Ordinal),
+                        "Consolidation: Double-clicking a ContentManager folder navigates into it");
+                }
+
+                // Cross-canvas Prefab drag-and-drop from ContentManager canvas onto SceneHierarchy canvas
+                if (HierarchyHost is not null && HierarchyController is not null)
+                {
+                    Runtime.InvokeUiAction("editor.select-entity:crate");
+                    Runtime.InvokeUiAction("editor.prefab-export");
+                    Runtime.InvokeUiAction("editor.prefab-world");
+                    Runtime.InvokeUiAction("editor.content.source:content:project");
+                    Runtime.InvokeUiAction("editor.content.open:content:project|Prefabs");
+                    ContentController.SyncIfNeeded(true);
+                    ContentHost.Update(0.016f, 640.0f, 260.0f);
+                    HierarchyController.SyncIfNeeded(true);
+                    HierarchyHost.Update(0.016f, 280.0f, 420.0f);
+
+                    var PrefabAsset = Runtime.Assets?.Assets.LastOrDefault(A => string.Equals(A.Type, "Prefab", StringComparison.OrdinalIgnoreCase));
+                    var PrefabBtn = PrefabAsset is null
+                        ? null
+                        : FindByAction(ContentHost.Root, "editor.content.select:content:" + PrefabAsset.Id) as ButtonWidget;
+                    var PlayerTargetBtn = HierarchyHost.FindById("entity-player") as ButtonWidget;
+
+                    if (PrefabBtn is not null && PlayerTargetBtn is not null)
+                    {
+                        var PreviousResolver = Runtime.NativeCanvases.SlotBoundsResolver;
+                        var ContentSlotRect = new UiRect(0.0f, 440.0f, 640.0f, 260.0f);
+                        var HierarchySlotRect = new UiRect(0.0f, 0.0f, 280.0f, 420.0f);
+                        Runtime.NativeCanvases.SlotBoundsResolver = (HostId, SlotId) =>
+                        {
+                            if (string.Equals(SlotId, EditorBuiltInRetainedTools.ContentSlotId(EditorPaneIds.Content), StringComparison.Ordinal))
+                            {
+                                return (true, ContentSlotRect);
+                            }
+                            if (string.Equals(SlotId, EditorBuiltInRetainedTools.HierarchySlotId, StringComparison.Ordinal))
+                            {
+                                return (true, HierarchySlotRect);
+                            }
+                            return (false, default);
+                        };
+                        try
+                        {
+                            var BeforeEntityCount = Runtime.World!.Entities.Count;
+                            var StartLocalX = (int)(PrefabBtn.ArrangedBounds.X + PrefabBtn.ArrangedBounds.Width * 0.5f);
+                            var StartLocalY = (int)(PrefabBtn.ArrangedBounds.Y + PrefabBtn.ArrangedBounds.Height * 0.5f);
+                            var TargetHostX = HierarchySlotRect.X + PlayerTargetBtn.ArrangedBounds.X + PlayerTargetBtn.ArrangedBounds.Width * 0.5f;
+                            var TargetHostY = HierarchySlotRect.Y + PlayerTargetBtn.ArrangedBounds.Y + PlayerTargetBtn.ArrangedBounds.Height * 0.5f;
+                            var DropLocalToSourceX = (int)(TargetHostX - ContentSlotRect.X);
+                            var DropLocalToSourceY = (int)(TargetHostY - ContentSlotRect.Y);
+                            var ContentSlotId = EditorBuiltInRetainedTools.ContentSlotId(EditorPaneIds.Content);
+
+                            bool Handled;
+                            string Fragment;
+                            Runtime.NativeCanvases.HandlePointer("main", ContentSlotId, 1, StartLocalX, StartLocalY, 1, 1, 0, 0.0f, 0.0f, string.Empty, out Handled, out Fragment);
+                            Runtime.NativeCanvases.HandlePointer("main", ContentSlotId, 0, StartLocalX + 16, StartLocalY - 12, 0, 1, 0, 0.0f, 0.0f, string.Empty, out Handled, out Fragment);
+                            Runtime.NativeCanvases.HandlePointer("main", ContentSlotId, 0, DropLocalToSourceX, DropLocalToSourceY, 0, 1, 0, 0.0f, 0.0f, string.Empty, out Handled, out Fragment);
+                            Runtime.NativeCanvases.HandlePointer("main", ContentSlotId, 2, DropLocalToSourceX, DropLocalToSourceY, 1, 0, 0, 0.0f, 0.0f, string.Empty, out Handled, out Fragment);
+
+                            AssertCheck(Runtime.World.Entities.Count == BeforeEntityCount + 1,
+                                "Consolidation: Cross-canvas Prefab drag from ContentManager onto SceneHierarchy instantiates Prefab subtree");
+                            Runtime.InvokeUiAction("editor.undo");
+                            AssertCheck(Runtime.World.Entities.Count == BeforeEntityCount,
+                                "Consolidation: Undo removes Prefab subtree instantiated via cross-canvas drag");
+                        }
+                        finally
+                        {
+                            Runtime.NativeCanvases.SlotBoundsResolver = PreviousResolver;
+                        }
+                    }
+                    else
+                    {
+                        AssertCheck(false, "Consolidation: Prefab tile and Hierarchy player row must be present for cross-canvas drag validation");
+                    }
+                }
+            }
+        }
+
+        static UiWidget? FindByAction(UiWidget? Root, string Action)
+        {
+            if (Root is null)
+            {
+                return null;
+            }
+            if (string.Equals(Root.ActionName, Action, StringComparison.Ordinal))
+            {
+                return Root;
+            }
+            for (var Index = 0; Index < Root.Children.Count; Index++)
+            {
+                var Found = FindByAction(Root.Children[Index], Action);
+                if (Found is not null)
+                {
+                    return Found;
+                }
+            }
+            return null;
         }
     }
 }

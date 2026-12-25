@@ -1,0 +1,843 @@
+{
+  "$schema": "https://sharpengine.dev/schemas/ui-document-v2.json",
+  "schemaVersion": 2,
+  "name": "SharpEngine Project Browser",
+  "referenceSize": {
+    "width": 1100,
+    "height": 728
+  },
+  "controller": "project-browser.ui.main",
+  "root": {
+    "id": "browser-root",
+    "type": "Panel",
+    "name": "browser-root",
+    "slot": {
+      "widthMode": "Fill",
+      "width": 1,
+      "heightMode": "Fill",
+      "height": 1
+    },
+    "localStyle": {
+      "backgroundColor": "#171A20",
+      "borderThickness": 0,
+      "cornerRadius": 0,
+      "padding": [28, 22, 28, 18]
+    },
+    "children": [
+      {
+        "id": "browser-layout",
+        "type": "VerticalStack",
+        "name": "browser-layout",
+        "slot": {
+          "widthMode": "Fill",
+          "width": 1,
+          "heightMode": "Fill",
+          "height": 1
+        },
+        "props": {
+          "gap": 14
+        },
+        "children": [
+          {
+            "id": "browser-heading",
+            "type": "HorizontalStack",
+            "name": "browser-heading",
+            "slot": {
+              "widthMode": "Fill",
+              "width": 1,
+              "heightMode": "Fixed",
+              "height": 44
+            },
+            "props": {
+              "gap": 10
+            },
+            "children": [
+              {
+                "id": "browser-title",
+                "type": "Text",
+                "name": "browser-title",
+                "slot": {
+                  "widthMode": "Auto",
+                  "heightMode": "Fill",
+                  "height": 1
+                },
+                "props": {
+                  "text": "项目"
+                },
+                "localStyle": {
+                  "fontRole": "Heading",
+                  "fontSize": "26",
+                  "textColor": "#EDF1F7",
+                  "verticalAlignment": "Center"
+                }
+              },
+              {
+                "id": "browser-subtitle",
+                "type": "Text",
+                "name": "browser-subtitle",
+                "slot": {
+                  "widthMode": "Auto",
+                  "heightMode": "Fill",
+                  "height": 1,
+                  "margin": [6, 0, 0, 0]
+                },
+                "props": {
+                  "text": "选择、预览或创建项目"
+                },
+                "localStyle": {
+                  "fontSize": "13",
+                  "textColor": "#8F99A9",
+                  "verticalAlignment": "Center"
+                }
+              },
+              {
+                "id": "browser-heading-spacer",
+                "type": "Panel",
+                "name": "browser-heading-spacer",
+                "slot": {
+                  "widthMode": "Fill",
+                  "width": 1,
+                  "heightMode": "Fill",
+                  "height": 1
+                }
+              },
+              {
+                "id": "browser-new",
+                "type": "Button",
+                "name": "browser-new",
+                "slot": {
+                  "widthMode": "Fixed",
+                  "width": 92,
+                  "heightMode": "Fixed",
+                  "height": 32,
+                  "verticalAlignment": "Center"
+                },
+                "props": {
+                  "text": "创建项目"
+                },
+                "localStyle": {
+                  "backgroundColor": "#285348",
+                  "borderColor": "#479B85",
+                  "borderThickness": 1,
+                  "cornerRadius": "4",
+                  "fontSize": "12",
+                  "textColor": "#EDF1F7",
+                  "padding": [10, 4, 10, 4]
+                }
+              },
+              {
+                "id": "browser-browse",
+                "type": "Button",
+                "name": "browser-browse",
+                "slot": {
+                  "widthMode": "Fixed",
+                  "width": 96,
+                  "heightMode": "Fixed",
+                  "height": 32,
+                  "verticalAlignment": "Center"
+                },
+                "props": {
+                  "text": "浏览项目…"
+                },
+                "localStyle": {
+                  "backgroundColor": "#30353E",
+                  "borderColor": "#424954",
+                  "borderThickness": 1,
+                  "cornerRadius": "4",
+                  "fontSize": "12",
+                  "textColor": "#D4DAE4",
+                  "padding": [10, 4, 10, 4]
+                }
+              }
+            ]
+          },
+          {
+            "id": "browser-path-row",
+            "type": "HorizontalStack",
+            "name": "browser-path-row",
+            "slot": {
+              "widthMode": "Fill",
+              "width": 1,
+              "heightMode": "Fixed",
+              "height": 32
+            },
+            "props": {
+              "gap": 10
+            },
+            "children": [
+              {
+                "id": "browser-path-input",
+                "type": "TextInput",
+                "name": "browser-path-input",
+                "slot": {
+                  "widthMode": "Fill",
+                  "width": 1,
+                  "heightMode": "Fill",
+                  "height": 1
+                },
+                "props": {
+                  "placeholder": "输入 .sharpproject 路径…"
+                },
+                "localStyle": {
+                  "backgroundColor": "#191D24",
+                  "borderColor": "#383F4C",
+                  "borderThickness": 1,
+                  "cornerRadius": "3",
+                  "fontSize": "12",
+                  "textColor": "#D6DEEB",
+                  "padding": [8, 4, 8, 4]
+                }
+              },
+              {
+                "id": "browser-load-path",
+                "type": "Button",
+                "name": "browser-load-path",
+                "slot": {
+                  "widthMode": "Fixed",
+                  "width": 92,
+                  "heightMode": "Fill",
+                  "height": 1
+                },
+                "props": {
+                  "text": "预览项目"
+                },
+                "localStyle": {
+                  "backgroundColor": "#30353E",
+                  "borderColor": "#424954",
+                  "borderThickness": 1,
+                  "cornerRadius": "4",
+                  "fontSize": "12",
+                  "textColor": "#D4DAE4",
+                  "padding": [10, 4, 10, 4]
+                }
+              }
+            ]
+          },
+          {
+            "id": "browser-columns",
+            "type": "Panel",
+            "name": "browser-columns",
+            "slot": {
+              "widthMode": "Fill",
+              "width": 1,
+              "heightMode": "Fill",
+              "height": 1
+            },
+            "localStyle": {
+              "backgroundColor": "#1C2027",
+              "borderColor": "#303743",
+              "borderThickness": 1,
+              "cornerRadius": "4"
+            },
+            "children": [
+              {
+                "id": "browser-columns-horizontal",
+                "type": "HorizontalStack",
+                "name": "browser-columns-horizontal",
+                "slot": {
+                  "widthMode": "Fill",
+                  "width": 1,
+                  "heightMode": "Fill",
+                  "height": 1
+                },
+                "props": {
+                  "gap": 0
+                },
+                "children": [
+                  {
+                    "id": "browser-projects-pane",
+                    "type": "VerticalStack",
+                    "name": "browser-projects-pane",
+                    "slot": {
+                      "widthMode": "Fixed",
+                      "width": 260,
+                      "heightMode": "Fill",
+                      "height": 1
+                    },
+                    "props": {
+                      "gap": 8,
+                      "padding": [12, 12, 12, 12]
+                    },
+                    "children": [
+                      {
+                        "id": "browser-projects-header",
+                        "type": "Text",
+                        "name": "browser-projects-header",
+                        "slot": {
+                          "widthMode": "Fill",
+                          "width": 1,
+                          "heightMode": "Fixed",
+                          "height": 18
+                        },
+                        "props": {
+                          "text": "最近项目"
+                        },
+                        "localStyle": {
+                          "fontSize": "11",
+                          "textColor": "#7E8DA3",
+                          "verticalAlignment": "Center"
+                        }
+                      },
+                      {
+                        "id": "browser-projects-scroll",
+                        "type": "ScrollView",
+                        "name": "browser-projects-scroll",
+                        "slot": {
+                          "widthMode": "Fill",
+                          "width": 1,
+                          "heightMode": "Fill",
+                          "height": 1,
+                          "clipContent": true
+                        },
+                        "props": {
+                          "allowVertical": true,
+                          "allowHorizontal": false
+                        },
+                        "children": [
+                          {
+                            "id": "browser-projects-list",
+                            "type": "VerticalStack",
+                            "name": "browser-projects-list",
+                            "slot": {
+                              "widthMode": "Fill",
+                              "width": 1,
+                              "heightMode": "Auto"
+                            },
+                            "props": {
+                              "gap": 6
+                            },
+                            "children": [
+                              {
+                                "id": "browser-projects-empty",
+                                "type": "Text",
+                                "name": "browser-projects-empty",
+                                "slot": {
+                                  "widthMode": "Fill",
+                                  "width": 1,
+                                  "heightMode": "Auto"
+                                },
+                                "props": {
+                                  "text": "暂无最近项目\n浏览已有项目或创建一个新项目。"
+                                },
+                                "localStyle": {
+                                  "fontSize": "12",
+                                  "textColor": "#8798AD",
+                                  "textOverflow": "Wrap"
+                                }
+                              }
+                            ]
+                          }
+                        ]
+                      }
+                    ]
+                  },
+                  {
+                    "id": "browser-columns-divider",
+                    "type": "Panel",
+                    "name": "browser-columns-divider",
+                    "slot": {
+                      "widthMode": "Fixed",
+                      "width": 1,
+                      "heightMode": "Fill",
+                      "height": 1
+                    },
+                    "localStyle": {
+                      "backgroundColor": "#303743",
+                      "borderThickness": 0,
+                      "cornerRadius": 0
+                    }
+                  },
+                  {
+                    "id": "browser-details-scroll",
+                    "type": "ScrollView",
+                    "name": "browser-details-scroll",
+                    "slot": {
+                      "widthMode": "Fill",
+                      "width": 1,
+                      "heightMode": "Fill",
+                      "height": 1,
+                      "clipContent": true
+                    },
+                    "props": {
+                      "allowVertical": true,
+                      "allowHorizontal": false
+                    },
+                    "children": [
+                      {
+                        "id": "browser-details-content",
+                        "type": "VerticalStack",
+                        "name": "browser-details-content",
+                        "slot": {
+                          "widthMode": "Fill",
+                          "width": 1,
+                          "heightMode": "Auto"
+                        },
+                        "props": {
+                          "gap": 14,
+                          "padding": [24, 20, 24, 24]
+                        },
+                        "children": [
+                          {
+                            "id": "browser-preview-view",
+                            "type": "VerticalStack",
+                            "name": "browser-preview-view",
+                            "slot": {
+                              "widthMode": "Fill",
+                              "width": 1,
+                              "heightMode": "Auto"
+                            },
+                            "props": {
+                              "gap": 14
+                            },
+                            "children": [
+                              {
+                                "id": "browser-cover-panel",
+                                "type": "Panel",
+                                "name": "browser-cover-panel",
+                                "slot": {
+                                  "widthMode": "Fill",
+                                  "width": 1,
+                                  "heightMode": "Fixed",
+                                  "height": 200,
+                                  "clipContent": true
+                                },
+                                "localStyle": {
+                                  "backgroundColor": "#11151A",
+                                  "borderColor": "#303743",
+                                  "borderThickness": 1,
+                                  "cornerRadius": "4",
+                                  "padding": [6, 6, 6, 6]
+                                },
+                                "children": [
+                                  {
+                                    "id": "browser-cover-placeholder",
+                                    "type": "Text",
+                                    "name": "browser-cover-placeholder",
+                                    "slot": {
+                                      "widthMode": "Fill",
+                                      "width": 1,
+                                      "heightMode": "Fill",
+                                      "height": 1
+                                    },
+                                    "props": {
+                                      "text": "暂无已保存的项目封面"
+                                    },
+                                    "localStyle": {
+                                      "fontSize": "12",
+                                      "textColor": "#6E7D93",
+                                      "textAlignment": "Center",
+                                      "verticalAlignment": "Center"
+                                    }
+                                  },
+                                  {
+                                    "id": "browser-cover-image",
+                                    "type": "Image",
+                                    "name": "browser-cover-image",
+                                    "visible": false,
+                                    "slot": {
+                                      "widthMode": "Fill",
+                                      "width": 1,
+                                      "heightMode": "Fill",
+                                      "height": 1
+                                    },
+                                    "props": {
+                                      "preserveAspect": true
+                                    }
+                                  }
+                                ]
+                              },
+                              {
+                                "id": "browser-preview-empty",
+                                "type": "Text",
+                                "name": "browser-preview-empty",
+                                "slot": {
+                                  "widthMode": "Fill",
+                                  "width": 1,
+                                  "heightMode": "Auto"
+                                },
+                                "props": {
+                                  "text": "选择项目以查看名称、路径和引擎版本。"
+                                },
+                                "localStyle": {
+                                  "fontSize": "13",
+                                  "textColor": "#8798AD",
+                                  "textOverflow": "Wrap"
+                                }
+                              },
+                              {
+                                "id": "browser-preview-title",
+                                "type": "Text",
+                                "name": "browser-preview-title",
+                                "visible": false,
+                                "slot": {
+                                  "widthMode": "Fill",
+                                  "width": 1,
+                                  "heightMode": "Auto"
+                                },
+                                "props": {
+                                  "text": ""
+                                },
+                                "localStyle": {
+                                  "fontRole": "Heading",
+                                  "fontSize": "20",
+                                  "textColor": "#E1E8F2",
+                                  "textOverflow": "Wrap"
+                                }
+                              },
+                              {
+                                "id": "browser-preview-meta",
+                                "type": "Text",
+                                "name": "browser-preview-meta",
+                                "visible": false,
+                                "slot": {
+                                  "widthMode": "Fill",
+                                  "width": 1,
+                                  "heightMode": "Auto"
+                                },
+                                "props": {
+                                  "text": ""
+                                },
+                                "localStyle": {
+                                  "fontSize": "12",
+                                  "textColor": "#9EAFC3",
+                                  "textOverflow": "Wrap"
+                                }
+                              },
+                              {
+                                "id": "browser-preview-actions",
+                                "type": "HorizontalStack",
+                                "name": "browser-preview-actions",
+                                "visible": false,
+                                "slot": {
+                                  "widthMode": "Fill",
+                                  "width": 1,
+                                  "heightMode": "Fixed",
+                                  "height": 34
+                                },
+                                "props": {
+                                  "gap": 10
+                                },
+                                "children": [
+                                  {
+                                    "id": "browser-open",
+                                    "type": "Button",
+                                    "name": "browser-open",
+                                    "visible": false,
+                                    "slot": {
+                                      "widthMode": "Fixed",
+                                      "width": 116,
+                                      "heightMode": "Fill",
+                                      "height": 1
+                                    },
+                                    "props": {
+                                      "text": "打开项目"
+                                    },
+                                    "localStyle": {
+                                      "backgroundColor": "#285348",
+                                      "borderColor": "#479B85",
+                                      "borderThickness": 1,
+                                      "cornerRadius": "4",
+                                      "fontSize": "12",
+                                      "textColor": "#EDF1F7",
+                                      "padding": [12, 4, 12, 4]
+                                    }
+                                  }
+                                ]
+                              }
+                            ]
+                          },
+                          {
+                            "id": "browser-create-view",
+                            "type": "VerticalStack",
+                            "name": "browser-create-view",
+                            "visible": false,
+                            "slot": {
+                              "widthMode": "Fill",
+                              "width": 1,
+                              "heightMode": "Auto"
+                            },
+                            "props": {
+                              "gap": 10
+                            },
+                            "children": [
+                              {
+                                "id": "browser-create-title",
+                                "type": "Text",
+                                "name": "browser-create-title",
+                                "slot": {
+                                  "widthMode": "Fill",
+                                  "width": 1,
+                                  "heightMode": "Auto"
+                                },
+                                "props": {
+                                  "text": "创建项目"
+                                },
+                                "localStyle": {
+                                  "fontRole": "Heading",
+                                  "fontSize": "20",
+                                  "textColor": "#E1E8F2"
+                                }
+                              },
+                              {
+                                "id": "browser-name-label",
+                                "type": "Text",
+                                "name": "browser-name-label",
+                                "slot": {
+                                  "widthMode": "Fill",
+                                  "width": 1,
+                                  "heightMode": "Fixed",
+                                  "height": 18
+                                },
+                                "props": {
+                                  "text": "项目名称"
+                                },
+                                "localStyle": {
+                                  "fontSize": "12",
+                                  "textColor": "#9EAFC3",
+                                  "verticalAlignment": "Center"
+                                }
+                              },
+                              {
+                                "id": "browser-name-input",
+                                "type": "TextInput",
+                                "name": "browser-name-input",
+                                "visible": false,
+                                "slot": {
+                                  "widthMode": "Fill",
+                                  "width": 1,
+                                  "heightMode": "Fixed",
+                                  "height": 32
+                                },
+                                "props": {
+                                  "placeholder": "输入项目名称…"
+                                },
+                                "localStyle": {
+                                  "backgroundColor": "#191D24",
+                                  "borderColor": "#383F4C",
+                                  "borderThickness": 1,
+                                  "cornerRadius": "3",
+                                  "fontSize": "12",
+                                  "textColor": "#D6DEEB",
+                                  "padding": [8, 4, 8, 4]
+                                }
+                              },
+                              {
+                                "id": "browser-parent-label",
+                                "type": "Text",
+                                "name": "browser-parent-label",
+                                "slot": {
+                                  "widthMode": "Fill",
+                                  "width": 1,
+                                  "heightMode": "Fixed",
+                                  "height": 18
+                                },
+                                "props": {
+                                  "text": "保存目录"
+                                },
+                                "localStyle": {
+                                  "fontSize": "12",
+                                  "textColor": "#9EAFC3",
+                                  "verticalAlignment": "Center"
+                                }
+                              },
+                              {
+                                "id": "browser-parent-input",
+                                "type": "TextInput",
+                                "name": "browser-parent-input",
+                                "visible": false,
+                                "slot": {
+                                  "widthMode": "Fill",
+                                  "width": 1,
+                                  "heightMode": "Fixed",
+                                  "height": 32
+                                },
+                                "props": {
+                                  "placeholder": "选择保存目录…"
+                                },
+                                "localStyle": {
+                                  "backgroundColor": "#191D24",
+                                  "borderColor": "#383F4C",
+                                  "borderThickness": 1,
+                                  "cornerRadius": "3",
+                                  "fontSize": "12",
+                                  "textColor": "#D6DEEB",
+                                  "padding": [8, 4, 8, 4]
+                                }
+                              },
+                              {
+                                "id": "browser-create-actions",
+                                "type": "WrapStack",
+                                "name": "browser-create-actions",
+                                "slot": {
+                                  "widthMode": "Fill",
+                                  "width": 1,
+                                  "heightMode": "Auto"
+                                },
+                                "props": {
+                                  "gap": 10,
+                                  "padding": [0, 6, 0, 0]
+                                },
+                                "children": [
+                                  {
+                                    "id": "browser-pick-parent",
+                                    "type": "Button",
+                                    "name": "browser-pick-parent",
+                                    "visible": false,
+                                    "slot": {
+                                      "widthMode": "Fixed",
+                                      "width": 104,
+                                      "heightMode": "Fixed",
+                                      "height": 32
+                                    },
+                                    "props": {
+                                      "text": "选择目录…"
+                                    },
+                                    "localStyle": {
+                                      "backgroundColor": "#30353E",
+                                      "borderColor": "#424954",
+                                      "borderThickness": 1,
+                                      "cornerRadius": "4",
+                                      "fontSize": "12",
+                                      "textColor": "#D4DAE4",
+                                      "padding": [10, 4, 10, 4]
+                                    }
+                                  },
+                                  {
+                                    "id": "browser-create",
+                                    "type": "Button",
+                                    "name": "browser-create",
+                                    "visible": false,
+                                    "slot": {
+                                      "widthMode": "Fixed",
+                                      "width": 104,
+                                      "heightMode": "Fixed",
+                                      "height": 32
+                                    },
+                                    "props": {
+                                      "text": "创建项目"
+                                    },
+                                    "localStyle": {
+                                      "backgroundColor": "#285348",
+                                      "borderColor": "#479B85",
+                                      "borderThickness": 1,
+                                      "cornerRadius": "4",
+                                      "fontSize": "12",
+                                      "textColor": "#EDF1F7",
+                                      "padding": [10, 4, 10, 4]
+                                    }
+                                  },
+                                  {
+                                    "id": "browser-create-back",
+                                    "type": "Button",
+                                    "name": "browser-create-back",
+                                    "visible": false,
+                                    "slot": {
+                                      "widthMode": "Fixed",
+                                      "width": 80,
+                                      "heightMode": "Fixed",
+                                      "height": 32
+                                    },
+                                    "props": {
+                                      "text": "返回"
+                                    },
+                                    "localStyle": {
+                                      "backgroundColor": "#30353E",
+                                      "borderColor": "#424954",
+                                      "borderThickness": 1,
+                                      "cornerRadius": "4",
+                                      "fontSize": "12",
+                                      "textColor": "#D4DAE4",
+                                      "padding": [10, 4, 10, 4]
+                                    }
+                                  }
+                                ]
+                              }
+                            ]
+                          }
+                        ]
+                      }
+                    ]
+                  }
+                ]
+              },
+              {
+                "id": "browser-columns-vertical",
+                "type": "VerticalStack",
+                "name": "browser-columns-vertical",
+                "visible": false,
+                "slot": {
+                  "widthMode": "Fill",
+                  "width": 1,
+                  "heightMode": "Fill",
+                  "height": 1
+                },
+                "props": {
+                  "gap": 0
+                }
+              }
+            ]
+          },
+          {
+            "id": "browser-status",
+            "type": "Text",
+            "name": "browser-status",
+            "slot": {
+              "widthMode": "Fill",
+              "width": 1,
+              "heightMode": "Fixed",
+              "height": 22
+            },
+            "props": {
+              "text": "选择一个项目以开始"
+            },
+            "localStyle": {
+              "fontSize": "12",
+              "textColor": "#91A0B4",
+              "verticalAlignment": "Center",
+              "textOverflow": "Ellipsis"
+            }
+          },
+          {
+            "id": "browser-diagnostic-box",
+            "type": "Panel",
+            "name": "browser-diagnostic-box",
+            "visible": false,
+            "slot": {
+              "widthMode": "Fill",
+              "width": 1,
+              "heightMode": "Auto"
+            },
+            "localStyle": {
+              "backgroundColor": "#30251F",
+              "borderColor": "#6B4538",
+              "borderThickness": 1,
+              "cornerRadius": "4",
+              "padding": [12, 10, 12, 10]
+            },
+            "children": [
+              {
+                "id": "browser-diagnostic",
+                "type": "Text",
+                "name": "browser-diagnostic",
+                "visible": false,
+                "slot": {
+                  "widthMode": "Fill",
+                  "width": 1,
+                  "heightMode": "Auto"
+                },
+                "props": {
+                  "text": ""
+                },
+                "localStyle": {
+                  "fontSize": "12",
+                  "textColor": "#E2A48A",
+                  "textOverflow": "Wrap"
+                }
+              }
+            ]
+          }
+        ]
+      }
+    ]
+  }
+}

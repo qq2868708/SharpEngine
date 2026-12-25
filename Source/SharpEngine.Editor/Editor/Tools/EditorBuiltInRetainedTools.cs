@@ -3,6 +3,7 @@ using System.IO;
 using System.Reflection;
 using System.Text.Json.Nodes;
 using SharpEngine.Assets;
+using SharpEngine.Editor.Layout;
 using SharpEngine.Logging;
 using SharpEngine.UI;
 using SharpEngine.World;
@@ -13,11 +14,69 @@ internal sealed class EditorBuiltInRetainedTools : IDisposable
 {
     internal const string ConsoleSlotId = "builtin.pane.console";
     internal const string LogsSlotId = "builtin.pane.logs";
+    internal const string HierarchySlotId = "builtin.pane.hierarchy";
+    internal const string HierarchyElementId = "builtinPaneCanvas-hierarchy";
     private const string ConsoleElementId = "builtinPaneCanvas-console";
     private const string LogsElementId = "builtinPaneCanvas-logs";
 
+    internal static string ContentSlotId(string PaneId) { return "builtin.pane." + PaneId; }
+    internal static string ContentElementId(string PaneId) { return "builtinPaneCanvas-" + PaneId; }
+
+    private sealed class ContentPaneSlotState
+    {
+        public ContentPaneSlotState(
+            string PaneId,
+            string SlotId,
+            string ElementId,
+            UiHost Host,
+            UiScreenInstance Screen,
+            EditorContentManagerController? Controller)
+        {
+            this.PaneId = PaneId;
+            this.SlotId = SlotId;
+            this.ElementId = ElementId;
+            this.Host = Host;
+            this.Screen = Screen;
+            this.Controller = Controller;
+        }
+
+        public string PaneId
+        {
+            get;
+        }
+
+        public string SlotId
+        {
+            get;
+        }
+
+        public string ElementId
+        {
+            get;
+        }
+
+        public UiHost Host
+        {
+            get;
+        }
+
+        public UiScreenInstance Screen
+        {
+            get;
+        }
+
+        public EditorContentManagerController? Controller
+        {
+            get;
+        }
+
+        public bool WasVisible;
+        public string LastHostId = string.Empty;
+    }
+
     private readonly EditorRuntime Runtime;
     private readonly List<LogRecordEntry> LogEntries = new();
+    private readonly Dictionary<string, ContentPaneSlotState> ContentSlots = new(StringComparer.Ordinal);
     private readonly EditorStatsProfilerPane StatsPane;
     private UiHost? ConsoleHost;
     private UiScreenInstance? ConsoleScreen;
@@ -29,6 +88,11 @@ internal sealed class EditorBuiltInRetainedTools : IDisposable
     private EditorOutputLogController? LogsController;
     private bool LogsWasVisible;
     private string LogsLastHostId = string.Empty;
+    private UiHost? HierarchyHost;
+    private UiScreenInstance? HierarchyScreen;
+    private EditorSceneHierarchyController? HierarchyController;
+    private bool HierarchyWasVisible;
+    private string HierarchyLastHostId = string.Empty;
     private long NextLogSequence = 1;
     private int LogVersion;
     private bool Initialized;
@@ -66,6 +130,42 @@ internal sealed class EditorBuiltInRetainedTools : IDisposable
         }
     }
 
+    internal EditorSceneHierarchyController? SceneHierarchy
+    {
+        get
+        {
+            return HierarchyController;
+        }
+    }
+
+    internal UiHost? HierarchyUiHost
+    {
+        get
+        {
+            return HierarchyHost;
+        }
+    }
+
+    internal EditorContentManagerController? GetContentManager(string PaneId)
+    {
+        ContentPaneSlotState? State;
+        if (ContentSlots.TryGetValue(PaneId, out State) && State is not null)
+        {
+            return State.Controller;
+        }
+        return null;
+    }
+
+    internal UiHost? GetContentManagerUiHost(string PaneId)
+    {
+        ContentPaneSlotState? State;
+        if (ContentSlots.TryGetValue(PaneId, out State) && State is not null)
+        {
+            return State.Host;
+        }
+        return null;
+    }
+
     public void Initialize()
     {
         if (Initialized || Disposed)
@@ -84,7 +184,10 @@ internal sealed class EditorBuiltInRetainedTools : IDisposable
         ConsoleController = ConsoleScreen.GetController<EditorCommandConsoleController>();
         ConsoleController?.AttachRuntime(Runtime);
         ConsoleHost.Root = ConsoleScreen.Root;
-        Runtime.NativeCanvases.Register(ConsoleSlotId, ConsoleHost);
+        Runtime.NativeCanvases.Register(
+            ConsoleSlotId,
+            ConsoleHost,
+            AfterInputFlush: Runtime.FlushRetainedInputUi);
 
         var LogsDoc = LoadBuiltInDocument(Runtime.EngineRootPath, "OutputLog.sui");
         LogsHost = new UiHost("main", LogsSlotId);
@@ -93,7 +196,46 @@ internal sealed class EditorBuiltInRetainedTools : IDisposable
         LogsController = LogsScreen.GetController<EditorOutputLogController>();
         LogsController?.Attach(Runtime, this);
         LogsHost.Root = LogsScreen.Root;
-        Runtime.NativeCanvases.Register(LogsSlotId, LogsHost);
+        Runtime.NativeCanvases.Register(
+            LogsSlotId,
+            LogsHost,
+            AfterInputFlush: Runtime.FlushRetainedInputUi);
+
+        var HierarchyDoc = LoadBuiltInDocument(Runtime.EngineRootPath, "SceneHierarchy.sui");
+        HierarchyHost = new UiHost("main", HierarchySlotId);
+        HierarchyHost.TexturePathResolver = UriOrPath => UiEditorHostBridge.ResolveTexturePath(Assets, UriOrPath);
+        HierarchyScreen = Instantiator.Instantiate(HierarchyDoc);
+        HierarchyController = HierarchyScreen.GetController<EditorSceneHierarchyController>();
+        HierarchyController?.AttachRuntime(Runtime);
+        HierarchyHost.Root = HierarchyScreen.Root;
+        Runtime.NativeCanvases.Register(
+            HierarchySlotId,
+            HierarchyHost,
+            AfterInputFlush: Runtime.FlushRetainedInputUi);
+
+        var ContentDoc = LoadBuiltInDocument(Runtime.EngineRootPath, "ContentManager.sui");
+        foreach (var PaneId in EditorPaneIds.ContentManagers)
+        {
+            var SlotId = ContentSlotId(PaneId);
+            var ElementId = ContentElementId(PaneId);
+            var Host = new UiHost("main", SlotId);
+            Host.TexturePathResolver = UriOrPath => UiEditorHostBridge.ResolveTexturePath(Assets, UriOrPath);
+            var Screen = Instantiator.Instantiate(ContentDoc);
+            var Controller = Screen.GetController<EditorContentManagerController>();
+            Controller?.Attach(Runtime, PaneId);
+            Host.Root = Screen.Root;
+            Runtime.NativeCanvases.Register(
+                SlotId,
+                Host,
+                AfterInputFlush: Runtime.FlushRetainedInputUi);
+            ContentSlots[PaneId] = new ContentPaneSlotState(
+                PaneId,
+                SlotId,
+                ElementId,
+                Host,
+                Screen,
+                Controller);
+        }
 
         SeedInitialHistory();
         Runtime.Services.RegisterPane(StatsPane);
@@ -137,6 +279,97 @@ internal sealed class EditorBuiltInRetainedTools : IDisposable
             ref LogsWasVisible,
             ref LogsLastHostId,
             0.0f);
+        Action<bool>? HierarchySync = HierarchyController is null ? null : HierarchyController.SyncIfNeeded;
+        SyncBuiltInPane(
+            EditorPaneIds.Hierarchy,
+            HierarchyElementId,
+            HierarchyHost,
+            HierarchySync,
+            ref HierarchyWasVisible,
+            ref HierarchyLastHostId,
+            0.0f);
+        foreach (var State in ContentSlots.Values)
+        {
+            Action<bool>? ContentSync = State.Controller is null ? null : State.Controller.SyncIfNeeded;
+            SyncBuiltInPane(
+                State.PaneId,
+                State.ElementId,
+                State.Host,
+                ContentSync,
+                ref State.WasVisible,
+                ref State.LastHostId,
+                0.0f);
+        }
+    }
+
+    public void SyncHierarchyIfVisible()
+    {
+        if (!Initialized || Disposed || HierarchyHost is null)
+        {
+            return;
+        }
+        HierarchyController?.MarkDirty();
+        if (!Runtime.IsPaneVisibleInternal(EditorPaneIds.Hierarchy))
+        {
+            return;
+        }
+        Action<bool>? HierarchySync = HierarchyController is null ? null : HierarchyController.SyncIfNeeded;
+        SyncBuiltInPane(
+            EditorPaneIds.Hierarchy,
+            HierarchyElementId,
+            HierarchyHost,
+            HierarchySync,
+            ref HierarchyWasVisible,
+            ref HierarchyLastHostId,
+            0.0f);
+    }
+
+    public void SyncContentIfVisible(string? PaneId = null)
+    {
+        if (!Initialized || Disposed)
+        {
+            return;
+        }
+        if (!string.IsNullOrEmpty(PaneId))
+        {
+            ContentPaneSlotState? SingleState;
+            if (!ContentSlots.TryGetValue(PaneId, out SingleState) || SingleState is null)
+            {
+                return;
+            }
+            SingleState.Controller?.MarkDirty();
+            if (!Runtime.IsPaneVisibleInternal(PaneId))
+            {
+                return;
+            }
+            Action<bool>? SingleSync = SingleState.Controller is null ? null : SingleState.Controller.SyncIfNeeded;
+            SyncBuiltInPane(
+                SingleState.PaneId,
+                SingleState.ElementId,
+                SingleState.Host,
+                SingleSync,
+                ref SingleState.WasVisible,
+                ref SingleState.LastHostId,
+                0.0f);
+            return;
+        }
+        foreach (var State in ContentSlots.Values)
+        {
+            State.Controller?.MarkDirty();
+            if (!Runtime.IsPaneVisibleInternal(State.PaneId))
+            {
+                continue;
+            }
+            Action<bool>? ContentSync = State.Controller is null ? null : State.Controller.SyncIfNeeded;
+            SyncBuiltInPane(
+                State.PaneId,
+                State.ElementId,
+                State.Host,
+                ContentSync,
+                ref State.WasVisible,
+                ref State.LastHostId,
+                0.0f);
+        }
     }
 
     public void SyncLogsIfVisible()
@@ -196,6 +429,40 @@ internal sealed class EditorBuiltInRetainedTools : IDisposable
                 ref LogsLastHostId,
                 DeltaSeconds);
         }
+        if (HierarchyHost is not null)
+        {
+            var Visible = Runtime.IsPaneVisibleInternal(EditorPaneIds.Hierarchy);
+            if (Visible)
+            {
+                HierarchyScreen?.Tick(DeltaSeconds);
+            }
+            Action<bool>? HierarchySync = HierarchyController is null ? null : HierarchyController.SyncIfNeeded;
+            SyncBuiltInPane(
+                EditorPaneIds.Hierarchy,
+                HierarchyElementId,
+                HierarchyHost,
+                HierarchySync,
+                ref HierarchyWasVisible,
+                ref HierarchyLastHostId,
+                DeltaSeconds);
+        }
+        foreach (var State in ContentSlots.Values)
+        {
+            var Visible = Runtime.IsPaneVisibleInternal(State.PaneId);
+            if (Visible)
+            {
+                State.Screen.Tick(DeltaSeconds);
+            }
+            Action<bool>? ContentSync = State.Controller is null ? null : State.Controller.SyncIfNeeded;
+            SyncBuiltInPane(
+                State.PaneId,
+                State.ElementId,
+                State.Host,
+                ContentSync,
+                ref State.WasVisible,
+                ref State.LastHostId,
+                DeltaSeconds);
+        }
     }
 
     public int CurrentLogVersion
@@ -220,16 +487,29 @@ internal sealed class EditorBuiltInRetainedTools : IDisposable
         Disposed = true;
         ConsoleHost?.ClearNativeSubmission();
         LogsHost?.ClearNativeSubmission();
+        HierarchyHost?.ClearNativeSubmission();
         Runtime.NativeCanvases.Unregister(ConsoleSlotId);
         Runtime.NativeCanvases.Unregister(LogsSlotId);
+        Runtime.NativeCanvases.Unregister(HierarchySlotId);
+        foreach (var State in ContentSlots.Values)
+        {
+            State.Host.ClearNativeSubmission();
+            Runtime.NativeCanvases.Unregister(State.SlotId);
+            State.Screen.Dispose();
+        }
+        ContentSlots.Clear();
         ConsoleScreen?.Dispose();
         LogsScreen?.Dispose();
+        HierarchyScreen?.Dispose();
         ConsoleHost = null;
         LogsHost = null;
+        HierarchyHost = null;
         ConsoleScreen = null;
         LogsScreen = null;
+        HierarchyScreen = null;
         ConsoleController = null;
         LogsController = null;
+        HierarchyController = null;
     }
 
     internal static UiDocumentAsset LoadBuiltInDocument(string EngineRoot, string FileName)
@@ -482,5 +762,181 @@ public sealed partial class EditorRuntime
         var ProjectAssetCount = _assets?.ProjectAssets.Count() ?? 0;
         var CanvasCount = NativeCanvases.Count;
         return (WorldName, Entities, Meshes, Lights, EngineAssetCount, ProjectAssetCount, CanvasCount, PlayState.ToString());
+    }
+
+    internal string HierarchySearchText
+    {
+        get
+        {
+            return _hierarchySearch;
+        }
+    }
+
+    internal string? SelectedHierarchyEntityId
+    {
+        get
+        {
+            return SelectedEntityId;
+        }
+    }
+
+    internal int HierarchyRefreshVersion
+    {
+        get
+        {
+            return _hierarchyRefreshVersion;
+        }
+    }
+
+    internal int ContentRefreshVersion
+    {
+        get
+        {
+            return _contentRefreshVersion;
+        }
+    }
+
+    internal IReadOnlyList<EditorHierarchyRowSnapshot> BuildHierarchyRowsSnapshot()
+    {
+        if (_world is null)
+        {
+            return Array.Empty<EditorHierarchyRowSnapshot>();
+        }
+        var Entities = _world.Entities.ToDictionary(Entity => Entity.Id, StringComparer.Ordinal);
+        var Nodes = _world.Entities.Select(Entity => new UiTreeNode(
+            Entity.Id,
+            Entity.ParentId.Length == 0 ? null : Entity.ParentId)).ToArray();
+        HashSet<string>? Included = null;
+        if (_hierarchySearch.Length > 0)
+        {
+            Included = new HashSet<string>(StringComparer.Ordinal);
+            foreach (var Entity in _world.Entities.Where(Entity => (Entity.Name + " " + Entity.Id + " " + Entity.Kind)
+                .Contains(_hierarchySearch, StringComparison.OrdinalIgnoreCase)))
+            {
+                for (var Current = Entity; Current is not null; Current = Current.ParentId.Length == 0 ? null : Entities.GetValueOrDefault(Current.ParentId))
+                {
+                    if (!Included.Add(Current.Id))
+                    {
+                        break;
+                    }
+                }
+            }
+        }
+        var Projected = UiTreeProjection.Visible(Nodes, _collapsedHierarchy, Included);
+        var Result = new List<EditorHierarchyRowSnapshot>(Projected.Count);
+        for (var Index = 0; Index < Projected.Count; Index++)
+        {
+            var Node = Projected[Index];
+            var Entity = Entities[Node.Key];
+            Result.Add(new EditorHierarchyRowSnapshot(
+                Entity.Id,
+                Entity.Name,
+                Entity.Kind.ToString(),
+                EditorResourceUris.ItemIconSource(Entity.Kind.ToString()),
+                Node.Depth,
+                Node.HasChildren,
+                Node.Expanded));
+        }
+        return Result;
+    }
+
+    internal void SetHierarchySearchFromRetained(string Search)
+    {
+        var Normalized = Search?.Trim() ?? string.Empty;
+        if (string.Equals(_hierarchySearch, Normalized, StringComparison.Ordinal))
+        {
+            return;
+        }
+        _hierarchySearch = Normalized;
+        RefreshHierarchy();
+        SetStatus(_hierarchySearch.Length == 0
+            ? "Hierarchy filter cleared"
+            : $"Hierarchy filtered by '{_hierarchySearch}' - drag disabled");
+    }
+
+    internal void ShowHierarchyContextMenuFromRetained(string HostId, int HostX, int HostY, string? EntityId)
+    {
+        if (_world is null)
+        {
+            return;
+        }
+        EditorContextMenuKind Kind;
+        if (!string.IsNullOrWhiteSpace(EntityId))
+        {
+            Kind = EditorContextMenuKind.Object;
+            SelectEntity(EntityId);
+        }
+        else
+        {
+            Kind = EditorContextMenuKind.Scene;
+            InvokeUiAction("editor.select-scene");
+        }
+        ShowContextMenu(Kind, HostX, HostY, HostId);
+    }
+
+    internal void SetContentSearchFromRetained(string PaneId, string Search)
+    {
+        if (_contentManagers is null)
+        {
+            return;
+        }
+        var Manager = ActivateContentManager(PaneId);
+        if (Manager is null)
+        {
+            return;
+        }
+        Manager.SetSearch(Search);
+        CommitContentManagerState($"{ContentManagerLabel(PaneId)} · {Manager.VisibleEntries.Count} items");
+    }
+
+    internal void ActivateContentPaneFromRetained(string PaneId)
+    {
+        if (_contentManagers is null)
+        {
+            return;
+        }
+        ActivateContentManager(PaneId);
+        CommitContentManagerState($"{ContentManagerLabel(PaneId)} active");
+    }
+
+    internal void FlushRetainedInputUi()
+    {
+        DrainLogs();
+        if (_extensionUiDirty)
+        {
+            RefreshExtensionUi();
+        }
+        BuiltInRetainedTools.SyncDockSurfaces();
+    }
+
+    internal (bool Found, UiRect Bounds) ResolveNativeCanvasSlotBounds(string HostId, string SlotId)
+    {
+        if (string.IsNullOrWhiteSpace(HostId) || string.IsNullOrWhiteSpace(SlotId))
+        {
+            return (false, default);
+        }
+        string? ElementId = null;
+        const string BuiltInPrefix = "builtin.pane.";
+        const string ExtPrefix = "ext.pane.";
+        if (SlotId.StartsWith(BuiltInPrefix, StringComparison.Ordinal))
+        {
+            ElementId = "builtinPaneCanvas-" + SlotId[BuiltInPrefix.Length..];
+        }
+        else if (SlotId.StartsWith(ExtPrefix, StringComparison.Ordinal))
+        {
+            ElementId = "extPaneCanvas-" + SlotId[ExtPrefix.Length..];
+        }
+        if (string.IsNullOrEmpty(ElementId))
+        {
+            return (false, default);
+        }
+        UiRect Bounds;
+        if (_nativeApi.TryGetHostUiElementRect(HostId, ElementId, out Bounds) &&
+            Bounds.Width > 1.0f &&
+            Bounds.Height > 1.0f)
+        {
+            return (true, Bounds);
+        }
+        return (false, default);
     }
 }

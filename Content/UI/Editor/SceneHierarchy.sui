@@ -1,0 +1,146 @@
+{
+  "$schema": "https://sharpengine.dev/schemas/ui-document-v2.json",
+  "schemaVersion": 2,
+  "name": "Editor Scene Hierarchy",
+  "referenceSize": {
+    "width": 280,
+    "height": 480
+  },
+  "controller": "editor.ui.scene-hierarchy",
+  "root": {
+    "id": "hierarchy-root",
+    "type": "Panel",
+    "name": "SceneHierarchyRoot",
+    "slot": {
+      "widthMode": "Fill",
+      "width": 1,
+      "heightMode": "Fill",
+      "height": 1
+    },
+    "localStyle": {
+      "backgroundColor": "#22262E",
+      "borderThickness": 0,
+      "cornerRadius": 0,
+      "padding": [8, 8, 8, 8]
+    },
+    "children": [
+      {
+        "id": "hierarchy-layout",
+        "type": "VerticalStack",
+        "name": "Layout",
+        "slot": {
+          "widthMode": "Fill",
+          "width": 1,
+          "heightMode": "Fill",
+          "height": 1
+        },
+        "props": {
+          "gap": 8
+        },
+        "children": [
+          {
+            "id": "hierarchy-toolbar",
+            "type": "HorizontalStack",
+            "name": "Toolbar",
+            "slot": {
+              "widthMode": "Fill",
+              "width": 1,
+              "heightMode": "Fixed",
+              "height": 28
+            },
+            "props": {
+              "gap": 6
+            },
+            "children": [
+              {
+                "id": "hierarchySearch",
+                "type": "TextInput",
+                "name": "HierarchySearch",
+                "slot": {
+                  "widthMode": "Fill",
+                  "width": 1,
+                  "heightMode": "Fill",
+                  "height": 1
+                },
+                "props": {
+                  "placeholder": "Search hierarchy"
+                },
+                "localStyle": {
+                  "backgroundColor": "#181C22",
+                  "borderColor": "#363E4A",
+                  "borderThickness": 1,
+                  "cornerRadius": 3,
+                  "textColor": "#DCE5F0",
+                  "fontSize": "sm",
+                  "padding": [8, 4, 8, 4]
+                }
+              },
+              {
+                "id": "hierarchyAddEntity",
+                "type": "Button",
+                "name": "AddEntityButton",
+                "slot": {
+                  "widthMode": "Fixed",
+                  "width": 28,
+                  "heightMode": "Fixed",
+                  "height": 28
+                },
+                "props": {
+                  "text": "",
+                  "imageAsset": "sharpengine-resource://engine/Resources/Editor/Icons/add.tga"
+                },
+                "localStyle": {
+                  "backgroundColor": "#30353E",
+                  "borderColor": "#424954",
+                  "borderThickness": 1,
+                  "cornerRadius": 3,
+                  "textColor": "#D4DCE8",
+                  "fontSize": "sm",
+                  "padding": [6, 6, 6, 6]
+                }
+              }
+            ]
+          },
+          {
+            "id": "hierarchyItems",
+            "type": "ScrollView",
+            "name": "HierarchyItems",
+            "slot": {
+              "widthMode": "Fill",
+              "width": 1,
+              "heightMode": "Fill",
+              "height": 1,
+              "clipContent": true
+            },
+            "props": {
+              "allowVertical": true,
+              "allowHorizontal": false
+            },
+            "localStyle": {
+              "backgroundColor": "#1B1F26",
+              "borderColor": "#2D3440",
+              "borderThickness": 1,
+              "cornerRadius": 3
+            },
+            "children": [
+              {
+                "id": "hierarchyRows",
+                "type": "VerticalStack",
+                "name": "HierarchyRows",
+                "slot": {
+                  "widthMode": "Fill",
+                  "width": 1,
+                  "heightMode": "Auto"
+                },
+                "props": {
+                  "gap": 1,
+                  "padding": [4, 4, 4, 4]
+                }
+              }
+            ]
+          }
+        ]
+      }
+    ]
+  }
+}

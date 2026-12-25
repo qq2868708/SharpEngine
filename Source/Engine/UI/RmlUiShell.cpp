@@ -548,6 +548,7 @@ struct RmlUiShell::Impl
     uint64_t StateRevision{};
     uint64_t FrameId{};
     std::string LastSemanticUi;
+    std::string LastSemanticRevisionKey;
     std::string LastSnapshot;
     FrameSet CurrentFrame;
     std::deque<FrameSet> PinnedFrames;
@@ -695,6 +696,7 @@ struct RmlUiShell::Impl
             {
                 Main->Context->ProcessMouseLeave();
             }
+            NotifyCanvasFocusLost(*Main);
             Main->Document->GetElementById("viewportCanvas")->Focus();
             Main->PointerKnown = false;
         }
@@ -721,6 +723,7 @@ struct RmlUiShell::Impl
                     std::to_string(Activated) +
                     " foreground=" + std::to_string(GetForegroundWindow() == Main->Window));
             }
+            NotifyCanvasFocusLost(*Main);
             auto* Focus = Main->Context ? Main->Context->GetFocusElement() : nullptr;
             if (Focus)
             {
@@ -1053,14 +1056,39 @@ struct RmlUiShell::Impl
 
     void CollectElementJson(const Host& host, Rml::Element* element,
                             std::string parentId,
-                            std::vector<std::string>& elements) const
+                            std::vector<std::string>& elements,
+                            std::map<std::string, NativeUiSnapshotParts>* NativeCanvasParts = nullptr) const
     {
-        if (!element) return;
+        if (!element)
+        {
+            return;
+        }
         const auto id = ElementIdentity(host, element);
         const auto nextParent = id.empty() ? parentId : id;
-        if (!id.empty()) elements.push_back(ElementJson(host, element, parentId));
+        if (!id.empty())
+        {
+            elements.push_back(ElementJson(host, element, parentId));
+        }
+        if (NativeCanvasParts != nullptr && element->GetTagName() == "viewport")
+        {
+            const auto SlotAttr = Attribute(element, "data-native-ui-canvas");
+            if (!SlotAttr.empty())
+            {
+                const auto Found = NativeCanvasParts->find(SlotAttr);
+                if (Found != NativeCanvasParts->end())
+                {
+                    if (!Found->second.ElementsArrayContent.empty())
+                    {
+                        elements.push_back(std::move(Found->second.ElementsArrayContent));
+                    }
+                    NativeCanvasParts->erase(Found);
+                }
+            }
+        }
         for (int index = 0; index < element->GetNumChildren(); ++index)
-            CollectElementJson(host, element->GetChild(index), nextParent, elements);
+        {
+            CollectElementJson(host, element->GetChild(index), nextParent, elements, NativeCanvasParts);
+        }
     }
 
     std::vector<std::string> EventPath(const Host& host,
@@ -1281,17 +1309,55 @@ struct RmlUiShell::Impl
         return true;
     }
 
+    void NotifyCanvasFocusLost(Host& TargetHost) const
+    {
+        if (TargetHost.ActiveCanvasFocusSlot.empty())
+        {
+            return;
+        }
+        const std::string PreviousSlot = TargetHost.ActiveCanvasFocusSlot;
+        TargetHost.ActiveCanvasFocusSlot.clear();
+        if (TargetHost.Context != nullptr)
+        {
+            Rml::Element* FocusEl = TargetHost.Context->GetFocusElement();
+            if (FocusEl != nullptr)
+            {
+                std::string CurrentFocusSlot;
+                FindNativeCanvasSlotElement(FocusEl, CurrentFocusSlot);
+                if (CurrentFocusSlot == PreviousSlot)
+                {
+                    FocusEl->Blur();
+                }
+            }
+        }
+        if (!CanvasPointer)
+        {
+            return;
+        }
+        uint8_t Accepted = 0;
+        uint8_t Handled = 0;
+        std::string Unused;
+        CallCanvasPointer(
+            TargetHost.Id,
+            PreviousSlot,
+            5u,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0.0f,
+            0.0f,
+            "",
+            Accepted,
+            Handled,
+            Unused);
+    }
+
     std::string HostJson(const Host& host) const
     {
         RECT client{};
         GetClientRect(host.Window, &client);
-        std::vector<std::string> elements;
-        CollectElementJson(host, host.Document, {}, elements);
-        for (const auto& Entry : host.UiPreviews)
-        {
-            CollectElementJson(host, Entry.second.Document,
-                "host/" + host.Id + "/id/" + Entry.first, elements);
-        }
         std::string focused = StableAncestorId(host,
             host.Context ? host.Context->GetFocusElement() : nullptr);
         std::string hovered = StableAncestorId(host,
@@ -1313,6 +1379,7 @@ struct RmlUiShell::Impl
             FindNativeCanvasSlotElement(host.Context->GetFocusElement(), FocusedSlotId);
             FindNativeCanvasSlotElement(host.Context->GetHoverElement(), HoveredSlotId);
         }
+        std::map<std::string, NativeUiSnapshotParts> ParsedCanvases;
         for (const auto& CanvasEntry : host.NativeCanvases)
         {
             if (!CanvasEntry.second.RenderedThisFrame || !CanvasEntry.second.HasBounds)
@@ -1333,10 +1400,6 @@ struct RmlUiShell::Impl
             {
                 continue;
             }
-            if (!Parts.ElementsArrayContent.empty())
-            {
-                elements.push_back(std::move(Parts.ElementsArrayContent));
-            }
             if (CanvasEntry.first == FocusedSlotId && !Parts.FocusedElementId.empty())
             {
                 focused = Parts.FocusedElementId;
@@ -1349,6 +1412,22 @@ struct RmlUiShell::Impl
                 (CanvasEntry.first == host.McpCanvasCaptureSlot || CanvasEntry.first == host.Win32CanvasCaptureSlot))
             {
                 capture = Parts.CaptureElementId;
+            }
+            ParsedCanvases.emplace(CanvasEntry.first, std::move(Parts));
+        }
+
+        std::vector<std::string> elements;
+        CollectElementJson(host, host.Document, {}, elements, &ParsedCanvases);
+        for (const auto& Entry : host.UiPreviews)
+        {
+            CollectElementJson(host, Entry.second.Document,
+                "host/" + host.Id + "/id/" + Entry.first, elements, &ParsedCanvases);
+        }
+        for (auto& Remaining : ParsedCanvases)
+        {
+            if (!Remaining.second.ElementsArrayContent.empty())
+            {
+                elements.push_back(std::move(Remaining.second.ElementsArrayContent));
             }
         }
         const bool presented = host.Context && host.Window &&
@@ -1477,12 +1556,112 @@ struct RmlUiShell::Impl
         }
     }
 
+    static std::string BuildSemanticRevisionKey(const std::string& Semantic)
+    {
+        static constexpr std::string_view Marker = "/id/fps\"";
+        static constexpr std::string_view Prefix = "{\"elementId\":\"host/";
+        size_t SearchPos = 0;
+        std::string Key;
+        size_t CopyFrom = 0;
+        while (SearchPos < Semantic.size())
+        {
+            const size_t MarkerPos = Semantic.find(Marker, SearchPos);
+            if (MarkerPos == std::string::npos)
+            {
+                break;
+            }
+            const size_t ObjectStart = Semantic.rfind(Prefix, MarkerPos);
+            if (ObjectStart == std::string::npos || ObjectStart < CopyFrom)
+            {
+                SearchPos = MarkerPos + Marker.size();
+                continue;
+            }
+            const size_t PrefixEnd = ObjectStart + Prefix.size();
+            bool ValidHostSegment = true;
+            for (size_t I = PrefixEnd; I < MarkerPos; ++I)
+            {
+                const char Ch = Semantic[I];
+                if (Ch == '"' || Ch == '/' || Ch == '{' || Ch == '}')
+                {
+                    ValidHostSegment = false;
+                    break;
+                }
+            }
+            if (!ValidHostSegment)
+            {
+                SearchPos = MarkerPos + Marker.size();
+                continue;
+            }
+            int Depth = 0;
+            bool InString = false;
+            bool Escaped = false;
+            size_t ObjectEnd = std::string::npos;
+            for (size_t I = ObjectStart; I < Semantic.size(); ++I)
+            {
+                const char Ch = Semantic[I];
+                if (InString)
+                {
+                    if (Escaped)
+                    {
+                        Escaped = false;
+                    }
+                    else if (Ch == '\\')
+                    {
+                        Escaped = true;
+                    }
+                    else if (Ch == '"')
+                    {
+                        InString = false;
+                    }
+                    continue;
+                }
+                if (Ch == '"')
+                {
+                    InString = true;
+                }
+                else if (Ch == '{')
+                {
+                    ++Depth;
+                }
+                else if (Ch == '}')
+                {
+                    --Depth;
+                    if (Depth == 0)
+                    {
+                        ObjectEnd = I + 1;
+                        break;
+                    }
+                }
+            }
+            if (ObjectEnd == std::string::npos)
+            {
+                break;
+            }
+            if (CopyFrom == 0)
+            {
+                Key.reserve(Semantic.size());
+            }
+            Key.append(Semantic, CopyFrom, ObjectStart - CopyFrom);
+            Key.append("{\"semanticId\":\"fps\"}");
+            CopyFrom = ObjectEnd;
+            SearchPos = ObjectEnd;
+        }
+        if (CopyFrom == 0)
+        {
+            return Semantic;
+        }
+        Key.append(Semantic, CopyFrom, Semantic.size() - CopyFrom);
+        return Key;
+    }
+
     void RefreshSemanticUi()
     {
-        const auto semantic = BuildSemanticUi();
-        if (semantic != LastSemanticUi)
+        const auto Semantic = BuildSemanticUi();
+        LastSemanticUi = Semantic;
+        const auto RevisionKey = BuildSemanticRevisionKey(Semantic);
+        if (RevisionKey != LastSemanticRevisionKey)
         {
-            LastSemanticUi = semantic;
+            LastSemanticRevisionKey = RevisionKey;
             ++StateRevision;
         }
     }
@@ -3667,7 +3846,7 @@ LRESULT CALLBACK RmlUiShell::WindowProcedure(HWND window, UINT message,
     if (message == WM_KILLFOCUS)
     {
         host->Win32CanvasCaptureSlot.clear();
-        host->ActiveCanvasFocusSlot.clear();
+        state.NotifyCanvasFocusLost(*host);
         host->PendingHighSurrogate = 0;
         state.HidePopups(*host);
         host->ViewportInput.Cancel([&](const std::string& Action)
@@ -3889,6 +4068,14 @@ LRESULT CALLBACK RmlUiShell::WindowProcedure(HWND window, UINT message,
                     }
                 }
             }
+        }
+
+        if (state.InjectedModifiers < 0 && !GameplayPointer && IsAnyButtonDown &&
+            !host->ActiveCanvasFocusSlot.empty() &&
+            (ActiveCanvasSlot.empty() || host->ActiveCanvasFocusSlot != ActiveCanvasSlot))
+        {
+            state.NotifyCanvasFocusLost(*host);
+            focusedCanvasSlot.clear();
         }
 
         if (!ActiveCanvasSlot.empty())
@@ -5219,6 +5406,10 @@ std::string RmlUiShell::PointerInput(std::string_view hostId, uint32_t event,
             }
             if (event == 1)
             {
+                if (!host->ActiveCanvasFocusSlot.empty() && host->ActiveCanvasFocusSlot != NativeCanvasSlot)
+                {
+                    state.NotifyCanvasFocusLost(*host);
+                }
                 state.McpButtons |= ButtonBit;
                 host->McpCanvasCaptureSlot = NativeCanvasSlot;
                 if (NativeCanvasViewport != nullptr)
@@ -5351,6 +5542,10 @@ std::string RmlUiShell::PointerInput(std::string_view hostId, uint32_t event,
     }
 
     const auto beforeRevision = state.StateRevision;
+    if (event == 1 && !host->ActiveCanvasFocusSlot.empty())
+    {
+        state.NotifyCanvasFocusLost(*host);
+    }
     if (event != 3)
     {
         WPARAM wParam = static_cast<WPARAM>(buttons | state.McpButtons);
@@ -5452,7 +5647,8 @@ std::string RmlUiShell::KeyInput(std::string_view hostId, uint32_t event,
     if (!focusBeforeElement)
         return failure("UI_TARGET_NOT_INTERACTIVE", "The host has no focused element", false);
     std::string FocusedCanvasSlot;
-    if (state.CanvasKey)
+    const bool EscapeForOpenPopup = event <= 1 && key == VK_ESCAPE && state.HasOpenPopup(*host);
+    if (state.CanvasKey && !EscapeForOpenPopup)
     {
         Impl::FindNativeCanvasSlotElement(focusBeforeElement, FocusedCanvasSlot);
         if (!FocusedCanvasSlot.empty() &&
@@ -5472,26 +5668,30 @@ std::string RmlUiShell::KeyInput(std::string_view hostId, uint32_t event,
                 Accepted,
                 Handled,
                 Fragment);
-            if (!Accepted)
+            const bool FallThroughEscape = event <= 1 && key == VK_ESCAPE && (Accepted == 0 || Handled == 0);
+            if (!FallThroughEscape)
             {
-                NativeUiRejection Rejection;
-                if (TryParseNativeUiRejection(Fragment, Rejection))
+                if (!Accepted)
                 {
-                    return failure(Rejection.Code, Rejection.Expected, Rejection.Retryable);
+                    NativeUiRejection Rejection;
+                    if (TryParseNativeUiRejection(Fragment, Rejection))
+                    {
+                        return failure(Rejection.Code, Rejection.Expected, Rejection.Retryable);
+                    }
+                    return failure("UI_TARGET_NOT_INTERACTIVE", "The canvas slot has no focused element", false);
                 }
-                return failure("UI_TARGET_NOT_INTERACTIVE", "The canvas slot has no focused element", false);
+                if (!Render(true))
+                {
+                    return failure("UI_RENDER_UNAVAILABLE", "The input was accepted but no frame was presented", true);
+                }
+                state.PinCurrentFrame();
+                const bool HasDiag = Fragment.find("\"diagnostics\"") != std::string::npos;
+                return "{\"accepted\":true,\"beforeStateRevision\":" + std::to_string(BeforeRevision) +
+                    ",\"afterStateRevision\":" + std::to_string(state.StateRevision) +
+                    ",\"frameId\":" + std::to_string(state.FrameId) +
+                    (Fragment.empty() ? std::string(",\"targetElementId\":null,\"eventPath\":[],\"focusBefore\":null,\"focusAfter\":null") : "," + Fragment) +
+                    (HasDiag ? std::string{} : std::string(",\"diagnostics\":[]")) + "}";
             }
-            if (!Render(true))
-            {
-                return failure("UI_RENDER_UNAVAILABLE", "The input was accepted but no frame was presented", true);
-            }
-            state.PinCurrentFrame();
-            const bool HasDiag = Fragment.find("\"diagnostics\"") != std::string::npos;
-            return "{\"accepted\":true,\"beforeStateRevision\":" + std::to_string(BeforeRevision) +
-                ",\"afterStateRevision\":" + std::to_string(state.StateRevision) +
-                ",\"frameId\":" + std::to_string(state.FrameId) +
-                (Fragment.empty() ? std::string(",\"targetElementId\":null,\"eventPath\":[],\"focusBefore\":null,\"focusAfter\":null") : "," + Fragment) +
-                (HasDiag ? std::string{} : std::string(",\"diagnostics\":[]")) + "}";
         }
     }
     const auto beforeRevision = state.StateRevision;

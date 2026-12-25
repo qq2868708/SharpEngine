@@ -64,6 +64,8 @@ public sealed partial class EditorRuntime
     private string? _worldAssetId;
     private EditorSelection _selection = EditorSelection.None;
     private string _hierarchySearch = string.Empty;
+    private int _hierarchyRefreshVersion = 1;
+    private int _contentRefreshVersion = 1;
     private readonly HashSet<string> _collapsedHierarchy = new(StringComparer.OrdinalIgnoreCase);
     private float _seconds;
     private float _statsElapsed;
@@ -135,6 +137,7 @@ public sealed partial class EditorRuntime
         CustomBarRegistry = new EditorCustomBarRegistry(this, MarkExtensionUiDirty);
         AssetOpeners = new EditorAssetOpenerRegistry(this);
         NativeCanvases = new EditorNativeCanvasRegistry();
+        NativeCanvases.SlotBoundsResolver = ResolveNativeCanvasSlotBounds;
         NativeCanvases.InstallHandlers();
         PieUiScreenHost = new EditorPieUiScreenHost(
             NativeCanvases,
@@ -2181,7 +2184,8 @@ public sealed partial class EditorRuntime
 
     private void RefreshHierarchy()
     {
-        _nativeApi.SetUiMarkup("hierarchyItems", BuildHierarchyMarkup());
+        _hierarchyRefreshVersion++;
+        BuiltInRetainedTools.SyncHierarchyIfVisible();
     }
 
     private readonly SharpEngine.UI.UiTreeView WorldTreeView = new([]);
@@ -2304,69 +2308,15 @@ public sealed partial class EditorRuntime
 
     private void RefreshContentManager(string paneId, ContentManager manager)
     {
-        string Id(string local) => $"{paneId}-{local}";
-        foreach (var source in new[] { AssetSource.Engine, AssetSource.Project })
-        {
-            var sourceName = source.ToString().ToLowerInvariant();
-            _nativeApi.SetUiProperty(Id(sourceName + "-label"), "display",
-                manager.SourceFilter == ContentSourceFilter.All ? "block" : "none");
-            var targetId = Id(source == AssetSource.Engine ? "engine-items" : "project-items");
-            var value = _contentManagers!.BuildEntries(paneId, source);
-            if (!_contentMarkup.TryGetValue(targetId, out var previous) || previous != value)
-            {
-                _nativeApi.SetUiMarkup(targetId, value);
-                _contentMarkup[targetId] = value;
-            }
-        }
-        var sourceLabel = manager.SourceFilter == ContentSourceFilter.All
-            ? "All" : manager.SourceFilter.ToString();
-        SetText(Id("summary"),
-            $"{manager.VisibleEntries.Count} items · {sourceLabel} · {manager.TypeFilter ?? "All types"}");
-        SetText(Id("breadcrumb"), manager.CurrentFolderDisplay);
-        SetText(Id("path"),
-            $"Content: {manager.ContentRoot}{(manager.CurrentFolder.Length == 0 ? string.Empty : Path.DirectorySeparatorChar + manager.CurrentFolder.Replace('/', Path.DirectorySeparatorChar))}");
-        _nativeApi.SetUiProperty(Id("up"), "display",
-            manager.CurrentFolder.Length == 0 ? "none" : "inline-block");
-        _nativeApi.SetUiProperty(Id("project-section"), "display",
-            manager.SourceFilter == ContentSourceFilter.Engine ? "none" : "block");
-        _nativeApi.SetUiProperty(Id("engine-section"), "display",
-            manager.SourceFilter == ContentSourceFilter.Project ? "none" : "block");
-        foreach (var source in new[] { "all", "project", "engine" })
-        {
-            var active = source switch
-            {
-                "project" => manager.SourceFilter == ContentSourceFilter.Project,
-                "engine" => manager.SourceFilter == ContentSourceFilter.Engine,
-                _ => manager.SourceFilter == ContentSourceFilter.All,
-            };
-            _nativeApi.SetUiProperty(Id($"source-{source}"), "background-color",
-                active ? "#315f8b" : "#30353e");
-        }
-        foreach (var type in new[] { "all", "mesh", "material", "world" })
-        {
-            var active = manager.TypeFilter is null ? type == "all" :
-                string.Equals(manager.TypeFilter, type, StringComparison.OrdinalIgnoreCase);
-            _nativeApi.SetUiProperty(Id($"type-{type}"), "background-color",
-                active ? "#314d6a" : "#30353e");
-            _nativeApi.SetUiProperty(Id($"type-{type}"), "border-color",
-                active ? "#619ce0" : "#424954");
-        }
-        foreach (var mode in new[] { "tile", "list" })
-        {
-            var active = manager.ViewMode == (mode == "tile"
-                ? ContentViewMode.Tile : ContentViewMode.List);
-            _nativeApi.SetUiProperty(Id($"view-{mode}"), "background-color",
-                active ? "#315f8b" : "#30353e");
-            _nativeApi.SetUiProperty(Id($"view-{mode}"), "border-color",
-                active ? "#68a9f2" : "#424954");
-        }
+        _contentRefreshVersion++;
         var isActive = paneId == _contentManagers?.ActivePaneId;
-        _nativeApi.SetUiProperty(Id("pane"), "border-top-color",
+        _nativeApi.SetUiProperty($"{paneId}-pane", "border-top-color",
             isActive ? "#68a9f2" : "transparent");
         _nativeApi.SetUiProperty($"dock-tab-{paneId}", "border-top-color",
             isActive ? "#68a9f2" : "transparent");
         _nativeApi.SetUiProperty($"dock-tab-{paneId}", "color",
             isActive ? "#f2f7ff" : "#a7b3c4");
+        BuiltInRetainedTools.SyncContentIfVisible(paneId);
     }
 
     private void RefreshInspector()

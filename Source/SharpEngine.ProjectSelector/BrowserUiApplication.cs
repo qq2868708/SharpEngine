@@ -1,5 +1,5 @@
-using System.Net;
-using System.Text;
+using SharpEngine.Assets;
+using SharpEngine.UI;
 
 namespace SharpEngine.ProjectSelector;
 
@@ -27,8 +27,12 @@ internal sealed class BrowserUiApplication
     private bool CloseRequested;
     private ulong StateRevision = 1;
 
-    internal BrowserUiApplication(ProjectBrowser Browser, string Configuration,
-        Func<string?> PickProject, Func<string?> PickDirectory, Action<string> OpenProject,
+    internal BrowserUiApplication(
+        ProjectBrowser Browser,
+        string Configuration,
+        Func<string?> PickProject,
+        Func<string?> PickDirectory,
+        Action<string> OpenProject,
         string? CoverCache = null)
     {
         this.Browser = Browser;
@@ -37,7 +41,9 @@ internal sealed class BrowserUiApplication
         this.PickDirectory = PickDirectory;
         this.OpenProject = OpenProject;
         this.CoverCache = CoverCache ?? Path.Combine(
-            Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "SharpEngine", "Previews");
+            Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+            "SharpEngine",
+            "Previews");
         try
         {
             Projects.AddRange(Browser.Recent());
@@ -60,12 +66,6 @@ internal sealed class BrowserUiApplication
         }
     }
 
-    internal void RequestClose()
-    {
-        CloseRequested = true;
-        StateRevision++;
-    }
-
     internal bool IsBusy
     {
         get
@@ -80,6 +80,89 @@ internal sealed class BrowserUiApplication
         {
             return CloseRequested;
         }
+    }
+
+    internal IReadOnlyList<string> ProjectPaths
+    {
+        get
+        {
+            return Projects;
+        }
+    }
+
+    internal ProjectPreview? CurrentPreview
+    {
+        get
+        {
+            return Preview;
+        }
+    }
+
+    internal string? CurrentCoverTexture
+    {
+        get
+        {
+            return CoverTexture;
+        }
+    }
+
+    internal string CurrentStatus
+    {
+        get
+        {
+            return Status;
+        }
+    }
+
+    internal string CurrentDiagnostic
+    {
+        get
+        {
+            return Diagnostic;
+        }
+    }
+
+    internal string CurrentManifestInput
+    {
+        get
+        {
+            return ManifestInput;
+        }
+    }
+
+    internal string CurrentProjectName
+    {
+        get
+        {
+            return ProjectName;
+        }
+    }
+
+    internal string CurrentParentDirectory
+    {
+        get
+        {
+            return ParentDirectory;
+        }
+    }
+
+    internal bool IsCreating
+    {
+        get
+        {
+            return Creating;
+        }
+    }
+
+    internal ProjectPreview InspectProject(string ManifestPath)
+    {
+        return Browser.Preview(ManifestPath);
+    }
+
+    internal void RequestClose()
+    {
+        CloseRequested = true;
+        StateRevision++;
     }
 
     internal object Snapshot()
@@ -155,31 +238,42 @@ internal sealed class BrowserUiApplication
         switch (Action)
         {
             case "browser.pick-project":
+            {
                 var Chosen = PickProject();
                 if (Chosen is not null)
                 {
                     AddProject(Chosen);
                 }
                 break;
+            }
             case "browser.load-path":
+            {
                 AddProject(ManifestInput);
                 break;
+            }
             case "browser.show-create":
+            {
                 Creating = true;
                 break;
+            }
             case "browser.pick-parent":
+            {
                 var Directory = PickDirectory();
                 if (Directory is not null)
                 {
                     ParentDirectory = Directory;
                 }
                 break;
+            }
             case "browser.create":
+            {
                 var Name = ProjectName;
                 var Parent = ParentDirectory;
                 Begin("正在创建项目", () => new WorkResult("created", Browser.Create(Name, Parent)));
                 break;
+            }
             case "browser.open":
+            {
                 var Manifest = RequiredProject();
                 Begin("正在打开项目", () =>
                 {
@@ -187,11 +281,16 @@ internal sealed class BrowserUiApplication
                     return new WorkResult("opened", Manifest);
                 });
                 break;
+            }
             case "browser.back":
+            {
                 Creating = false;
                 break;
+            }
             default:
+            {
                 throw new ArgumentException($"Unknown Project Browser action: {Action}");
+            }
         }
     }
 
@@ -256,7 +355,6 @@ internal sealed class BrowserUiApplication
                 Status = "项目已在 Editor 中打开";
                 CloseRequested = true;
             }
-
         }
         catch (Exception Error)
         {
@@ -267,87 +365,25 @@ internal sealed class BrowserUiApplication
         return true;
     }
 
-    private static string Text(string Value) { return WebUtility.HtmlEncode(Value); }
-
-    private string Button(string Id, string Label, string Action, bool Available = true)
-    {
-        return $"<button id='{Id}' class='browser-button{(IsBusy || !Available ? " disabled" : "")}' action='{Text(Action)}' {(IsBusy || !Available ? "disabled='disabled'" : "")}>{Text(Label)}</button>";
-    }
-
+    /// <summary>Produces a headless Retained UI snapshot JSON for validation callers.</summary>
     internal string Render()
     {
-        var Result = new StringBuilder();
-        Result.Append("<div class='browser-heading'><span class='browser-title'>项目</span><span class='browser-subtitle'>选择、预览或创建项目</span><div class='grow'/>");
-        Result.Append(Button("browser-new", "创建项目", "browser.show-create"));
-        Result.Append(Button("browser-browse", "浏览项目…", "browser.pick-project"));
-        Result.Append("</div><div class='browser-path'>");
-        Result.Append(SharpEngine.UI.UiValueEditors.Input(new SharpEngine.UI.UiValueInput("browser-path-input", ManifestInput, "browser.input.manifest:", IsBusy)));
-        Result.Append(Button("browser-load-path", "预览项目", "browser.load-path"));
-        Result.Append("</div><div class='browser-columns'><div class='browser-projects'><div class='section-label'>最近项目</div>");
-        var ProjectRows = Projects.Select((Project, Index) =>
+        UiControllerRegistry.RegisterAssembly(typeof(ProjectBrowserController).Assembly);
+        var EngineRoot = Environment.GetEnvironmentVariable("SHARPENGINE_ROOT") ?? AppContext.BaseDirectory;
+        var Document = ProjectBrowserController.LoadDocument(EngineRoot);
+        var Assets = AssetRegistry.Load(EngineRoot, null);
+        var Instantiator = new UiScreenInstantiator(Assets);
+        using var Screen = Instantiator.Instantiate(Document);
+        var Host = new UiHost("main", ProjectBrowserController.SlotId);
+        var Controller = Screen.GetController<ProjectBrowserController>();
+        if (Controller is not null)
         {
-            var Item = Browser.Preview(Project);
-            return new SharpEngine.UI.UiTreeRow(Index.ToString(), Item.Name, Item.EngineVersion,
-                "sharpengine-resource://engine/Resources/Editor/Icons/folder.tga", 0, Item.ManifestPath == Preview?.ManifestPath,
-                false, false, "browser.select:" + Index, string.Empty, "browser-project-" + Index, string.Empty, !IsBusy);
-        }).ToArray();
-        Result.Append(new SharpEngine.UI.UiTreeView(ProjectRows).BuildLayout(default));
-        if (Projects.Count == 0)
-        {
-            Result.Append("<div class='browser-empty'>暂无最近项目<br/>浏览已有项目或创建一个新项目。</div>");
+            Controller.Attach(this, null);
+            Controller.ApplyResponsiveLayout(1100.0f, 728.0f);
+            Controller.SyncFromState(true);
         }
-        Result.Append("</div><div class='browser-details'>");
-        if (Creating)
-        {
-            RenderCreate(Result);
-        }
-        else
-        {
-            RenderPreview(Result);
-        }
-        Result.Append("</div></div><div class='browser-status'>");
-        Result.Append(Text(Status));
-        Result.Append("</div>");
-        if (Diagnostic.Length > 0)
-        {
-            Result.Append($"<div id='browser-diagnostic' class='browser-diagnostic'>{Text(Diagnostic)}</div>");
-        }
-        return Result.ToString();
+        Host.Root = Screen.Root;
+        Host.Update(0.0f, 1100.0f, 728.0f);
+        return Host.DescribeCanvasSnapshotJson();
     }
-
-    private void RenderCreate(StringBuilder Result)
-    {
-        Result.Append("<div class='browser-panel-title'>创建项目</div><div class='browser-field-label'>项目名称</div>");
-        Result.Append(SharpEngine.UI.UiValueEditors.Input(new SharpEngine.UI.UiValueInput("browser-name-input", ProjectName, "browser.input.name:", IsBusy)));
-        Result.Append("<div class='browser-field-label'>保存目录</div>");
-        Result.Append(SharpEngine.UI.UiValueEditors.Input(new SharpEngine.UI.UiValueInput("browser-parent-input", ParentDirectory, "browser.input.parent:", IsBusy)));
-        Result.Append("<div class='browser-actions'>");
-        Result.Append(Button("browser-pick-parent", "选择目录…", "browser.pick-parent"));
-        Result.Append(Button("browser-create", "创建项目", "browser.create"));
-        Result.Append(Button("browser-create-back", "返回", "browser.back"));
-        Result.Append("</div>");
-    }
-
-    private void RenderPreview(StringBuilder Result)
-    {
-        Result.Append("<div class='browser-cover'>");
-        if (CoverTexture is null)
-        {
-            Result.Append("<div class='browser-cover-placeholder'>暂无已保存的项目封面</div>");
-        }
-        else
-        {
-            Result.Append($"<img id='browser-cover-image' src='{Text(CoverTexture.Replace('\\', '/'))}'/>");
-        }
-        Result.Append("</div>");
-        if (Preview is null)
-        {
-            Result.Append("<div class='browser-empty'>选择项目以查看名称、路径和引擎版本。</div>");
-            return;
-        }
-        Result.Append($"<div class='browser-panel-title'>{Text(Preview.Name)}</div><div class='browser-metadata'>引擎版本：{Text(Preview.EngineVersion)}<br/>引擎关联：{Text(Preview.EngineAssociation)}<br/>{Text(Preview.ManifestPath)}<br/>{Text(Preview.Diagnostic)}</div><div class='browser-actions'>");
-        Result.Append(Button("browser-open", "打开项目", "browser.open", Preview.Compatible));
-        Result.Append("</div>");
-    }
-
 }

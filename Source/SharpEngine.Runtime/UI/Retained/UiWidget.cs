@@ -73,6 +73,11 @@ public abstract class UiWidget
         get;
         set;
     }
+    public bool HitTestVisible
+    {
+        get;
+        set;
+    } = true;
 
     public bool Visible
     {
@@ -194,6 +199,15 @@ public abstract class UiWidget
     {
         get;
         set;
+    }
+    public event Action<float, float>? RightClicked;
+
+    internal bool HasRightClickHandler
+    {
+        get
+        {
+            return RightClicked is not null;
+        }
     }
     public UiSize DesiredSize
     {
@@ -569,7 +583,7 @@ public abstract class UiWidget
 
     public virtual UiWidget? HitTest(float X, float Y)
     {
-        if (!VisibleValue || !ClipBounds.Contains(X, Y))
+        if (!VisibleValue || !HitTestVisible || !ClipBounds.Contains(X, Y))
         {
             return null;
         }
@@ -670,6 +684,17 @@ public abstract class UiWidget
     internal protected virtual IReadOnlyList<UiPopupMenuItem>? OnContextMenu(float X, float Y)
     {
         return ContextMenuRequested?.Invoke(X, Y);
+    }
+
+    internal protected virtual bool OnRightClick(float X, float Y)
+    {
+        var Handler = RightClicked;
+        if (Handler is null)
+        {
+            return false;
+        }
+        Handler.Invoke(X, Y);
+        return true;
     }
 
     internal virtual string? DescribeText()

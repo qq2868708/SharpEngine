@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Globalization;
 using System.Numerics;
 using System.Runtime.InteropServices;
@@ -359,8 +360,15 @@ public sealed class ImageWidget : UiWidget
 
 public sealed class ButtonWidget : UiWidget
 {
+    private const double DoubleClickThresholdMs = 450.0;
+    private const float DoubleClickDistanceTolerance = 6.0f;
     private string TextValue = string.Empty;
     private string ImageAssetValue = string.Empty;
+    private bool IsSelectedValue;
+    private bool IsExpandedValue;
+    private long LastClickTimestamp;
+    private float LastClickX;
+    private float LastClickY;
 
     public ButtonWidget() : base("Button", "button")
     {
@@ -369,6 +377,39 @@ public sealed class ButtonWidget : UiWidget
     }
 
     public event Action? Clicked;
+    public event Action? DoubleClicked;
+
+    public bool IsSelected
+    {
+        get
+        {
+            return IsSelectedValue;
+        }
+        set
+        {
+            if (IsSelectedValue != value)
+            {
+                IsSelectedValue = value;
+                InvalidatePaint();
+            }
+        }
+    }
+
+    public bool IsExpanded
+    {
+        get
+        {
+            return IsExpandedValue;
+        }
+        set
+        {
+            if (IsExpandedValue != value)
+            {
+                IsExpandedValue = value;
+                InvalidatePaint();
+            }
+        }
+    }
 
     public string Text
     {
@@ -407,6 +448,16 @@ public sealed class ButtonWidget : UiWidget
     internal override string? DescribeText()
     {
         return TextValue;
+    }
+
+    internal override bool DescribeSelected()
+    {
+        return IsSelectedValue;
+    }
+
+    internal override bool DescribeExpanded()
+    {
+        return IsExpandedValue;
     }
 
     protected override UiSize MeasureCore(UiSize Available)
@@ -479,9 +530,57 @@ public sealed class ButtonWidget : UiWidget
         InvalidatePaint();
         if (Enabled && WasPressed && ClipBounds.Contains(X, Y))
         {
+            var HostRef = Host;
+            var IsDoubleClick = IsWithinDoubleClickWindow(HostRef, X, Y);
             TriggerClick();
+            if (IsDoubleClick)
+            {
+                ClearDoubleClickState(HostRef);
+                DoubleClicked?.Invoke();
+            }
+            else
+            {
+                RecordSingleClickState(HostRef, X, Y);
+            }
         }
         return true;
+    }
+
+    private bool IsWithinDoubleClickWindow(UiHost? HostRef, float X, float Y)
+    {
+        if (HostRef is not null)
+        {
+            return HostRef.IsButtonDoubleClick(this, X, Y, DoubleClickThresholdMs, DoubleClickDistanceTolerance);
+        }
+        if (LastClickTimestamp == 0)
+        {
+            return false;
+        }
+        var ElapsedMs = (Stopwatch.GetTimestamp() - LastClickTimestamp) * 1000.0 / Stopwatch.Frequency;
+        return ElapsedMs <= DoubleClickThresholdMs &&
+            MathF.Abs(X - LastClickX) <= DoubleClickDistanceTolerance &&
+            MathF.Abs(Y - LastClickY) <= DoubleClickDistanceTolerance;
+    }
+
+    private void RecordSingleClickState(UiHost? HostRef, float X, float Y)
+    {
+        var Now = Stopwatch.GetTimestamp();
+        LastClickTimestamp = Now;
+        LastClickX = X;
+        LastClickY = Y;
+        if (HostRef is not null)
+        {
+            HostRef.RecordButtonClick(this, X, Y, Now);
+        }
+    }
+
+    private void ClearDoubleClickState(UiHost? HostRef)
+    {
+        LastClickTimestamp = 0;
+        if (HostRef is not null)
+        {
+            HostRef.ClearButtonClickRecord();
+        }
     }
 
     internal protected override bool OnKeyDown(uint KeyCode, uint Modifiers)

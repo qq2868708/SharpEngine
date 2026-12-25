@@ -78,6 +78,13 @@ internal sealed class EditorNativeCanvasRegistry
     private readonly object Sync = new();
     private readonly Dictionary<string, EditorNativeCanvasSlotRegistration> Slots =
         new(StringComparer.Ordinal);
+    private string? ExternalDragTargetSlotId;
+
+    internal Func<string, string, (bool Found, UiRect Bounds)>? SlotBoundsResolver
+    {
+        get;
+        set;
+    }
 
     internal int Count
     {
@@ -129,6 +136,10 @@ internal sealed class EditorNativeCanvasRegistry
         }
         if (Removed is not null)
         {
+            if (string.Equals(ExternalDragTargetSlotId, SlotId, StringComparison.Ordinal))
+            {
+                ExternalDragTargetSlotId = null;
+            }
             Removed.Host.Root = null;
             unsafe
             {
@@ -146,6 +157,7 @@ internal sealed class EditorNativeCanvasRegistry
             Snapshot = Slots.Values.ToArray();
             Slots.Clear();
         }
+        ExternalDragTargetSlotId = null;
         for (var Index = 0; Index < Snapshot.Length; Index++)
         {
             var Item = Snapshot[Index];
@@ -166,7 +178,7 @@ internal sealed class EditorNativeCanvasRegistry
         }
     }
 
-    private bool HandlePointer(
+    internal bool HandlePointer(
         string HostId,
         string SlotId,
         uint EventKind,
@@ -212,6 +224,53 @@ internal sealed class EditorNativeCanvasRegistry
                 out ResultFragment);
         }
 
+        var EffectiveHostId = !string.IsNullOrWhiteSpace(HostId) ? HostId : Entry.Host.HostId;
+
+        if (EventKind == 2 && Button == 1 && Entry.Host.ActiveDragPayloadState is not null)
+        {
+            EditorNativeCanvasSlotRegistration? TargetEntry;
+            float TargetLocalX;
+            float TargetLocalY;
+            if (TryFindExternalSlotTarget(
+                EffectiveHostId,
+                SlotId,
+                X,
+                Y,
+                out TargetEntry,
+                out TargetLocalX,
+                out TargetLocalY) &&
+                TargetEntry is not null)
+            {
+                if (ExternalDragTargetSlotId is not null &&
+                    !string.Equals(ExternalDragTargetSlotId, TargetEntry.SlotId, StringComparison.Ordinal))
+                {
+                    ClearExternalDragHover(ExternalDragTargetSlotId);
+                }
+                ExternalDragTargetSlotId = null;
+                var Payload = Entry.Host.ActiveDragPayloadState;
+                var Accepted = TargetEntry.Host.DispatchExternalDrop(Payload, TargetLocalX, TargetLocalY);
+                if (Accepted)
+                {
+                    TargetEntry.AfterInputFlush?.Invoke();
+                }
+                Entry.Host.CompleteExternalDrag(Accepted);
+                Entry.AfterInputFlush?.Invoke();
+                Handled = true;
+                ResultFragment = "\"targetElementId\":null,\"eventPath\":[],\"capture\":null";
+                return true;
+            }
+            if (ExternalDragTargetSlotId is not null)
+            {
+                ClearExternalDragHover(ExternalDragTargetSlotId);
+                ExternalDragTargetSlotId = null;
+            }
+        }
+        else if (EventKind == 3 && ExternalDragTargetSlotId is not null)
+        {
+            ClearExternalDragHover(ExternalDragTargetSlotId);
+            ExternalDragTargetSlotId = null;
+        }
+
         var Ok = Entry.Host.DispatchPointer(
             EventKind,
             X,
@@ -224,6 +283,39 @@ internal sealed class EditorNativeCanvasRegistry
             ExpectedElementId,
             out Handled,
             out ResultFragment);
+
+        if (Ok && EventKind == 0 && Entry.Host.ActiveDragPayloadState is not null)
+        {
+            EditorNativeCanvasSlotRegistration? TargetEntry;
+            float TargetLocalX;
+            float TargetLocalY;
+            if (TryFindExternalSlotTarget(
+                EffectiveHostId,
+                SlotId,
+                X,
+                Y,
+                out TargetEntry,
+                out TargetLocalX,
+                out TargetLocalY) &&
+                TargetEntry is not null)
+            {
+                if (ExternalDragTargetSlotId is not null &&
+                    !string.Equals(ExternalDragTargetSlotId, TargetEntry.SlotId, StringComparison.Ordinal))
+                {
+                    ClearExternalDragHover(ExternalDragTargetSlotId);
+                }
+                ExternalDragTargetSlotId = TargetEntry.SlotId;
+                var Payload = Entry.Host.ActiveDragPayloadState;
+                TargetEntry.Host.DispatchExternalDragHover(Payload, TargetLocalX, TargetLocalY);
+                TargetEntry.AfterInputFlush?.Invoke();
+            }
+            else if (ExternalDragTargetSlotId is not null)
+            {
+                ClearExternalDragHover(ExternalDragTargetSlotId);
+                ExternalDragTargetSlotId = null;
+            }
+        }
+
         if (Ok && Handled)
         {
             Entry.AfterInputFlush?.Invoke();
@@ -231,7 +323,83 @@ internal sealed class EditorNativeCanvasRegistry
         return Ok;
     }
 
-    private bool HandleKey(
+    private bool TryFindExternalSlotTarget(
+        string HostId,
+        string SourceSlotId,
+        int SourceLocalX,
+        int SourceLocalY,
+        out EditorNativeCanvasSlotRegistration? TargetEntry,
+        out float TargetLocalX,
+        out float TargetLocalY)
+    {
+        TargetEntry = null;
+        TargetLocalX = 0.0f;
+        TargetLocalY = 0.0f;
+        var Resolver = SlotBoundsResolver;
+        if (Resolver is null)
+        {
+            return false;
+        }
+        var SourceResult = Resolver(HostId, SourceSlotId);
+        if (!SourceResult.Found)
+        {
+            return false;
+        }
+        var SourceBounds = SourceResult.Bounds;
+        var OutsideSource = SourceLocalX < 0 ||
+            SourceLocalY < 0 ||
+            SourceLocalX >= SourceBounds.Width ||
+            SourceLocalY >= SourceBounds.Height;
+        if (!OutsideSource)
+        {
+            return false;
+        }
+        var HostX = SourceBounds.X + SourceLocalX;
+        var HostY = SourceBounds.Y + SourceLocalY;
+        EditorNativeCanvasSlotRegistration[] Candidates;
+        lock (Sync)
+        {
+            Candidates = Slots.Values.ToArray();
+        }
+        for (var Index = 0; Index < Candidates.Length; Index++)
+        {
+            var Candidate = Candidates[Index];
+            if (string.Equals(Candidate.SlotId, SourceSlotId, StringComparison.Ordinal))
+            {
+                continue;
+            }
+            var CandidateResult = Resolver(HostId, Candidate.SlotId);
+            if (!CandidateResult.Found)
+            {
+                continue;
+            }
+            var CandidateBounds = CandidateResult.Bounds;
+            if (CandidateBounds.Width <= 0.0f || CandidateBounds.Height <= 0.0f)
+            {
+                continue;
+            }
+            if (CandidateBounds.Contains(HostX, HostY))
+            {
+                TargetEntry = Candidate;
+                TargetLocalX = HostX - CandidateBounds.X;
+                TargetLocalY = HostY - CandidateBounds.Y;
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private void ClearExternalDragHover(string TargetSlotId)
+    {
+        EditorNativeCanvasSlotRegistration? PreviousEntry;
+        if (TryGetSlot(TargetSlotId, out PreviousEntry) && PreviousEntry is not null)
+        {
+            PreviousEntry.Host.DispatchExternalDragHover(null, -1.0f, -1.0f);
+            PreviousEntry.AfterInputFlush?.Invoke();
+        }
+    }
+
+    internal bool HandleKey(
         string HostId,
         string SlotId,
         uint EventKind,

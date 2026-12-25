@@ -262,10 +262,11 @@ try
         !dockMarkup.Contains("UI Canvas", StringComparison.Ordinal),
         "Main Dock markup must expose recursive splits without asset-editor panes");
     Require(dockMarkup.Contains("Content Manager 1", StringComparison.Ordinal) &&
-        dockMarkup.Contains("id=\"content-search\"", StringComparison.Ordinal) &&
-        dockMarkup.Contains("editor.content.view:content:tile", StringComparison.Ordinal) &&
-        dockMarkup.Contains("editor.content.view:content:list", StringComparison.Ordinal),
-        "Content Manager markup must expose instance-scoped search and Tile/List controls");
+        dockMarkup.Contains("id=\"builtinPaneCanvas-content\"", StringComparison.Ordinal) &&
+        dockMarkup.Contains("data-native-ui-canvas=\"builtin.pane.content\"", StringComparison.Ordinal) &&
+        dockMarkup.Contains("id=\"builtinPaneCanvas-hierarchy\"", StringComparison.Ordinal) &&
+        dockMarkup.Contains("data-native-ui-canvas=\"builtin.pane.hierarchy\"", StringComparison.Ordinal),
+        "Content Manager and Hierarchy must be backed by retained UI canvas slots");
     Require(dockMarkup.Contains("data-pane-id=\"console\"", StringComparison.Ordinal) &&
         dockMarkup.Contains("data-pane-id=\"logs\"", StringComparison.Ordinal) &&
         dockMarkup.Contains("id=\"builtinPaneCanvas-console\"", StringComparison.Ordinal) &&

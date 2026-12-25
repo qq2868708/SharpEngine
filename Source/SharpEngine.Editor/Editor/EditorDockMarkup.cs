@@ -197,7 +197,7 @@ internal static class EditorDockMarkup
         switch (paneId)
         {
             case EditorPaneIds.Hierarchy:
-                markup.Append("<div class=\"pane-toolbar\"><div class=\"search-field\"><img class=\"icon\" src=\"sharpengine-resource://engine/Resources/Editor/Icons/search.tga\" /><input type=\"text\" id=\"hierarchySearch\" placeholder=\"Search hierarchy\" /></div><button class=\"small icon-button\" action=\"editor.component-create-entity\" title=\"Add entity\"><img class=\"icon\" src=\"sharpengine-resource://engine/Resources/Editor/Icons/add.tga\" /><span class=\"control-tooltip tooltip-right\">Add entity</span></button></div><div id=\"hierarchyItems\" class=\"hierarchy-items\" data-context-kind=\"scene\" data-hierarchy-root=\"true\" />");
+                markup.Append("<div class=\"extension-dock-pane\" style=\"width:100%;height:100%;display:flex;\"><viewport id=\"builtinPaneCanvas-hierarchy\" data-native-ui-canvas=\"builtin.pane.hierarchy\" style=\"flex-grow:1;width:100%;height:100%;min-width:0px;min-height:0px;\" tabindex=\"0\" /></div>");
                 break;
             case EditorPaneIds.Inspector:
                 markup.Append("<div id=\"inspectorContent\" class=\"pane-content\"><div id=\"selectedObject\">Main Scene</div><div class=\"object-kind\" id=\"selectedKind\">World</div><div id=\"componentInspector\"></div><div class=\"legacy-inspector-details\"><div class=\"component-title\">Details</div><div class=\"field\"><label>Parent</label><span id=\"parent\">None</span></div><div class=\"field\"><label>Position</label><span id=\"position\">0 / 0 / 0</span></div><div class=\"field\"><label>Rotation</label><span id=\"rotation\">0 / 0 / 0</span></div><div class=\"field\"><label>Scale</label><span id=\"scale\">1 / 1 / 1</span></div></div><div class=\"component\"><div class=\"component-title\">Properties</div><div class=\"field\"><label>State</label><span id=\"status\">Ready</span></div><div class=\"field\"><label>Source</label><span id=\"assetSource\">Engine</span></div></div></div>");
@@ -230,56 +230,16 @@ internal static class EditorDockMarkup
     private static void AppendContentManager(StringBuilder markup, string paneId, bool active,
         ContentManagerLayoutState state)
     {
-        string Id(string local) => $"{paneId}-{local}";
-        string Action(string operation, string? value = null) =>
-            $"editor.content.{operation}:{paneId}{(value is null ? string.Empty : $":{value}")}";
-        markup.Append("<div id=\"").Append(Id("pane")).Append("\" class=\"content-manager-pane")
+        var EscapedPaneId = Escape(paneId);
+        markup.Append("<div id=\"").Append(EscapedPaneId).Append("-pane\" class=\"extension-dock-pane content-manager-pane")
             .Append(active ? " active-content-manager" : string.Empty)
             .Append("\" data-ui-context-scope=\"").Append(ContentManagerView.ScopeId(paneId))
-            .Append("\" data-action=\"").Append(Action("activate")).Append("\">")
-            .Append("<div class=\"pane-toolbar content-pane-toolbar\"><button id=\"").Append(Id("add"))
-            .Append("\" class=\"icon-label\" data-ui-context-trigger=\"true\" data-ui-context=\"")
-            .Append(ContentManagerView.ContextAttribute("content", "", null, true))
-            .Append("\">+ Add</button><div class=\"search-field\"><img class=\"icon\" src=\"sharpengine-resource://engine/Resources/Editor/Icons/search.tga\" /><input type=\"text\" id=\"")
-            .Append(Id("search")).Append("\" value=\"").Append(Escape(state.Search))
-            .Append("\" data-change-action=\"")
-            .Append(Action("search") + ":").Append("\" placeholder=\"Search Content\" /></div>")
-            .Append("<button class=\"small icon-button\" action=\"").Append(Action("clear"))
-            .Append("\" title=\"Reset to Content root\"><img class=\"icon\" src=\"sharpengine-resource://engine/Resources/Editor/Icons/reset.tga\" /><span class=\"control-tooltip tooltip-right\">Reset to Content root</span></button>")
-            .Append("<button id=\"").Append(Id("view-tile")).Append("\" class=\"small icon-button\" action=\"")
-            .Append(Action("view", "tile")).Append("\" title=\"Tile view\"><img class=\"icon\" src=\"sharpengine-resource://engine/Resources/Editor/Icons/all.tga\" /><span class=\"control-tooltip tooltip-right\">Tile view</span></button>")
-            .Append("<button id=\"").Append(Id("view-list")).Append("\" class=\"small icon-button\" action=\"")
-            .Append(Action("view", "list")).Append("\" title=\"List view\"><img class=\"icon\" src=\"sharpengine-resource://engine/Resources/Editor/Icons/list.tga\" /><span class=\"control-tooltip tooltip-right\">List view</span></button></div>")
-            .Append("<div class=\"pane-content content-pane\"><div class=\"content-controls\"><div class=\"content-navigation\"><button id=\"")
-            .Append(Id("up")).Append("\" class=\"icon-button\" action=\"").Append(Action("up"))
-            .Append("\" title=\"Parent folder\"><img class=\"icon\" src=\"sharpengine-resource://engine/Resources/Editor/Icons/up.tga\" /><span class=\"control-tooltip\">Parent folder</span></button><img class=\"icon breadcrumb-icon\" src=\"sharpengine-resource://engine/Resources/Editor/Icons/folder.tga\" /><span id=\"")
-            .Append(Id("breadcrumb")).Append("\">Content</span></div><div class=\"content-toolbar\">")
-            .Append(ContentButton(Id("source-all"), Action("source", "all"), "all", "All"))
-            .Append(ContentButton(Id("source-project"), Action("source", "project"), "folder", "Project"))
-            .Append(ContentButton(Id("source-engine"), Action("source", "engine"), "engine", "Engine"))
-            .Append("</div><div class=\"content-toolbar content-types\">")
-            .Append(ContentButton(Id("type-all"), Action("type", "All"), "filter", "All types"))
-            .Append(ContentIconButton(Id("type-mesh"), Action("type", "Mesh"), "mesh", "Meshes"))
-            .Append(ContentIconButton(Id("type-material"), Action("type", "Material"), "material", "Materials"))
-            .Append(ContentIconButton(Id("type-world"), Action("type", "World"), "world", "Worlds"))
-            .Append("</div><div id=\"").Append(Id("summary"))
-            .Append("\" class=\"content-summary\">Content</div></div><div class=\"content-results-slot\"><div id=\"")
-            .Append(Id("results")).Append("\" class=\"content-results\" data-ui-context=\"")
-            .Append(ContentManagerView.ContextAttribute("content", "", null)).Append("\"><div id=\"")
-            .Append(Id("project-section")).Append("\" class=\"content-section\"><div id=\"").Append(Id("project-label")).Append("\" class=\"section-label\">PROJECT CONTENT</div><div id=\"")
-            .Append(Id("project-items")).Append("\" class=\"content-items\" data-ui-context=\"")
-            .Append(ContentManagerView.ContextAttribute("content", "project", null)).Append("\" /></div><div id=\"")
-            .Append(Id("engine-section")).Append("\" class=\"content-section\"><div id=\"").Append(Id("engine-label")).Append("\" class=\"section-label\">ENGINE CONTENT</div><div id=\"")
-            .Append(Id("engine-items")).Append("\" class=\"content-items\" data-ui-context=\"")
-            .Append(ContentManagerView.ContextAttribute("content", "engine", null)).Append("\" /></div></div></div><div id=\"")
-            .Append(Id("path")).Append("\" class=\"path content-path\">Content</div></div></div>");
+            .Append("\" style=\"position:relative;width:100%;height:100%;display:flex;flex-direction:column;\"><viewport id=\"builtinPaneCanvas-")
+            .Append(EscapedPaneId)
+            .Append("\" data-native-ui-canvas=\"builtin.pane.")
+            .Append(EscapedPaneId)
+            .Append("\" style=\"flex-grow:1;width:100%;height:100%;min-width:0px;min-height:0px;\" tabindex=\"0\" /></div>");
     }
-
-    private static string ContentButton(string id, string action, string icon, string label) =>
-        $"<button id=\"{Escape(id)}\" class=\"icon-label\" action=\"{Escape(action)}\"><img class=\"icon\" src=\"{Escape(EditorResourceUris.IconSource(icon))}\" />{Escape(label)}</button>";
-
-    private static string ContentIconButton(string id, string action, string icon, string title) =>
-        $"<button id=\"{Escape(id)}\" class=\"content-type icon-button\" action=\"{Escape(action)}\" title=\"{Escape(title)}\"><img class=\"icon\" src=\"{Escape(EditorResourceUris.IconSource(icon))}\" /></button>";
 
     private static string Escape(string value) => WebUtility.HtmlEncode(value);
     private static string Number(float value) =>
