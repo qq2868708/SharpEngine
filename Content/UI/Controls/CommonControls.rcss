@@ -11,32 +11,35 @@
 .se-tree-copy { position: absolute; top: 4px; right: 8px; display: block; min-width: 0px; pointer-events: none; }
 .se-tree-name { display: block; width: 100%; color: #e3edf7; font-size: 12px; line-height: 17px; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .se-tree-detail { display: block; width: 100%; color: #8da5bd; font-size: 9px; line-height: 13px; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
-.se-value-field, .se-property-row { box-sizing: border-box; display: flex; flex-direction: row; align-items: center; width: 100%; min-width: 0px; margin: 0px; border-bottom: 1px #303844; }
-.se-property-name { box-sizing: border-box; display: block; flex: 0 0 36%; width: 36%; min-width: 0px; padding: 9px 8px; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
-.se-value-field > label { margin: 0px; color: #8fa2b8; font-size: 11px; line-height: 18px; }
-.se-value-editor { box-sizing: border-box; display: flex; flex-direction: column; justify-content: center; flex: 1 1 0px; align-self: stretch; width: 0px; min-width: 0px; padding: 4px 6px; border-left: 1px #384452; }
+.se-value-field, .se-property-row { box-sizing: border-box; display: flex; flex-direction: row; align-items: center; width: 100%; min-width: 0px; min-height: 32px; margin: 0px; border-bottom: 1px #2b3340; }
+.se-property-name { box-sizing: border-box; display: block; flex: 0 0 38%; width: 38%; min-width: 0px; padding: 6px 8px; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.se-value-field > label { margin: 0px; color: #94a6bc; font-size: 11px; line-height: 16px; }
+.se-value-editor { box-sizing: border-box; display: flex; flex-direction: column; justify-content: center; flex: 1 1 0px; align-self: stretch; width: 0px; min-width: 0px; padding: 4px 8px; border-left: 1px #303a48; }
 .se-property-commands { display: flex; flex-direction: row; align-items: center; justify-content: flex-end; gap: 4px; }
 .se-value-field > .se-value-editor > button { box-sizing: border-box; max-width: 100%; white-space: normal; }
-.se-value-hint { display: block; color: #77899e; font-size: 10px; }
-.se-value-input { box-sizing: border-box; position: relative; z-index: 1; display: block; width: 100%; min-width: 0px; height: 28px; padding: 5px 6px; margin: 0px; color: #d6deeb; background-color: #191d24; border: 1px #383f4c; border-radius: 3px; font-size: 12px; }
-.se-vector { display: flex; flex-direction: row; flex-wrap: nowrap; width: 100%; min-width: 0px; gap: 4px; }
+.se-value-hint { display: block; margin-top: 3px; color: #6f8299; font-size: 9px; line-height: 13px; }
+.se-value-input { box-sizing: border-box; position: relative; z-index: 1; display: block; width: 100%; min-width: 0px; height: 26px; padding: 4px 7px; margin: 0px; color: #dbe3ef; background-color: #161b22; border: 1px #343f4e; border-radius: 3px; font-size: 11px; }
+.se-value-input:hover { border-color: #4d5f75; }
+.se-value-input:focus { border-color: #619ce0; }
+.se-vector { display: flex; flex-direction: row; flex-wrap: nowrap; width: 100%; min-width: 0px; gap: 3px; }
 .se-vector-axis { display: flex; flex: 1 1 0px; min-width: 0px; align-items: center; }
-.se-vector-axis > label { display: block; flex: 0 0 14px; width: 14px; min-width: 14px; font-size: 10px; }
-.se-vector-axis > input { width: 0px; min-width: 0px; flex: 1 1 0px; }
+.se-vector-axis > label { display: block; flex: 0 0 13px; width: 13px; min-width: 13px; text-align: center; font-size: 10px; }
+.se-vector-axis > input { width: 0px; min-width: 0px; flex: 1 1 0px; padding: 4px 3px; }
 .se-axis-X > label, .se-axis-R > label { color: #df9693; }
 .se-axis-Y > label, .se-axis-G > label { color: #96c29f; }
+.se-axis-H > label { color: #96c29f; }
 .se-axis-Z > label, .se-axis-B > label { color: #93b8e5; }
 .se-axis-W > label, .se-axis-A > label { color: #bca7d4; }
 .se-transform { display: block; width: 100%; min-width: 0px; padding: 5px 0px; }
 .se-transform-title { color: #d7e2ef; margin: 4px 0px 8px; }
-.se-value-input selectvalue { display: block; height: 28px; margin-right: 24px; padding: 5px 6px; background-color: #191d24; border: 1px #383f4c; }
-.se-value-input selectarrow { width: 24px; height: 28px; padding: 4px; decorator: image("sharpengine-resource://engine/Resources/Editor/Icons/chevron-down.tga" contain); background-color: #303a48; border: 1px #3f4d60; }
+.se-value-input selectvalue { display: block; height: 26px; margin-right: 22px; padding: 4px 6px; background-color: #161b22; border: 1px #343f4e; }
+.se-value-input selectarrow { width: 22px; height: 26px; padding: 4px; decorator: image("sharpengine-resource://engine/Resources/Editor/Icons/chevron-down.tga" contain); background-color: #303a48; border: 1px #3f4d60; }
 .se-value-input selectbox { width: 100%; max-height: 224px; padding: 4px; background-color: #252e3b; border: 1px #607b9b; }
 .se-value-input option { display: block; min-height: 26px; padding: 5px 6px; }
 .se-value-input option:checked, .se-value-input option:hover { background-color: #314d6a; }
-select.se-value-input { box-sizing: border-box; height: 28px; padding: 0px; text-align: left; }
-select.se-value-input selectvalue { box-sizing: border-box; height: 26px; margin: 0px 24px 0px 0px; padding: 5px 6px; line-height: 16px; background-color: transparent; border-width: 0px; white-space: nowrap; text-overflow: ellipsis; }
-select.se-value-input selectarrow { box-sizing: border-box; width: 24px; height: 26px; padding: 5px; border-width: 0px; border-left: 1px #3f4d60; }
+select.se-value-input { box-sizing: border-box; height: 26px; padding: 0px; text-align: left; }
+select.se-value-input selectvalue { box-sizing: border-box; height: 24px; margin: 0px 22px 0px 0px; padding: 4px 6px; line-height: 16px; background-color: transparent; border-width: 0px; white-space: nowrap; text-overflow: ellipsis; }
+select.se-value-input selectarrow { box-sizing: border-box; width: 22px; height: 24px; padding: 4px; border-width: 0px; border-left: 1px #3f4d60; }
 select.se-value-input selectbox { box-sizing: border-box; margin-top: 3px; }
 .se-value-boolean { display: inline-block; width: 16px; min-width: 16px; height: 16px; padding: 0px; margin: 0px; background-color: #1b222c; border: 1px #57667b; border-radius: 3px; }
 .se-value-boolean:checked { decorator: image("sharpengine-resource://engine/Resources/Editor/Icons/check.tga" contain); background-color: #3978b5; border-color: #6da6de; }

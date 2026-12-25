@@ -96,7 +96,9 @@ internal sealed class UiThemeAssetEditorInstance : IAssetEditorInstance
 
     public EditorLayoutDocument CreateDefaultLayout()
     {
-        return AssetEditorInstanceUtilities.CreateDocumentLayout("preview", "tokens", "diagnostics", "source");
+        var Layout = AssetEditorInstanceUtilities.CreateDocumentLayout("preview", "tokens", "diagnostics", "source");
+        Layout.MainHost.Root.Ratio = 0.64f;
+        return Layout;
     }
 
     public bool CanExecuteCommand(string CommandId)
@@ -335,33 +337,75 @@ internal sealed class UiThemeAssetEditorInstance : IAssetEditorInstance
             return "<div class=\"ui-editor-empty\">Theme JSON has syntax or schema errors. See Diagnostics.</div>";
         }
         var Markup = new StringBuilder("<div class=\"asset-inspector\">");
+
+        AssetEditorInstanceUtilities.AppendSectionCardStart(Markup, "Identity");
+        Markup.Append("<div class=\"ui-section-body\">");
         Markup.Append(AssetEditorInstanceUtilities.ReadOnlyField("Asset ID", Asset.Id))
             .Append(AssetEditorInstanceUtilities.Field("Theme Name", CurrentTheme.Name, "editor.uitheme-name:", IsReadOnly, Id: "uiThemeNameInput"));
+        Markup.Append("</div>");
+        AssetEditorInstanceUtilities.AppendSectionCardEnd(Markup);
 
-        Markup.Append("<div class=\"ui-section-title\">Colors</div>");
-        foreach (var Pair in CurrentTheme.Colors.OrderBy(Entry => Entry.Key, StringComparer.Ordinal))
+        var AddColorButton = IsReadOnly
+            ? null
+            : UiEditorHostBridge.BuildButton(
+                "uiThemeAddColor",
+                "+ Add",
+                "editor.asset-command:add-color",
+                true,
+                "asset-button ui-btn-compact");
+        AssetEditorInstanceUtilities.AppendSectionCardStart(
+            Markup,
+            "Colors",
+            CurrentTheme.Colors.Count.ToString(CultureInfo.InvariantCulture),
+            AddColorButton);
+        Markup.Append("<div class=\"ui-section-body\">");
+        if (CurrentTheme.Colors.Count == 0)
         {
-            var EncKey = Uri.EscapeDataString(Pair.Key);
-            Markup.Append("<div class=\"ui-token-row\">");
-            Markup.Append(AssetEditorInstanceUtilities.Field(
-                Pair.Key,
-                Pair.Value,
-                "editor.uitheme-color:" + EncKey + ":",
-                IsReadOnly,
-                Id: "uiThemeColor-" + EncKey));
-            if (!IsReadOnly)
-            {
-                Markup.Append(UiEditorHostBridge.BuildButton(
-                    "uiThemeDelColor-" + EncKey,
-                    "Remove",
-                    "editor.uitheme-del-color:" + EncKey));
-            }
-            Markup.Append("</div>");
+            Markup.Append("<div class=\"ui-section-empty\">No color tokens defined.</div>");
         }
+        else
+        {
+            foreach (var Pair in CurrentTheme.Colors.OrderBy(Entry => Entry.Key, StringComparer.Ordinal))
+            {
+                var EncKey = Uri.EscapeDataString(Pair.Key);
+                var ParsedColor = UiColor.Parse(Pair.Value, UiColor.White);
+                var SafeParsedHex = $"#{ParsedColor.R:X2}{ParsedColor.G:X2}{ParsedColor.B:X2}{ParsedColor.A:X2}";
+                Markup.Append("<div class=\"ui-token-row\">");
+                Markup.Append("<div class=\"ui-color-swatch-chip\" style=\"background-color:")
+                    .Append(SafeParsedHex)
+                    .Append(";\"></div>");
+                Markup.Append("<label class=\"ui-token-label\" title=\"")
+                    .Append(AssetEditorInstanceUtilities.EscapeAttribute(Pair.Key))
+                    .Append("\">")
+                    .Append(AssetEditorInstanceUtilities.Escape(Pair.Key))
+                    .Append("</label>");
+                Markup.Append("<div class=\"ui-token-editor\">");
+                Markup.Append(UiValueEditors.Input(new UiValueInput(
+                    "uiThemeColor-" + EncKey,
+                    Pair.Value,
+                    "editor.uitheme-color:" + EncKey + ":",
+                    IsReadOnly,
+                    "text")));
+                Markup.Append("</div>");
+                if (!IsReadOnly)
+                {
+                    Markup.Append(AssetEditorInstanceUtilities.BuildActionButton(
+                        "uiThemeDelColor-" + EncKey,
+                        "\u00D7",
+                        "editor.uitheme-del-color:" + EncKey,
+                        true,
+                        "ui-icon-btn-danger",
+                        "Remove " + Pair.Key));
+                }
+                Markup.Append("</div>");
+            }
+        }
+        Markup.Append("</div>");
+        AssetEditorInstanceUtilities.AppendSectionCardEnd(Markup);
 
-        AppendScalarGroup(Markup, "Font Sizes", "fontSizes", CurrentTheme.FontSizes);
-        AppendScalarGroup(Markup, "Corner Radii", "radii", CurrentTheme.Radii);
-        AppendScalarGroup(Markup, "Spacing", "spacing", CurrentTheme.Spacing);
+        AppendScalarGroup(Markup, "Font Sizes", "fontSizes", CurrentTheme.FontSizes, "uiThemeAddFontSize", "add-font-size");
+        AppendScalarGroup(Markup, "Corner Radii", "radii", CurrentTheme.Radii, "uiThemeAddRadius", "add-radius");
+        AppendScalarGroup(Markup, "Spacing", "spacing", CurrentTheme.Spacing, "uiThemeAddSpacing", "add-spacing");
         Markup.Append("</div>");
         return Markup.ToString();
     }
@@ -370,31 +414,62 @@ internal sealed class UiThemeAssetEditorInstance : IAssetEditorInstance
         StringBuilder Markup,
         string TitleLabel,
         string GroupKey,
-        IReadOnlyDictionary<string, float> Values)
+        IReadOnlyDictionary<string, float> Values,
+        string AddButtonId,
+        string AddCommandId)
     {
-        Markup.Append("<div class=\"ui-section-title\">").Append(AssetEditorInstanceUtilities.Escape(TitleLabel)).Append("</div>");
-        foreach (var Pair in Values.OrderBy(Entry => Entry.Key, StringComparer.Ordinal))
+        var AddButton = IsReadOnly
+            ? null
+            : UiEditorHostBridge.BuildButton(
+                AddButtonId,
+                "+ Add",
+                "editor.asset-command:" + AddCommandId,
+                true,
+                "asset-button ui-btn-compact");
+        AssetEditorInstanceUtilities.AppendSectionCardStart(
+            Markup,
+            TitleLabel,
+            Values.Count.ToString(CultureInfo.InvariantCulture),
+            AddButton);
+        Markup.Append("<div class=\"ui-section-body\">");
+        if (Values.Count == 0)
         {
-            var EncKey = Uri.EscapeDataString(Pair.Key);
-            Markup.Append("<div class=\"ui-token-row\">");
-            Markup.Append(UiValueEditors.Number(
-                Pair.Key,
-                new UiValueInput(
+            Markup.Append("<div class=\"ui-section-empty\">No tokens defined.</div>");
+        }
+        else
+        {
+            foreach (var Pair in Values.OrderBy(Entry => Entry.Key, StringComparer.Ordinal))
+            {
+                var EncKey = Uri.EscapeDataString(Pair.Key);
+                Markup.Append("<div class=\"ui-token-row\">");
+                Markup.Append("<label class=\"ui-token-label\" title=\"")
+                    .Append(AssetEditorInstanceUtilities.EscapeAttribute(Pair.Key))
+                    .Append("\">")
+                    .Append(AssetEditorInstanceUtilities.Escape(Pair.Key))
+                    .Append("</label>");
+                Markup.Append("<div class=\"ui-token-editor\">");
+                Markup.Append(UiValueEditors.Input(new UiValueInput(
                     "uiThemeScalar-" + GroupKey + "-" + EncKey,
                     Pair.Value.ToString("0.###", CultureInfo.InvariantCulture),
                     "editor.uitheme-scalar:" + GroupKey + ":" + EncKey + ":",
                     IsReadOnly,
-                    "number"),
-                Class: "asset-field"));
-            if (!IsReadOnly)
-            {
-                Markup.Append(UiEditorHostBridge.BuildButton(
-                    "uiThemeDelScalar-" + GroupKey + "-" + EncKey,
-                    "Remove",
-                    "editor.uitheme-del-scalar:" + GroupKey + ":" + EncKey));
+                    "number")));
+                Markup.Append("</div>");
+                if (!IsReadOnly)
+                {
+                    Markup.Append(AssetEditorInstanceUtilities.BuildActionButton(
+                        "uiThemeDelScalar-" + GroupKey + "-" + EncKey,
+                        "\u00D7",
+                        "editor.uitheme-del-scalar:" + GroupKey + ":" + EncKey,
+                        true,
+                        "ui-icon-btn-danger",
+                        "Remove " + Pair.Key));
+                }
+                Markup.Append("</div>");
             }
-            Markup.Append("</div>");
         }
+        Markup.Append("</div>");
+        AssetEditorInstanceUtilities.AppendSectionCardEnd(Markup);
     }
 
     private void EditTheme(Func<UiThemeAsset, UiThemeAsset> Transform)

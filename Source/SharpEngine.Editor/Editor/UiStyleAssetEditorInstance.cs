@@ -572,6 +572,7 @@ internal sealed class UiStyleAssetEditorInstance : IAssetEditorInstance
         var Markup = new StringBuilder();
         Markup.Append("<div class=\"viewport3d\">");
         Markup.Append("<div class=\"ui-editor-toolbar\">");
+        Markup.Append("<div class=\"ui-toolbar-group\">");
         Markup.Append(UiEditorHostBridge.BuildButton(
             "uiStylePreviewModeSelected",
             "Selected",
@@ -584,7 +585,10 @@ internal sealed class UiStyleAssetEditorInstance : IAssetEditorInstance
             "editor.uistyle-preview-mode:All",
             true,
             string.Equals(PreviewMode, "All", StringComparison.Ordinal) ? "asset-button selected" : "asset-button"));
-        Markup.Append("<span>Backdrop</span>");
+        Markup.Append("</div>");
+        Markup.Append("<div class=\"ui-toolbar-divider\"></div>");
+        Markup.Append("<div class=\"ui-toolbar-group\">");
+        Markup.Append("<span class=\"ui-toolbar-label\">Backdrop</span>");
         Markup.Append(UiEditorHostBridge.BuildButton(
             "uiStyleBackdropTheme",
             "Theme",
@@ -603,6 +607,7 @@ internal sealed class UiStyleAssetEditorInstance : IAssetEditorInstance
             "editor.uistyle-preview-backdrop:Light",
             true,
             string.Equals(PreviewBackdrop, "Light", StringComparison.Ordinal) ? "asset-button selected" : "asset-button"));
+        Markup.Append("</div>");
         Markup.Append("</div>");
         Markup.Append("<viewport id=\"uiStylePreviewCanvas\" data-native-ui-canvas=\"");
         Markup.Append(AssetEditorInstanceUtilities.EscapeAttribute(SlotId));
@@ -628,6 +633,9 @@ internal sealed class UiStyleAssetEditorInstance : IAssetEditorInstance
             return "<div class=\"ui-editor-empty\">Style JSON has errors. See Diagnostics.</div>";
         }
         var Markup = new StringBuilder("<div class=\"asset-inspector\">");
+
+        AssetEditorInstanceUtilities.AppendSectionCardStart(Markup, "Style Sheet");
+        Markup.Append("<div class=\"ui-section-body\">");
         Markup.Append(AssetEditorInstanceUtilities.ReadOnlyField("Asset ID", Asset.Id));
         Markup.Append(AssetEditorInstanceUtilities.Field("Style Sheet Name", CurrentStyle.Name, "editor.uistyle-name:", IsReadOnly, Id: "uiStyleNameInput"));
         Markup.Append(UiValueEditors.Reference(
@@ -637,17 +645,36 @@ internal sealed class UiStyleAssetEditorInstance : IAssetEditorInstance
             UiEditorHostBridge.BuildAssetOptions(Context.Runtime.Assets, "UiTheme", "Default Dark"),
             "editor.uistyle-theme:",
             IsReadOnly));
+        Markup.Append("</div>");
+        AssetEditorInstanceUtilities.AppendSectionCardEnd(Markup);
 
+        string? PresetHeaderActions = null;
         if (!IsReadOnly)
         {
-            Markup.Append("<div class=\"ui-action-row\">");
-            Markup.Append(UiEditorHostBridge.BuildButton("uiStyleAddPreset", "Add Preset", "editor.asset-command:add-preset"));
-            Markup.Append(UiEditorHostBridge.BuildButton("uiStyleDupPreset", "Duplicate", "editor.asset-command:duplicate-preset", CanExecuteCommand("duplicate-preset")));
-            Markup.Append(UiEditorHostBridge.BuildButton("uiStyleDelPreset", "Delete", "editor.asset-command:delete-preset", CanExecuteCommand("delete-preset")));
-            Markup.Append("</div>");
+            var Actions = new StringBuilder();
+            Actions.Append(UiEditorHostBridge.BuildButton(
+                "uiStyleAddPreset",
+                "+ Add",
+                "editor.asset-command:add-preset",
+                true,
+                "asset-button ui-btn-compact"));
+            Actions.Append(UiEditorHostBridge.BuildButton(
+                "uiStyleDupPreset",
+                "Dup",
+                "editor.asset-command:duplicate-preset",
+                CanExecuteCommand("duplicate-preset"),
+                "asset-button ui-btn-compact"));
+            Actions.Append(UiEditorHostBridge.BuildButton(
+                "uiStyleDelPreset",
+                "Del",
+                "editor.asset-command:delete-preset",
+                CanExecuteCommand("delete-preset"),
+                "asset-button ui-btn-compact ui-btn-danger"));
+            PresetHeaderActions = Actions.ToString();
         }
 
-        Markup.Append("<div class=\"ui-section-title\">Style Presets</div>");
+        AssetEditorInstanceUtilities.AppendSectionCardStart(Markup, "Style Presets", null, PresetHeaderActions);
+        Markup.Append("<div class=\"ui-section-body\">");
         var PresetRows = CurrentStyle.Styles
             .OrderBy(Entry => Entry.Key, StringComparer.Ordinal)
             .Select(Pair =>
@@ -668,9 +695,19 @@ internal sealed class UiStyleAssetEditorInstance : IAssetEditorInstance
                     string.Empty);
             }).ToArray();
         PresetsTreeView.SetRows(PresetRows);
-        Markup.Append("<div class=\"ui-presets-tree\">")
-            .Append(PresetsTreeView.BuildLayout(default))
-            .Append("</div></div>");
+        Markup.Append("<div class=\"ui-presets-tree\">");
+        if (PresetRows.Length == 0)
+        {
+            Markup.Append("<div class=\"ui-section-empty\">No presets defined.</div>");
+        }
+        else
+        {
+            Markup.Append(PresetsTreeView.BuildLayout(default));
+        }
+        Markup.Append("</div></div>");
+        AssetEditorInstanceUtilities.AppendSectionCardEnd(Markup);
+
+        Markup.Append("</div>");
         return Markup.ToString();
     }
 
@@ -684,6 +721,9 @@ internal sealed class UiStyleAssetEditorInstance : IAssetEditorInstance
         var Capability = UiControlStyleCapabilities.GetForKind(Preset.TargetKind);
         var Tokens = ResolveThemeTokens();
         var Markup = new StringBuilder("<div class=\"asset-inspector\">");
+
+        AssetEditorInstanceUtilities.AppendSectionCardStart(Markup, "Preset Properties", Preset.TargetKind);
+        Markup.Append("<div class=\"ui-section-body\">");
         Markup.Append(AssetEditorInstanceUtilities.ReadOnlyField("Preset Id", SelectedPresetId));
         Markup.Append(UiValueEditors.Choice(
             "Target Kind",
@@ -731,14 +771,17 @@ internal sealed class UiStyleAssetEditorInstance : IAssetEditorInstance
                 IsReadOnly,
                 "number"),
             Class: "asset-field"));
+        Markup.Append("</div>");
+        AssetEditorInstanceUtilities.AppendSectionCardEnd(Markup);
 
-        Markup.Append("<div class=\"ui-section-title\">State Overrides</div><div class=\"ui-action-row\">");
+        AssetEditorInstanceUtilities.AppendSectionCardStart(Markup, "State Overrides", ActiveStateTab);
+        Markup.Append("<div class=\"ui-card-subbar\"><div class=\"ui-segmented-bar\">");
         foreach (var Tab in Capability.SupportedStates)
         {
             var TabClass = string.Equals(Tab, ActiveStateTab, StringComparison.Ordinal) ? "asset-button selected" : "asset-button";
             Markup.Append(UiEditorHostBridge.BuildButton("uiStyleTab-" + Tab, Tab, "editor.uistyle-state-tab:" + Tab, true, TabClass));
         }
-        Markup.Append("</div>");
+        Markup.Append("</div></div><div class=\"ui-section-body\">");
 
         var StateData = ReadStateForTab(Preset, ActiveStateTab) ?? new UiStyleStateData();
         var ColorTokenNames = string.Join(", ", Tokens.Colors.Keys.OrderBy(K => K, StringComparer.Ordinal).Take(4));
@@ -790,10 +833,31 @@ internal sealed class UiStyleAssetEditorInstance : IAssetEditorInstance
             IsReadOnly,
             "0..1",
             "uiStyleStateOpacity"));
+        Markup.Append("</div>");
+        AssetEditorInstanceUtilities.AppendSectionCardEnd(Markup);
 
         if (Capability.Parts.Count > 0)
         {
-            Markup.Append("<div class=\"ui-section-title\">Sub-Parts</div><div class=\"ui-action-row\">");
+            var ActiveCap = Capability.Parts.FirstOrDefault(
+                Part => string.Equals(Part.Name, ActivePartName, StringComparison.Ordinal)) ?? Capability.Parts[0];
+            UiStylePartData? ExistingPart = null;
+            var HasPartOverride = Preset.Parts is not null &&
+                Preset.Parts.TryGetValue(ActiveCap.Name, out ExistingPart) &&
+                ExistingPart is not null;
+            var PartData = ExistingPart ?? new UiStylePartData();
+
+            var ClearPartButton = IsReadOnly
+                ? null
+                : AssetEditorInstanceUtilities.BuildActionButton(
+                    "uiStylePartClear-" + ActiveCap.Name,
+                    "Clear",
+                    "editor.uistyle-part-clear:" + ActiveCap.Name,
+                    HasPartOverride,
+                    "asset-button ui-btn-compact ui-btn-danger",
+                    "Clear " + ActiveCap.DisplayName);
+
+            AssetEditorInstanceUtilities.AppendSectionCardStart(Markup, "Sub-Parts", null, ClearPartButton);
+            Markup.Append("<div class=\"ui-card-subbar\"><div class=\"ui-segmented-bar\">");
             foreach (var PartCap in Capability.Parts)
             {
                 var PillClass = string.Equals(PartCap.Name, ActivePartName, StringComparison.Ordinal)
@@ -806,26 +870,7 @@ internal sealed class UiStyleAssetEditorInstance : IAssetEditorInstance
                     true,
                     PillClass));
             }
-            Markup.Append("</div>");
-
-            var ActiveCap = Capability.Parts.FirstOrDefault(
-                Part => string.Equals(Part.Name, ActivePartName, StringComparison.Ordinal)) ?? Capability.Parts[0];
-            UiStylePartData? ExistingPart = null;
-            var HasPartOverride = Preset.Parts is not null &&
-                Preset.Parts.TryGetValue(ActiveCap.Name, out ExistingPart) &&
-                ExistingPart is not null;
-            var PartData = ExistingPart ?? new UiStylePartData();
-
-            if (!IsReadOnly)
-            {
-                Markup.Append("<div class=\"ui-action-row\">");
-                Markup.Append(UiEditorHostBridge.BuildButton(
-                    "uiStylePartClear-" + ActiveCap.Name,
-                    "Clear " + ActiveCap.DisplayName,
-                    "editor.uistyle-part-clear:" + ActiveCap.Name,
-                    HasPartOverride));
-                Markup.Append("</div>");
-            }
+            Markup.Append("</div></div><div class=\"ui-section-body\">");
 
             Markup.Append(AssetEditorInstanceUtilities.Field(
                 "Background",
@@ -890,6 +935,8 @@ internal sealed class UiStyleAssetEditorInstance : IAssetEditorInstance
                 IsReadOnly,
                 "0..1",
                 "uiStylePartOpacity"));
+            Markup.Append("</div>");
+            AssetEditorInstanceUtilities.AppendSectionCardEnd(Markup);
         }
 
         Markup.Append("</div>");
@@ -1804,6 +1851,12 @@ internal sealed class UiStyleAssetEditorInstance : IAssetEditorInstance
                 Text = IsLive ? "Interactive Button" : $"{ModeOrState} Button",
                 Enabled = !IsDisabled,
                 Style = Style,
+                Slot = new UiLayoutSlot
+                {
+                    Width = UiAxisSize.Auto,
+                    Height = UiAxisSize.Auto,
+                    HorizontalAlignment = UiAlignment.Start,
+                },
             },
             "Text" => new TextWidget
             {
@@ -1858,6 +1911,12 @@ internal sealed class UiStyleAssetEditorInstance : IAssetEditorInstance
                     Checked = IsChecked,
                     Enabled = !IsDisabled,
                     Style = Style,
+                    Slot = new UiLayoutSlot
+                    {
+                        Width = UiAxisSize.Auto,
+                        Height = UiAxisSize.Auto,
+                        HorizontalAlignment = UiAlignment.Start,
+                    },
                 },
             "Select" => BuildSelectSample(SampleId, Style, !IsDisabled),
             "Slider" => new SliderWidget
@@ -1923,6 +1982,7 @@ internal sealed class UiStyleAssetEditorInstance : IAssetEditorInstance
             {
                 Width = UiAxisSize.Auto,
                 Height = UiAxisSize.Auto,
+                HorizontalAlignment = UiAlignment.Start,
             },
         };
         Group.AddChild(new CheckBoxWidget

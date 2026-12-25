@@ -26,6 +26,7 @@ internal sealed partial class UiAssetEditorInstance
         var Markup = new StringBuilder();
         Markup.Append("<div class=\"viewport3d\">");
         Markup.Append("<div class=\"ui-editor-toolbar\">");
+        Markup.Append("<div class=\"ui-toolbar-group\">");
         Markup.Append(UiEditorHostBridge.BuildButton(
             "uiEditorModeDesign",
             "Design",
@@ -38,9 +39,15 @@ internal sealed partial class UiAssetEditorInstance
             "editor.ui-mode:Preview",
             true,
             Mode == "Preview" ? "asset-button selected" : "asset-button"));
+        Markup.Append("</div>");
+        Markup.Append("<div class=\"ui-toolbar-divider\"></div>");
+        Markup.Append("<div class=\"ui-toolbar-group\">");
         Markup.Append(UiEditorHostBridge.BuildButton("uiEditorZoomOut", "-", "editor.ui-zoom:out"));
         Markup.Append(UiEditorHostBridge.BuildButton("uiEditorZoomReset", $"{MathF.Round(Zoom * 100.0f):0}%", "editor.ui-zoom:reset"));
         Markup.Append(UiEditorHostBridge.BuildButton("uiEditorZoomIn", "+", "editor.ui-zoom:in"));
+        Markup.Append("</div>");
+        Markup.Append("<div class=\"ui-toolbar-divider\"></div>");
+        Markup.Append("<div class=\"ui-toolbar-group\">");
         Markup.Append(UiEditorHostBridge.BuildButton(
             "uiEditorFit",
             "Fit",
@@ -53,28 +60,39 @@ internal sealed partial class UiAssetEditorInstance
             "editor.ui-actual-size",
             true,
             !AutoFit ? "asset-button selected" : "asset-button"));
+        Markup.Append("</div>");
         if (Doc is not null && Doc.DesignSamples.Count > 0)
         {
             var SampleOptions = Doc.DesignSamples.Keys
                 .OrderBy(K => K, StringComparer.Ordinal)
                 .Select(K => (Uri.EscapeDataString(K), K));
+            Markup.Append("<div class=\"ui-toolbar-divider\"></div>");
+            Markup.Append("<div class=\"ui-toolbar-group\">");
+            Markup.Append("<span class=\"ui-toolbar-label\">Sample</span>");
             Markup.Append(UiValueEditors.ChoiceInput(
                 "uiEditorSampleSelect",
                 Uri.EscapeDataString(ActiveSampleName),
                 SampleOptions,
                 "editor.ui-sample:",
                 false));
+            Markup.Append("</div>");
         }
         Markup.Append("</div>");
-        Markup.Append("<div class=\"ui-preview-controls\"><span>Preview</span>")
+        Markup.Append("<div class=\"ui-preview-controls\">")
+            .Append("<div class=\"ui-toolbar-group\">")
+            .Append("<span class=\"ui-toolbar-label\">Preview</span>")
             .Append(UiValueEditors.Input(new UiValueInput("uiPreviewWidth", PrevW.ToString(CultureInfo.InvariantCulture), "editor.ui-preview:width:", Kind: "integer")))
-            .Append("<span>x</span>")
+            .Append("<span class=\"ui-toolbar-label\">x</span>")
             .Append(UiValueEditors.Input(new UiValueInput("uiPreviewHeight", PrevH.ToString(CultureInfo.InvariantCulture), "editor.ui-preview:height:", Kind: "integer")))
+            .Append("</div>")
+            .Append("<div class=\"ui-toolbar-divider\"></div>")
+            .Append("<div class=\"ui-toolbar-group\">")
             .Append(UiEditorHostBridge.BuildButton("uiPreviewSize720p", "720p", "editor.ui-preview-size:1280:720", true, PrevW == 1280 && PrevH == 720 ? "asset-button selected" : "asset-button"))
             .Append(UiEditorHostBridge.BuildButton("uiPreviewSize1080p", "1080p", "editor.ui-preview-size:1920:1080", true, PrevW == 1920 && PrevH == 1080 ? "asset-button selected" : "asset-button"))
             .Append(UiEditorHostBridge.BuildButton("uiPreviewSize1440p", "1440p", "editor.ui-preview-size:2560:1440", true, PrevW == 2560 && PrevH == 1440 ? "asset-button selected" : "asset-button"))
             .Append(UiEditorHostBridge.BuildButton("uiPreviewSizeWide", "Wide", "editor.ui-preview-size:2560:1080", true, PrevW == 2560 && PrevH == 1080 ? "asset-button selected" : "asset-button"))
             .Append(UiEditorHostBridge.BuildButton("uiPreviewSizePortrait", "Portrait", "editor.ui-preview-size:720:1280", true, PrevW == 720 && PrevH == 1280 ? "asset-button selected" : "asset-button"))
+            .Append("</div>")
             .Append("</div>");
         Markup.Append("<viewport id=\"uiEditorDesignCanvas\" data-native-ui-canvas=\"")
             .Append(AssetEditorInstanceUtilities.EscapeAttribute(SlotId))
@@ -584,9 +602,36 @@ internal sealed partial class UiAssetEditorInstance
         return Markup.ToString();
     }
 
+    private static void AppendSectionCardHeader(
+        StringBuilder Markup,
+        string Title,
+        string? Badge = null,
+        string? HeaderActionsMarkup = null)
+    {
+        Markup.Append("<div class=\"ui-section-card\">");
+        Markup.Append("<div class=\"ui-section-header\">");
+        Markup.Append("<span class=\"ui-section-header-title\">")
+            .Append(AssetEditorInstanceUtilities.Escape(Title))
+            .Append("</span>");
+        if (!string.IsNullOrEmpty(Badge))
+        {
+            Markup.Append("<span class=\"ui-section-badge\">")
+                .Append(AssetEditorInstanceUtilities.Escape(Badge))
+                .Append("</span>");
+        }
+        if (!string.IsNullOrEmpty(HeaderActionsMarkup))
+        {
+            Markup.Append("<div class=\"ui-section-header-actions\">")
+                .Append(HeaderActionsMarkup)
+                .Append("</div>");
+        }
+        Markup.Append("</div>");
+    }
+
     private void AppendDocumentInspectorSection(StringBuilder Markup, UiDocumentAsset Doc)
     {
-        Markup.Append("<div class=\"ui-section-title\">Screen Document</div>");
+        AppendSectionCardHeader(Markup, "Screen Document");
+        Markup.Append("<div class=\"ui-section-body\">");
         Markup.Append(AssetEditorInstanceUtilities.Field("Name", Doc.Name, "editor.ui-doc:name:", IsReadOnly, Id: "uiDocName"));
         Markup.Append(UiValueEditors.Vector("Reference Size",
         [
@@ -601,7 +646,10 @@ internal sealed partial class UiAssetEditorInstance
             UiEditorHostBridge.BuildAssetOptions(Context.Runtime.Assets, "UiTheme", "Default Dark"),
             "editor.ui-doc:theme:",
             IsReadOnly));
+        Markup.Append("</div></div>");
 
+        AppendSectionCardHeader(Markup, "Controller & Bindings");
+        Markup.Append("<div class=\"ui-section-body\">");
         var ContractOptions = new List<(string Id, string Label)>
         {
             (string.Empty, "(None)"),
@@ -641,19 +689,11 @@ internal sealed partial class UiAssetEditorInstance
             ControllerOptions,
             "editor.ui-doc:controller:",
             IsReadOnly));
-        Markup.Append("<div class=\"ui-element-tools\">")
-            .Append(UiEditorHostBridge.BuildButton(
-                "uiDocCreateController",
-                "Create C# Controller",
-                "editor.ui-doc:createController",
-                !IsReadOnly && !string.IsNullOrWhiteSpace(Context.Runtime.ProjectRoot),
-                "asset-button"))
-            .Append("</div>");
 
+        var MissingCount = 0;
         if (ActiveCtrlMeta is not null && ActiveCtrlMeta.WidgetSlots.Count > 0)
         {
             var BoundCount = 0;
-            var MissingCount = 0;
             for (var Index = 0; Index < ActiveCtrlMeta.WidgetSlots.Count; Index++)
             {
                 if (FindNodeById(Doc.Root, ActiveCtrlMeta.WidgetSlots[Index].WidgetId) is not null)
@@ -668,49 +708,74 @@ internal sealed partial class UiAssetEditorInstance
             Markup.Append(AssetEditorInstanceUtilities.ReadOnlyField(
                 "Bound Widget Slots",
                 $"{BoundCount} / {ActiveCtrlMeta.WidgetSlots.Count} bound"));
-            if (MissingCount > 0)
+        }
+        Markup.Append("</div>");
+        Markup.Append("<div class=\"ui-card-footer-actions\">")
+            .Append(UiEditorHostBridge.BuildButton(
+                "uiDocCreateController",
+                "Create C# Controller",
+                "editor.ui-doc:createController",
+                !IsReadOnly && !string.IsNullOrWhiteSpace(Context.Runtime.ProjectRoot),
+                "asset-button ui-btn-compact"));
+        if (MissingCount > 0)
+        {
+            Markup.Append(UiEditorHostBridge.BuildButton(
+                "uiDocSyncControllerSlots",
+                $"Create Missing Bound Widgets ({MissingCount})",
+                "editor.ui-doc:syncControllerSlots",
+                !IsReadOnly,
+                "asset-button ui-btn-compact"));
+        }
+        Markup.Append("</div></div>");
+
+        AppendSectionCardHeader(Markup, "Style Sheets");
+        Markup.Append("<div class=\"ui-section-body ui-checklist-body\">");
+        var AvailableStyles = UiEditorHostBridge.BuildAssetOptions(Context.Runtime.Assets, "UiStyle", string.Empty)
+            .Where(Option => !string.IsNullOrEmpty(Option.Id))
+            .ToArray();
+        if (AvailableStyles.Length == 0)
+        {
+            Markup.Append("<div class=\"ui-section-empty\">No style sheets available.</div>");
+        }
+        else
+        {
+            for (var Index = 0; Index < AvailableStyles.Length; Index++)
             {
-                Markup.Append("<div class=\"ui-element-tools\">")
-                    .Append(UiEditorHostBridge.BuildButton(
-                        "uiDocSyncControllerSlots",
-                        $"Create Missing Bound Widgets ({MissingCount})",
-                        "editor.ui-doc:syncControllerSlots",
-                        !IsReadOnly,
-                        "asset-button"))
-                    .Append("</div>");
+                var Option = AvailableStyles[Index];
+                var Attached = Doc.Styles.Contains(Option.Id, StringComparer.OrdinalIgnoreCase);
+                Markup.Append(UiValueEditors.Boolean(
+                    Option.Label,
+                    "uiDocStyle-" + Uri.EscapeDataString(Option.Id),
+                    Attached,
+                    "editor.ui-doc:toggleStyle:" + Option.Id,
+                    IsReadOnly));
             }
         }
-
-        Markup.Append("<div class=\"ui-section-subtitle\">Style Sheets</div>");
-        var AvailableStyles = UiEditorHostBridge.BuildAssetOptions(Context.Runtime.Assets, "UiStyle", string.Empty)
-            .Where(Option => !string.IsNullOrEmpty(Option.Id));
-        foreach (var Option in AvailableStyles)
-        {
-            var Attached = Doc.Styles.Contains(Option.Id, StringComparer.OrdinalIgnoreCase);
-            Markup.Append(UiValueEditors.Boolean(
-                Option.Label,
-                "uiDocStyle-" + Uri.EscapeDataString(Option.Id),
-                Attached,
-                "editor.ui-doc:toggleStyle:" + Option.Id,
-                IsReadOnly));
-        }
+        Markup.Append("</div></div>");
 
         AppendAnimationsSection(Markup, Doc);
     }
 
     private void AppendAnimationsSection(StringBuilder Markup, UiDocumentAsset Doc)
     {
-        Markup.Append("<div class=\"ui-section-subtitle\">Animations</div>");
-        Markup.Append("<div class=\"ui-element-tools\">")
-            .Append(UiEditorHostBridge.BuildButton("uiAnimPresetFadeIn", "+ FadeIn", "editor.ui-anim:preset:FadeIn", !IsReadOnly, "asset-button"))
-            .Append(UiEditorHostBridge.BuildButton("uiAnimPresetPopIn", "+ PopIn", "editor.ui-anim:preset:PopIn", !IsReadOnly, "asset-button"))
-            .Append(UiEditorHostBridge.BuildButton("uiAnimPresetPulse", "+ Pulse", "editor.ui-anim:preset:Pulse", !IsReadOnly, "asset-button"))
-            .Append(UiEditorHostBridge.BuildButton("uiAnimStopAll", "Stop Preview", "editor.ui-anim:stopAll", true, "asset-button"))
+        var StopButtonMarkup = UiEditorHostBridge.BuildButton(
+            "uiAnimStopAll",
+            "Stop",
+            "editor.ui-anim:stopAll",
+            true,
+            "asset-button ui-btn-compact");
+        AppendSectionCardHeader(Markup, "Animations", HeaderActionsMarkup: StopButtonMarkup);
+        Markup.Append("<div class=\"ui-card-subbar\">")
+            .Append(UiEditorHostBridge.BuildButton("uiAnimPresetFadeIn", "+ FadeIn", "editor.ui-anim:preset:FadeIn", !IsReadOnly, "asset-button ui-btn-compact"))
+            .Append(UiEditorHostBridge.BuildButton("uiAnimPresetPopIn", "+ PopIn", "editor.ui-anim:preset:PopIn", !IsReadOnly, "asset-button ui-btn-compact"))
+            .Append(UiEditorHostBridge.BuildButton("uiAnimPresetPulse", "+ Pulse", "editor.ui-anim:preset:Pulse", !IsReadOnly, "asset-button ui-btn-compact"))
             .Append("</div>");
+        Markup.Append("<div class=\"ui-section-body\">");
 
         if (Doc.Animations.Count == 0)
         {
             Markup.Append("<div class=\"ui-section-empty\">No animations authored. Add a preset or define \"animations\" in .sui.</div>");
+            Markup.Append("</div></div>");
             return;
         }
 
@@ -742,24 +807,28 @@ internal sealed partial class UiAssetEditorInstance
         {
             var Clip = Doc.Animations[ClipIndex];
             var Tracks = Clip.Tracks ?? Array.Empty<UiAnimationTrackData>();
-            Markup.Append("<div class=\"ui-behavior-card\">");
-            Markup.Append("<div class=\"ui-behavior-card-header\"><span>")
+            Markup.Append("<div class=\"ui-subcard ui-behavior-card\">");
+            Markup.Append("<div class=\"ui-subcard-header ui-behavior-card-header\">")
+                .Append("<span class=\"ui-subcard-title\">")
                 .Append(AssetEditorInstanceUtilities.Escape($"{Clip.Name} ({Clip.Duration:0.##}s)"))
                 .Append("</span>")
+                .Append("<div class=\"ui-subcard-actions\">")
                 .Append(UiEditorHostBridge.BuildButton(
                     $"uiAnimPlay-{ClipIndex}",
                     "Preview",
                     $"editor.ui-anim:play:{ClipIndex}",
                     true,
-                    "asset-button"))
+                    "asset-button ui-btn-compact"))
                 .Append(UiEditorHostBridge.BuildButton(
                     $"uiAnimRemove-{ClipIndex}",
                     "Remove",
                     $"editor.ui-anim:remove:{ClipIndex}",
                     !IsReadOnly,
-                    "asset-button"))
+                    "asset-button ui-btn-compact ui-btn-danger"))
+                .Append("</div>")
                 .Append("</div>");
 
+            Markup.Append("<div class=\"ui-subcard-body\">");
             Markup.Append(AssetEditorInstanceUtilities.Field(
                 "Clip Name",
                 Clip.Name,
@@ -786,6 +855,7 @@ internal sealed partial class UiAssetEditorInstance
                 Clip.Loop,
                 $"editor.ui-anim:toggleLoop:{ClipIndex}",
                 IsReadOnly));
+            Markup.Append("</div>");
 
             for (var TrackIndex = 0; TrackIndex < Tracks.Count; TrackIndex++)
             {
@@ -805,8 +875,20 @@ internal sealed partial class UiAssetEditorInstance
                     ? Track.Keyframes[Track.Keyframes.Count - 1].Easing
                     : "SmoothStep";
 
+                Markup.Append("<div class=\"ui-track-block\">");
+                Markup.Append("<div class=\"ui-track-header\"><span>")
+                    .Append(AssetEditorInstanceUtilities.Escape($"Track {TrackIndex + 1}"))
+                    .Append("</span>")
+                    .Append(UiEditorHostBridge.BuildButton(
+                        $"uiAnimDelTrack-{ClipIndex}-{TrackIndex}",
+                        "Remove",
+                        $"editor.ui-anim:removeTrack:{ClipIndex}:{TrackIndex}",
+                        !IsReadOnly,
+                        "asset-button ui-btn-compact ui-btn-danger"))
+                    .Append("</div>");
+                Markup.Append("<div class=\"ui-subcard-body\">");
                 Markup.Append(UiValueEditors.Choice(
-                    $"Track {TrackIndex + 1} Target",
+                    "Target",
                     $"uiAnimTarget-{ClipIndex}-{TrackIndex}",
                     Track.TargetId,
                     TargetOptions,
@@ -838,26 +920,20 @@ internal sealed partial class UiAssetEditorInstance
                     EasingOptions,
                     $"editor.ui-anim:trackEase:{ClipIndex}:{TrackIndex}:",
                     IsReadOnly));
-                Markup.Append("<div class=\"ui-element-tools\">")
-                    .Append(UiEditorHostBridge.BuildButton(
-                        $"uiAnimDelTrack-{ClipIndex}-{TrackIndex}",
-                        "Remove Track",
-                        $"editor.ui-anim:removeTrack:{ClipIndex}:{TrackIndex}",
-                        !IsReadOnly,
-                        "asset-button"))
-                    .Append("</div>");
+                Markup.Append("</div></div>");
             }
 
-            Markup.Append("<div class=\"ui-element-tools\">")
+            Markup.Append("<div class=\"ui-subcard-footer\">")
                 .Append(UiEditorHostBridge.BuildButton(
                     $"uiAnimAddTrack-{ClipIndex}",
                     "+ Add Track",
                     $"editor.ui-anim:addTrack:{ClipIndex}",
                     !IsReadOnly,
-                    "asset-button"))
+                    "asset-button ui-btn-compact"))
                 .Append("</div>");
             Markup.Append("</div>");
         }
+        Markup.Append("</div></div>");
     }
 
     private void AppendSelectedNodeSection(
@@ -866,10 +942,8 @@ internal sealed partial class UiAssetEditorInstance
         UiWidgetNode Node,
         UiWidgetNode? Parent)
     {
-        Markup.Append("<div class=\"ui-section-title\">Widget: ")
-            .Append(AssetEditorInstanceUtilities.Escape($"{Node.Id} ({Node.Type})"))
-            .Append("</div>");
-
+        AppendSectionCardHeader(Markup, $"Widget: {Node.Id}", Badge: Node.Type);
+        Markup.Append("<div class=\"ui-section-body\">");
         Markup.Append(AssetEditorInstanceUtilities.Field("Id", Node.Id, "editor.ui-node:id:", IsReadOnly, Id: "uiNodeId"));
         Markup.Append(AssetEditorInstanceUtilities.Field("Name", Node.Name, "editor.ui-node:name:", IsReadOnly, Id: "uiNodeName"));
         Markup.Append(UiValueEditors.Boolean("Visible", "uiNodeVisible", Node.Visible, "editor.ui-node:toggleVisible", IsReadOnly));
@@ -884,6 +958,7 @@ internal sealed partial class UiAssetEditorInstance
             StyleOptions,
             "editor.ui-node:styleId:",
             IsReadOnly));
+        Markup.Append("</div></div>");
 
         AppendSlotSection(Markup, Node.Slot, Parent?.Type);
         AppendPropsSection(Markup, Doc, Node);
@@ -894,7 +969,8 @@ internal sealed partial class UiAssetEditorInstance
 
     private void AppendSlotSection(StringBuilder Markup, UiWidgetSlotData Slot, string? ParentType)
     {
-        Markup.Append("<div class=\"ui-section-title\">Layout Slot</div>");
+        AppendSectionCardHeader(Markup, "Layout Slot");
+        Markup.Append("<div class=\"ui-section-body\">");
         var SizeModes = new[] { ("Auto", "Auto"), ("Fixed", "Fixed"), ("Fill", "Fill"), ("Percent", "Percent") };
         Markup.Append(UiValueEditors.Choice("Width Mode", "uiSlotWMode", Slot.WidthMode, SizeModes, "editor.ui-slot:widthMode:", IsReadOnly));
         Markup.Append(UiValueEditors.Number("Width", new UiValueInput("uiSlotW", Slot.Width.ToString("0.##", CultureInfo.InvariantCulture), "editor.ui-slot:width:", IsReadOnly, "number")));
@@ -920,12 +996,15 @@ internal sealed partial class UiAssetEditorInstance
                 new UiValueInput("uiSlotOy", Slot.OffsetY.ToString("0.##", CultureInfo.InvariantCulture), "editor.ui-slot:offsetY:", IsReadOnly, "number"),
             ], "XY"));
         }
+        Markup.Append("</div></div>");
     }
 
     private void AppendPropsSection(StringBuilder Markup, UiDocumentAsset Doc, UiWidgetNode Node)
     {
         var Props = Node.Props;
-        Markup.Append("<div class=\"ui-section-title\">Widget Properties</div>");
+        AppendSectionCardHeader(Markup, "Widget Properties");
+        Markup.Append("<div class=\"ui-section-body\">");
+        var BodyStartLength = Markup.Length;
         switch (Node.Type)
         {
             case "HorizontalStack":
@@ -1027,6 +1106,11 @@ internal sealed partial class UiAssetEditorInstance
                 AppendCustomWidgetProperties(Markup, Node);
                 break;
         }
+        if (Markup.Length == BodyStartLength)
+        {
+            Markup.Append("<div class=\"ui-section-empty\">No widget-specific properties</div>");
+        }
+        Markup.Append("</div></div>");
     }
 
     private void AppendCustomWidgetProperties(StringBuilder Markup, UiWidgetNode Node)
@@ -1114,7 +1198,8 @@ internal sealed partial class UiAssetEditorInstance
 
     private void AppendBehaviorsSection(StringBuilder Markup, UiWidgetNode Node)
     {
-        Markup.Append("<div class=\"ui-section-title\">Behaviors</div>");
+        AppendSectionCardHeader(Markup, "Behaviors");
+        Markup.Append("<div class=\"ui-section-body\">");
         var AttachedIds = new HashSet<string>(StringComparer.Ordinal);
         for (var Index = 0; Index < Node.Behaviors.Count; Index++)
         {
@@ -1127,26 +1212,32 @@ internal sealed partial class UiAssetEditorInstance
                 : $"{Attachment.TypeId} (Unregistered)";
             var EscType = Uri.EscapeDataString(Attachment.TypeId);
             var SafeType = SanitizeDomId(Attachment.TypeId);
-            Markup.Append("<div class=\"ui-section-subtitle\">")
+            Markup.Append("<div class=\"ui-subcard ui-behavior-card\">");
+            Markup.Append("<div class=\"ui-subcard-header ui-behavior-card-header\">")
+                .Append("<span class=\"ui-subcard-title\">")
                 .Append(AssetEditorInstanceUtilities.Escape(Header))
-                .Append("</div>");
-            Markup.Append("<div class=\"ui-element-tools\">")
+                .Append("</span>")
+                .Append("<div class=\"ui-subcard-actions\">")
                 .Append(UiEditorHostBridge.BuildButton(
                     "uiBehaviorRemove-" + SafeType,
                     "Remove",
                     "editor.ui-behavior:remove:" + EscType,
                     !IsReadOnly,
-                    "ui-tool-button"))
+                    "asset-button ui-btn-compact ui-btn-danger"))
+                .Append("</div>")
                 .Append("</div>");
             if (Registered && Meta is not null && Meta.Properties.Count > 0)
             {
+                Markup.Append("<div class=\"ui-subcard-body\">");
                 AppendTypedPropertyEditors(
                     Markup,
                     Meta.Properties,
                     Attachment.Properties,
                     "uiBehaviorProp-" + SafeType + "-",
                     "editor.ui-behavior:prop:" + EscType + ":");
+                Markup.Append("</div>");
             }
+            Markup.Append("</div>");
         }
 
         var AddOptions = new List<(string Id, string Label)>
@@ -1169,6 +1260,7 @@ internal sealed partial class UiAssetEditorInstance
             AddOptions,
             "editor.ui-behavior:add:",
             IsReadOnly || AddOptions.Count <= 1));
+        Markup.Append("</div></div>");
     }
 
     private void AppendWidgetUseParameters(StringBuilder Markup, UiWidgetNode Node)
@@ -1227,7 +1319,8 @@ internal sealed partial class UiAssetEditorInstance
     private void AppendLocalStyleSection(StringBuilder Markup, UiWidgetNode Node)
     {
         var Ls = Node.LocalStyle ?? new UiWidgetLocalStyleData();
-        Markup.Append("<div class=\"ui-section-title\">Local Style Overrides</div>");
+        AppendSectionCardHeader(Markup, "Local Style Overrides");
+        Markup.Append("<div class=\"ui-section-body\">");
         Markup.Append(AssetEditorInstanceUtilities.Field("Background", Ls.BackgroundColor ?? string.Empty, "editor.ui-local:backgroundColor:", IsReadOnly, Id: "uiLocalBg"));
         Markup.Append(AssetEditorInstanceUtilities.Field("Text Color", Ls.TextColor ?? string.Empty, "editor.ui-local:textColor:", IsReadOnly, Id: "uiLocalText"));
         Markup.Append(AssetEditorInstanceUtilities.Field("Border Color", Ls.BorderColor ?? string.Empty, "editor.ui-local:borderColor:", IsReadOnly, Id: "uiLocalBorder"));
@@ -1235,11 +1328,13 @@ internal sealed partial class UiAssetEditorInstance
         Markup.Append(AssetEditorInstanceUtilities.Field("Corner Radius", Ls.CornerRadius ?? string.Empty, "editor.ui-local:cornerRadius:", IsReadOnly, Id: "uiLocalRadius"));
         Markup.Append(AssetEditorInstanceUtilities.Field("Font Size", Ls.FontSize ?? string.Empty, "editor.ui-local:fontSize:", IsReadOnly, Id: "uiLocalFontSize"));
         Markup.Append(AssetEditorInstanceUtilities.Field("Opacity", Ls.Opacity.HasValue ? Ls.Opacity.Value.ToString("0.##", CultureInfo.InvariantCulture) : string.Empty, "editor.ui-local:opacity:", IsReadOnly, Id: "uiLocalOpacity"));
+        Markup.Append("</div></div>");
     }
 
     private void AppendBindingsAndCommandSection(StringBuilder Markup, UiDocumentAsset Doc, UiWidgetNode Node)
     {
-        Markup.Append("<div class=\"ui-section-title\">MVVM Bindings &amp; Commands</div>");
+        AppendSectionCardHeader(Markup, "MVVM Bindings & Commands");
+        Markup.Append("<div class=\"ui-section-body\">");
         var PathOptions = ResolveContractPathsForNode(Doc, Node);
         var PathDropdown = new List<(string Id, string Label)>
         {
@@ -1394,6 +1489,7 @@ internal sealed partial class UiAssetEditorInstance
                     Id: "uiNodeCommandParam"));
             }
         }
+        Markup.Append("</div></div>");
     }
 
     private IReadOnlyList<(string Id, string Label)> CollectCompatibleStyleOptions(UiDocumentAsset Doc, string NodeType)

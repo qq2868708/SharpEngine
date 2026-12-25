@@ -191,7 +191,7 @@ internal sealed partial class UiAssetEditorInstance : IAssetEditorInstance
                         NodeId = "ui.right",
                         Kind = DockNodeKind.Split,
                         Orientation = DockSplitOrientation.Horizontal,
-                        Ratio = 0.68f,
+                        Ratio = 0.66f,
                         First = new DockNodeState
                         {
                             NodeId = "ui.center",

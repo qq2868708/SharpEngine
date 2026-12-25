@@ -148,6 +148,63 @@ internal static class AssetEditorInstanceUtilities
 
     public static string EscapeAttribute(string Value) => WebUtility.HtmlEncode(Value);
 
+    public static void AppendSectionCardStart(
+        StringBuilder Markup,
+        string Title,
+        string? Badge = null,
+        string? HeaderActionsMarkup = null)
+    {
+        Markup.Append("<div class=\"ui-section-card\"><div class=\"ui-section-header\">");
+        Markup.Append("<span class=\"ui-section-header-title\">")
+            .Append(Escape(Title))
+            .Append("</span>");
+        if (!string.IsNullOrEmpty(Badge))
+        {
+            Markup.Append("<span class=\"ui-section-badge\">")
+                .Append(Escape(Badge))
+                .Append("</span>");
+        }
+        if (!string.IsNullOrEmpty(HeaderActionsMarkup))
+        {
+            Markup.Append("<div class=\"ui-section-header-actions\">")
+                .Append(HeaderActionsMarkup)
+                .Append("</div>");
+        }
+        Markup.Append("</div>");
+    }
+
+    public static void AppendSectionCardEnd(StringBuilder Markup)
+    {
+        Markup.Append("</div>");
+    }
+
+    public static string BuildActionButton(
+        string Id,
+        string Label,
+        string Action,
+        bool Enabled = true,
+        string Class = "asset-button",
+        string? Title = null)
+    {
+        var Markup = new StringBuilder();
+        Markup.Append("<button id=\"").Append(EscapeAttribute(Id))
+            .Append("\" class=\"").Append(EscapeAttribute(Class));
+        if (!Enabled)
+        {
+            Markup.Append(" disabled\" disabled=\"disabled\" aria-disabled=\"true\" tabindex=\"-1\"");
+        }
+        else
+        {
+            Markup.Append("\" data-action=\"").Append(EscapeAttribute(Action)).Append('"');
+        }
+        if (!string.IsNullOrEmpty(Title))
+        {
+            Markup.Append(" title=\"").Append(EscapeAttribute(Title)).Append('"');
+        }
+        Markup.Append('>').Append(Escape(Label)).Append("</button>");
+        return Markup.ToString();
+    }
+
     public static IReadOnlyList<(string Id, string Label)> BuildStaticMeshPreviewOptions(AssetRegistry? Assets)
     {
         var Options = new List<(string Id, string Label)>
