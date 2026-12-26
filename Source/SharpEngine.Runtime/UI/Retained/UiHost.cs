@@ -254,6 +254,24 @@ public sealed class UiHost
         private set;
     }
 
+    public IReadOnlyList<string> LastViewportSlots
+    {
+        get
+        {
+            return DrawList.EmittedViewportSlots;
+        }
+    }
+
+    public bool LastFrameHasVertexColor(UiColor Color, int Tolerance = 0)
+    {
+        return DrawList.HasVertexColor(Color, Tolerance);
+    }
+
+    public bool TryGetLastViewportSlotBounds(string SlotKind, out UiRect Bounds)
+    {
+        return DrawList.TryGetViewportSlotBounds(SlotKind, out Bounds);
+    }
+
     public UiWidget? Focused
     {
         get
@@ -561,6 +579,7 @@ public sealed class UiHost
                 ReleasePointerCapture(Cancelled);
                 Handled = true;
             }
+            FlushPendingLayoutAndPaint();
             ResultFragment = BuildPointerFragment(CapturedWidget, []);
             return true;
         }
@@ -811,17 +830,24 @@ public sealed class UiHost
         {
             if (EventKind == 0)
             {
-                if (KeyCode == 0x1B && ActiveDragPayload is not null)
+                if (KeyCode == 0x1B &&
+                    CapturedWidget is not null &&
+                    CapturedWidget.Enabled &&
+                    CapturedWidget.Visible)
+                {
+                    Handled = CapturedWidget.OnKeyDown(KeyCode, Modifiers);
+                }
+                if (!Handled && KeyCode == 0x1B && ActiveDragPayload is not null)
                 {
                     CancelActiveDrag();
                     Handled = true;
                 }
-                else if (KeyCode == 0x1B && ActivePopupValue is not null)
+                else if (!Handled && KeyCode == 0x1B && ActivePopupValue is not null)
                 {
                     ClosePopup();
                     Handled = true;
                 }
-                else if (KeyCode == 0x09 && AdvanceFocusTab((Modifiers & 2) != 0))
+                else if (!Handled && KeyCode == 0x09 && AdvanceFocusTab((Modifiers & 2) != 0))
                 {
                     Handled = true;
                 }
@@ -841,12 +867,20 @@ public sealed class UiHost
         var FocusBeforeId = ResolveElementId(FocusedWidget);
         if (EventKind == 0)
         {
-            if (KeyCode == 0x1B && ActiveDragPayload is not null)
+            if (KeyCode == 0x1B &&
+                CapturedWidget is not null &&
+                !ReferenceEquals(CapturedWidget, FocusedWidget) &&
+                CapturedWidget.Enabled &&
+                CapturedWidget.Visible)
+            {
+                Handled = CapturedWidget.OnKeyDown(KeyCode, Modifiers);
+            }
+            if (!Handled && KeyCode == 0x1B && ActiveDragPayload is not null)
             {
                 CancelActiveDrag();
                 Handled = true;
             }
-            else
+            else if (!Handled)
             {
                 Handled = FocusedWidget.OnKeyDown(KeyCode, Modifiers);
             }
@@ -900,6 +934,7 @@ public sealed class UiHost
         var FocusId = FocusedWidget is null ? null : ResolveElementId(FocusedWidget);
         var HoverId = HoveredWidget is null ? null : ResolveElementId(HoveredWidget);
         var CaptureId = CapturedWidget is null ? null : ResolveElementId(CapturedWidget);
+        var InteractionJson = FindActiveInteractionJson();
 
         var Builder = new StringBuilder(2048);
         Builder.Append("{\"hostId\":").Append(JsonQuote(HostId));
@@ -921,7 +956,9 @@ public sealed class UiHost
         }
         Builder.Append(",\"elements\":[");
         AppendElementsJson(Builder);
-        Builder.Append("],\"interaction\":null}");
+        Builder.Append("],\"interaction\":");
+        Builder.Append(string.IsNullOrEmpty(InteractionJson) ? "null" : InteractionJson);
+        Builder.Append('}');
         return Builder.ToString();
     }
 
@@ -930,15 +967,57 @@ public sealed class UiHost
         var FocusId = FocusedWidget is null ? null : ResolveElementId(FocusedWidget);
         var HoverId = HoveredWidget is null ? null : ResolveElementId(HoveredWidget);
         var CaptureId = CapturedWidget is null ? null : ResolveElementId(CapturedWidget);
+        var InteractionJson = FindActiveInteractionJson();
 
         var Builder = new StringBuilder(2048);
         Builder.Append("{\"focusedElementId\":").Append(FocusId is null ? "null" : JsonQuote(FocusId));
         Builder.Append(",\"hoveredElementId\":").Append(HoverId is null ? "null" : JsonQuote(HoverId));
         Builder.Append(",\"captureElementId\":").Append(CaptureId is null ? "null" : JsonQuote(CaptureId));
+        Builder.Append(",\"interaction\":");
+        Builder.Append(string.IsNullOrEmpty(InteractionJson) ? "null" : InteractionJson);
         Builder.Append(",\"elements\":[");
         AppendElementsJson(Builder);
         Builder.Append("]}");
         return Builder.ToString();
+    }
+
+    private string? FindActiveInteractionJson()
+    {
+        if (FlatElements.Count > 0)
+        {
+            for (var I = 0; I < FlatElements.Count; I++)
+            {
+                var Interaction = FlatElements[I].DescribeInteractionJson();
+                if (!string.IsNullOrEmpty(Interaction))
+                {
+                    return Interaction;
+                }
+            }
+            return null;
+        }
+        return FindInteractionRecursive(RootValue) ?? FindInteractionRecursive(ActivePopupValue);
+    }
+
+    private static string? FindInteractionRecursive(UiWidget? Current)
+    {
+        if (Current is null)
+        {
+            return null;
+        }
+        var Interaction = Current.DescribeInteractionJson();
+        if (!string.IsNullOrEmpty(Interaction))
+        {
+            return Interaction;
+        }
+        for (var I = 0; I < Current.Children.Count; I++)
+        {
+            var ChildInteraction = FindInteractionRecursive(Current.Children[I]);
+            if (!string.IsNullOrEmpty(ChildInteraction))
+            {
+                return ChildInteraction;
+            }
+        }
+        return null;
     }
 
     private void PerformLayout(float Width, float Height)
@@ -1010,12 +1089,20 @@ public sealed class UiHost
         void Visit(UiWidget Widget)
         {
             Counter++;
-            var LocalId = !string.IsNullOrEmpty(Widget.Id) ? Widget.Id : "widget-" + Counter;
-            Widget.AssignedSnapshotId = string.Equals(HostId, "game", StringComparison.Ordinal)
-                ? "host/game/id/" + LocalId
-                : !string.IsNullOrEmpty(Widget.Id)
-                    ? $"host/{HostId}/id/{Widget.Id}"
-                    : Prefix + LocalId;
+            var CustomId = Widget.ResolveCustomSnapshotId(HostId);
+            if (!string.IsNullOrEmpty(CustomId))
+            {
+                Widget.AssignedSnapshotId = CustomId;
+            }
+            else
+            {
+                var LocalId = !string.IsNullOrEmpty(Widget.Id) ? Widget.Id : "widget-" + Counter;
+                Widget.AssignedSnapshotId = string.Equals(HostId, "game", StringComparison.Ordinal)
+                    ? "host/game/id/" + LocalId
+                    : !string.IsNullOrEmpty(Widget.Id)
+                        ? $"host/{HostId}/id/{Widget.Id}"
+                        : Prefix + LocalId;
+            }
             FlatElements.Add(Widget);
             for (var I = 0; I < Widget.Children.Count; I++)
             {

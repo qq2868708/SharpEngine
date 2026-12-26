@@ -20,6 +20,7 @@ DockTabGroupState? FindGroup(DockNodeState node, string groupId)
 }
 
 AssetEditorLayoutCompositionValidation.Run(engineRoot, Require);
+RetainedDockAndViewportValidation.Run(engineRoot, Require);
 var defaults = store.LoadDefault(engineRoot);
 Require(EditorLayoutValidator.Validate(defaults, requireAllPanesInMain: true).Count == 0,
     "The engine default must expose Content Manager 1 and hide Content Managers 2-4.");

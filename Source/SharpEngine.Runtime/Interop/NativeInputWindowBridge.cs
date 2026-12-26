@@ -107,6 +107,50 @@ internal static unsafe class NativeInputWindowAbi
             return (int)((byte*)&Table.GetWindowMode - (byte*)&Table);
         }
     }
+
+    public static int UiRectSize
+    {
+        get
+        {
+            return Marshal.SizeOf<NativeUiRectF>();
+        }
+    }
+
+    public static int SetWindowCaptionRegionsOffset
+    {
+        get
+        {
+            NativeEngineApiTable Table = default;
+            return (int)((byte*)&Table.SetWindowCaptionRegions - (byte*)&Table);
+        }
+    }
+
+    public static int InvokeWindowCommandOffset
+    {
+        get
+        {
+            NativeEngineApiTable Table = default;
+            return (int)((byte*)&Table.InvokeWindowCommand - (byte*)&Table);
+        }
+    }
+
+    public static int GetWindowClientSizeOffset
+    {
+        get
+        {
+            NativeEngineApiTable Table = default;
+            return (int)((byte*)&Table.GetWindowClientSize - (byte*)&Table);
+        }
+    }
+
+    public static int SetUiViewportSlotsOffset
+    {
+        get
+        {
+            NativeEngineApiTable Table = default;
+            return (int)((byte*)&Table.SetUiViewportSlots - (byte*)&Table);
+        }
+    }
 }
 
 /// <summary>Managed wrapper over ManagedHostApi v27 gamepad, cursor mode, and borderless fullscreen callbacks.</summary>

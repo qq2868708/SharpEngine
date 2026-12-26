@@ -99,6 +99,12 @@
                   "width": 1,
                   "heightMode": "Fill",
                   "height": 1
+                },
+                "localStyle": {
+                  "backgroundColor": "#00000000",
+                  "borderColor": "#00000000",
+                  "borderThickness": 0,
+                  "cornerRadius": 0
                 }
               },
               {

@@ -126,7 +126,10 @@ public sealed class UiWindowTitleBarWidget : UiWidget
             LocalStyle = new UiLocalStyleOverrides
             {
                 BackgroundColor = new UiColor(56, 139, 253, 255),
+                BorderColor = UiColor.Transparent,
+                BorderThickness = 0.0f,
                 CornerRadius = 4.0f,
+                Padding = UiThickness.Zero,
             },
         };
         BrandMarkText = new TextWidget
@@ -192,6 +195,14 @@ public sealed class UiWindowTitleBarWidget : UiWidget
                 Height = UiAxisSize.Fill(),
                 VerticalAlignment = UiAlignment.Center,
             },
+            LocalStyle = new UiLocalStyleOverrides
+            {
+                BackgroundColor = UiColor.Transparent,
+                BorderColor = UiColor.Transparent,
+                BorderThickness = 0.0f,
+                CornerRadius = 0.0f,
+                Padding = UiThickness.Zero,
+            },
         };
         ContentRow.AddChild(MenuBarHostPanel);
 
@@ -202,6 +213,14 @@ public sealed class UiWindowTitleBarWidget : UiWidget
             {
                 Width = UiAxisSize.Fill(),
                 Height = UiAxisSize.Fill(),
+            },
+            LocalStyle = new UiLocalStyleOverrides
+            {
+                BackgroundColor = UiColor.Transparent,
+                BorderColor = UiColor.Transparent,
+                BorderThickness = 0.0f,
+                CornerRadius = 0.0f,
+                Padding = UiThickness.Zero,
             },
         };
         ContentRow.AddChild(DragSpacerPanel);
@@ -236,6 +255,14 @@ public sealed class UiWindowTitleBarWidget : UiWidget
                 Width = UiAxisSize.Auto,
                 Height = UiAxisSize.Fill(),
                 VerticalAlignment = UiAlignment.Center,
+            },
+            LocalStyle = new UiLocalStyleOverrides
+            {
+                BackgroundColor = UiColor.Transparent,
+                BorderColor = UiColor.Transparent,
+                BorderThickness = 0.0f,
+                CornerRadius = 0.0f,
+                Padding = UiThickness.Zero,
             },
         };
         ContentRow.AddChild(TrailingHostPanel);

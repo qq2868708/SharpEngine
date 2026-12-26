@@ -32,6 +32,7 @@ public static unsafe class BrowserEntrypoint
     private static BrowserUiApplication? ApplicationState;
     private static UiHost? BrowserHost;
     private static UiScreenInstance? BrowserScreen;
+    private static UiWindowTitleBarWidget? BrowserTitleBar;
     private static ProjectBrowserController? BrowserController;
     private static float LastCanvasWidth;
     private static float LastCanvasHeight;
@@ -86,16 +87,43 @@ public static unsafe class BrowserEntrypoint
             BrowserScreen = Instantiator.Instantiate(Document);
             BrowserController = BrowserScreen.GetController<ProjectBrowserController>();
             BrowserHost = new UiHost(BrowserHostId, ProjectBrowserController.SlotId);
-            BrowserHost.Root = BrowserScreen.Root;
+            UiWindowTitleBarWidget TitleBar;
+            BrowserHost.Root = BrowserUiApplication.WrapWithWindowChrome(
+                BrowserScreen.Root,
+                out TitleBar,
+                OnMinimize: HandleWindowMinimize,
+                OnMaximize: HandleWindowMaximize,
+                OnClose: HandleWindowClose);
+            BrowserTitleBar = TitleBar;
 
             var InitialWidth = MathF.Max(1.0f, Width);
-            var InitialHeight = MathF.Max(1.0f, Height > 32 ? Height - 32 : Height);
-            UiRect CanvasRect;
-            var HasRect = TryGetBrowserCanvasRect(out CanvasRect);
-            if (HasRect && CanvasRect.Width > 1.0f && CanvasRect.Height > 1.0f)
+            var InitialHeight = MathF.Max(1.0f, Height);
+            if (NativeUiBridge.HasWindowShellApi)
             {
-                InitialWidth = CanvasRect.Width;
-                InitialHeight = CanvasRect.Height;
+                float ClientWidth;
+                float ClientHeight;
+                bool IsMaximized;
+                var HasClientSize = NativeUiBridge.TryGetWindowClientSize(
+                    BrowserHostId,
+                    out ClientWidth,
+                    out ClientHeight,
+                    out IsMaximized);
+                if (HasClientSize && ClientWidth > 1.0f && ClientHeight > 1.0f)
+                {
+                    InitialWidth = ClientWidth;
+                    InitialHeight = ClientHeight;
+                    BrowserTitleBar.IsMaximized = IsMaximized;
+                }
+            }
+            else
+            {
+                UiRect CanvasRect;
+                var HasRect = TryGetBrowserCanvasRect(out CanvasRect);
+                if (HasRect && CanvasRect.Width > 1.0f && CanvasRect.Height > 1.0f)
+                {
+                    InitialWidth = CanvasRect.Width;
+                    InitialHeight = CanvasRect.Height;
+                }
             }
             LastCanvasWidth = InitialWidth;
             LastCanvasHeight = InitialHeight;
@@ -103,12 +131,13 @@ public static unsafe class BrowserEntrypoint
             if (BrowserController is not null)
             {
                 BrowserController.Attach(ApplicationState, FlushBrowserUi);
-                BrowserController.ApplyResponsiveLayout(LastCanvasWidth, LastCanvasHeight);
+                BrowserController.ApplyResponsiveLayout(LastCanvasWidth, ComputeContentHeight(LastCanvasHeight));
                 BrowserController.SyncFromState(true);
             }
 
             NativeUiBridge.SetInputHandlers(HandleCanvasPointer, HandleCanvasKey);
             BrowserHost.Update(0.0f, LastCanvasWidth, LastCanvasHeight);
+            PublishCaptionRegions();
 
             Mcp = new UiMcpSessionHost(NativeApi, "project-browser", DescribeState,
                 CommandDefinition, ExecuteCommand);
@@ -137,18 +166,16 @@ public static unsafe class BrowserEntrypoint
             State.Tick();
             DrainPendingActions(State);
 
-            UiRect CanvasRect;
-            var HasRect = TryGetBrowserCanvasRect(out CanvasRect);
-            if (HasRect && CanvasRect.Width > 1.0f && CanvasRect.Height > 1.0f)
-            {
-                LastCanvasWidth = CanvasRect.Width;
-                LastCanvasHeight = CanvasRect.Height;
-            }
+            SyncCanvasSizeIfNeeded();
 
-            BrowserController?.ApplyResponsiveLayout(LastCanvasWidth, LastCanvasHeight);
+            BrowserController?.ApplyResponsiveLayout(LastCanvasWidth, ComputeContentHeight(LastCanvasHeight));
             BrowserScreen?.Tick(DeltaSeconds);
             BrowserController?.SyncFromState(false);
-            BrowserHost?.Update(DeltaSeconds, LastCanvasWidth, LastCanvasHeight);
+            if (BrowserHost is not null)
+            {
+                BrowserHost.Update(DeltaSeconds, LastCanvasWidth, LastCanvasHeight);
+                PublishCaptionRegions();
+            }
 
             if (ObservationDirectory is not null && PublishedRevision != State.Revision)
             {
@@ -286,6 +313,7 @@ public static unsafe class BrowserEntrypoint
         BrowserScreen?.Dispose();
         BrowserHost = null;
         BrowserScreen = null;
+        BrowserTitleBar = null;
         BrowserController = null;
         NativeUiBridge.Attach(0);
         Mcp?.Dispose();
@@ -393,11 +421,40 @@ public static unsafe class BrowserEntrypoint
         if (BrowserHost is not null && LastCanvasWidth > 1.0f && LastCanvasHeight > 1.0f)
         {
             BrowserHost.Update(0.0f, LastCanvasWidth, LastCanvasHeight);
+            PublishCaptionRegions();
         }
     }
 
     private static void SyncCanvasSizeIfNeeded()
     {
+        if (NativeUiBridge.HasWindowShellApi)
+        {
+            float ClientWidth;
+            float ClientHeight;
+            bool IsMaximized;
+            var HasClientSize = NativeUiBridge.TryGetWindowClientSize(
+                BrowserHostId,
+                out ClientWidth,
+                out ClientHeight,
+                out IsMaximized);
+            if (!HasClientSize || ClientWidth <= 1.0f || ClientHeight <= 1.0f)
+            {
+                return;
+            }
+            if (BrowserTitleBar is not null)
+            {
+                BrowserTitleBar.IsMaximized = IsMaximized;
+            }
+            if (MathF.Abs(ClientWidth - LastCanvasWidth) > 0.25f ||
+                MathF.Abs(ClientHeight - LastCanvasHeight) > 0.25f)
+            {
+                LastCanvasWidth = ClientWidth;
+                LastCanvasHeight = ClientHeight;
+                BrowserController?.ApplyResponsiveLayout(LastCanvasWidth, ComputeContentHeight(LastCanvasHeight));
+            }
+            return;
+        }
+
         UiRect CanvasRect;
         var HasRect = TryGetBrowserCanvasRect(out CanvasRect);
         if (!HasRect || CanvasRect.Width <= 1.0f || CanvasRect.Height <= 1.0f)
@@ -409,7 +466,40 @@ public static unsafe class BrowserEntrypoint
         {
             LastCanvasWidth = CanvasRect.Width;
             LastCanvasHeight = CanvasRect.Height;
-            BrowserController?.ApplyResponsiveLayout(LastCanvasWidth, LastCanvasHeight);
+            BrowserController?.ApplyResponsiveLayout(LastCanvasWidth, ComputeContentHeight(LastCanvasHeight));
+        }
+    }
+
+    private static float ComputeContentHeight(float WindowHeight)
+    {
+        return MathF.Max(1.0f, WindowHeight - UiWindowTitleBarWidget.DefaultHeight);
+    }
+
+    private static void PublishCaptionRegions()
+    {
+        var Host = BrowserHost;
+        if (Host is not null && NativeUiBridge.HasWindowShellApi)
+        {
+            NativeUiBridge.PublishTitleBarCaptionRegions(BrowserHostId, BrowserTitleBar, Host.EffectiveScale);
+        }
+    }
+
+    private static void HandleWindowMinimize()
+    {
+        NativeUiBridge.InvokeWindowCommand(BrowserHostId, NativeWindowCommand.Minimize);
+    }
+
+    private static void HandleWindowMaximize()
+    {
+        NativeUiBridge.InvokeWindowCommand(BrowserHostId, NativeWindowCommand.MaximizeOrRestore);
+    }
+
+    private static void HandleWindowClose()
+    {
+        var Invoked = NativeUiBridge.InvokeWindowCommand(BrowserHostId, NativeWindowCommand.Close);
+        if (!Invoked)
+        {
+            ApplicationState?.RequestClose();
         }
     }
 

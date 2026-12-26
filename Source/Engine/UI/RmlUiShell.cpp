@@ -5314,6 +5314,18 @@ void RmlUiShell::PublishHostUiSnapshot(std::string_view hostId, std::string_view
 
 bool RmlUiShell::IsInitialized() const { return State->Ready; }
 
+uint64_t RmlUiShell::CurrentFrameId() const { return State->FrameId; }
+
+uint64_t RmlUiShell::CurrentStateRevision() const { return State->StateRevision; }
+
+void RmlUiShell::SyncMinimumFrameId(uint64_t FrameId)
+{
+    if (FrameId > State->FrameId)
+    {
+        State->FrameId = FrameId;
+    }
+}
+
 std::string RmlUiShell::DescribeUi(uint64_t layoutRevision,
                                    uint64_t documentRevision, bool Refresh)
 {

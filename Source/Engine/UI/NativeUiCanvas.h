@@ -98,6 +98,7 @@ struct NativeUiSnapshotParts
     std::string FocusedElementId;
     std::string HoveredElementId;
     std::string CaptureElementId;
+    std::string InteractionJson;
 };
 
 bool ParseAndOffsetNativeUiSnapshot(

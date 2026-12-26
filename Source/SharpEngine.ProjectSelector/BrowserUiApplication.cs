@@ -365,6 +365,60 @@ internal sealed class BrowserUiApplication
         return true;
     }
 
+    internal static VerticalStackWidget WrapWithWindowChrome(
+        UiWidget ContentRoot,
+        out UiWindowTitleBarWidget TitleBar,
+        Action? OnMinimize = null,
+        Action? OnMaximize = null,
+        Action? OnClose = null)
+    {
+        TitleBar = new UiWindowTitleBarWidget
+        {
+            Title = "SharpEngine",
+            Subtitle = "项目选择器",
+            Slot = new UiLayoutSlot
+            {
+                Width = UiAxisSize.Fill(),
+                Height = UiAxisSize.Fixed(UiWindowTitleBarWidget.DefaultHeight),
+            },
+        };
+        TitleBar.CloseButton.Id = "browser-window-close";
+        TitleBar.CloseButton.SemanticId = "browser-window-close";
+        TitleBar.CloseButton.ActionName = "window.close";
+        if (OnMinimize is not null)
+        {
+            TitleBar.MinimizeRequested += OnMinimize;
+        }
+        if (OnMaximize is not null)
+        {
+            TitleBar.MaximizeRequested += OnMaximize;
+        }
+        if (OnClose is not null)
+        {
+            TitleBar.CloseRequested += OnClose;
+        }
+
+        ContentRoot.Slot = ContentRoot.Slot with
+        {
+            Width = UiAxisSize.Fill(),
+            Height = UiAxisSize.Fill(),
+        };
+
+        var WindowRoot = new VerticalStackWidget
+        {
+            Id = "browser-window-root",
+            Gap = 0.0f,
+            Slot = new UiLayoutSlot
+            {
+                Width = UiAxisSize.Fill(),
+                Height = UiAxisSize.Fill(),
+            },
+        };
+        WindowRoot.AddChild(TitleBar);
+        WindowRoot.AddChild(ContentRoot);
+        return WindowRoot;
+    }
+
     /// <summary>Produces a headless Retained UI snapshot JSON for validation callers.</summary>
     internal string Render()
     {
@@ -379,11 +433,12 @@ internal sealed class BrowserUiApplication
         if (Controller is not null)
         {
             Controller.Attach(this, null);
-            Controller.ApplyResponsiveLayout(1100.0f, 728.0f);
+            Controller.ApplyResponsiveLayout(1100.0f, 760.0f - UiWindowTitleBarWidget.DefaultHeight);
             Controller.SyncFromState(true);
         }
-        Host.Root = Screen.Root;
-        Host.Update(0.0f, 1100.0f, 728.0f);
+        UiWindowTitleBarWidget TitleBar;
+        Host.Root = WrapWithWindowChrome(Screen.Root, out TitleBar);
+        Host.Update(0.0f, 1100.0f, 760.0f);
         return Host.DescribeCanvasSnapshotJson();
     }
 }

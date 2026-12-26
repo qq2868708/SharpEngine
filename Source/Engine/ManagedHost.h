@@ -168,9 +168,36 @@ using ManagedGetCursorModeFn = uint32_t(__cdecl*)();
 using ManagedSetWindowModeFn = uint8_t(__cdecl*)(uint32_t mode);
 using ManagedGetWindowModeFn = uint32_t(__cdecl*)();
 
+struct NativeUiRectF
+{
+    float X = 0.0f;
+    float Y = 0.0f;
+    float Width = 0.0f;
+    float Height = 0.0f;
+};
+static_assert(sizeof(NativeUiRectF) == 16, "NativeUiRectF ABI must remain 16 bytes");
+
+using ManagedSetWindowCaptionRegionsFn = uint8_t(__cdecl*)(
+    const char* hostIdUtf8,
+    const NativeUiRectF* captionRect,
+    const NativeUiRectF* exclusionRects,
+    uint32_t exclusionCount);
+using ManagedInvokeWindowCommandFn = uint8_t(__cdecl*)(
+    const char* hostIdUtf8,
+    uint32_t command);
+using ManagedGetWindowClientSizeFn = uint8_t(__cdecl*)(
+    const char* hostIdUtf8,
+    float* outWidth,
+    float* outHeight,
+    uint8_t* outMaximized);
+using ManagedSetUiViewportSlotsFn = uint8_t(__cdecl*)(
+    const char* hostIdUtf8,
+    const char* slotIdUtf8,
+    const char* slotKindsUtf8);
+
 struct ManagedHostApi
 {
-    uint32_t Version = 28;
+    uint32_t Version = 29;
     ManagedSetWindowTitleFn SetWindowTitle = nullptr;
     ManagedBeginUiFn BeginUi = nullptr;
     ManagedUiPanelFn UiPanel = nullptr;
@@ -258,8 +285,14 @@ struct ManagedHostApi
     ManagedGetWindowModeFn GetWindowMode = nullptr;
     // Version 28 extends GpuSceneDraw (224B) with EmissiveColor/EmissiveIntensity
     // and GpuSceneFrame (360B) with HDR post-processing (SSAO, Bloom, ToneMapping, IBL).
+    // Version 29 appends zero-RmlUi NativeWindowShell chrome commands, client size,
+    // borderless WM_NCHITTEST caption regions, and interleaved 3D ViewportSlot kinds.
+    ManagedSetWindowCaptionRegionsFn SetWindowCaptionRegions = nullptr;
+    ManagedInvokeWindowCommandFn InvokeWindowCommand = nullptr;
+    ManagedGetWindowClientSizeFn GetWindowClientSize = nullptr;
+    ManagedSetUiViewportSlotsFn SetUiViewportSlots = nullptr;
 };
-static_assert(sizeof(ManagedHostApi) == 464, "ManagedHostApi v28 ABI must remain 464 bytes");
+static_assert(sizeof(ManagedHostApi) == 496, "ManagedHostApi v29 ABI must remain 496 bytes");
 
 // Resolved from a root .sharpproject manifest. User Module loading remains in
 // the engine-owned managed bootstrap; native code resolves only project/engine roots.

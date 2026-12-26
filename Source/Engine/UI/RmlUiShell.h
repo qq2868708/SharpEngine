@@ -84,6 +84,9 @@ public:
     uint32_t ReadFrame(uint64_t frameId, std::string_view hostId,
                        unsigned char* pixels, uint32_t capacity,
                        uint32_t& width, uint32_t& height) const;
+    uint64_t CurrentFrameId() const;
+    uint64_t CurrentStateRevision() const;
+    void SyncMinimumFrameId(uint64_t FrameId);
     void RenderViewport(const UiViewportRect& rect,
                         std::string_view kind = "scene");
     void RenderNativeCanvas(std::string_view slotId, const UiViewportRect& viewport);

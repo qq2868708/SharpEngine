@@ -1,7 +1,16 @@
 using System.Runtime.InteropServices;
 using System.Text;
+using SharpEngine.UI;
 
 namespace SharpEngine.Interop;
+
+internal enum NativeWindowCommand : uint
+{
+    Minimize = 0,
+    MaximizeOrRestore = 1,
+    Close = 2,
+    Focus = 3,
+}
 
 internal delegate bool NativeUiPointerHandler(
     string HostId,
@@ -34,6 +43,10 @@ internal static unsafe class NativeUiBridge
     private static delegate* unmanaged[Cdecl]<byte*, int*, int*, int> RegisterUiTextureFn;
     private static delegate* unmanaged[Cdecl]<byte*, byte*, nint, byte> SubmitUiCanvasFn;
     private static delegate* unmanaged[Cdecl]<byte*, byte*, byte*, void> PublishUiSnapshotFn;
+    private static delegate* unmanaged[Cdecl]<byte*, NativeUiRectF*, NativeUiRectF*, uint, byte> SetWindowCaptionRegionsFn;
+    private static delegate* unmanaged[Cdecl]<byte*, uint, byte> InvokeWindowCommandFn;
+    private static delegate* unmanaged[Cdecl]<byte*, float*, float*, byte*, byte> GetWindowClientSizeFn;
+    private static delegate* unmanaged[Cdecl]<byte*, byte*, byte*, byte> SetUiViewportSlotsFn;
     private static NativeUiPointerHandler? PointerHandler;
     private static NativeUiKeyHandler? KeyHandler;
 
@@ -53,12 +66,24 @@ internal static unsafe class NativeUiBridge
         }
     }
 
+    internal static bool HasWindowShellApi
+    {
+        get
+        {
+            return InvokeWindowCommandFn != null && GetWindowClientSizeFn != null;
+        }
+    }
+
     internal static void Attach(nint TableAddress)
     {
         QueryUiGlyphsFn = null;
         RegisterUiTextureFn = null;
         SubmitUiCanvasFn = null;
         PublishUiSnapshotFn = null;
+        SetWindowCaptionRegionsFn = null;
+        InvokeWindowCommandFn = null;
+        GetWindowClientSizeFn = null;
+        SetUiViewportSlotsFn = null;
         if (TableAddress == 0)
         {
             return;
@@ -70,6 +95,13 @@ internal static unsafe class NativeUiBridge
             RegisterUiTextureFn = Api->RegisterUiTexture;
             SubmitUiCanvasFn = Api->SubmitUiCanvas;
             PublishUiSnapshotFn = Api->PublishUiSnapshot;
+        }
+        if (Api->Version >= 29)
+        {
+            SetWindowCaptionRegionsFn = Api->SetWindowCaptionRegions;
+            InvokeWindowCommandFn = Api->InvokeWindowCommand;
+            GetWindowClientSizeFn = Api->GetWindowClientSize;
+            SetUiViewportSlotsFn = Api->SetUiViewportSlots;
         }
     }
 
@@ -160,6 +192,161 @@ internal static unsafe class NativeUiBridge
         fixed (byte* JsonPtr = JsonBytes)
         {
             PublishUiSnapshotFn(HostPtr, SlotPtr, JsonPtr);
+        }
+    }
+
+    internal static bool SetWindowCaptionRegions(
+        string HostId,
+        UiRect? CaptionRect,
+        ReadOnlySpan<UiRect> ExclusionRects)
+    {
+        if (SetWindowCaptionRegionsFn == null || string.IsNullOrWhiteSpace(HostId))
+        {
+            return false;
+        }
+        var HostBytes = Encoding.UTF8.GetBytes(HostId + '\0');
+        NativeUiRectF NativeCaption = default;
+        NativeUiRectF* CaptionPtr = null;
+        if (CaptionRect.HasValue)
+        {
+            var Rect = CaptionRect.Value;
+            NativeCaption = new NativeUiRectF
+            {
+                X = Rect.X,
+                Y = Rect.Y,
+                Width = Rect.Width,
+                Height = Rect.Height,
+            };
+            CaptionPtr = &NativeCaption;
+        }
+
+        if (ExclusionRects.IsEmpty)
+        {
+            fixed (byte* HostPtr = HostBytes)
+            {
+                return SetWindowCaptionRegionsFn(HostPtr, CaptionPtr, null, 0u) != 0;
+            }
+        }
+
+        var NativeExclusions = new NativeUiRectF[ExclusionRects.Length];
+        for (var Index = 0; Index < ExclusionRects.Length; ++Index)
+        {
+            var Exclusion = ExclusionRects[Index];
+            NativeExclusions[Index] = new NativeUiRectF
+            {
+                X = Exclusion.X,
+                Y = Exclusion.Y,
+                Width = Exclusion.Width,
+                Height = Exclusion.Height,
+            };
+        }
+        fixed (byte* HostPtr = HostBytes)
+        fixed (NativeUiRectF* ExclusionsPtr = NativeExclusions)
+        {
+            return SetWindowCaptionRegionsFn(HostPtr, CaptionPtr, ExclusionsPtr, (uint)NativeExclusions.Length) != 0;
+        }
+    }
+
+    internal static void PublishTitleBarCaptionRegions(
+        string HostId,
+        UiWindowTitleBarWidget? TitleBar,
+        float Scale = 1.0f)
+    {
+        if (SetWindowCaptionRegionsFn == null || string.IsNullOrWhiteSpace(HostId))
+        {
+            return;
+        }
+        if (TitleBar is null || !TitleBar.Visible ||
+            TitleBar.ArrangedBounds.Width <= 0.0f || TitleBar.ArrangedBounds.Height <= 0.0f)
+        {
+            SetWindowCaptionRegions(HostId, null, ReadOnlySpan<UiRect>.Empty);
+            return;
+        }
+        var EffectiveScale = Scale > 0.0f && float.IsFinite(Scale) ? Scale : 1.0f;
+        var Bounds = TitleBar.ArrangedBounds;
+        var Caption = new UiRect(
+            Bounds.X * EffectiveScale,
+            Bounds.Y * EffectiveScale,
+            Bounds.Width * EffectiveScale,
+            Bounds.Height * EffectiveScale);
+        var NonCaption = TitleBar.GetNonCaptionRects();
+        if (NonCaption.Count == 0)
+        {
+            SetWindowCaptionRegions(HostId, Caption, ReadOnlySpan<UiRect>.Empty);
+            return;
+        }
+        var Exclusions = new UiRect[NonCaption.Count];
+        for (var Index = 0; Index < NonCaption.Count; ++Index)
+        {
+            var Rect = NonCaption[Index];
+            Exclusions[Index] = new UiRect(
+                Rect.X * EffectiveScale,
+                Rect.Y * EffectiveScale,
+                Rect.Width * EffectiveScale,
+                Rect.Height * EffectiveScale);
+        }
+        SetWindowCaptionRegions(HostId, Caption, Exclusions);
+    }
+
+    internal static bool InvokeWindowCommand(string HostId, NativeWindowCommand Command)
+    {
+        if (InvokeWindowCommandFn == null || string.IsNullOrWhiteSpace(HostId))
+        {
+            return false;
+        }
+        var HostBytes = Encoding.UTF8.GetBytes(HostId + '\0');
+        fixed (byte* HostPtr = HostBytes)
+        {
+            return InvokeWindowCommandFn(HostPtr, (uint)Command) != 0;
+        }
+    }
+
+    internal static bool TryGetWindowClientSize(
+        string HostId,
+        out float Width,
+        out float Height,
+        out bool IsMaximized)
+    {
+        Width = 0.0f;
+        Height = 0.0f;
+        IsMaximized = false;
+        if (GetWindowClientSizeFn == null || string.IsNullOrWhiteSpace(HostId))
+        {
+            return false;
+        }
+        var HostBytes = Encoding.UTF8.GetBytes(HostId + '\0');
+        float OutWidth = 0.0f;
+        float OutHeight = 0.0f;
+        byte OutMaximized = 0;
+        byte Ok;
+        fixed (byte* HostPtr = HostBytes)
+        {
+            Ok = GetWindowClientSizeFn(HostPtr, &OutWidth, &OutHeight, &OutMaximized);
+        }
+        if (Ok == 0)
+        {
+            return false;
+        }
+        Width = OutWidth;
+        Height = OutHeight;
+        IsMaximized = OutMaximized != 0;
+        return true;
+    }
+
+    internal static bool SetViewportSlots(string HostId, string SlotId, string SlotKindsNewlineSeparated)
+    {
+        if (SetUiViewportSlotsFn == null || string.IsNullOrWhiteSpace(HostId) || string.IsNullOrWhiteSpace(SlotId))
+        {
+            return false;
+        }
+        var HostBytes = Encoding.UTF8.GetBytes(HostId + '\0');
+        var SlotBytes = Encoding.UTF8.GetBytes(SlotId + '\0');
+        var KindsBytes = Encoding.UTF8.GetBytes((SlotKindsNewlineSeparated ?? string.Empty) + '\0');
+        fixed (byte* HostPtr = HostBytes)
+        fixed (byte* SlotPtr = SlotBytes)
+        fixed (byte* KindsPtr = KindsBytes)
+        {
+            return SetUiViewportSlotsFn(HostPtr, SlotPtr, KindsPtr) != 0;
         }
     }
 

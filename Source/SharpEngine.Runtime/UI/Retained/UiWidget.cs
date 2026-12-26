@@ -838,6 +838,16 @@ public abstract class UiWidget
         return null;
     }
 
+    internal protected virtual string? DescribeInteractionJson()
+    {
+        return null;
+    }
+
+    internal protected virtual string? ResolveCustomSnapshotId(string HostId)
+    {
+        return null;
+    }
+
     internal virtual bool CanAcceptDropAt(UiDragPayload Payload, float LogicalX, float LogicalY)
     {
         var DropTarget = this as IUiDropTarget;

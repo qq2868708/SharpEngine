@@ -92,6 +92,23 @@ namespace SharpEngine.Interop;
             SetWindowMode;
         public delegate* unmanaged[Cdecl]<uint>
             GetWindowMode;
+        public delegate* unmanaged[Cdecl]<byte*, NativeUiRectF*, NativeUiRectF*, uint, byte>
+            SetWindowCaptionRegions;
+        public delegate* unmanaged[Cdecl]<byte*, uint, byte>
+            InvokeWindowCommand;
+        public delegate* unmanaged[Cdecl]<byte*, float*, float*, byte*, byte>
+            GetWindowClientSize;
+        public delegate* unmanaged[Cdecl]<byte*, byte*, byte*, byte>
+            SetUiViewportSlots;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    internal struct NativeUiRectF
+    {
+        public float X;
+        public float Y;
+        public float Width;
+        public float Height;
     }
 
     [StructLayout(LayoutKind.Sequential)]

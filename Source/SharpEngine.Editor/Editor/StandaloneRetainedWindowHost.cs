@@ -1,3 +1,4 @@
+using SharpEngine.Interop;
 using SharpEngine.UI;
 
 namespace SharpEngine.Editor;
@@ -10,6 +11,9 @@ internal sealed class StandaloneRetainedWindowHost : IDisposable
     private readonly Action? OnAfterInput;
     private readonly float FallbackWidth;
     private readonly float FallbackHeight;
+    private string CurrentTitle = string.Empty;
+    private UiWindowTitleBarWidget? TitleBar;
+    private bool LastIsMaximized;
     private string LastSignature = string.Empty;
     private bool HasSyncedOnce;
     private bool WasVisible;
@@ -113,6 +117,7 @@ internal sealed class StandaloneRetainedWindowHost : IDisposable
         }
 
         var EffectiveTitle = Title ?? string.Empty;
+        CurrentTitle = EffectiveTitle;
         var WasOpen = IsOpen;
         if (Runtime.CreateStandaloneDockWindow(HostId, EffectiveTitle) == 0)
         {
@@ -120,10 +125,14 @@ internal sealed class StandaloneRetainedWindowHost : IDisposable
         }
 
         NativeWindowCreated = true;
-        Runtime.SetStandaloneHostMarkup(
-            HostId,
-            "dockWindowTitle",
-            AssetEditorInstanceUtilities.Escape(EffectiveTitle));
+        var UseNativeWindowShell = NativeUiBridge.HasWindowShellApi;
+        if (!UseNativeWindowShell)
+        {
+            Runtime.SetStandaloneHostMarkup(
+                HostId,
+                "dockWindowTitle",
+                AssetEditorInstanceUtilities.Escape(EffectiveTitle));
+        }
 
         EditorNativeCanvasSlotRegistration? ExistingSlot;
         var AlreadyRegistered = Runtime.NativeCanvases.TryGetSlot(SlotId, out ExistingSlot) &&
@@ -139,7 +148,10 @@ internal sealed class StandaloneRetainedWindowHost : IDisposable
 
         if (!WasOpen)
         {
-            Runtime.SetStandaloneHostMarkup(HostId, "workspace", ViewportMarkup);
+            if (!UseNativeWindowShell)
+            {
+                Runtime.SetStandaloneHostMarkup(HostId, "workspace", ViewportMarkup);
+            }
             HasSeenLiveRect = false;
         }
 
@@ -177,6 +189,7 @@ internal sealed class StandaloneRetainedWindowHost : IDisposable
         var SavedTreeScroll = PreviousTree?.ScrollOffset ?? 0.0f;
 
         RebuildRoot(Host);
+        WrapCurrentRootWithWindowChrome();
         LastSignature = Signature;
         HasSyncedOnce = true;
 
@@ -231,8 +244,9 @@ internal sealed class StandaloneRetainedWindowHost : IDisposable
         Sync(Force: false);
         if (!Runtime.HasLiveUi)
         {
-            Host.Update(0.0f, FallbackWidth, FallbackHeight);
-            ApplyPendingScrollIfNeeded(FallbackWidth, FallbackHeight);
+            var TotalHeight = FallbackHeight + UiWindowTitleBarWidget.DefaultHeight;
+            Host.Update(0.0f, FallbackWidth, TotalHeight);
+            ApplyPendingScrollIfNeeded(FallbackWidth, TotalHeight);
         }
     }
 
@@ -245,22 +259,55 @@ internal sealed class StandaloneRetainedWindowHost : IDisposable
 
         Sync(Force: false);
 
-        UiRect Bounds;
-        var HasRect = Runtime.TryGetNativeElementRect(HostId, ElementId, out Bounds);
-        if (HasRect && Bounds.Width > 1.0f && Bounds.Height > 1.0f)
+        if (NativeUiBridge.HasWindowShellApi)
         {
-            WasVisible = true;
-            HasSeenLiveRect = true;
-            Host.Update(DeltaSeconds, Bounds.Width, Bounds.Height);
-            ApplyPendingScrollIfNeeded(Bounds.Width, Bounds.Height);
-            return;
+            float ClientWidth;
+            float ClientHeight;
+            bool IsMaximized;
+            var HasClientSize = NativeUiBridge.TryGetWindowClientSize(
+                HostId,
+                out ClientWidth,
+                out ClientHeight,
+                out IsMaximized);
+            if (HasClientSize && ClientWidth > 1.0f && ClientHeight > 1.0f)
+            {
+                WasVisible = true;
+                HasSeenLiveRect = true;
+                LastIsMaximized = IsMaximized;
+                if (TitleBar is not null)
+                {
+                    TitleBar.IsMaximized = IsMaximized;
+                }
+                Host.Update(DeltaSeconds, ClientWidth, ClientHeight);
+                ApplyPendingScrollIfNeeded(ClientWidth, ClientHeight);
+                NativeUiBridge.PublishTitleBarCaptionRegions(HostId, TitleBar, Host.EffectiveScale);
+                return;
+            }
+        }
+        else
+        {
+            UiRect Bounds;
+            var HasRect = Runtime.TryGetNativeElementRect(HostId, ElementId, out Bounds);
+            if (HasRect && Bounds.Width > 1.0f && Bounds.Height > 1.0f)
+            {
+                WasVisible = true;
+                HasSeenLiveRect = true;
+                Host.Update(DeltaSeconds, Bounds.Width, Bounds.Height);
+                ApplyPendingScrollIfNeeded(Bounds.Width, Bounds.Height);
+                return;
+            }
         }
 
         if (!Runtime.HasLiveUi || !HasSeenLiveRect)
         {
+            var TotalHeight = FallbackHeight + UiWindowTitleBarWidget.DefaultHeight;
             WasVisible = true;
-            Host.Update(DeltaSeconds, FallbackWidth, FallbackHeight);
-            ApplyPendingScrollIfNeeded(FallbackWidth, FallbackHeight);
+            Host.Update(DeltaSeconds, FallbackWidth, TotalHeight);
+            ApplyPendingScrollIfNeeded(FallbackWidth, TotalHeight);
+            if (NativeUiBridge.HasWindowShellApi)
+            {
+                NativeUiBridge.PublishTitleBarCaptionRegions(HostId, TitleBar, Host.EffectiveScale);
+            }
             return;
         }
 
@@ -278,6 +325,8 @@ internal sealed class StandaloneRetainedWindowHost : IDisposable
         HasSeenLiveRect = false;
         HasPendingScroll = false;
         HasPendingTreeScroll = false;
+        LastIsMaximized = false;
+        TitleBar = null;
 
         Host.ClearNativeSubmission();
         Runtime.NativeCanvases.Unregister(SlotId);
@@ -298,6 +347,93 @@ internal sealed class StandaloneRetainedWindowHost : IDisposable
 
         Disposed = true;
         Close(DestroyNativeWindow: true);
+    }
+
+    private void WrapCurrentRootWithWindowChrome()
+    {
+        var Content = Host.Root;
+        if (Content is null)
+        {
+            TitleBar = null;
+            return;
+        }
+
+        Host.Root = null;
+
+        var NextTitleBar = new UiWindowTitleBarWidget
+        {
+            Title = CurrentTitle,
+            ShowMinimizeButton = true,
+            ShowMaximizeButton = true,
+            ShowCloseButton = true,
+            IsMaximized = LastIsMaximized,
+            Slot = new UiLayoutSlot
+            {
+                Width = UiAxisSize.Fill(),
+                Height = UiAxisSize.Fixed(UiWindowTitleBarWidget.DefaultHeight),
+            },
+        };
+        NextTitleBar.CloseButton.ActionName = "window.close";
+        NextTitleBar.MinimizeRequested += HandleWindowMinimize;
+        NextTitleBar.MaximizeRequested += HandleWindowMaximize;
+        NextTitleBar.CloseRequested += HandleWindowClose;
+
+        Content.Slot = Content.Slot with
+        {
+            Width = UiAxisSize.Fill(),
+            Height = UiAxisSize.Fill(),
+        };
+
+        var WorkspacePanel = new PanelWidget
+        {
+            Id = "workspace",
+            Slot = new UiLayoutSlot
+            {
+                Width = UiAxisSize.Fill(),
+                Height = UiAxisSize.Fill(),
+                ClipContent = true,
+            },
+            LocalStyle = new UiLocalStyleOverrides
+            {
+                BackgroundColor = UiColor.Transparent,
+                BorderColor = UiColor.Transparent,
+                Padding = UiThickness.Zero,
+                BorderThickness = 0.0f,
+                CornerRadius = 0.0f,
+            },
+        };
+        WorkspacePanel.AddChild(Content);
+
+        var WindowRoot = new VerticalStackWidget
+        {
+            Id = "window-root",
+            Gap = 0.0f,
+            Slot = new UiLayoutSlot
+            {
+                Width = UiAxisSize.Fill(),
+                Height = UiAxisSize.Fill(),
+            },
+        };
+        WindowRoot.AddChild(NextTitleBar);
+        WindowRoot.AddChild(WorkspacePanel);
+
+        TitleBar = NextTitleBar;
+        Host.Root = WindowRoot;
+    }
+
+    private void HandleWindowMinimize()
+    {
+        NativeUiBridge.InvokeWindowCommand(HostId, NativeWindowCommand.Minimize);
+    }
+
+    private void HandleWindowMaximize()
+    {
+        NativeUiBridge.InvokeWindowCommand(HostId, NativeWindowCommand.MaximizeOrRestore);
+    }
+
+    private void HandleWindowClose()
+    {
+        NativeUiBridge.InvokeWindowCommand(HostId, NativeWindowCommand.Close);
     }
 
     private void HandleAfterInputFlush()

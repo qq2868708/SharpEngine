@@ -746,6 +746,82 @@ namespace
         return false;
     }
 
+    size_t FindMatchingJsonDelimiter(std::string_view Json, size_t OpenPos, char OpenChar, char CloseChar)
+    {
+        if (OpenPos >= Json.size() || Json[OpenPos] != OpenChar)
+        {
+            return std::string_view::npos;
+        }
+        int Depth = 0;
+        bool InString = false;
+        bool Escaped = false;
+        for (size_t Index = OpenPos; Index < Json.size(); ++Index)
+        {
+            const char Ch = Json[Index];
+            if (InString)
+            {
+                if (Escaped)
+                {
+                    Escaped = false;
+                }
+                else if (Ch == '\\')
+                {
+                    Escaped = true;
+                }
+                else if (Ch == '"')
+                {
+                    InString = false;
+                }
+                continue;
+            }
+            if (Ch == '"')
+            {
+                InString = true;
+            }
+            else if (Ch == OpenChar)
+            {
+                ++Depth;
+            }
+            else if (Ch == CloseChar)
+            {
+                --Depth;
+                if (Depth == 0)
+                {
+                    return Index;
+                }
+            }
+        }
+        return std::string_view::npos;
+    }
+
+    bool ExtractJsonObjectField(std::string_view Json, std::string_view Key, std::string& Out)
+    {
+        Out.clear();
+        const std::string Pattern = "\"" + std::string(Key) + "\":";
+        const size_t Pos = Json.find(Pattern);
+        if (Pos == std::string_view::npos)
+        {
+            return false;
+        }
+        size_t Cursor = Pos + Pattern.size();
+        while (Cursor < Json.size() &&
+               (Json[Cursor] == ' ' || Json[Cursor] == '\t' || Json[Cursor] == '\r' || Json[Cursor] == '\n'))
+        {
+            ++Cursor;
+        }
+        if (Cursor >= Json.size() || Json[Cursor] != '{')
+        {
+            return false;
+        }
+        const size_t ClosePos = FindMatchingJsonDelimiter(Json, Cursor, '{', '}');
+        if (ClosePos == std::string_view::npos)
+        {
+            return false;
+        }
+        Out.assign(Json.substr(Cursor, ClosePos - Cursor + 1));
+        return true;
+    }
+
     std::string OffsetRectField(std::string_view Input, std::string_view FieldPrefix, float OffsetX, float OffsetY)
     {
         if (std::abs(OffsetX) < 0.001f && std::abs(OffsetY) < 0.001f)
@@ -853,11 +929,22 @@ bool ParseAndOffsetNativeUiSnapshot(
             ExtractJsonStringField(Header, "focusedElementId", Out.FocusedElementId);
             ExtractJsonStringField(Header, "hoveredElementId", Out.HoveredElementId);
             ExtractJsonStringField(Header, "captureElementId", Out.CaptureElementId);
-            const size_t ArrayStart = ElementsPos + 12;
-            const size_t ArrayEnd = RawSnapshotUtf8.rfind(']');
-            if (ArrayEnd != std::string_view::npos && ArrayEnd > ArrayStart)
+            const size_t ArrayOpen = ElementsPos + 11;
+            const size_t ArrayStart = ArrayOpen + 1;
+            const size_t ArrayEnd = FindMatchingJsonDelimiter(RawSnapshotUtf8, ArrayOpen, '[', ']');
+            if (ArrayEnd != std::string_view::npos && ArrayEnd >= ArrayStart)
             {
                 ElementsView = RawSnapshotUtf8.substr(ArrayStart, ArrayEnd - ArrayStart);
+                if (!ExtractJsonObjectField(Header, "interaction", Out.InteractionJson) &&
+                    ArrayEnd + 1 < RawSnapshotUtf8.size())
+                {
+                    const std::string_view Tail = RawSnapshotUtf8.substr(ArrayEnd + 1);
+                    ExtractJsonObjectField(Tail, "interaction", Out.InteractionJson);
+                }
+            }
+            else
+            {
+                ExtractJsonObjectField(Header, "interaction", Out.InteractionJson);
             }
         }
     }

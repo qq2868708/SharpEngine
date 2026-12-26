@@ -488,15 +488,18 @@ finally
     LiveTemporary.Delete(true);
 }
 
-// ManagedHostApi v27 ABI size & field-offset checks.
+// ManagedHostApi v27/v29 ABI size & field-offset checks.
 Check(NativeInputWindowAbi.MinimumApiVersion == 27,
     "Native input/window bridge must require ManagedHostApi v27");
 Check(Marshal.SizeOf<NativeGamepadState>() == 40 &&
     NativeInputWindowAbi.GamepadStateSize == 40,
     "NativeGamepadState ABI must be exactly 40 bytes");
-Check(Unsafe.SizeOf<NativeEngineApiTable>() == 464 &&
-    NativeInputWindowAbi.HostApiTableSize == 464,
-    "ManagedHostApi v27 ABI must be exactly 464 bytes");
+Check(Marshal.SizeOf<NativeUiRectF>() == 16 &&
+    NativeInputWindowAbi.UiRectSize == 16,
+    "NativeUiRectF ABI must be exactly 16 bytes");
+Check(Unsafe.SizeOf<NativeEngineApiTable>() == 496 &&
+    NativeInputWindowAbi.HostApiTableSize == 496,
+    "ManagedHostApi v29 ABI must be exactly 496 bytes");
 Check(NativeInputWindowAbi.GetGamepadStateOffset == 416 &&
     NativeInputWindowAbi.SetGamepadVibrationOffset == 424 &&
     NativeInputWindowAbi.SetCursorModeOffset == 432 &&
@@ -504,6 +507,11 @@ Check(NativeInputWindowAbi.GetGamepadStateOffset == 416 &&
     NativeInputWindowAbi.SetWindowModeOffset == 448 &&
     NativeInputWindowAbi.GetWindowModeOffset == 456,
     "ManagedHostApi v27 function pointer offsets must match native ABI 416..456");
+Check(NativeInputWindowAbi.SetWindowCaptionRegionsOffset == 464 &&
+    NativeInputWindowAbi.InvokeWindowCommandOffset == 472 &&
+    NativeInputWindowAbi.GetWindowClientSizeOffset == 480 &&
+    NativeInputWindowAbi.SetUiViewportSlotsOffset == 488,
+    "ManagedHostApi v29 function pointer offsets must match native ABI 464..488");
 
 // Headless / Server safety with null native API pointer.
 var HeadlessBridge = new NativeInputWindowBridge(nint.Zero);

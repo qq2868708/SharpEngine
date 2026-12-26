@@ -107,6 +107,58 @@ public sealed unsafe class UiCanvasDrawList
         }
     }
 
+    public IReadOnlyList<string> EmittedViewportSlots
+    {
+        get
+        {
+            return ViewportSlots;
+        }
+    }
+
+    public bool HasVertexColor(UiColor Color, int Tolerance = 0)
+    {
+        UiColorUtilities.ToPremultipliedBytes(Color, out var TargetR, out var TargetG, out var TargetB, out var TargetA);
+        var ClampedTolerance = Math.Max(0, Tolerance);
+        for (var I = 0; I < Vertices.Count; I++)
+        {
+            var Vertex = Vertices[I];
+            if (Math.Abs(Vertex.R - TargetR) <= ClampedTolerance &&
+                Math.Abs(Vertex.G - TargetG) <= ClampedTolerance &&
+                Math.Abs(Vertex.B - TargetB) <= ClampedTolerance &&
+                Math.Abs(Vertex.A - TargetA) <= ClampedTolerance)
+            {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    public bool TryGetViewportSlotBounds(string SlotKind, out UiRect Bounds)
+    {
+        Bounds = default;
+        if (string.IsNullOrEmpty(SlotKind))
+        {
+            return false;
+        }
+        for (var I = 0; I < Commands.Count; I++)
+        {
+            var Command = Commands[I];
+            var SlotIndex = Command.ViewportSlotIndex;
+            if (SlotIndex >= 0 &&
+                SlotIndex < ViewportSlots.Count &&
+                string.Equals(ViewportSlots[SlotIndex], SlotKind, StringComparison.Ordinal))
+            {
+                Bounds = new UiRect(
+                    Command.ScissorX,
+                    Command.ScissorY,
+                    Command.ScissorWidth,
+                    Command.ScissorHeight);
+                return true;
+            }
+        }
+        return false;
+    }
+
     public void PushClip(UiRect ClipRect)
     {
         var Physical = TransformRect(ClipRect);
@@ -928,6 +980,10 @@ public sealed unsafe class UiCanvasDrawList
         {
             return false;
         }
+        NativeUiBridge.SetViewportSlots(
+            HostId,
+            SlotId,
+            ViewportSlots.Count > 0 ? string.Join('\n', ViewportSlots) : string.Empty);
         var VertexSpan = CollectionsMarshal.AsSpan(Vertices);
         var IndexSpan = CollectionsMarshal.AsSpan(Indices);
         var CommandSpan = CollectionsMarshal.AsSpan(Commands);
