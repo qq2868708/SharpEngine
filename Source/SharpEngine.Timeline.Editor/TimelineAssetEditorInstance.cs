@@ -1,5 +1,4 @@
 using System.Globalization;
-using System.Net;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
@@ -8,25 +7,29 @@ using SharpEngine.Assets;
 using SharpEngine.Editor;
 using SharpEngine.Editor.Layout;
 using SharpEngine.Playables;
+using SharpEngine.UI;
 
 namespace SharpEngine.Timeline;
 
 internal sealed class TimelineAssetEditorInstance : IAssetEditorInstance
 {
-    private float TimelineWidth = 1200;
-    private float TimelineHeight = 320;
+    private float TimelineWidth = 1200.0f;
+    private float TimelineHeight = 320.0f;
     private readonly EditorAssetOpenContext Context;
     private readonly TimelineAssetToolDocument Tool;
     private readonly AssetRegistry Assets;
     private readonly List<SkeletalMeshAsset> CompatibleMeshes = [];
+    private readonly AssetPreviewWorld PreviewWorld;
+    private readonly WorldPreview Preview;
+    private readonly AssetEditorRetainedPaneSet RetainedPanes;
+    private readonly TimelineRetainedPanel TimelinePanel;
     private SkeletalAnimationAsset? PreviewAnimation;
     private SkeletalMeshAsset? PreviewMesh;
     private string? DefaultPreviewMeshId;
     private bool PreviewMeshOverridden;
     private TimelineClip? PreviewClip;
-    private readonly AssetPreviewWorld PreviewWorld;
-    private readonly WorldPreview Preview;
     private TimelineView? SubscribedView;
+    private ulong LastSyncedViewRevision;
 
     private bool IsPlaying
     {
@@ -50,32 +53,105 @@ internal sealed class TimelineAssetEditorInstance : IAssetEditorInstance
         PreviewClip = Tool.Authoring?.Document.Tracks.FirstOrDefault(Track =>
             Track.Type.Equals("skeletal-animation", StringComparison.OrdinalIgnoreCase))?
             .Clips.FirstOrDefault();
+
+        TimelinePanel = new TimelineRetainedPanel(
+            () => Tool.View,
+            Context.SetStatus,
+            HandleTimelineInteractiveMutation);
+
+        RetainedPanes = new AssetEditorRetainedPaneSet(Context, "timeline-editor", HandleAfterRetainedInput);
+        RetainedPanes.RegisterPane("preview", BuildPreviewFallbackSignature, RebuildPreviewFallbackPane, 640.0f, 360.0f);
+        RetainedPanes.RegisterPane("timeline", TimelinePanel.BuildSignature, RebuildTimelinePane, 920.0f, 260.0f);
+        RetainedPanes.RegisterPane("details", BuildDetailsSignature, RebuildDetailsPane, 340.0f, 540.0f);
+
         ResolveCompatibleMeshes();
         SubscribeTimeline();
         UpdatePreviewPose();
+        RetainedPanes.SyncAll(Force: true);
     }
 
-    public AssetDescriptor Asset => Tool.Asset;
-    public string EditorId => "timeline-editor";
-    public string Title => Tool.Asset.Name;
-    public string PrimaryPaneId => "preview";
-    public bool IsDirty => Tool.IsDirty;
-    public bool IsReadOnly => !Tool.Writable;
-    public IReadOnlyList<AssetEditorPaneDefinition> Panes { get; } =
+    internal UiHost? GetPaneUiHost(string PaneId)
+    {
+        return RetainedPanes.GetHost(PaneId);
+    }
+
+    public AssetDescriptor Asset
+    {
+        get
+        {
+            return Tool.Asset;
+        }
+    }
+
+    public string EditorId
+    {
+        get
+        {
+            return "timeline-editor";
+        }
+    }
+
+    public string Title
+    {
+        get
+        {
+            return Tool.Asset.Name;
+        }
+    }
+
+    public string PrimaryPaneId
+    {
+        get
+        {
+            return "preview";
+        }
+    }
+
+    public bool IsDirty
+    {
+        get
+        {
+            return Tool.IsDirty;
+        }
+    }
+
+    public bool IsReadOnly
+    {
+        get
+        {
+            return !Tool.Writable;
+        }
+    }
+
+    public IReadOnlyList<AssetEditorPaneDefinition> Panes
+    {
+        get;
+    } =
     [
         new("preview", "Preview", false),
         new("timeline", "Timeline"),
         new("details", "Details"),
     ];
-    public IReadOnlyList<AssetEditorCommandDefinition> Commands { get; } =
+
+    public IReadOnlyList<AssetEditorCommandDefinition> Commands
+    {
+        get;
+    } =
     [
         new("add-notify", "Add Notify", "Edit", 100, "add", true),
         new("undo", "Undo", "Edit", 200, "reset", true),
         new("redo", "Redo", "Edit", 210, "reset", true),
     ];
 
-    private TimelineAuthoringSession Authoring => Tool.Authoring ??
-        throw new InvalidOperationException("This asset does not have a Timeline document");
+    private TimelineAuthoringSession Authoring
+    {
+        get
+        {
+            return Tool.Authoring ??
+                throw new InvalidOperationException("This asset does not have a Timeline document");
+        }
+    }
+
     private TimelineView View
     {
         get
@@ -88,8 +164,22 @@ internal sealed class TimelineAssetEditorInstance : IAssetEditorInstance
             SubscribeTimeline();
         }
     }
-    private TimelineDocument Document => Authoring.Document;
-    private bool HasTimeline => Tool.Authoring is not null;
+
+    private TimelineDocument Document
+    {
+        get
+        {
+            return Authoring.Document;
+        }
+    }
+
+    private bool HasTimeline
+    {
+        get
+        {
+            return Tool.Authoring is not null;
+        }
+    }
 
     public EditorLayoutDocument CreateDefaultLayout()
     {
@@ -146,6 +236,7 @@ internal sealed class TimelineAssetEditorInstance : IAssetEditorInstance
                 break;
             case "pause":
                 View.Pause();
+                TimelinePanel.InvalidateCanvas();
                 Context.SetStatus("Timeline preview paused");
                 break;
             case "stop":
@@ -172,6 +263,7 @@ internal sealed class TimelineAssetEditorInstance : IAssetEditorInstance
         if (Action.StartsWith(SelectPrefix, StringComparison.Ordinal) && HasTimeline)
         {
             View.SelectClip(Action[SelectPrefix.Length..]);
+            TimelinePanel.InvalidateCanvas();
             return true;
         }
 
@@ -181,6 +273,7 @@ internal sealed class TimelineAssetEditorInstance : IAssetEditorInstance
         }
         if (HasTimeline && View.TryHandleAction(Action))
         {
+            TimelinePanel.InvalidateCanvas();
             return true;
         }
 
@@ -205,8 +298,8 @@ internal sealed class TimelineAssetEditorInstance : IAssetEditorInstance
         return PaneId switch
         {
             "preview" => BuildPreviewMarkup(),
-            "timeline" => BuildTimelineMarkup(),
-            "details" => BuildDetailsMarkup(),
+            "timeline" => RetainedPanes.BuildViewportMarkup("timeline"),
+            "details" => RetainedPanes.BuildViewportMarkup("details"),
             _ => string.Empty,
         };
     }
@@ -217,6 +310,8 @@ internal sealed class TimelineAssetEditorInstance : IAssetEditorInstance
         SharpEngine.World.SceneRenderer.InvalidateAssets(Assets);
         SubscribeTimeline();
         UpdatePreviewPose();
+        RetainedPanes.SyncAll();
+        TimelinePanel.InvalidateCanvas();
     }
 
     public void Update(float DeltaSeconds)
@@ -225,18 +320,20 @@ internal sealed class TimelineAssetEditorInstance : IAssetEditorInstance
         if (HasTimeline && float.IsFinite(DeltaSeconds) && DeltaSeconds >= 0)
         {
             View.Update(DeltaSeconds);
+            if (View.StateRevision != LastSyncedViewRevision)
+            {
+                LastSyncedViewRevision = View.StateRevision;
+                TimelinePanel.InvalidateCanvas();
+            }
         }
-        var Found = Context.TryGetElementRect("timelineViewHost", out var Bounds);
-        if (Found && Bounds.Width > 0 && Bounds.Height > 0)
-        {
-            TimelineWidth = Math.Max(TimelineView.DefaultHeaderWidth + 1, Bounds.Width);
-            TimelineHeight = Bounds.Height;
-        }
+        RetainedPanes.UpdateAll(DeltaSeconds);
+        TimelinePanel.SyncMetrics(out TimelineWidth, out TimelineHeight);
         SubmitPreviewFrame();
     }
 
     public JsonObject Describe()
     {
+        TimelinePanel.SyncMetrics(out TimelineWidth, out TimelineHeight);
         var State = Tool.Describe();
         State["schemaVersion"] = 2;
         State["editorRootId"] = Context.EditorRootId;
@@ -269,62 +366,232 @@ internal sealed class TimelineAssetEditorInstance : IAssetEditorInstance
         {
             SubscribedView.Pause();
             SubscribedView.TimeChanged -= OnTimelineTimeChanged;
+            SubscribedView.PlaybackChanged -= OnTimelinePlaybackChanged;
             SubscribedView = null;
         }
+        RetainedPanes.Dispose();
     }
 
     private string BuildPreviewMarkup()
     {
         if (PreviewAnimation is null || PreviewClip is null)
         {
-            return "<div class=\"timeline-empty\">No skeletal animation clip is available for preview</div>";
+            return RetainedPanes.BuildViewportMarkup("preview");
         }
 
         return Preview.Viewport.BuildMarkup(PreviewAnimation.Name);
     }
 
-    private string BuildTimelineMarkup()
+    private void HandleAfterRetainedInput()
     {
-        if (!HasTimeline)
-        {
-            return "<div class=\"timeline-empty\">No Timeline document</div>";
-        }
-
-        var Selected = Document.Tracks.SelectMany(Track => Track.Clips)
-            .FirstOrDefault(Clip => Clip.ClipId == View.State.SelectedClipId);
-        return "<div class=\"timeline-pane asset-timeline-pane\"><div id=\"timelineViewHost\" class=\"timeline-view-host\">" +
-            View.BuildMarkup(TimelineWidth, TimelineHeight) +
-            "</div><div class=\"timeline-notify-inspector\"><span class=\"timeline-inspector-label\">NOTIFY</span><span>" +
-            WebUtility.HtmlEncode(Selected is null ? "Select a clip or add a notify" :
-                $"{Selected.PlayableId} · {FormatTime(Selected.Start)}") +
-            "</span></div></div>";
+        RetainedPanes.SyncAll();
     }
 
-    private string BuildDetailsMarkup()
+    private void HandleTimelineInteractiveMutation()
     {
+        UpdatePreviewPose();
+        RetainedPanes.SyncPane("details");
+    }
+
+    private string BuildPreviewFallbackSignature()
+    {
+        return (PreviewAnimation is null || PreviewClip is null) ? "empty" : "active";
+    }
+
+    private void RebuildPreviewFallbackPane(UiHost Host)
+    {
+        var Container = new PanelWidget
+        {
+            Id = "timelinePreviewEmpty",
+            Slot = new UiLayoutSlot
+            {
+                Width = UiAxisSize.Fill(),
+                Height = UiAxisSize.Fill(),
+            },
+            LocalStyle = new UiLocalStyleOverrides
+            {
+                BackgroundColor = AssetEditorRetainedUi.RecessedWellColor,
+                Padding = UiThickness.All(16.0f),
+            },
+        };
+        Container.AddChild(new TextWidget
+        {
+            Text = "No skeletal animation clip is available for preview",
+            HitTestVisible = false,
+            Slot = new UiLayoutSlot
+            {
+                Width = UiAxisSize.Fill(),
+                Height = UiAxisSize.Fill(),
+            },
+            LocalStyle = new UiLocalStyleOverrides
+            {
+                FontSize = 12.0f,
+                TextColor = AssetEditorRetainedUi.TextMutedColor,
+                TextAlignment = UiTextAlignment.Center,
+                VerticalAlignment = UiVerticalAlignment.Center,
+            },
+        });
+        Host.Root = Container;
+    }
+
+    private void RebuildTimelinePane(UiHost Host)
+    {
+        Host.Root = TimelinePanel.BuildRoot();
+    }
+
+    private string BuildDetailsSignature()
+    {
+        var Revision = HasTimeline ? Authoring.DocumentRevision : 0UL;
+        var Builder = new StringBuilder(128);
+        Builder.Append(Revision.ToString(CultureInfo.InvariantCulture))
+            .Append('|')
+            .Append(IsReadOnly ? '1' : '0')
+            .Append('|')
+            .Append(IsDirty ? '1' : '0')
+            .Append('|')
+            .Append(PreviewMesh?.AssetId ?? string.Empty)
+            .Append('|')
+            .Append(DefaultPreviewMeshId ?? string.Empty)
+            .Append('|')
+            .Append(PreviewMeshOverridden ? '1' : '0')
+            .Append('|')
+            .Append(CompatibleMeshes.Count.ToString(CultureInfo.InvariantCulture));
+        return Builder.ToString();
+    }
+
+    private void RebuildDetailsPane(UiHost Host)
+    {
+        var (Scroll, Content) = AssetEditorRetainedUi.CreateScrollRoot("timelineDetailsScroll");
+
+        // Preview Mesh Picker card
+        var MeshBadge = CompatibleMeshes.Count > 0
+            ? $"{CompatibleMeshes.Count} compatible"
+            : null;
+        var (MeshCard, MeshBody) = AssetEditorRetainedUi.CreateSectionCard("Preview Mesh", MeshBadge);
+        if (CompatibleMeshes.Count == 0)
+        {
+            MeshBody.AddChild(new TextWidget
+            {
+                Text = "No compatible meshes",
+                HitTestVisible = false,
+                Slot = new UiLayoutSlot
+                {
+                    Width = UiAxisSize.Fill(),
+                    Height = UiAxisSize.Auto,
+                },
+                LocalStyle = new UiLocalStyleOverrides
+                {
+                    FontSize = 11.5f,
+                    TextColor = AssetEditorRetainedUi.TextMutedColor,
+                },
+            });
+        }
+        else
+        {
+            var DefaultSelected = !PreviewMeshOverridden &&
+                string.Equals(PreviewMesh?.AssetId, DefaultPreviewMeshId, StringComparison.OrdinalIgnoreCase);
+            var DefaultButton = AssetEditorRetainedUi.CreateButton(
+                "timelinePreviewDefault",
+                "Skeleton Default",
+                HandleSelectDefaultPreviewMesh,
+                Enabled: true,
+                Selected: DefaultSelected,
+                ActionName: "editor.timeline-preview-default",
+                Height: 24.0f);
+            DefaultButton.Slot = new UiLayoutSlot
+            {
+                Width = UiAxisSize.Fill(),
+                Height = UiAxisSize.Fixed(24.0f),
+            };
+            MeshBody.AddChild(DefaultButton);
+
+            for (var Index = 0; Index < CompatibleMeshes.Count; Index++)
+            {
+                var Mesh = CompatibleMeshes[Index];
+                var MeshId = Mesh.AssetId;
+                var IsSelected = string.Equals(PreviewMesh?.AssetId, MeshId, StringComparison.OrdinalIgnoreCase);
+                var MeshButton = AssetEditorRetainedUi.CreateButton(
+                    null,
+                    Mesh.Name,
+                    () =>
+                    {
+                        SetPreviewMesh(MeshId);
+                    },
+                    Enabled: true,
+                    Selected: IsSelected,
+                    ActionName: "editor.timeline-preview-mesh:" + Uri.EscapeDataString(MeshId),
+                    Height: 24.0f);
+                MeshButton.Slot = new UiLayoutSlot
+                {
+                    Width = UiAxisSize.Fill(),
+                    Height = UiAxisSize.Fixed(24.0f),
+                };
+                MeshBody.AddChild(MeshButton);
+            }
+        }
+        Content.AddChild(MeshCard);
+
+        // Structured Timeline Metadata card
+        var StatusBadge = IsReadOnly ? "Read-Only" : (IsDirty ? "Modified" : "Saved");
+        var (SummaryCard, SummaryBody) = AssetEditorRetainedUi.CreateSectionCard("Timeline", StatusBadge);
+        SummaryBody.AddChild(AssetEditorRetainedUi.CreateReadOnlyFieldRow("Asset ID", Asset.Id));
+        SummaryBody.AddChild(AssetEditorRetainedUi.CreateReadOnlyFieldRow(
+            "Timeline ID",
+            HasTimeline ? Document.TimelineId : "(none)"));
+        SummaryBody.AddChild(AssetEditorRetainedUi.CreateReadOnlyFieldRow(
+            "Duration",
+            HasTimeline ? FormatTime(Document.Duration) : "00:00.000"));
+        SummaryBody.AddChild(AssetEditorRetainedUi.CreateReadOnlyFieldRow(
+            "Frame Rate",
+            HasTimeline ? $"{Number(Document.FrameRate)} fps" : "-"));
+        var TrackCount = HasTimeline ? Document.Tracks.Count : 0;
+        var ClipCount = HasTimeline ? Document.Tracks.Sum(Track => Track.Clips.Count) : 0;
+        SummaryBody.AddChild(AssetEditorRetainedUi.CreateReadOnlyFieldRow(
+            "Tracks",
+            TrackCount.ToString(CultureInfo.InvariantCulture)));
+        SummaryBody.AddChild(AssetEditorRetainedUi.CreateReadOnlyFieldRow(
+            "Clips",
+            ClipCount.ToString(CultureInfo.InvariantCulture)));
+        SummaryBody.AddChild(AssetEditorRetainedUi.CreateReadOnlyFieldRow(
+            "Bones",
+            (PreviewAnimation?.Bones.Count ?? 0).ToString(CultureInfo.InvariantCulture)));
+        Content.AddChild(SummaryCard);
+
+        // Source JSON card
         var Json = Tool.Describe().ToJsonString(new JsonSerializerOptions
         {
             WriteIndented = true,
         });
-        var Markup = new StringBuilder(
-            "<div class=\"asset-details-pane\"><div class=\"asset-preview-mesh-picker\"><strong>Preview Mesh</strong>");
-        if (CompatibleMeshes.Count == 0)
+        var (SourceCard, SourceBody) = AssetEditorRetainedUi.CreateSectionCard("Source", "JSON");
+        var SourceFrame = new PanelWidget
         {
-            Markup.Append("<span>No compatible meshes</span>");
-        }
-        else
-        {
-            Markup.Append("<button data-action=\"editor.timeline-preview-default\">Skeleton Default</button>");
-            foreach (var Mesh in CompatibleMeshes)
+            Slot = new UiLayoutSlot
             {
-                Markup.Append("<button data-action=\"editor.timeline-preview-mesh:")
-                    .Append(Uri.EscapeDataString(Mesh.AssetId)).Append("\">")
-                    .Append(WebUtility.HtmlEncode(Mesh.Name)).Append("</button>");
-            }
-        }
-        Markup.Append("</div><pre class=\"timeline-details\">")
-            .Append(WebUtility.HtmlEncode(Json)).Append("</pre></div>");
-        return Markup.ToString();
+                Width = UiAxisSize.Fill(),
+                Height = UiAxisSize.Fixed(260.0f),
+                ClipContent = true,
+            },
+            LocalStyle = new UiLocalStyleOverrides
+            {
+                BackgroundColor = AssetEditorRetainedUi.RecessedWellColor,
+                BorderColor = AssetEditorRetainedUi.BorderColor,
+                BorderThickness = 1.0f,
+                CornerRadius = 3.0f,
+            },
+        };
+        var SourceView = AssetEditorRetainedUi.BuildSourceViewRoot(Json);
+        SourceView.Id = "timelineDetailsSource";
+        SourceFrame.AddChild(SourceView);
+        SourceBody.AddChild(SourceFrame);
+        Content.AddChild(SourceCard);
+
+        Host.Root = Scroll;
+    }
+
+    private void HandleSelectDefaultPreviewMesh()
+    {
+        PreviewMeshOverridden = false;
+        SetPreviewMesh(DefaultPreviewMeshId);
     }
 
     private void ResolveCompatibleMeshes()
@@ -339,8 +606,8 @@ internal sealed class TimelineAssetEditorInstance : IAssetEditorInstance
 
         var Skeleton = SkeletonContent.Load(Assets, PreviewAnimation.SkeletonId);
         DefaultPreviewMeshId = Skeleton.PreviewMeshId;
-        foreach (var Descriptor in Assets.Assets.Where(Asset =>
-            Asset.Type.Equals("SkeletalMesh", StringComparison.OrdinalIgnoreCase)))
+        foreach (var Descriptor in Assets.Assets.Where(Candidate =>
+            Candidate.Type.Equals("SkeletalMesh", StringComparison.OrdinalIgnoreCase)))
         {
             try
             {
@@ -364,6 +631,7 @@ internal sealed class TimelineAssetEditorInstance : IAssetEditorInstance
         {
             PreviewMesh = null;
             PreviewWorld.SetMesh(null, "engine.skeletal-mesh");
+            RetainedPanes.SyncPane("details");
             return;
         }
 
@@ -383,6 +651,7 @@ internal sealed class TimelineAssetEditorInstance : IAssetEditorInstance
         PreviewMeshOverridden = !AssetId.Equals(DefaultPreviewMeshId,
             StringComparison.OrdinalIgnoreCase);
         Context.SetStatus($"Preview mesh · {Mesh.Name}");
+        RetainedPanes.SyncPane("details");
     }
 
     private void SubmitPreviewFrame()
@@ -399,11 +668,14 @@ internal sealed class TimelineAssetEditorInstance : IAssetEditorInstance
         if (SubscribedView is not null)
         {
             SubscribedView.TimeChanged -= OnTimelineTimeChanged;
+            SubscribedView.PlaybackChanged -= OnTimelinePlaybackChanged;
         }
         SubscribedView = Tool.View;
+        LastSyncedViewRevision = SubscribedView?.StateRevision ?? 0UL;
         if (SubscribedView is not null)
         {
             SubscribedView.TimeChanged += OnTimelineTimeChanged;
+            SubscribedView.PlaybackChanged += OnTimelinePlaybackChanged;
         }
     }
 
@@ -411,6 +683,12 @@ internal sealed class TimelineAssetEditorInstance : IAssetEditorInstance
     {
         // Animation preview only samples the pose. Notify execution belongs to subscribing plugin editors.
         UpdatePreviewPose();
+        TimelinePanel.InvalidateCanvas();
+    }
+
+    private void OnTimelinePlaybackChanged(TimelinePlaybackChangedEvent Event)
+    {
+        TimelinePanel.InvalidateCanvas();
     }
 
     private void UpdatePreviewPose()
@@ -428,18 +706,21 @@ internal sealed class TimelineAssetEditorInstance : IAssetEditorInstance
     private void StartPlayback()
     {
         View.Play();
+        TimelinePanel.InvalidateCanvas();
         Context.SetStatus("Timeline preview playing");
     }
 
     private void StopPlayback()
     {
         View.Stop();
+        TimelinePanel.InvalidateCanvas();
         Context.SetStatus("Timeline preview stopped");
     }
 
     private void Seek(double Time)
     {
         View.Seek(Time);
+        TimelinePanel.InvalidateCanvas();
         Context.SetStatus($"Timeline cursor · {FormatTime(View.State.CurrentTime)}");
     }
 
@@ -454,6 +735,8 @@ internal sealed class TimelineAssetEditorInstance : IAssetEditorInstance
         PreviewAnimation = Tool.Animation;
         SubscribeTimeline();
         UpdatePreviewPose();
+        RetainedPanes.SyncAll();
+        TimelinePanel.InvalidateCanvas();
     }
 
     private void Undo()
@@ -463,6 +746,8 @@ internal sealed class TimelineAssetEditorInstance : IAssetEditorInstance
             PreviewAnimation = Tool.Animation;
             View = new TimelineView(Document, View.State);
             UpdatePreviewPose();
+            RetainedPanes.SyncAll();
+            TimelinePanel.InvalidateCanvas();
         }
     }
 
@@ -473,11 +758,14 @@ internal sealed class TimelineAssetEditorInstance : IAssetEditorInstance
             PreviewAnimation = Tool.Animation;
             View = new TimelineView(Document, View.State);
             UpdatePreviewPose();
+            RetainedPanes.SyncAll();
+            TimelinePanel.InvalidateCanvas();
         }
     }
 
-    private static DockNodeState Tabs(string NodeId, string GroupId, string PaneId) =>
-        new()
+    private static DockNodeState Tabs(string NodeId, string GroupId, string PaneId)
+    {
+        return new DockNodeState
         {
             NodeId = NodeId,
             Kind = DockNodeKind.Tabs,
@@ -485,12 +773,21 @@ internal sealed class TimelineAssetEditorInstance : IAssetEditorInstance
             {
                 GroupId = GroupId,
                 ActivePaneId = PaneId,
-                Panes = [new DockPaneState { PaneId = PaneId }],
+                Panes =
+                [
+                    new DockPaneState
+                    {
+                        PaneId = PaneId,
+                    },
+                ],
             },
         };
+    }
 
-    private static string Number(double Value) => Value.ToString("0.###",
-        CultureInfo.InvariantCulture);
+    private static string Number(double Value)
+    {
+        return Value.ToString("0.###", CultureInfo.InvariantCulture);
+    }
 
     private static string FormatTime(double Seconds)
     {

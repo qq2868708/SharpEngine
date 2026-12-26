@@ -1,5 +1,4 @@
 using System.Globalization;
-using System.Text;
 using System.Text.Json.Nodes;
 using SharpEngine.Assets;
 using SharpEngine.Editor;
@@ -12,6 +11,12 @@ internal sealed partial class AnimationStateMachineEditorExtension
 {
     private sealed partial class EditorInstance
     {
+        private static readonly UiColor BlendTrackBackgroundColor = new(41, 52, 66, 255);
+        private static readonly UiColor BlendFillTealColor = new(108, 199, 175, 255);
+        private static readonly UiColor PreviewErrorBgColor = new(72, 32, 38, 255);
+        private static readonly UiColor PreviewErrorBorderColor = new(186, 74, 86, 255);
+        private static readonly UiColor PreviewErrorTextColor = new(255, 214, 219, 255);
+
         private AssetRegistry PreviewAssets = null!;
         private AssetPreviewWorld PreviewWorld = null!;
         private Viewport3D PreviewViewport = null!;
@@ -23,23 +28,14 @@ internal sealed partial class AnimationStateMachineEditorExtension
         private ulong PreviewRevision = 1;
         private string PreviewDiagnostic = string.Empty;
 
-        public bool SuppressMarkupRefresh
-        {
-            get
-            {
-                return false;
-            }
-        }
-
-        public bool ConsumeMarkupRefreshRequest() { return false; }
-        public IReadOnlyList<AssetEditorLiveProperty> DrainLiveProperties()
-        {
-            var Weight = PreviewPlayer?.Describe()["blendWeight"]?.GetValue<double>() ?? 0;
-            return
-            [
-                new("stateMachineBlendFill", "width", (Weight * 100).ToString("0.###", CultureInfo.InvariantCulture) + "%"),
-            ];
-        }
+        private ButtonWidget? PreviewPlayButton;
+        private ButtonWidget? PreviewPauseButton;
+        private ButtonWidget? PreviewResetButton;
+        private ButtonWidget? PreviewStepButton;
+        private TextWidget? PreviewStatusLabel;
+        private PanelWidget? PreviewDiagnosticBadge;
+        private TextWidget? PreviewDiagnosticLabel;
+        private PanelWidget? BlendFillWidget;
 
         private void InitializePreview(AssetRegistry Assets)
         {
@@ -49,6 +45,304 @@ internal sealed partial class AnimationStateMachineEditorExtension
             PreviewViewport = new Viewport3D("stateMachinePreviewViewport", "asset-preview");
             PreviewViewport.AddContent(new WorldViewportContent(PreviewWorld.World, Assets));
             RebuildPreview();
+        }
+
+        private string BuildPreviewPaneMarkup()
+        {
+            var BarMarkup = RetainedPanes.BuildViewportMarkup("previewBar");
+            var ViewportMarkup = PreviewViewport.BuildMarkup(Title);
+            return "<div id=\"animationStateMachinePreview\" class=\"state-machine-preview\">" +
+                "<div style=\"display: block; flex-shrink: 0; width: 100%; height: 50px; overflow: hidden;\">" +
+                BarMarkup +
+                "</div>" +
+                "<div class=\"state-machine-preview-viewport\">" +
+                ViewportMarkup +
+                "</div></div>";
+        }
+
+        private static string BuildPreviewBarSignature()
+        {
+            return "preview-bar-v1";
+        }
+
+        private void RebuildPreviewBarPane(UiHost Host)
+        {
+            var Root = new VerticalStackWidget
+            {
+                Id = "stateMachinePreviewBarRoot",
+                Padding = new UiThickness(8.0f, 5.0f, 8.0f, 5.0f),
+                Gap = 5.0f,
+                Slot = new UiLayoutSlot
+                {
+                    Width = UiAxisSize.Fill(),
+                    Height = UiAxisSize.Fill(),
+                    ClipContent = true,
+                },
+                LocalStyle = new UiLocalStyleOverrides
+                {
+                    BackgroundColor = AssetEditorRetainedUi.SurfaceColor,
+                    BorderColor = AssetEditorRetainedUi.BorderColor,
+                    BorderThickness = 1.0f,
+                },
+            };
+
+            var ToolbarRow = new HorizontalStackWidget
+            {
+                Id = "stateMachinePreviewToolbar",
+                Gap = 6.0f,
+                Slot = new UiLayoutSlot
+                {
+                    Width = UiAxisSize.Fill(),
+                    Height = UiAxisSize.Fixed(26.0f),
+                },
+            };
+
+            PreviewPlayButton = CreateDynamicPreviewButton("stateMachinePreviewPlay", "Play", "play", Accent: true);
+            PreviewPauseButton = CreateDynamicPreviewButton("stateMachinePreviewPause", "Pause", "pause");
+            PreviewResetButton = CreateDynamicPreviewButton("stateMachinePreviewStop", "Reset", "stop");
+            PreviewStepButton = CreateDynamicPreviewButton("stateMachinePreviewStep", "Step 1/60s", "step");
+
+            PreviewStatusLabel = new TextWidget
+            {
+                Id = "stateMachinePreviewStatus",
+                HitTestVisible = false,
+                Slot = new UiLayoutSlot
+                {
+                    Width = UiAxisSize.Fill(),
+                    Height = UiAxisSize.Fixed(26.0f),
+                    VerticalAlignment = UiAlignment.Center,
+                },
+                LocalStyle = new UiLocalStyleOverrides
+                {
+                    FontSize = 11.5f,
+                    TextColor = AssetEditorRetainedUi.TextPrimaryColor,
+                    VerticalAlignment = UiVerticalAlignment.Center,
+                    TextOverflow = UiTextOverflow.Ellipsis,
+                    Padding = UiThickness.Symmetric(4.0f, 0.0f),
+                },
+            };
+
+            PreviewDiagnosticLabel = new TextWidget
+            {
+                Id = "stateMachinePreviewDiagnosticText",
+                HitTestVisible = false,
+                Slot = new UiLayoutSlot
+                {
+                    Width = UiAxisSize.Fill(),
+                    Height = UiAxisSize.Fixed(22.0f),
+                    VerticalAlignment = UiAlignment.Center,
+                },
+                LocalStyle = new UiLocalStyleOverrides
+                {
+                    FontSize = 10.5f,
+                    TextColor = PreviewErrorTextColor,
+                    VerticalAlignment = UiVerticalAlignment.Center,
+                    TextOverflow = UiTextOverflow.Ellipsis,
+                },
+            };
+
+            PreviewDiagnosticBadge = new PanelWidget
+            {
+                Id = "stateMachinePreviewDiagnostic",
+                HitTestVisible = false,
+                Visible = false,
+                Slot = new UiLayoutSlot
+                {
+                    Width = UiAxisSize.Fill(0.6f, Max: 260.0f),
+                    Height = UiAxisSize.Fixed(22.0f),
+                    VerticalAlignment = UiAlignment.Center,
+                },
+                LocalStyle = new UiLocalStyleOverrides
+                {
+                    BackgroundColor = PreviewErrorBgColor,
+                    BorderColor = PreviewErrorBorderColor,
+                    BorderThickness = 1.0f,
+                    CornerRadius = 3.0f,
+                    Padding = UiThickness.Symmetric(6.0f, 0.0f),
+                },
+            };
+            PreviewDiagnosticBadge.AddChild(PreviewDiagnosticLabel);
+
+            ToolbarRow.AddChild(PreviewPlayButton);
+            ToolbarRow.AddChild(PreviewPauseButton);
+            ToolbarRow.AddChild(PreviewResetButton);
+            ToolbarRow.AddChild(PreviewStepButton);
+            ToolbarRow.AddChild(PreviewStatusLabel);
+            ToolbarRow.AddChild(PreviewDiagnosticBadge);
+            Root.AddChild(ToolbarRow);
+
+            var BlendTrack = new PanelWidget
+            {
+                Id = "stateMachineBlendBar",
+                HitTestVisible = false,
+                Slot = new UiLayoutSlot
+                {
+                    Width = UiAxisSize.Fill(),
+                    Height = UiAxisSize.Fixed(6.0f),
+                    ClipContent = true,
+                },
+                LocalStyle = new UiLocalStyleOverrides
+                {
+                    BackgroundColor = BlendTrackBackgroundColor,
+                    BorderThickness = 0.0f,
+                    CornerRadius = 2.0f,
+                    Padding = UiThickness.Zero,
+                },
+            };
+
+            BlendFillWidget = new PanelWidget
+            {
+                Id = "stateMachineBlendFill",
+                SemanticId = "stateMachineBlendFill",
+                HitTestVisible = false,
+                Slot = new UiLayoutSlot
+                {
+                    Width = UiAxisSize.Fixed(0.0f),
+                    Height = UiAxisSize.Fill(),
+                    HorizontalAlignment = UiAlignment.Start,
+                    VerticalAlignment = UiAlignment.Stretch,
+                },
+                LocalStyle = new UiLocalStyleOverrides
+                {
+                    BackgroundColor = BlendFillTealColor,
+                    BorderThickness = 0.0f,
+                    CornerRadius = 2.0f,
+                    Padding = UiThickness.Zero,
+                },
+            };
+            BlendTrack.AddChild(BlendFillWidget);
+            Root.AddChild(BlendTrack);
+
+            Host.Root = Root;
+            SyncPreviewBarLiveState();
+        }
+
+        private ButtonWidget CreateDynamicPreviewButton(string Id, string Label, string CommandId, bool Accent = false)
+        {
+            var Button = AssetEditorRetainedUi.CreateButton(
+                Id,
+                Label,
+                () =>
+                {
+                    ExecuteCommand(CommandId);
+                },
+                Enabled: true,
+                Accent: Accent,
+                ActionName: "editor.asset-command:" + CommandId,
+                Height: 24.0f);
+            return Button;
+        }
+
+        private void SyncPreviewBarLiveState()
+        {
+            UpdatePreviewButtonState(PreviewPlayButton, "play");
+            UpdatePreviewButtonState(PreviewPauseButton, "pause");
+            UpdatePreviewButtonState(PreviewResetButton, "stop");
+            UpdatePreviewButtonState(PreviewStepButton, "step");
+
+            var Playback = PreviewPlayer?.Describe();
+            var PreviewState = PreviewPlayer?.StateId ?? "Unavailable";
+            var IsBlendingNow = Playback?["blending"]?.GetValue<bool>() == true;
+            var SourceName = Playback?["sourceStateId"]?.GetValue<string>() ?? "Pose";
+            var PreviewTransition = IsBlendingNow
+                ? SourceName + " \u2192 " + PreviewState
+                : "No active blend";
+
+            if (PreviewStatusLabel is not null)
+            {
+                PreviewStatusLabel.Text = $"State: {PreviewState} \u00B7 {PreviewTransition}";
+            }
+            if (PreviewDiagnosticLabel is not null && PreviewDiagnosticBadge is not null)
+            {
+                var HasError = PreviewDiagnostic.Length != 0;
+                PreviewDiagnosticLabel.Text = PreviewDiagnostic;
+                PreviewDiagnosticBadge.Visible = HasError;
+            }
+            if (BlendFillWidget is not null)
+            {
+                var RawWeight = Playback?["blendWeight"]?.GetValue<double>() ?? 0.0;
+                var ClampedWeight = Math.Clamp(RawWeight, 0.0, 1.0);
+                var NextWidth = ClampedWeight <= 0.0
+                    ? UiAxisSize.Fixed(0.0f)
+                    : UiAxisSize.Percent((float)ClampedWeight, Min: 8.0f);
+                if (BlendFillWidget.Slot.Width != NextWidth)
+                {
+                    BlendFillWidget.Slot = BlendFillWidget.Slot with
+                    {
+                        Width = NextWidth,
+                    };
+                }
+            }
+        }
+
+        private void UpdatePreviewButtonState(ButtonWidget? Button, string CommandId)
+        {
+            if (Button is null)
+            {
+                return;
+            }
+            var Allowed = CanExecuteCommand(CommandId);
+            Button.Enabled = Allowed;
+            Button.Focusable = Allowed;
+            Button.ActionName = Allowed ? "editor.asset-command:" + CommandId : string.Empty;
+        }
+
+        private PanelWidget BuildPreviewMeshCard()
+        {
+            var (Card, Body) = AssetEditorRetainedUi.CreateSectionCard("Preview Mesh", "Session only");
+            if (PreviewMeshes.Count == 0)
+            {
+                Body.AddChild(new TextWidget
+                {
+                    Id = "stateMachinePreviewMeshEmpty",
+                    Text = "No compatible skeletal meshes available.",
+                    HitTestVisible = false,
+                    Slot = new UiLayoutSlot
+                    {
+                        Width = UiAxisSize.Fill(),
+                        Height = UiAxisSize.Auto,
+                    },
+                    LocalStyle = new UiLocalStyleOverrides
+                    {
+                        FontSize = 11.0f,
+                        TextColor = AssetEditorRetainedUi.TextMutedColor,
+                        TextOverflow = UiTextOverflow.Wrap,
+                    },
+                });
+                return Card;
+            }
+
+            var MeshWrap = new WrapStackWidget
+            {
+                Id = "stateMachinePreviewMeshPicker",
+                Gap = 4.0f,
+                RowGap = 4.0f,
+                Slot = new UiLayoutSlot
+                {
+                    Width = UiAxisSize.Fill(),
+                    Height = UiAxisSize.Auto,
+                },
+            };
+            for (var Index = 0; Index < PreviewMeshes.Count; Index++)
+            {
+                var Mesh = PreviewMeshes[Index];
+                var EscapedId = Uri.EscapeDataString(Mesh.AssetId);
+                var Action = "editor.state-machine-preview:mesh:" + EscapedId;
+                var IsSelected = string.Equals(Mesh.AssetId, PreviewMeshId, StringComparison.Ordinal);
+                MeshWrap.AddChild(AssetEditorRetainedUi.CreateButton(
+                    "stateMachinePreviewMesh-" + EscapedId,
+                    Mesh.Name,
+                    () =>
+                    {
+                        TryHandlePreviewAction(Action);
+                    },
+                    Enabled: true,
+                    Selected: IsSelected,
+                    ActionName: Action,
+                    Height: 22.0f));
+            }
+            Body.AddChild(MeshWrap);
+            return Card;
         }
 
         private void RebuildPreview()
@@ -137,17 +431,21 @@ internal sealed partial class AnimationStateMachineEditorExtension
             {
                 case "play":
                     PreviewPlaying = true;
+                    SyncLivePreviewUi();
                     return true;
                 case "pause":
                     PreviewPlaying = false;
+                    SyncLivePreviewUi();
                     return true;
                 case "stop":
                     PreviewPlaying = false;
                     PreviewPlayer?.Seek(StateMachine.InitialStateId, 0);
                     PreviewWorld.SetPose(PreviewPlayer?.Sample(true));
+                    SyncLivePreviewUi();
                     return true;
                 case "step":
                     AdvancePreview(1d / 60);
+                    SyncLivePreviewUi();
                     return true;
                 default:
                     return false;
@@ -167,6 +465,7 @@ internal sealed partial class AnimationStateMachineEditorExtension
                 return false;
             }
             var Parts = Action[Prefix.Length..].Split(':', 3);
+            var MeshChanged = false;
             try
             {
                 if (Parts.Length < 2)
@@ -196,6 +495,7 @@ internal sealed partial class AnimationStateMachineEditorExtension
                         break;
                     case "mesh":
                         SetPreviewMesh(Id);
+                        MeshChanged = true;
                         break;
                     default:
                         throw new InvalidDataException("Unknown state machine preview action.");
@@ -210,6 +510,11 @@ internal sealed partial class AnimationStateMachineEditorExtension
                 PreviewRevision++;
                 Context.SetStatus(PreviewDiagnostic);
             }
+            if (MeshChanged)
+            {
+                RetainedPanes.SyncAll();
+            }
+            SyncLivePreviewUi();
             return true;
         }
 
@@ -218,6 +523,7 @@ internal sealed partial class AnimationStateMachineEditorExtension
             if (PreviewPlaying && float.IsFinite(DeltaSeconds) && DeltaSeconds > 0)
             {
                 AdvancePreview(DeltaSeconds);
+                SyncLivePreviewUi();
             }
             PreviewViewport.Render(Context);
         }
@@ -240,18 +546,6 @@ internal sealed partial class AnimationStateMachineEditorExtension
                 Context.SetStatus(PreviewDiagnostic);
             }
             PreviewRevision++;
-        }
-
-        private string BuildPreviewMeshPicker()
-        {
-            var Markup = new StringBuilder("<div class=\"asset-preview-mesh-picker\"><strong>Preview Mesh (session only)</strong>");
-            foreach (var Mesh in PreviewMeshes)
-            {
-                Markup.Append("<button data-action=\"editor.state-machine-preview:mesh:")
-                    .Append(Uri.EscapeDataString(Mesh.AssetId)).Append("\">")
-                    .Append(AssetEditorInstanceUtilities.Escape(Mesh.Name)).Append("</button>");
-            }
-            return Markup.Append("</div>").ToString();
         }
 
         private JsonObject DescribePreview()

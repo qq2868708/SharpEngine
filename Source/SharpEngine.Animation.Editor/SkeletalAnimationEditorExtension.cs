@@ -1,5 +1,5 @@
 using System.Globalization;
-using System.Text.Json;
+using System.Numerics;
 using System.Text.Json.Nodes;
 using SharpEngine.Timeline;
 using SharpEngine.Assets;
@@ -10,7 +10,7 @@ using SharpEngine.UI;
 
 namespace SharpEngine.Animation;
 
-/// <summary>Dedicated skeletal-animation editor; feature logic and its one RML layout are maintained together.</summary>
+/// <summary>Dedicated skeletal-animation editor backed by pure C# Retained UI and 3D preview.</summary>
 internal sealed class SkeletalAnimationEditorExtension : IEditorExtension
 {
     private IDisposable? Registration;
@@ -39,7 +39,8 @@ internal sealed class SkeletalAnimationEditorExtension : IEditorExtension
         private readonly AssetRegistry Assets;
         private readonly AssetPreviewWorld PreviewWorld;
         private readonly Viewport3D Viewport;
-        private readonly AssetEditorLayoutInstance LayoutInstance;
+        private readonly TimelineRetainedPanel TimelinePanel;
+        private readonly AssetEditorRetainedPaneSet RetainedPanes;
         private readonly List<SkeletalMeshAsset> CompatibleMeshes = [];
         private TimelineView? SubscribedView;
         private SkeletalMeshAsset? PreviewMesh;
@@ -51,16 +52,26 @@ internal sealed class SkeletalAnimationEditorExtension : IEditorExtension
         internal EditorInstance(EditorAssetOpenContext Context)
         {
             this.Context = Context;
-            LayoutInstance = Layout.CreateInstance(Context.EditorRootId);
             Assets = Context.Runtime.Assets ?? throw new InvalidOperationException("Asset registry is unavailable");
             Tool = new SkeletalAnimationDocument(Assets, Context.Asset, Context.Path);
             PreviewWorld = new AssetPreviewWorld(Context.Runtime.Components ??
                 throw new InvalidOperationException("Component registry is unavailable"), "animation-preview:" + Context.Asset.Id);
             Viewport = new Viewport3D("timelinePreviewViewport", "asset-preview");
             Viewport.AddContent(new WorldViewportContent(PreviewWorld.World, Assets));
+            TimelinePanel = new TimelineRetainedPanel(() => View, Context.SetStatus, HandleTimelineInteractiveMutation);
+            RetainedPanes = new AssetEditorRetainedPaneSet(Context, "skeletal-animation-editor", HandleAfterRetainedInput);
+            RetainedPanes.RegisterPane("timeline", BuildTimelineSignature, RebuildTimelinePane, 900.0f, 320.0f);
+            RetainedPanes.RegisterPane("details", BuildDetailsSignature, RebuildDetailsPane, 340.0f, 540.0f);
             ResolveCompatibleMeshes();
             SubscribeTimeline();
             UpdatePreviewPose();
+            RetainedPanes.SyncAll(Force: true);
+        }
+
+        internal UiHost? GetPaneUiHost(string PaneId)
+        {
+            RetainedPanes.SyncPane(PaneId);
+            return RetainedPanes.GetHost(PaneId);
         }
 
         public AssetDescriptor Asset
@@ -175,34 +186,52 @@ internal sealed class SkeletalAnimationEditorExtension : IEditorExtension
                 case "play":
                     View.Play();
                     Context.SetStatus("Timeline preview playing");
+                    TimelinePanel.InvalidateCanvas();
+                    RetainedPanes.SyncAll();
                     break;
                 case "pause":
                     View.Pause();
                     Context.SetStatus("Timeline preview paused");
+                    TimelinePanel.InvalidateCanvas();
+                    RetainedPanes.SyncAll();
                     break;
                 case "stop":
                     View.Stop();
                     Context.SetStatus("Timeline preview stopped");
+                    UpdatePreviewPose();
+                    TimelinePanel.InvalidateCanvas();
+                    RetainedPanes.SyncAll();
                     break;
                 case "seek-start":
                     View.Seek(0);
                     Context.SetStatus("Timeline cursor · 00:00.000");
+                    UpdatePreviewPose();
+                    TimelinePanel.InvalidateCanvas();
+                    RetainedPanes.SyncAll();
                     break;
                 case "root-motion":
+                    if (!CanExecuteCommand("root-motion"))
+                    {
+                        break;
+                    }
                     Tool.SetRootMotion(!Animation.RootMotion.Enabled);
                     RefreshTimeline();
                     break;
                 case "add-notify":
+                    if (!CanExecuteCommand("add-notify"))
+                    {
+                        break;
+                    }
                     AddNotify();
                     break;
                 case "undo":
-                    if (Tool.Undo())
+                    if (CanExecuteCommand("undo") && Tool.Undo())
                     {
                         RefreshTimeline();
                     }
                     break;
                 case "redo":
-                    if (Tool.Redo())
+                    if (CanExecuteCommand("redo") && Tool.Redo())
                     {
                         RefreshTimeline();
                     }
@@ -212,18 +241,23 @@ internal sealed class SkeletalAnimationEditorExtension : IEditorExtension
 
         public bool TryHandleAction(string Action)
         {
-            if (LayoutInstance.TryHandleAction(Action))
-            {
-                return true;
-            }
             const string SelectPrefix = "editor.timeline-select:";
             if (Action.StartsWith(SelectPrefix, StringComparison.Ordinal))
             {
                 View.SelectClip(Action[SelectPrefix.Length..]);
+                TimelinePanel.InvalidateCanvas();
+                RetainedPanes.SyncPane("timeline");
                 return true;
             }
-            if (Viewport.TryHandleAction(Action) || View.TryHandleAction(Action))
+            if (Viewport.TryHandleAction(Action))
             {
+                return true;
+            }
+            if (View.TryHandleAction(Action))
+            {
+                UpdatePreviewPose();
+                TimelinePanel.InvalidateCanvas();
+                RetainedPanes.SyncAll();
                 return true;
             }
             const string MeshPrefix = "editor.timeline-preview-mesh:";
@@ -247,50 +281,29 @@ internal sealed class SkeletalAnimationEditorExtension : IEditorExtension
 
         public string BuildPaneMarkup(string PaneId)
         {
-            var Selected = Document.Tracks.SelectMany(Track => Track.Clips)
-                .FirstOrDefault(Clip => Clip.ClipId == View.State.SelectedClipId);
-            var Values = new JsonObject
+            return PaneId switch
             {
-                ["AnimationName"] = Animation.Name,
-                ["TimelineWidth"] = TimelineWidth,
-                ["TimelineHeight"] = TimelineHeight,
-                ["SelectedNotify"] = Selected is null ? "Select a clip or add a notify" :
-                    Selected.PlayableId + " · " + FormatTime(Selected.Start),
-                ["NoMeshes"] = CompatibleMeshes.Count == 0,
-                ["HasMeshes"] = CompatibleMeshes.Count != 0,
-                ["Meshes"] = new JsonArray(CompatibleMeshes.Select(Mesh => (JsonNode)new JsonObject
-                {
-                    ["Id"] = Uri.EscapeDataString(Mesh.AssetId),
-                    ["Name"] = Mesh.Name,
-                }).ToArray()),
-                ["RootMotionDisabled"] = IsReadOnly || IsPlaying,
-                ["RootMotionState"] = Animation.RootMotion.Enabled ? "Enabled" : "Disabled",
-                ["DetailsJson"] = Tool.Describe().ToJsonString(new JsonSerializerOptions
-                {
-                    WriteIndented = true,
-                }),
+                "preview" => Viewport.BuildMarkup(Animation.Name),
+                "timeline" => RetainedPanes.BuildViewportMarkup("timeline"),
+                "details" => RetainedPanes.BuildViewportMarkup("details"),
+                _ => string.Empty,
             };
-            var Parts = new Dictionary<string, IUiLayoutPart>(StringComparer.Ordinal)
-            {
-                ["Viewport"] = Viewport,
-                ["Timeline"] = View,
-            };
-            return LayoutInstance.RenderPane(PaneId, new(TimelineWidth, TimelineHeight, Title), Values, Parts);
         }
 
         public void Update(float DeltaSeconds)
         {
             SubscribeTimeline();
+            var WasPlaying = IsPlaying;
             if (float.IsFinite(DeltaSeconds) && DeltaSeconds >= 0)
             {
                 View.Update(DeltaSeconds);
             }
-            var Found = Context.TryGetElementRect("timelineViewHost", out var Bounds);
-            if (Found && Bounds.Width > 0 && Bounds.Height > 0)
+            if (WasPlaying || IsPlaying)
             {
-                TimelineWidth = Math.Max(TimelineView.DefaultHeaderWidth + 1, Bounds.Width);
-                TimelineHeight = Bounds.Height;
+                TimelinePanel.InvalidateCanvas();
             }
+            RetainedPanes.UpdateAll(DeltaSeconds);
+            SyncTimelineMetrics();
             Viewport.Render(Context);
         }
 
@@ -303,6 +316,7 @@ internal sealed class SkeletalAnimationEditorExtension : IEditorExtension
 
         public JsonObject Describe()
         {
+            SyncTimelineMetrics();
             var State = Tool.Describe();
             State["schemaVersion"] = 2;
             State["editorRootId"] = Context.EditorRootId;
@@ -314,7 +328,17 @@ internal sealed class SkeletalAnimationEditorExtension : IEditorExtension
             State["previewWorld"] = PreviewWorld.Describe();
             State["viewport"] = Viewport.Describe();
             State["notifyPreview"] = "ignored";
-            State["runtimeUi"] = LayoutInstance.Describe();
+            State["runtimeUi"] = new JsonObject
+            {
+                ["schemaVersion"] = 1,
+                ["renderer"] = "retained",
+                ["panes"] = new JsonObject
+                {
+                    ["preview"] = "viewport3d",
+                    ["timeline"] = "retained",
+                    ["details"] = "retained",
+                },
+            };
             State["timelineState"] = new JsonObject
             {
                 ["schemaVersion"] = 1,
@@ -332,13 +356,392 @@ internal sealed class SkeletalAnimationEditorExtension : IEditorExtension
 
         public void Dispose()
         {
-            LayoutInstance.Dispose();
+            RetainedPanes.Dispose();
             if (SubscribedView is not null)
             {
                 SubscribedView.Pause();
                 SubscribedView.TimeChanged -= OnTimelineTimeChanged;
                 SubscribedView = null;
             }
+        }
+
+        private void HandleTimelineInteractiveMutation()
+        {
+            UpdatePreviewPose();
+            TimelinePanel.InvalidateCanvas();
+        }
+
+        private void HandleAfterRetainedInput()
+        {
+            UpdatePreviewPose();
+            SyncTimelineMetrics();
+        }
+
+        private void SyncTimelineMetrics()
+        {
+            TimelinePanel.SyncMetrics(out var Width, out var Height);
+            if (float.IsFinite(Width) && Width > TimelineView.DefaultHeaderWidth &&
+                float.IsFinite(Height) && Height > 0.0f)
+            {
+                TimelineWidth = Width;
+                TimelineHeight = Height;
+            }
+        }
+
+        private string BuildTimelineSignature()
+        {
+            return Tool.DocumentRevision.ToString(CultureInfo.InvariantCulture) + "|" +
+                TimelinePanel.BuildSignature();
+        }
+
+        private void RebuildTimelinePane(UiHost Host)
+        {
+            Host.Root = TimelinePanel.BuildRoot();
+        }
+
+        private string BuildDetailsSignature()
+        {
+            return Tool.DocumentRevision.ToString(CultureInfo.InvariantCulture) + "|" +
+                (IsDirty ? "1" : "0") + "|" +
+                (IsReadOnly ? "1" : "0") + "|" +
+                (IsPlaying ? "1" : "0") + "|" +
+                (PreviewMeshOverridden ? "1" : "0") + "|" +
+                (PreviewMesh?.AssetId ?? string.Empty) + "|" +
+                CompatibleMeshes.Count.ToString(CultureInfo.InvariantCulture);
+        }
+
+        private void RebuildDetailsPane(UiHost Host)
+        {
+            var (Scroll, Content) = AssetEditorRetainedUi.CreateScrollRoot("skeletalAnimationDetailsScroll");
+
+            Content.AddChild(BuildPreviewMeshCard());
+            Content.AddChild(BuildRootMotionCard());
+            Content.AddChild(BuildSummaryCard());
+            Content.AddChild(BuildSourceCard());
+
+            Host.Root = Scroll;
+        }
+
+        private UiWidget BuildPreviewMeshCard()
+        {
+            var Badge = CompatibleMeshes.Count == 0
+                ? "None"
+                : CompatibleMeshes.Count.ToString(CultureInfo.InvariantCulture);
+            var (Card, Body) = AssetEditorRetainedUi.CreateSectionCard("Preview Mesh", Badge);
+            if (CompatibleMeshes.Count == 0)
+            {
+                Body.AddChild(new TextWidget
+                {
+                    Text = "No compatible meshes",
+                    HitTestVisible = false,
+                    Slot = new UiLayoutSlot
+                    {
+                        Width = UiAxisSize.Fill(),
+                        Height = UiAxisSize.Auto,
+                    },
+                    LocalStyle = new UiLocalStyleOverrides
+                    {
+                        FontSize = 11.5f,
+                        TextColor = AssetEditorRetainedUi.TextMutedColor,
+                    },
+                });
+                return Card;
+            }
+
+            var DefaultButton = AssetEditorRetainedUi.CreateButton(
+                "animationPreviewMeshDefault",
+                "Skeleton Default",
+                () => SetPreviewMesh(DefaultPreviewMeshId),
+                Enabled: true,
+                Selected: !PreviewMeshOverridden,
+                ActionName: "editor.timeline-preview-default",
+                Height: 24.0f);
+            DefaultButton.Slot = new UiLayoutSlot
+            {
+                Width = UiAxisSize.Fill(),
+                Height = UiAxisSize.Fixed(24.0f),
+                VerticalAlignment = UiAlignment.Center,
+            };
+            Body.AddChild(DefaultButton);
+
+            for (var Index = 0; Index < CompatibleMeshes.Count; Index++)
+            {
+                var Mesh = CompatibleMeshes[Index];
+                var MeshAssetId = Mesh.AssetId;
+                var EscapedId = Uri.EscapeDataString(MeshAssetId);
+                var IsActiveMesh = PreviewMesh is not null &&
+                    PreviewMesh.AssetId.Equals(MeshAssetId, StringComparison.OrdinalIgnoreCase);
+                var MeshButton = AssetEditorRetainedUi.CreateButton(
+                    "animationPreviewMesh-" + Index.ToString(CultureInfo.InvariantCulture),
+                    Mesh.Name,
+                    () => SetPreviewMesh(MeshAssetId),
+                    Enabled: true,
+                    Selected: IsActiveMesh,
+                    ActionName: "editor.timeline-preview-mesh:" + EscapedId,
+                    Height: 24.0f);
+                MeshButton.Slot = new UiLayoutSlot
+                {
+                    Width = UiAxisSize.Fill(),
+                    Height = UiAxisSize.Fixed(24.0f),
+                    VerticalAlignment = UiAlignment.Center,
+                };
+                Body.AddChild(MeshButton);
+            }
+
+            return Card;
+        }
+
+        private UiWidget BuildRootMotionCard()
+        {
+            var Enabled = Animation.RootMotion.Enabled;
+            var Editable = !IsReadOnly && !IsPlaying;
+            var StateLabel = Enabled ? "Enabled" : "Disabled";
+            var (Card, Body) = AssetEditorRetainedUi.CreateSectionCard("Root Motion", StateLabel);
+
+            var ToggleButton = AssetEditorRetainedUi.CreateButton(
+                "animationRootMotion",
+                $"Root Motion: {StateLabel}",
+                () => ExecuteCommand("root-motion"),
+                Enabled: Editable,
+                Accent: Enabled,
+                Selected: Enabled,
+                ActionName: Editable ? "editor.timeline-root-motion" : string.Empty,
+                Height: 26.0f);
+            ToggleButton.Slot = new UiLayoutSlot
+            {
+                Width = UiAxisSize.Fill(),
+                Height = UiAxisSize.Fixed(26.0f),
+                VerticalAlignment = UiAlignment.Center,
+            };
+            Body.AddChild(ToggleButton);
+
+            if (!string.IsNullOrWhiteSpace(Animation.RootMotion.BoneId))
+            {
+                Body.AddChild(AssetEditorRetainedUi.CreateReadOnlyFieldRow(
+                    "Root Bone",
+                    Animation.RootMotion.BoneId,
+                    "animation-root-motion-bone"));
+            }
+
+            Body.AddChild(new TextWidget
+            {
+                Text = "Enabled drives the entity; disabled removes root translation and rotation.",
+                HitTestVisible = false,
+                Slot = new UiLayoutSlot
+                {
+                    Width = UiAxisSize.Fill(),
+                    Height = UiAxisSize.Auto,
+                },
+                LocalStyle = new UiLocalStyleOverrides
+                {
+                    FontSize = 11.0f,
+                    TextColor = AssetEditorRetainedUi.TextMutedColor,
+                    TextOverflow = UiTextOverflow.Wrap,
+                },
+            });
+
+            return Card;
+        }
+
+        private UiWidget BuildSummaryCard()
+        {
+            var StatusBadge = IsReadOnly ? "Read-Only" : (IsDirty ? "Modified" : "Saved");
+            var (Card, Body) = AssetEditorRetainedUi.CreateSectionCard("Animation Summary", StatusBadge);
+
+            Body.AddChild(AssetEditorRetainedUi.CreateReadOnlyFieldRow(
+                "Asset ID",
+                Asset.Id,
+                "animation-asset-id"));
+            Body.AddChild(AssetEditorRetainedUi.CreateReadOnlyFieldRow(
+                "Skeleton",
+                Animation.SkeletonId ?? "(None)",
+                "animation-skeleton-id"));
+            Body.AddChild(AssetEditorRetainedUi.CreateReadOnlyFieldRow(
+                "Bones",
+                Animation.Bones.Count.ToString(CultureInfo.InvariantCulture),
+                "animation-bone-count"));
+            Body.AddChild(AssetEditorRetainedUi.CreateReadOnlyFieldRow(
+                "Duration",
+                Animation.Duration.ToString("0.###", CultureInfo.InvariantCulture) + " s",
+                "animation-duration"));
+            Body.AddChild(AssetEditorRetainedUi.CreateReadOnlyFieldRow(
+                "Sample Rate",
+                Animation.SampleRate.ToString("0.##", CultureInfo.InvariantCulture) + " fps",
+                "animation-sample-rate"));
+            Body.AddChild(AssetEditorRetainedUi.CreateReadOnlyFieldRow(
+                "Notifies",
+                Animation.Notifies.Count.ToString(CultureInfo.InvariantCulture),
+                "animation-notify-count"));
+
+            return Card;
+        }
+
+        private UiWidget BuildSourceCard()
+        {
+            var (Card, Body) = AssetEditorRetainedUi.CreateSectionCard("Source", "JSON");
+
+            var Well = new PanelWidget
+            {
+                Slot = new UiLayoutSlot
+                {
+                    Width = UiAxisSize.Fill(),
+                    Height = UiAxisSize.Auto,
+                },
+                LocalStyle = new UiLocalStyleOverrides
+                {
+                    BackgroundColor = AssetEditorRetainedUi.RecessedWellColor,
+                    BorderColor = AssetEditorRetainedUi.BorderColor,
+                    BorderThickness = 1.0f,
+                    CornerRadius = 3.0f,
+                    Padding = UiThickness.Symmetric(4.0f, 4.0f),
+                },
+            };
+
+            var LinesStack = new VerticalStackWidget
+            {
+                Gap = 1.0f,
+                Slot = new UiLayoutSlot
+                {
+                    Width = UiAxisSize.Fill(),
+                    Height = UiAxisSize.Auto,
+                },
+            };
+
+            var Normalized = (Tool.Source ?? string.Empty).Replace("\r\n", "\n", StringComparison.Ordinal);
+            var Lines = Normalized.Split('\n');
+            const int MaximumRenderedLines = 120;
+            var RenderedLineCount = Math.Min(Lines.Length, MaximumRenderedLines);
+
+            for (var Index = 0; Index < RenderedLineCount; Index++)
+            {
+                var RawLine = Lines[Index];
+                var DisplayLine = RawLine.Length <= 200 ? RawLine : RawLine[..200] + " ...";
+                var RowBackground = (Index & 1) == 0
+                    ? AssetEditorRetainedUi.RecessedWellColor
+                    : AssetEditorRetainedUi.ZebraRowColor;
+                var LineColor = ResolveSourceLineColor(DisplayLine);
+
+                var Row = new HorizontalStackWidget
+                {
+                    Gap = 6.0f,
+                    Padding = UiThickness.Symmetric(3.0f, 0.0f),
+                    Slot = new UiLayoutSlot
+                    {
+                        Width = UiAxisSize.Fill(),
+                        Height = UiAxisSize.Fixed(17.0f),
+                    },
+                    LocalStyle = new UiLocalStyleOverrides
+                    {
+                        BackgroundColor = RowBackground,
+                    },
+                };
+
+                Row.AddChild(new TextWidget
+                {
+                    Text = (Index + 1).ToString(CultureInfo.InvariantCulture).PadLeft(4),
+                    HitTestVisible = false,
+                    Slot = new UiLayoutSlot
+                    {
+                        Width = UiAxisSize.Fixed(30.0f),
+                        Height = UiAxisSize.Fill(),
+                    },
+                    LocalStyle = new UiLocalStyleOverrides
+                    {
+                        FontRole = UiFontRole.Mono,
+                        FontSize = 10.5f,
+                        TextColor = AssetEditorRetainedUi.TextMutedColor,
+                        TextAlignment = UiTextAlignment.Right,
+                        VerticalAlignment = UiVerticalAlignment.Center,
+                        TextOverflow = UiTextOverflow.Clip,
+                    },
+                });
+
+                Row.AddChild(new PanelWidget
+                {
+                    HitTestVisible = false,
+                    Slot = new UiLayoutSlot
+                    {
+                        Width = UiAxisSize.Fixed(1.0f),
+                        Height = UiAxisSize.Fill(),
+                    },
+                    LocalStyle = new UiLocalStyleOverrides
+                    {
+                        BackgroundColor = AssetEditorRetainedUi.BorderColor,
+                    },
+                });
+
+                Row.AddChild(new TextWidget
+                {
+                    Text = DisplayLine,
+                    HitTestVisible = false,
+                    Slot = new UiLayoutSlot
+                    {
+                        Width = UiAxisSize.Fill(),
+                        Height = UiAxisSize.Fill(),
+                    },
+                    LocalStyle = new UiLocalStyleOverrides
+                    {
+                        FontRole = UiFontRole.Mono,
+                        FontSize = 11.0f,
+                        TextColor = LineColor,
+                        TextAlignment = UiTextAlignment.Left,
+                        VerticalAlignment = UiVerticalAlignment.Center,
+                        TextOverflow = UiTextOverflow.Ellipsis,
+                    },
+                });
+
+                LinesStack.AddChild(Row);
+            }
+
+            if (Lines.Length > RenderedLineCount)
+            {
+                var Omitted = Lines.Length - RenderedLineCount;
+                LinesStack.AddChild(new TextWidget
+                {
+                    Text = $"{Omitted} additional lines are omitted from the UI preview",
+                    HitTestVisible = false,
+                    Slot = new UiLayoutSlot
+                    {
+                        Width = UiAxisSize.Fill(),
+                        Height = UiAxisSize.Fixed(22.0f),
+                    },
+                    LocalStyle = new UiLocalStyleOverrides
+                    {
+                        BackgroundColor = AssetEditorRetainedUi.SurfaceElevatedColor,
+                        BorderColor = AssetEditorRetainedUi.BorderColor,
+                        BorderThickness = 1.0f,
+                        CornerRadius = 3.0f,
+                        Padding = UiThickness.Symmetric(6.0f, 2.0f),
+                        FontSize = 10.5f,
+                        TextColor = AssetEditorRetainedUi.WarningColor,
+                        VerticalAlignment = UiVerticalAlignment.Center,
+                    },
+                });
+            }
+
+            Well.AddChild(LinesStack);
+            Body.AddChild(Well);
+            return Card;
+        }
+
+        private static UiColor ResolveSourceLineColor(string Line)
+        {
+            var Trimmed = Line.TrimStart();
+            if (Trimmed.Length == 0)
+            {
+                return AssetEditorRetainedUi.TextMutedColor;
+            }
+            if (Trimmed.StartsWith("\"", StringComparison.Ordinal) &&
+                Trimmed.Contains("\":", StringComparison.Ordinal))
+            {
+                return new UiColor(168, 208, 250, 255);
+            }
+            if (Trimmed == "{" || Trimmed == "}" || Trimmed == "}," ||
+                Trimmed == "[" || Trimmed == "]" || Trimmed == "],")
+            {
+                return AssetEditorRetainedUi.TextSecondaryColor;
+            }
+            return AssetEditorRetainedUi.TextPrimaryColor;
         }
 
         private void SubscribeTimeline()
@@ -359,9 +762,15 @@ internal sealed class SkeletalAnimationEditorExtension : IEditorExtension
         {
             SubscribeTimeline();
             UpdatePreviewPose();
+            TimelinePanel.InvalidateCanvas();
+            RetainedPanes.SyncAll();
         }
 
-        private void OnTimelineTimeChanged(TimelineTimeChangedEvent Event) { UpdatePreviewPose(); }
+        private void OnTimelineTimeChanged(TimelineTimeChangedEvent Event)
+        {
+            UpdatePreviewPose();
+            TimelinePanel.InvalidateCanvas();
+        }
 
         private void UpdatePreviewPose()
         {
@@ -395,16 +804,20 @@ internal sealed class SkeletalAnimationEditorExtension : IEditorExtension
                 }
             }
             CompatibleMeshes.Sort((Left, Right) => string.Compare(Left.AssetId, Right.AssetId, StringComparison.Ordinal));
-            SetPreviewMesh(DefaultPreviewMeshId);
+            SetPreviewMesh(DefaultPreviewMeshId, SyncUi: false);
         }
 
-        private void SetPreviewMesh(string? AssetId)
+        private void SetPreviewMesh(string? AssetId, bool SyncUi = true)
         {
             if (AssetId is null)
             {
                 PreviewMesh = null;
                 PreviewMeshOverridden = false;
                 PreviewWorld.SetMesh(null, "engine.skeletal-mesh");
+                if (SyncUi)
+                {
+                    RetainedPanes.SyncPane("details");
+                }
                 return;
             }
             var Mesh = CompatibleMeshes.FirstOrDefault(Candidate => Candidate.AssetId.Equals(AssetId, StringComparison.OrdinalIgnoreCase));
@@ -416,10 +829,14 @@ internal sealed class SkeletalAnimationEditorExtension : IEditorExtension
             PreviewMesh = Mesh;
             PreviewWorld.SetMesh(Mesh.AssetId, "engine.skeletal-mesh", Mesh.DefaultMaterial, Mesh,
                 SkeletonContent.Load(Assets, Mesh.SkeletonId));
-            Viewport.Frame(Mesh.Positions.Select(Position => new System.Numerics.Vector3(Position.X, Position.Y, Position.Z)));
+            Viewport.Frame(Mesh.Positions.Select(Position => new Vector3(Position.X, Position.Y, Position.Z)));
             UpdatePreviewPose();
             PreviewMeshOverridden = !AssetId.Equals(DefaultPreviewMeshId, StringComparison.OrdinalIgnoreCase);
             Context.SetStatus("Preview mesh · " + Mesh.Name);
+            if (SyncUi)
+            {
+                RetainedPanes.SyncPane("details");
+            }
         }
 
         private void AddNotify()
@@ -431,13 +848,6 @@ internal sealed class SkeletalAnimationEditorExtension : IEditorExtension
                 return;
             }
             RefreshTimeline();
-        }
-
-        private static string FormatTime(double Time)
-        {
-            var Minutes = (int)(Time / 60);
-            return Minutes.ToString("00", CultureInfo.InvariantCulture) + ":" +
-                (Time - Minutes * 60).ToString("00.000", CultureInfo.InvariantCulture);
         }
     }
 
@@ -505,6 +915,20 @@ internal sealed class SkeletalAnimationEditorExtension : IEditorExtension
             get
             {
                 return Authoring.CanRedo;
+            }
+        }
+        public ulong DocumentRevision
+        {
+            get
+            {
+                return Authoring.Revision;
+            }
+        }
+        public string Source
+        {
+            get
+            {
+                return Authoring.Source;
             }
         }
 

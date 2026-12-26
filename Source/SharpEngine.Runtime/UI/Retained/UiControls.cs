@@ -3999,6 +3999,19 @@ public sealed class UiCompositeWidget : UiWidget
     } = string.Empty;
 }
 
+public readonly record struct UiCustomSemanticChild(
+    string SemanticId,
+    string Role,
+    UiRect Bounds,
+    string? Text = null,
+    string? Value = null,
+    string? Action = null,
+    bool Enabled = true,
+    bool Interactive = true,
+    bool Selected = false,
+    bool Checked = false,
+    bool Expanded = false);
+
 public sealed class CustomPaintWidget : UiWidget
 {
     public CustomPaintWidget() : base("CustomWidget", "custom")
@@ -4011,9 +4024,26 @@ public sealed class CustomPaintWidget : UiWidget
     public event Func<float, float, uint, uint, bool>? PointerDownCustom;
     public event Func<float, float, uint, uint, bool>? PointerMoveCustom;
     public event Func<float, float, uint, uint, bool>? PointerUpCustom;
+    public event Action? PointerCancelCustom;
     public event Func<float, float, float, float, uint, bool>? WheelCustom;
     public event Func<uint, uint, bool>? KeyDownCustom;
     public event Func<string, bool>? TextInputCustom;
+
+    public Func<UiRect, IReadOnlyList<UiCustomSemanticChild>>? SemanticChildrenProvider
+    {
+        get;
+        set;
+    }
+
+    public Func<UiRect, float, float, string?>? SemanticTargetResolver
+    {
+        get;
+        set;
+    }
+
+    public void BeginPointerCapture() { CapturePointer(); }
+
+    public void EndPointerCapture() { ReleasePointerCapture(); }
 
     protected override void Paint(UiCanvasDrawList DrawList)
     {
@@ -4036,6 +4066,17 @@ public sealed class CustomPaintWidget : UiWidget
         return PointerUpCustom?.Invoke(X, Y, Button, Modifiers) ?? false;
     }
 
+    internal protected override bool OnPointerCancel()
+    {
+        var Handler = PointerCancelCustom;
+        if (Handler is null)
+        {
+            return false;
+        }
+        Handler.Invoke();
+        return true;
+    }
+
     internal protected override bool OnWheel(float X, float Y, float WheelX, float WheelY, uint Modifiers)
     {
         return WheelCustom?.Invoke(X, Y, WheelX, WheelY, Modifiers) ?? false;
@@ -4049,6 +4090,110 @@ public sealed class CustomPaintWidget : UiWidget
     internal protected override bool OnTextInput(string Text)
     {
         return TextInputCustom?.Invoke(Text) ?? false;
+    }
+
+    internal override void AppendSemanticChildren(StringBuilder Builder, string HostId, float Scale, ref bool NeedComma)
+    {
+        if (!Visible || ArrangedBounds.Width <= 0.0f || ArrangedBounds.Height <= 0.0f ||
+            ClipBounds.Width <= 0.0f || ClipBounds.Height <= 0.0f)
+        {
+            return;
+        }
+        var Provider = SemanticChildrenProvider;
+        if (Provider is null)
+        {
+            return;
+        }
+        var SemanticChildren = Provider.Invoke(ArrangedBounds);
+        if (SemanticChildren is null || SemanticChildren.Count == 0)
+        {
+            return;
+        }
+        var ParentSnapshotId = string.IsNullOrEmpty(AssignedSnapshotId) ? null : AssignedSnapshotId;
+        for (var Index = 0; Index < SemanticChildren.Count; Index++)
+        {
+            var Child = SemanticChildren[Index];
+            if (string.IsNullOrEmpty(Child.SemanticId) ||
+                Child.Bounds.Width <= 0.0f ||
+                Child.Bounds.Height <= 0.0f)
+            {
+                continue;
+            }
+            var ChildClip = Child.Bounds.Intersect(ClipBounds);
+            if (ChildClip.Width <= 0.0f || ChildClip.Height <= 0.0f)
+            {
+                continue;
+            }
+            if (NeedComma)
+            {
+                Builder.Append(',');
+            }
+            var ElementIdValue = $"host/{HostId}/id/{Child.SemanticId}";
+            var ScaledBounds = new UiRect(
+                Child.Bounds.X * Scale,
+                Child.Bounds.Y * Scale,
+                Child.Bounds.Width * Scale,
+                Child.Bounds.Height * Scale);
+            var ScaledClip = new UiRect(
+                ChildClip.X * Scale,
+                ChildClip.Y * Scale,
+                ChildClip.Width * Scale,
+                ChildClip.Height * Scale);
+            var ChildEnabled = Enabled && Child.Enabled;
+            var HitOk = Child.Interactive && ChildEnabled;
+            var RoleValue = string.IsNullOrEmpty(Child.Role) ? "custom" : Child.Role;
+
+            Builder.Append("{\"elementId\":").Append(JsonSerializer.Serialize(ElementIdValue));
+            Builder.Append(",\"parentId\":").Append(ParentSnapshotId is null ? "null" : JsonSerializer.Serialize(ParentSnapshotId));
+            Builder.Append(",\"role\":").Append(JsonSerializer.Serialize(RoleValue));
+            Builder.Append(",\"semanticId\":").Append(JsonSerializer.Serialize(Child.SemanticId));
+            Builder.Append(",\"bounds\":{\"x\":").Append(UiColorUtilities.FormatFloat(ScaledBounds.X))
+                   .Append(",\"y\":").Append(UiColorUtilities.FormatFloat(ScaledBounds.Y))
+                   .Append(",\"width\":").Append(UiColorUtilities.FormatFloat(ScaledBounds.Width))
+                   .Append(",\"height\":").Append(UiColorUtilities.FormatFloat(ScaledBounds.Height)).Append('}');
+            Builder.Append(",\"clip\":{\"x\":").Append(UiColorUtilities.FormatFloat(ScaledClip.X))
+                   .Append(",\"y\":").Append(UiColorUtilities.FormatFloat(ScaledClip.Y))
+                   .Append(",\"width\":").Append(UiColorUtilities.FormatFloat(ScaledClip.Width))
+                   .Append(",\"height\":").Append(UiColorUtilities.FormatFloat(ScaledClip.Height)).Append('}');
+            Builder.Append(",\"visible\":true");
+            Builder.Append(",\"enabled\":").Append(ChildEnabled ? "true" : "false");
+            Builder.Append(",\"focusable\":").Append(Child.Interactive ? "true" : "false");
+            Builder.Append(",\"focused\":false");
+            Builder.Append(",\"hovered\":false");
+            Builder.Append(",\"selected\":").Append(Child.Selected ? "true" : "false");
+            Builder.Append(",\"checked\":").Append(Child.Checked ? "true" : "false");
+            Builder.Append(",\"expanded\":").Append(Child.Expanded ? "true" : "false");
+            Builder.Append(",\"zOrder\":").Append(Slot.ZOrder);
+            Builder.Append(",\"hitTarget\":").Append(HitOk ? "true" : "false");
+            Builder.Append(",\"text\":").Append(string.IsNullOrEmpty(Child.Text) ? "null" : JsonSerializer.Serialize(Child.Text));
+            Builder.Append(",\"value\":").Append(Child.Value is null ? "null" : JsonSerializer.Serialize(Child.Value));
+            Builder.Append(",\"actions\":[");
+            if (!string.IsNullOrEmpty(Child.Action))
+            {
+                Builder.Append(JsonSerializer.Serialize(Child.Action));
+            }
+            Builder.Append("],\"children\":[]}");
+            NeedComma = true;
+        }
+    }
+
+    internal override string? ResolveSemanticTargetId(string HostId, float LogicalX, float LogicalY)
+    {
+        if (!Visible || ArrangedBounds.Width <= 0.0f || ArrangedBounds.Height <= 0.0f)
+        {
+            return null;
+        }
+        var Resolver = SemanticTargetResolver;
+        if (Resolver is null)
+        {
+            return null;
+        }
+        var ResolvedId = Resolver.Invoke(ArrangedBounds, LogicalX, LogicalY);
+        if (string.IsNullOrEmpty(ResolvedId))
+        {
+            return null;
+        }
+        return $"host/{HostId}/id/{ResolvedId}";
     }
 }
 

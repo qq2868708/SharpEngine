@@ -1,6 +1,6 @@
+using System.Globalization;
 using System.Text.Json;
 using System.Text.Json.Nodes;
-using System.Text;
 using SharpEngine.Assets;
 using SharpEngine.Editor;
 using SharpEngine.Editor.Layout;
@@ -25,14 +25,83 @@ internal sealed partial class AnimationStateMachineEditorExtension : IEditorExte
         Registration = null;
     }
 
-    private static IAssetEditorInstance OpenAsset(EditorAssetOpenContext Context) { return new EditorInstance(Context); }
-
-    private sealed partial class EditorInstance : IAssetEditorInstance, IAssetEditorLivePreview
+    private static IAssetEditorInstance OpenAsset(EditorAssetOpenContext Context)
     {
+        return new EditorInstance(Context);
+    }
+
+    private sealed partial class EditorInstance : IAssetEditorInstance
+    {
+        private sealed record StateCardBinding(
+            string StateId,
+            PanelWidget Card,
+            PanelWidget ActiveBadge,
+            ButtonWidget SwitchButton);
+
+        private sealed record TransitionCardBinding(
+            AnimationTransitionDefinition Transition,
+            ButtonWidget TriggerButton);
+
+        private sealed record PreviewParameterBinding(
+            string Key,
+            TextInputWidget Input);
+
         private static readonly AssetEditorLayoutDefinition Layout = AssetEditorLayoutDefinition.LoadEmbedded(
             typeof(AnimationStateMachineEditorExtension).Assembly, "SharpEngine.Animation.AnimationStateMachineEditor.rml");
+
+        private static readonly UiColor InitialGoldColor = new(228, 176, 109, 255);
+        private static readonly UiColor InitialBadgeBgColor = new(66, 52, 30, 255);
+        private static readonly UiColor ActiveTealColor = new(108, 199, 175, 255);
+        private static readonly UiColor ActiveStateCardBgColor = new(30, 54, 52, 255);
+        private static readonly UiColor ActiveBadgeBgColor = new(28, 70, 62, 255);
+        private static readonly UiColor SubCardBgColor = new(38, 44, 54, 255);
+        private static readonly UiColor DiagnosticBgColor = new(56, 30, 35, 255);
+        private static readonly UiColor DiagnosticTextColor = new(255, 214, 219, 255);
+
+        private static readonly UiInteractiveStyle PreviewParameterInputStyle = new()
+        {
+            StyleId = "state-machine.preview-param-input",
+            TargetKind = "TextInput",
+            Normal = new UiVisualStateStyle
+            {
+                Background = UiBrush.Solid(AssetEditorRetainedUi.InputBackgroundColor),
+                BorderColor = AssetEditorRetainedUi.InputBorderColor,
+                TextColor = AssetEditorRetainedUi.TextPrimaryColor,
+            },
+            Hovered = new UiVisualStateStyle
+            {
+                Background = UiBrush.Solid(new UiColor(28, 33, 41, 255)),
+                BorderColor = new UiColor(78, 92, 112, 255),
+                TextColor = AssetEditorRetainedUi.TextPrimaryColor,
+            },
+            Focused = new UiVisualStateStyle
+            {
+                Background = UiBrush.Solid(new UiColor(22, 26, 33, 255)),
+                BorderColor = AssetEditorRetainedUi.AccentColor,
+                TextColor = AssetEditorRetainedUi.TextPrimaryColor,
+            },
+            Disabled = new UiVisualStateStyle
+            {
+                Background = UiBrush.Solid(AssetEditorRetainedUi.DisabledInputBackgroundColor),
+                BorderColor = AssetEditorRetainedUi.BorderColor,
+                TextColor = AssetEditorRetainedUi.TextSecondaryColor,
+            },
+            BorderThickness = 1.0f,
+            CornerRadius = 3.0f,
+            FontSize = 11.5f,
+            Padding = UiThickness.Symmetric(6.0f, 3.0f),
+            TransitionSeconds = 0.05f,
+        };
+
         private readonly EditorAssetOpenContext Context;
         private readonly AnimationStateMachineAuthoringDocument Document;
+        private readonly AssetEditorRetainedPaneSet RetainedPanes;
+        private readonly AnimationStateMachineGraphCanvas GraphCanvas = new();
+        private readonly List<StateCardBinding> StateCardBindings = [];
+        private readonly List<TransitionCardBinding> TransitionCardBindings = [];
+        private readonly List<PreviewParameterBinding> PreviewParameterBindings = [];
+        private string Diagnostic = string.Empty;
+
         private AnimationStateMachineAsset StateMachine
         {
             get
@@ -40,16 +109,20 @@ internal sealed partial class AnimationStateMachineEditorExtension : IEditorExte
                 return Document.StateMachine;
             }
         }
-        private string Diagnostic = string.Empty;
-        private readonly AssetEditorLayoutInstance LayoutInstance;
 
         internal EditorInstance(EditorAssetOpenContext Context)
         {
             this.Context = Context;
             var Assets = Context.Runtime.Assets ?? throw new InvalidOperationException("Asset registry is unavailable");
             Document = new AnimationStateMachineAuthoringDocument(Assets, Context.Asset, Context.Path);
-            LayoutInstance = Layout.CreateInstance(Context.EditorRootId);
             InitializePreview(Assets);
+
+            RetainedPanes = new AssetEditorRetainedPaneSet(Context, "animation-state-machine", HandleAfterRetainedInput);
+            RetainedPanes.RegisterPane("previewBar", BuildPreviewBarSignature, RebuildPreviewBarPane, 820.0f, 50.0f);
+            RetainedPanes.RegisterPane("timeline", BuildTimelineSignature, RebuildTimelinePane, 820.0f, 280.0f);
+            RetainedPanes.RegisterPane("details", BuildDetailsSignature, RebuildDetailsPane, 340.0f, 620.0f);
+            RetainedPanes.SyncAll(Force: true);
+            SyncLivePreviewUi();
         }
 
         public AssetDescriptor Asset
@@ -59,6 +132,7 @@ internal sealed partial class AnimationStateMachineEditorExtension : IEditorExte
                 return Context.Asset;
             }
         }
+
         public string EditorId
         {
             get
@@ -67,6 +141,7 @@ internal sealed partial class AnimationStateMachineEditorExtension : IEditorExte
                 return "timeline-editor";
             }
         }
+
         public string Title
         {
             get
@@ -74,6 +149,7 @@ internal sealed partial class AnimationStateMachineEditorExtension : IEditorExte
                 return Asset.Name;
             }
         }
+
         public string PrimaryPaneId
         {
             get
@@ -81,6 +157,7 @@ internal sealed partial class AnimationStateMachineEditorExtension : IEditorExte
                 return Layout.PrimaryPaneId;
             }
         }
+
         public bool IsDirty
         {
             get
@@ -88,6 +165,7 @@ internal sealed partial class AnimationStateMachineEditorExtension : IEditorExte
                 return Document.IsDirty;
             }
         }
+
         public bool IsReadOnly
         {
             get
@@ -95,6 +173,7 @@ internal sealed partial class AnimationStateMachineEditorExtension : IEditorExte
                 return Document.IsReadOnly;
             }
         }
+
         public IReadOnlyList<AssetEditorPaneDefinition> Panes
         {
             get
@@ -102,6 +181,7 @@ internal sealed partial class AnimationStateMachineEditorExtension : IEditorExte
                 return Layout.Panes;
             }
         }
+
         public IReadOnlyList<AssetEditorCommandDefinition> Commands
         {
             get;
@@ -118,7 +198,20 @@ internal sealed partial class AnimationStateMachineEditorExtension : IEditorExte
             new("redo", "Redo", "Edit", 210, "reset", true),
         ];
 
-        public EditorLayoutDocument CreateDefaultLayout() { return Layout.CreateDockLayout(); }
+        internal UiHost? GetPaneUiHost(string PaneId)
+        {
+            if (string.Equals(PaneId, "preview", StringComparison.Ordinal))
+            {
+                return RetainedPanes.GetHost("previewBar");
+            }
+            return RetainedPanes.GetHost(PaneId);
+        }
+
+        public EditorLayoutDocument CreateDefaultLayout()
+        {
+            return Layout.CreateDockLayout();
+        }
+
         public bool CanExecuteCommand(string CommandId)
         {
             if (CommandId is "play" or "pause" or "stop" or "step")
@@ -140,6 +233,7 @@ internal sealed partial class AnimationStateMachineEditorExtension : IEditorExte
                 _ => false,
             });
         }
+
         public void ExecuteCommand(string CommandId)
         {
             if (!CanExecuteCommand(CommandId))
@@ -155,18 +249,23 @@ internal sealed partial class AnimationStateMachineEditorExtension : IEditorExte
                 Document.Undo();
                 Diagnostic = string.Empty;
                 RebuildPreview();
+                RetainedPanes.SyncAll();
+                SyncLivePreviewUi();
             }
             else if (CommandId == "redo")
             {
                 Document.Redo();
                 Diagnostic = string.Empty;
                 RebuildPreview();
+                RetainedPanes.SyncAll();
+                SyncLivePreviewUi();
             }
             else
             {
                 Apply(CommandId);
             }
         }
+
         public bool TryHandleAction(string Action)
         {
             if (TryHandlePreviewAction(Action))
@@ -176,92 +275,40 @@ internal sealed partial class AnimationStateMachineEditorExtension : IEditorExte
             const string Prefix = "editor.state-machine:";
             if (!Action.StartsWith(Prefix, StringComparison.Ordinal))
             {
-                return LayoutInstance.TryHandleAction(Action);
+                return false;
             }
             Apply(Action[Prefix.Length..]);
             return true;
         }
+
         public void Update(float DeltaSeconds)
         {
             UpdatePreview(DeltaSeconds);
+            RetainedPanes.UpdateAll(DeltaSeconds);
         }
+
         public void Save()
         {
             Document.Save();
             SharpEngine.World.SceneRenderer.InvalidateAssets(PreviewAssets);
             Diagnostic = string.Empty;
+            RetainedPanes.SyncAll();
         }
-        public void Dispose() { LayoutInstance.Dispose(); }
+
+        public void Dispose()
+        {
+            RetainedPanes.Dispose();
+        }
 
         public string BuildPaneMarkup(string PaneId)
         {
-            if (PaneId == "details")
+            return PaneId switch
             {
-                return BuildDetails();
-            }
-            var Playback = PreviewPlayer?.Describe();
-            var Values = new JsonObject
-            {
-                ["Title"] = Title,
-                ["InitialState"] = StateMachine.InitialStateId,
-                ["StateCount"] = StateMachine.States.Count,
-                ["TransitionCount"] = StateMachine.Transitions.Count,
-                ["PreviewUnavailable"] = PreviewPlayer is null,
-                ["Playing"] = PreviewPlaying,
-                ["Paused"] = !PreviewPlaying,
-                ["PreviewState"] = PreviewPlayer?.StateId ?? "Unavailable",
-                ["PreviewTransition"] = Playback?["blending"]?.GetValue<bool>() == true
-                    ? Playback["sourceStateId"]!.GetValue<string>() + " → " + PreviewPlayer!.StateId : "No active blend",
-                ["PreviewDiagnostic"] = PreviewDiagnostic,
-                ["PreviewParameters"] = new JsonArray(PreviewParameters.Select(Parameter => (JsonNode)new JsonObject
-                {
-                    ["Id"] = Uri.EscapeDataString(Parameter.Key),
-                    ["Name"] = Parameter.Key,
-                    ["Value"] = Parameter.Value.ToString("R", System.Globalization.CultureInfo.InvariantCulture),
-                }).ToArray()),
-                ["States"] = new JsonArray(StateMachine.States.Select(State => (JsonNode)new JsonObject
-                {
-                    ["Id"] = State.StateId,
-                    ["ActionId"] = Uri.EscapeDataString(State.StateId),
-                    ["Clip"] = State.ClipId,
-                    ["InitialClass"] = (State.StateId == StateMachine.InitialStateId ? " initial" : string.Empty) +
-                        (State.StateId == PreviewPlayer?.StateId ? " preview-active" : string.Empty),
-                    ["SwitchDisabled"] = PreviewPlayer is null || PreviewPlayer.IsBlending || State.StateId == PreviewPlayer.StateId,
-                }).ToArray()),
-                ["Transitions"] = new JsonArray(StateMachine.Transitions.Select(Transition => (JsonNode)new JsonObject
-                {
-                    ["Id"] = Transition.TransitionId,
-                    ["From"] = Transition.FromStateId,
-                    ["To"] = Transition.ToStateId,
-                    ["ConditionCount"] = Transition.Conditions.Count,
-                    ["ActionId"] = Uri.EscapeDataString(Transition.TransitionId),
-                    ["BlendDuration"] = Transition.BlendDuration,
-                    ["BlendCurve"] = Transition.BlendCurve,
-                    ["TriggerDisabled"] = PreviewPlayer is null || PreviewPlayer.IsBlending ||
-                        Transition.FromStateId != PreviewPlayer.StateId,
-                }).ToArray()),
-                ["DetailsJson"] = DescribeDocument().ToJsonString(new JsonSerializerOptions
-                {
-                    WriteIndented = true,
-                }),
+                "preview" => BuildPreviewPaneMarkup(),
+                "timeline" => RetainedPanes.BuildViewportMarkup("timeline"),
+                "details" => RetainedPanes.BuildViewportMarkup("details"),
+                _ => string.Empty,
             };
-            return LayoutInstance.RenderPane(PaneId, new UiLayoutContext(1200, 320, Title), Values,
-                new Dictionary<string, IUiLayoutPart>
-                {
-                    ["Viewport"] = PreviewViewport,
-                    ["ParameterEditors"] = new PreviewParameterEditors(PreviewParameters),
-                });
-        }
-
-        private sealed class PreviewParameterEditors(IReadOnlyDictionary<string, double> Parameters) : IUiLayoutPart
-        {
-            public string BuildLayout(UiLayoutContext Context)
-            {
-                return string.Concat(Parameters.Select(Parameter => SharpEngine.UI.UiValueEditors.Number(Parameter.Key,
-                    new SharpEngine.UI.UiValueInput("stateMachinePreviewParameter-" + Uri.EscapeDataString(Parameter.Key),
-                        Parameter.Value.ToString("R", System.Globalization.CultureInfo.InvariantCulture),
-                        "editor.state-machine-preview:parameter:" + Uri.EscapeDataString(Parameter.Key) + ":"))));
-            }
         }
 
         public JsonObject Describe()
@@ -274,7 +321,29 @@ internal sealed partial class AnimationStateMachineEditorExtension : IEditorExte
             State["playing"] = PreviewPlaying;
             State["preview"] = DescribePreview();
             State["notifyPreview"] = "ignored";
-            State["runtimeUi"] = LayoutInstance.Describe();
+            State["runtimeUi"] = new JsonObject
+            {
+                ["schemaVersion"] = 1,
+                ["renderer"] = "retained",
+                ["panes"] = new JsonObject
+                {
+                    ["previewBar"] = new JsonObject
+                    {
+                        ["retained"] = true,
+                        ["hostId"] = RetainedPanes.GetHost("previewBar")?.HostId,
+                    },
+                    ["timeline"] = new JsonObject
+                    {
+                        ["retained"] = true,
+                        ["hostId"] = RetainedPanes.GetHost("timeline")?.HostId,
+                    },
+                    ["details"] = new JsonObject
+                    {
+                        ["retained"] = true,
+                        ["hostId"] = RetainedPanes.GetHost("details")?.HostId,
+                    },
+                },
+            };
             return State;
         }
 
@@ -309,49 +378,655 @@ internal sealed partial class AnimationStateMachineEditorExtension : IEditorExte
             if (Changed)
             {
                 RebuildPreview();
+                RetainedPanes.SyncAll();
+                SyncLivePreviewUi();
+            }
+            else
+            {
+                RetainedPanes.SyncPane("details", Force: true);
             }
         }
 
-        private string BuildDetails()
+        private void HandleAfterRetainedInput()
+        {
+            SyncLivePreviewUi();
+        }
+
+        private void SyncLivePreviewUi()
+        {
+            SyncPreviewBarLiveState();
+            SyncTimelineLiveState();
+        }
+
+        private string BuildTimelineSignature()
+        {
+            return Document.Revision.ToString(CultureInfo.InvariantCulture) + "|" +
+                (IsReadOnly ? "1" : "0") + "|" +
+                (PreviewPlayer is null ? "0" : "1") + "|" +
+                PreviewParameters.Count.ToString(CultureInfo.InvariantCulture);
+        }
+
+        private string BuildDetailsSignature()
+        {
+            return Document.Revision.ToString(CultureInfo.InvariantCulture) + "|" +
+                (IsReadOnly ? "1" : "0") + "|" +
+                (PreviewMeshId ?? string.Empty) + "|" +
+                PreviewMeshes.Count.ToString(CultureInfo.InvariantCulture) + "|" +
+                Diagnostic;
+        }
+
+        private void RebuildTimelinePane(UiHost Host)
+        {
+            StateCardBindings.Clear();
+            TransitionCardBindings.Clear();
+            PreviewParameterBindings.Clear();
+
+            var (Scroll, Content) = AssetEditorRetainedUi.CreateScrollRoot("animationStateMachineGraph");
+            Scroll.SemanticId = "animationStateMachineGraph";
+            Scroll.WheelStep = 48.0f;
+            Content.Padding = UiThickness.All(8.0f);
+            Content.Gap = 6.0f;
+
+            var HeaderRow = new HorizontalStackWidget
+            {
+                Id = "stateMachineGraphHeader",
+                SemanticId = "stateMachineGraphHeader",
+                Gap = 8.0f,
+                Slot = new UiLayoutSlot
+                {
+                    Width = UiAxisSize.Fill(),
+                    Height = UiAxisSize.Fixed(20.0f),
+                },
+            };
+            HeaderRow.AddChild(new TextWidget
+            {
+                Text = "States",
+                HitTestVisible = false,
+                Slot = new UiLayoutSlot
+                {
+                    Width = UiAxisSize.Auto,
+                    Height = UiAxisSize.Fill(),
+                    VerticalAlignment = UiAlignment.Center,
+                },
+                LocalStyle = new UiLocalStyleOverrides
+                {
+                    FontRole = UiFontRole.Bold,
+                    FontSize = 12.0f,
+                    TextColor = AssetEditorRetainedUi.TextPrimaryColor,
+                    VerticalAlignment = UiVerticalAlignment.Center,
+                },
+            });
+            HeaderRow.AddChild(new TextWidget
+            {
+                Text = $"{StateMachine.States.Count} states \u00B7 {StateMachine.Transitions.Count} transitions",
+                HitTestVisible = false,
+                Slot = new UiLayoutSlot
+                {
+                    Width = UiAxisSize.Fill(),
+                    Height = UiAxisSize.Fill(),
+                    VerticalAlignment = UiAlignment.Center,
+                },
+                LocalStyle = new UiLocalStyleOverrides
+                {
+                    FontSize = 11.0f,
+                    TextColor = AssetEditorRetainedUi.TextMutedColor,
+                    TextAlignment = UiTextAlignment.Right,
+                    VerticalAlignment = UiVerticalAlignment.Center,
+                    TextOverflow = UiTextOverflow.Ellipsis,
+                },
+            });
+            Content.AddChild(HeaderRow);
+
+            var (ParamsCard, ParamsBody) = AssetEditorRetainedUi.CreateSectionCard("Preview Parameters", "Session only");
+            ParamsCard.Id = "stateMachinePreviewParameters";
+            ParamsCard.SemanticId = "stateMachinePreviewParameters";
+            ParamsCard.LocalStyle = ParamsCard.LocalStyle with
+            {
+                Padding = new UiThickness(8.0f, 6.0f, 8.0f, 6.0f),
+            };
+            if (PreviewParameters.Count == 0)
+            {
+                ParamsBody.AddChild(new TextWidget
+                {
+                    Text = "No parameters declared.",
+                    HitTestVisible = false,
+                    Slot = new UiLayoutSlot
+                    {
+                        Width = UiAxisSize.Fill(),
+                        Height = UiAxisSize.Auto,
+                    },
+                    LocalStyle = new UiLocalStyleOverrides
+                    {
+                        FontSize = 11.0f,
+                        TextColor = AssetEditorRetainedUi.TextMutedColor,
+                    },
+                });
+            }
+            else
+            {
+                var ParamsWrap = new WrapStackWidget
+                {
+                    Gap = 10.0f,
+                    RowGap = 4.0f,
+                    Slot = new UiLayoutSlot
+                    {
+                        Width = UiAxisSize.Fill(),
+                        Height = UiAxisSize.Auto,
+                    },
+                };
+                foreach (var Parameter in PreviewParameters)
+                {
+                    var Key = Parameter.Key;
+                    var EscapedKey = Uri.EscapeDataString(Key);
+                    var ParamRow = new HorizontalStackWidget
+                    {
+                        Gap = 6.0f,
+                        Slot = new UiLayoutSlot
+                        {
+                            Width = UiAxisSize.Auto,
+                            Height = UiAxisSize.Fixed(24.0f),
+                        },
+                    };
+                    ParamRow.AddChild(new TextWidget
+                    {
+                        Text = Key,
+                        HitTestVisible = false,
+                        Slot = new UiLayoutSlot
+                        {
+                            Width = UiAxisSize.Auto,
+                            Height = UiAxisSize.Fixed(24.0f),
+                            VerticalAlignment = UiAlignment.Center,
+                        },
+                        LocalStyle = new UiLocalStyleOverrides
+                        {
+                            FontSize = 11.0f,
+                            TextColor = AssetEditorRetainedUi.TextSecondaryColor,
+                            VerticalAlignment = UiVerticalAlignment.Center,
+                        },
+                    });
+                    var Input = new TextInputWidget
+                    {
+                        Id = "stateMachinePreviewParameter-" + EscapedKey,
+                        SemanticId = "stateMachinePreviewParameter-" + EscapedKey,
+                        Value = Parameter.Value.ToString("R", CultureInfo.InvariantCulture),
+                        ReadOnly = false,
+                        Enabled = true,
+                        Focusable = true,
+                        KeepFocusOnSubmit = true,
+                        ActionName = "editor.state-machine-preview:parameter:" + EscapedKey + ":",
+                        Style = PreviewParameterInputStyle,
+                        Slot = new UiLayoutSlot
+                        {
+                            Width = UiAxisSize.Fixed(86.0f),
+                            Height = UiAxisSize.Fixed(24.0f),
+                        },
+                    };
+                    Input.TextCommitted += Committed =>
+                    {
+                        TryHandlePreviewAction("editor.state-machine-preview:parameter:" + EscapedKey + ":" + Committed);
+                    };
+                    PreviewParameterBindings.Add(new PreviewParameterBinding(Key, Input));
+                    ParamRow.AddChild(Input);
+                    ParamsWrap.AddChild(ParamRow);
+                }
+                ParamsBody.AddChild(ParamsWrap);
+            }
+            Content.AddChild(ParamsCard);
+
+            Content.AddChild(GraphCanvas.BuildWidget());
+
+            var (StatesCard, StatesBody) = AssetEditorRetainedUi.CreateSectionCard(
+                "States",
+                StateMachine.States.Count.ToString(CultureInfo.InvariantCulture));
+            StatesBody.Gap = 4.0f;
+            for (var Index = 0; Index < StateMachine.States.Count; Index++)
+            {
+                var State = StateMachine.States[Index];
+                var StateId = State.StateId;
+                var EscapedId = Uri.EscapeDataString(StateId);
+                var IsInitial = string.Equals(StateId, StateMachine.InitialStateId, StringComparison.Ordinal);
+
+                var RowCard = new PanelWidget
+                {
+                    Slot = new UiLayoutSlot
+                    {
+                        Width = UiAxisSize.Fill(),
+                        Height = UiAxisSize.Auto,
+                    },
+                    LocalStyle = new UiLocalStyleOverrides
+                    {
+                        BackgroundColor = SubCardBgColor,
+                        BorderColor = IsInitial ? InitialGoldColor : AssetEditorRetainedUi.BorderColor,
+                        BorderThickness = 1.0f,
+                        CornerRadius = 4.0f,
+                        Padding = new UiThickness(8.0f, 5.0f, 8.0f, 5.0f),
+                    },
+                };
+
+                var RowStack = new HorizontalStackWidget
+                {
+                    Gap = 8.0f,
+                    Slot = new UiLayoutSlot
+                    {
+                        Width = UiAxisSize.Fill(),
+                        Height = UiAxisSize.Auto,
+                    },
+                };
+
+                var InfoColumn = new VerticalStackWidget
+                {
+                    Gap = 2.0f,
+                    Slot = new UiLayoutSlot
+                    {
+                        Width = UiAxisSize.Fill(),
+                        Height = UiAxisSize.Auto,
+                    },
+                };
+
+                var NameLine = new HorizontalStackWidget
+                {
+                    Gap = 6.0f,
+                    Slot = new UiLayoutSlot
+                    {
+                        Width = UiAxisSize.Fill(),
+                        Height = UiAxisSize.Fixed(18.0f),
+                    },
+                };
+                NameLine.AddChild(new TextWidget
+                {
+                    Text = StateId,
+                    HitTestVisible = false,
+                    Slot = new UiLayoutSlot
+                    {
+                        Width = UiAxisSize.Auto,
+                        Height = UiAxisSize.Fill(),
+                        VerticalAlignment = UiAlignment.Center,
+                    },
+                    LocalStyle = new UiLocalStyleOverrides
+                    {
+                        FontRole = UiFontRole.Bold,
+                        FontSize = 11.5f,
+                        TextColor = AssetEditorRetainedUi.TextPrimaryColor,
+                        VerticalAlignment = UiVerticalAlignment.Center,
+                    },
+                });
+                if (IsInitial)
+                {
+                    NameLine.AddChild(CreatePillBadge("Initial", InitialBadgeBgColor, InitialGoldColor, InitialGoldColor));
+                }
+                var ActiveBadge = CreatePillBadge("Active", ActiveBadgeBgColor, ActiveTealColor, ActiveTealColor);
+                ActiveBadge.Visible = false;
+                NameLine.AddChild(ActiveBadge);
+                InfoColumn.AddChild(NameLine);
+
+                InfoColumn.AddChild(new TextWidget
+                {
+                    Text = "Clip: " + State.ClipId,
+                    HitTestVisible = false,
+                    Slot = new UiLayoutSlot
+                    {
+                        Width = UiAxisSize.Fill(),
+                        Height = UiAxisSize.Fixed(15.0f),
+                    },
+                    LocalStyle = new UiLocalStyleOverrides
+                    {
+                        FontSize = 10.5f,
+                        TextColor = AssetEditorRetainedUi.TextMutedColor,
+                        TextOverflow = UiTextOverflow.Ellipsis,
+                    },
+                });
+                RowStack.AddChild(InfoColumn);
+
+                var SwitchButton = AssetEditorRetainedUi.CreateButton(
+                    "stateMachinePreviewState-" + EscapedId,
+                    "Switch Preview State",
+                    () =>
+                    {
+                        if (CanSwitchPreviewState(StateId))
+                        {
+                            TryHandlePreviewAction("editor.state-machine-preview:state:" + EscapedId);
+                        }
+                    },
+                    Enabled: true,
+                    ActionName: "editor.state-machine-preview:state:" + EscapedId,
+                    Height: 24.0f);
+                RowStack.AddChild(SwitchButton);
+                RowCard.AddChild(RowStack);
+                StatesBody.AddChild(RowCard);
+
+                StateCardBindings.Add(new StateCardBinding(StateId, RowCard, ActiveBadge, SwitchButton));
+            }
+            Content.AddChild(StatesCard);
+
+            var (TransitionsCard, TransitionsBody) = AssetEditorRetainedUi.CreateSectionCard(
+                "Transitions",
+                StateMachine.Transitions.Count.ToString(CultureInfo.InvariantCulture));
+            TransitionsBody.Gap = 4.0f;
+            if (StateMachine.Transitions.Count == 0)
+            {
+                TransitionsBody.AddChild(new TextWidget
+                {
+                    Text = "No transitions declared.",
+                    HitTestVisible = false,
+                    Slot = new UiLayoutSlot
+                    {
+                        Width = UiAxisSize.Fill(),
+                        Height = UiAxisSize.Auto,
+                    },
+                    LocalStyle = new UiLocalStyleOverrides
+                    {
+                        FontSize = 11.0f,
+                        TextColor = AssetEditorRetainedUi.TextMutedColor,
+                    },
+                });
+            }
+            else
+            {
+                for (var Index = 0; Index < StateMachine.Transitions.Count; Index++)
+                {
+                    var Transition = StateMachine.Transitions[Index];
+                    var EscapedId = Uri.EscapeDataString(Transition.TransitionId);
+
+                    var RowCard = new PanelWidget
+                    {
+                        Slot = new UiLayoutSlot
+                        {
+                            Width = UiAxisSize.Fill(),
+                            Height = UiAxisSize.Auto,
+                        },
+                        LocalStyle = new UiLocalStyleOverrides
+                        {
+                            BackgroundColor = SubCardBgColor,
+                            BorderColor = AssetEditorRetainedUi.BorderColor,
+                            BorderThickness = 1.0f,
+                            CornerRadius = 4.0f,
+                            Padding = new UiThickness(8.0f, 5.0f, 8.0f, 5.0f),
+                        },
+                    };
+
+                    var RowStack = new HorizontalStackWidget
+                    {
+                        Gap = 8.0f,
+                        Slot = new UiLayoutSlot
+                        {
+                            Width = UiAxisSize.Fill(),
+                            Height = UiAxisSize.Auto,
+                        },
+                    };
+
+                    var InfoColumn = new VerticalStackWidget
+                    {
+                        Gap = 2.0f,
+                        Slot = new UiLayoutSlot
+                        {
+                            Width = UiAxisSize.Fill(),
+                            Height = UiAxisSize.Auto,
+                        },
+                    };
+                    InfoColumn.AddChild(new TextWidget
+                    {
+                        Text = Transition.TransitionId,
+                        HitTestVisible = false,
+                        Slot = new UiLayoutSlot
+                        {
+                            Width = UiAxisSize.Fill(),
+                            Height = UiAxisSize.Fixed(16.0f),
+                        },
+                        LocalStyle = new UiLocalStyleOverrides
+                        {
+                            FontRole = UiFontRole.Bold,
+                            FontSize = 11.5f,
+                            TextColor = AssetEditorRetainedUi.TextPrimaryColor,
+                            TextOverflow = UiTextOverflow.Ellipsis,
+                        },
+                    });
+                    InfoColumn.AddChild(new TextWidget
+                    {
+                        Text = $"{Transition.FromStateId} \u2192 {Transition.ToStateId} \u00B7 {Transition.Conditions.Count} conditions \u00B7 {Transition.BlendDuration.ToString("0.###", CultureInfo.InvariantCulture)}s {Transition.BlendCurve}",
+                        HitTestVisible = false,
+                        Slot = new UiLayoutSlot
+                        {
+                            Width = UiAxisSize.Fill(),
+                            Height = UiAxisSize.Fixed(15.0f),
+                        },
+                        LocalStyle = new UiLocalStyleOverrides
+                        {
+                            FontSize = 10.5f,
+                            TextColor = AssetEditorRetainedUi.TextMutedColor,
+                            TextOverflow = UiTextOverflow.Ellipsis,
+                        },
+                    });
+                    RowStack.AddChild(InfoColumn);
+
+                    var TriggerButton = AssetEditorRetainedUi.CreateButton(
+                        "stateMachinePreviewTransition-" + EscapedId,
+                        "Test Transition",
+                        () =>
+                        {
+                            if (CanTriggerPreviewTransition(Transition))
+                            {
+                                TryHandlePreviewAction("editor.state-machine-preview:transition:" + EscapedId);
+                            }
+                        },
+                        Enabled: true,
+                        ActionName: "editor.state-machine-preview:transition:" + EscapedId,
+                        Height: 24.0f);
+                    RowStack.AddChild(TriggerButton);
+                    RowCard.AddChild(RowStack);
+                    TransitionsBody.AddChild(RowCard);
+
+                    TransitionCardBindings.Add(new TransitionCardBinding(Transition, TriggerButton));
+                }
+            }
+            Content.AddChild(TransitionsCard);
+
+            Host.Root = Scroll;
+            SyncTimelineLiveState();
+        }
+
+        private void SyncTimelineLiveState()
+        {
+            var Playback = PreviewPlayer?.Describe();
+            var ActiveState = PreviewPlayer?.StateId;
+            var SourceState = Playback?["sourceStateId"]?.GetValue<string>();
+            var TransitionId = PreviewPlayer?.TransitionId;
+            var IsBlending = PreviewPlayer?.IsBlending == true;
+            var Weight = Playback?["blendWeight"]?.GetValue<double>() ?? 0.0;
+
+            GraphCanvas.UpdateState(StateMachine, ActiveState, SourceState, TransitionId, IsBlending, Weight);
+
+            for (var Index = 0; Index < PreviewParameterBindings.Count; Index++)
+            {
+                var Binding = PreviewParameterBindings[Index];
+                if (Binding.Input.IsFocused)
+                {
+                    continue;
+                }
+                var Found = PreviewParameters.TryGetValue(Binding.Key, out var ParamValue);
+                if (Found)
+                {
+                    var Formatted = ParamValue.ToString("R", CultureInfo.InvariantCulture);
+                    if (!string.Equals(Binding.Input.Value, Formatted, StringComparison.Ordinal))
+                    {
+                        Binding.Input.SetText(Formatted);
+                    }
+                }
+            }
+
+            for (var Index = 0; Index < StateCardBindings.Count; Index++)
+            {
+                var Binding = StateCardBindings[Index];
+                var IsInitial = string.Equals(Binding.StateId, StateMachine.InitialStateId, StringComparison.Ordinal);
+                var IsActive = string.Equals(Binding.StateId, ActiveState, StringComparison.Ordinal);
+                var SwitchEnabled = CanSwitchPreviewState(Binding.StateId);
+
+                Binding.ActiveBadge.Visible = IsActive;
+                var DesiredBg = IsActive ? ActiveStateCardBgColor : SubCardBgColor;
+                var DesiredBorder = IsActive
+                    ? ActiveTealColor
+                    : (IsInitial ? InitialGoldColor : AssetEditorRetainedUi.BorderColor);
+                if (Binding.Card.LocalStyle.BackgroundColor != DesiredBg ||
+                    Binding.Card.LocalStyle.BorderColor != DesiredBorder)
+                {
+                    Binding.Card.LocalStyle = Binding.Card.LocalStyle with
+                    {
+                        BackgroundColor = DesiredBg,
+                        BorderColor = DesiredBorder,
+                    };
+                }
+
+                Binding.SwitchButton.Enabled = SwitchEnabled;
+                Binding.SwitchButton.Focusable = SwitchEnabled;
+                Binding.SwitchButton.ActionName = SwitchEnabled
+                    ? "editor.state-machine-preview:state:" + Uri.EscapeDataString(Binding.StateId)
+                    : string.Empty;
+            }
+
+            for (var Index = 0; Index < TransitionCardBindings.Count; Index++)
+            {
+                var Binding = TransitionCardBindings[Index];
+                var TriggerEnabled = CanTriggerPreviewTransition(Binding.Transition);
+                Binding.TriggerButton.Enabled = TriggerEnabled;
+                Binding.TriggerButton.Focusable = TriggerEnabled;
+                Binding.TriggerButton.ActionName = TriggerEnabled
+                    ? "editor.state-machine-preview:transition:" + Uri.EscapeDataString(Binding.Transition.TransitionId)
+                    : string.Empty;
+            }
+        }
+
+        private bool CanSwitchPreviewState(string StateId)
+        {
+            return PreviewPlayer is not null &&
+                !PreviewPlayer.IsBlending &&
+                !string.Equals(StateId, PreviewPlayer.StateId, StringComparison.Ordinal);
+        }
+
+        private bool CanTriggerPreviewTransition(AnimationTransitionDefinition Transition)
+        {
+            if (PreviewPlayer is null)
+            {
+                return false;
+            }
+            var IsAnyState = string.Equals(Transition.FromStateId, AnimationStateMachineAsset.AnyStateId, StringComparison.Ordinal);
+            var SourceMatches = IsAnyState || string.Equals(Transition.FromStateId, PreviewPlayer.StateId, StringComparison.Ordinal);
+            var SelfAllowed = !string.Equals(Transition.ToStateId, PreviewPlayer.StateId, StringComparison.Ordinal) ||
+                Transition.CanTransitionToSelf;
+            var BlendAllowed = !PreviewPlayer.IsBlending || Transition.CanInterrupt;
+            return SourceMatches && SelfAllowed && BlendAllowed;
+        }
+
+        private void RebuildDetailsPane(UiHost Host)
         {
             var Root = Document.Snapshot;
-            var Markup = new StringBuilder("<div id=\"stateMachineAuthoring\" class=\"asset-inspector\">");
-            Markup.Append(BuildPreviewMeshPicker());
+            var (Scroll, Content) = AssetEditorRetainedUi.CreateScrollRoot("stateMachineAuthoring");
+            Scroll.SemanticId = "stateMachineAuthoring";
+            Scroll.WheelStep = 48.0f;
+            Content.Padding = UiThickness.All(8.0f);
+            Content.Gap = 6.0f;
+
+            Content.AddChild(BuildPreviewMeshCard());
+
             if (Diagnostic.Length != 0)
             {
-                Markup.Append("<div class=\"ui-diagnostic ui-diagnostic-error\">")
-                    .Append(AssetEditorInstanceUtilities.Escape(Diagnostic)).Append("</div>");
+                var DiagnosticCard = new PanelWidget
+                {
+                    Id = "stateMachineAuthoringDiagnosticCard",
+                    Slot = new UiLayoutSlot
+                    {
+                        Width = UiAxisSize.Fill(),
+                        Height = UiAxisSize.Auto,
+                    },
+                    LocalStyle = new UiLocalStyleOverrides
+                    {
+                        BackgroundColor = DiagnosticBgColor,
+                        BorderColor = AssetEditorRetainedUi.DangerColor,
+                        BorderThickness = 1.0f,
+                        CornerRadius = 4.0f,
+                        Padding = UiThickness.Symmetric(8.0f, 6.0f),
+                    },
+                };
+                DiagnosticCard.AddChild(new TextWidget
+                {
+                    Id = "stateMachineAuthoringDiagnostic",
+                    Text = Diagnostic,
+                    HitTestVisible = false,
+                    Slot = new UiLayoutSlot
+                    {
+                        Width = UiAxisSize.Fill(),
+                        Height = UiAxisSize.Auto,
+                    },
+                    LocalStyle = new UiLocalStyleOverrides
+                    {
+                        FontSize = 11.0f,
+                        TextColor = DiagnosticTextColor,
+                        TextOverflow = UiTextOverflow.Wrap,
+                    },
+                });
+                Content.AddChild(DiagnosticCard);
             }
-            Field("Name", Root["name"]!, "name");
-            Field("Initial State", Root["initialStateId"]!, "initial");
-            Markup.Append("<h3>States</h3>");
+
+            var (GeneralCard, GeneralBody) = AssetEditorRetainedUi.CreateSectionCard(
+                "State Machine",
+                IsReadOnly ? "Read-Only" : "Writable");
+            GeneralBody.Gap = 4.0f;
+            GeneralBody.AddChild(CreateAuthoringField("Name", Root["name"]!, "name"));
+            GeneralBody.AddChild(CreateAuthoringField("Initial State", Root["initialStateId"]!, "initial"));
+            Content.AddChild(GeneralCard);
+
             var States = Root["states"]!.AsArray();
+            var (StatesCard, StatesBody) = AssetEditorRetainedUi.CreateSectionCard(
+                "States",
+                States.Count.ToString(CultureInfo.InvariantCulture));
+            StatesBody.Gap = 5.0f;
             for (var Index = 0; Index < States.Count; Index++)
             {
-                Markup.Append("<div class=\"animation-state-machine-state\">");
+                var StateIndex = Index;
+                var (StatePanel, StateStack) = CreateSubCard();
                 foreach (var Key in new[]
                 {
                     "stateId", "clipId", "loop", "speed",
                 })
                 {
-                    Field(Key, States[Index]![Key]!, $"state:{Index}:{Key}");
+                    StateStack.AddChild(CreateAuthoringField(Key, States[StateIndex]![Key]!, $"state:{StateIndex}:{Key}"));
                 }
-                Button("Remove State + Transitions", $"remove-state:{Index}", States.Count > 1);
-                Markup.Append("</div>");
+                StateStack.AddChild(CreateAuthoringButton(
+                    "Remove State + Transitions",
+                    $"remove-state:{StateIndex}",
+                    Enabled: States.Count > 1,
+                    Danger: true));
+                StatesBody.AddChild(StatePanel);
             }
-            Markup.Append("<h3>Parameters</h3>");
+            Content.AddChild(StatesCard);
+
             var Parameters = Root["parameters"]!.AsArray();
+            var (ParametersCard, ParametersBody) = AssetEditorRetainedUi.CreateSectionCard(
+                "Parameters",
+                Parameters.Count.ToString(CultureInfo.InvariantCulture));
+            ParametersBody.Gap = 5.0f;
             for (var Index = 0; Index < Parameters.Count; Index++)
             {
-                Field("Parameter", Parameters[Index]!["parameterId"]!, $"parameter:{Index}:parameterId");
-                Field("Default", Parameters[Index]!["defaultValue"]!, $"parameter:{Index}:defaultValue");
-                Button("Remove Parameter", $"remove-parameter:{Index}");
+                var ParamIndex = Index;
+                var (ParamPanel, ParamStack) = CreateSubCard();
+                ParamStack.AddChild(CreateAuthoringField("Parameter", Parameters[ParamIndex]!["parameterId"]!, $"parameter:{ParamIndex}:parameterId"));
+                ParamStack.AddChild(CreateAuthoringField("Default", Parameters[ParamIndex]!["defaultValue"]!, $"parameter:{ParamIndex}:defaultValue"));
+                ParamStack.AddChild(CreateAuthoringButton(
+                    "Remove Parameter",
+                    $"remove-parameter:{ParamIndex}",
+                    Enabled: true,
+                    Danger: true));
+                ParametersBody.AddChild(ParamPanel);
             }
-            Markup.Append("<h3>Transitions (first match wins)</h3>");
+            Content.AddChild(ParametersCard);
+
             var Transitions = Root["transitions"]!.AsArray();
+            var (TransitionsCard, TransitionsBody) = AssetEditorRetainedUi.CreateSectionCard(
+                "Transitions (first match wins)",
+                Transitions.Count.ToString(CultureInfo.InvariantCulture));
+            TransitionsBody.Gap = 5.0f;
             for (var Index = 0; Index < Transitions.Count; Index++)
             {
-                Markup.Append("<div class=\"animation-state-machine-state\">");
+                var TransitionIndex = Index;
+                var (TransitionPanel, TransitionStack) = CreateSubCard();
                 foreach (var Key in new[]
                 {
                     "transitionId", "fromStateId", "toStateId", "exitTime", "blendDuration", "blendCurve",
@@ -359,77 +1034,335 @@ internal sealed partial class AnimationStateMachineEditorExtension : IEditorExte
                 {
                     if (Key == "blendCurve")
                     {
-                        var Curve = Transitions[Index]![Key]!.GetValue<string>();
+                        var Curve = Transitions[TransitionIndex]![Key]!.GetValue<string>();
                         var NextCurve = Curve == "Linear" ? "SmoothStep" : "Linear";
-                        var CurveButton = new StringBuilder("<button id=\"stateMachineCurve-")
-                            .Append(Index).Append("\" data-action=\"editor.state-machine:transition:")
-                            .Append(Index).Append(":blendCurve:").Append(NextCurve).Append('"');
-                        if (IsReadOnly)
+                        var CurveOp = $"transition:{TransitionIndex}:blendCurve:{NextCurve}";
+                        var CurveAction = "editor.state-machine:" + CurveOp;
+                        var CurveButton = AssetEditorRetainedUi.CreateButton(
+                            $"stateMachineCurve-{TransitionIndex}",
+                            $"{Curve} (switch to {NextCurve})",
+                            () =>
+                            {
+                                Apply(CurveOp);
+                            },
+                            Enabled: !IsReadOnly,
+                            ActionName: IsReadOnly ? string.Empty : CurveAction,
+                            Height: 24.0f);
+                        CurveButton.SemanticId = $"stateMachineCurve-{TransitionIndex}";
+                        CurveButton.Slot = CurveButton.Slot with
                         {
-                            CurveButton.Append(" disabled=\"disabled\"");
-                        }
-                        CurveButton.Append('>').Append(Curve).Append(" (switch to ").Append(NextCurve).Append(")</button>");
-                        Markup.Append(UiValueEditors.Field("blendCurve", CurveButton.ToString(), Class: "asset-field"));
+                            Width = UiAxisSize.Fill(),
+                        };
+                        TransitionStack.AddChild(CreateCompactLabeledRow("blendCurve", CurveButton));
                     }
                     else
                     {
-                        Field(Key, Transitions[Index]![Key], $"transition:{Index}:{Key}");
+                        TransitionStack.AddChild(CreateAuthoringField(
+                            Key,
+                            Transitions[TransitionIndex]![Key],
+                            $"transition:{TransitionIndex}:{Key}"));
                     }
                 }
-                Button("Move Up", $"move-up:{Index}", Index > 0);
-                Button("Move Down", $"move-down:{Index}", Index + 1 < Transitions.Count);
-                Button("Remove Transition", $"remove-transition:{Index}");
-                var Conditions = Transitions[Index]!["conditions"]!.AsArray();
+
+                var TransitionActions = new WrapStackWidget
+                {
+                    Gap = 4.0f,
+                    RowGap = 4.0f,
+                    Slot = new UiLayoutSlot
+                    {
+                        Width = UiAxisSize.Fill(),
+                        Height = UiAxisSize.Auto,
+                    },
+                };
+                TransitionActions.AddChild(CreateAuthoringButton("Move Up", $"move-up:{TransitionIndex}", Enabled: TransitionIndex > 0));
+                TransitionActions.AddChild(CreateAuthoringButton("Move Down", $"move-down:{TransitionIndex}", Enabled: TransitionIndex + 1 < Transitions.Count));
+                TransitionActions.AddChild(CreateAuthoringButton("Remove Transition", $"remove-transition:{TransitionIndex}", Enabled: true, Danger: true));
+                TransitionStack.AddChild(TransitionActions);
+
+                var Conditions = Transitions[TransitionIndex]!["conditions"]!.AsArray();
                 for (var ConditionIndex = 0; ConditionIndex < Conditions.Count; ConditionIndex++)
                 {
+                    var CapturedConditionIndex = ConditionIndex;
                     foreach (var Key in new[]
                     {
                         "parameterId", "comparison", "value",
                     })
                     {
-                        Field(Key, Conditions[ConditionIndex]![Key]!, $"condition:{Index}:{ConditionIndex}:{Key}");
+                        TransitionStack.AddChild(CreateAuthoringField(
+                            Key,
+                            Conditions[CapturedConditionIndex]![Key]!,
+                            $"condition:{TransitionIndex}:{CapturedConditionIndex}:{Key}"));
                     }
-                    Button("Remove Condition", $"remove-condition:{Index}:{ConditionIndex}");
+                    TransitionStack.AddChild(CreateAuthoringButton(
+                        "Remove Condition",
+                        $"remove-condition:{TransitionIndex}:{CapturedConditionIndex}",
+                        Enabled: true,
+                        Danger: true));
                 }
-                Button("Add Condition", $"add-condition:{Index}", Parameters.Count > 0);
-                Markup.Append("</div>");
+                TransitionStack.AddChild(CreateAuthoringButton(
+                    "Add Condition",
+                    $"add-condition:{TransitionIndex}",
+                    Enabled: Parameters.Count > 0));
+                TransitionsBody.AddChild(TransitionPanel);
             }
-            Markup.Append(AssetEditorInstanceUtilities.Source(Document.Source)).Append("</div>");
-            return Markup.ToString();
+            Content.AddChild(TransitionsCard);
 
-            void Field(string Label, JsonNode? Value, string Operation)
+            Content.AddChild(BuildSourcePreviewCard(Document.Source));
+
+            Host.Root = Scroll;
+        }
+
+        private UiWidget CreateAuthoringField(string Label, JsonNode? Value, string Operation)
+        {
+            var Text = Value is JsonValue Scalar && Scalar.TryGetValue<string>(out var StringValue)
+                ? StringValue
+                : (Value?.ToJsonString() ?? string.Empty);
+            var Id = "stateMachineField-" + Operation.Replace(':', '-');
+            var Action = "editor.state-machine:" + Operation + ":";
+            var Kind = Value?.GetValueKind();
+
+            if (Kind is JsonValueKind.True or JsonValueKind.False)
             {
-                var Text = Value is JsonValue Scalar && Scalar.TryGetValue<string>(out var StringValue)
-                    ? StringValue : Value?.ToJsonString() ?? string.Empty;
-                var Id = "stateMachineField-" + Operation.Replace(':', '-');
-                var Action = "editor.state-machine:" + Operation + ":";
-                var Kind = Value?.GetValueKind();
-                if (Kind is JsonValueKind.True or JsonValueKind.False)
-                {
-                    var Checked = Value!.GetValue<bool>();
-                    Markup.Append(UiValueEditors.Boolean(Label, Id, Checked,
-                        Action + (Checked ? "false" : "true"), IsReadOnly));
-                }
-                else if (Kind == JsonValueKind.Number)
-                {
-                    Markup.Append(UiValueEditors.Number(Label, new UiValueInput(Id, Text, Action, IsReadOnly), Class: "asset-field"));
-                }
-                else
-                {
-                    Markup.Append(AssetEditorInstanceUtilities.Field(Label, Text, Action, IsReadOnly, Id: Id));
-                }
+                var Checked = Value!.GetValue<bool>();
+                var ToggleAction = Action + (Checked ? "false" : "true");
+                return AssetEditorRetainedUi.CreateCheckBoxRow(
+                    Label,
+                    Id,
+                    Checked,
+                    IsReadOnly,
+                    NextChecked =>
+                    {
+                        Apply(Operation + ":" + (NextChecked ? "true" : "false"));
+                    },
+                    ActionName: ToggleAction);
             }
 
-            void Button(string Label, string Operation, bool Enabled = true)
-            {
-                Markup.Append("<button class=\"asset-inline-button\" data-action=\"editor.state-machine:")
-                    .Append(Operation).Append('"');
-                if (IsReadOnly || !Enabled)
+            return AssetEditorRetainedUi.CreateTextFieldRow(
+                Label,
+                Text,
+                IsReadOnly,
+                Committed =>
                 {
-                    Markup.Append(" disabled=\"disabled\"");
-                }
-                Markup.Append('>').Append(Label).Append("</button>");
+                    Apply(Operation + ":" + Committed);
+                },
+                InputId: Id,
+                ActionName: Action);
+        }
+
+        private ButtonWidget CreateAuthoringButton(string Label, string Operation, bool Enabled = true, bool Danger = false)
+        {
+            var EffectiveEnabled = !IsReadOnly && Enabled;
+            var Action = EffectiveEnabled ? "editor.state-machine:" + Operation : string.Empty;
+            return AssetEditorRetainedUi.CreateButton(
+                Id: null,
+                Label: Label,
+                OnClick: () =>
+                {
+                    Apply(Operation);
+                },
+                Enabled: EffectiveEnabled,
+                Danger: Danger,
+                ActionName: Action,
+                Height: 22.0f);
+        }
+
+        private static (PanelWidget Card, VerticalStackWidget Body) CreateSubCard()
+        {
+            var Card = new PanelWidget
+            {
+                Slot = new UiLayoutSlot
+                {
+                    Width = UiAxisSize.Fill(),
+                    Height = UiAxisSize.Auto,
+                },
+                LocalStyle = new UiLocalStyleOverrides
+                {
+                    BackgroundColor = SubCardBgColor,
+                    BorderColor = AssetEditorRetainedUi.BorderColor,
+                    BorderThickness = 1.0f,
+                    CornerRadius = 4.0f,
+                    Padding = new UiThickness(7.0f, 6.0f, 7.0f, 6.0f),
+                },
+            };
+            var Body = new VerticalStackWidget
+            {
+                Gap = 4.0f,
+                Slot = new UiLayoutSlot
+                {
+                    Width = UiAxisSize.Fill(),
+                    Height = UiAxisSize.Auto,
+                },
+            };
+            Card.AddChild(Body);
+            return (Card, Body);
+        }
+
+        private static HorizontalStackWidget CreateCompactLabeledRow(string Label, UiWidget Editor)
+        {
+            var Row = new HorizontalStackWidget
+            {
+                Gap = 6.0f,
+                Slot = new UiLayoutSlot
+                {
+                    Width = UiAxisSize.Fill(),
+                    Height = UiAxisSize.Auto,
+                },
+            };
+            Row.AddChild(new TextWidget
+            {
+                Text = Label,
+                HitTestVisible = false,
+                Slot = new UiLayoutSlot
+                {
+                    Width = UiAxisSize.Fixed(84.0f),
+                    Height = UiAxisSize.Fixed(24.0f),
+                    VerticalAlignment = UiAlignment.Center,
+                },
+                LocalStyle = new UiLocalStyleOverrides
+                {
+                    FontSize = 11.0f,
+                    TextColor = AssetEditorRetainedUi.TextSecondaryColor,
+                    VerticalAlignment = UiVerticalAlignment.Center,
+                    TextOverflow = UiTextOverflow.Ellipsis,
+                },
+            });
+            Row.AddChild(Editor);
+            return Row;
+        }
+
+        private static PanelWidget CreatePillBadge(string Label, UiColor Background, UiColor Border, UiColor Foreground)
+        {
+            var Badge = new PanelWidget
+            {
+                HitTestVisible = false,
+                Slot = new UiLayoutSlot
+                {
+                    Width = UiAxisSize.Auto,
+                    Height = UiAxisSize.Fixed(16.0f),
+                    VerticalAlignment = UiAlignment.Center,
+                },
+                LocalStyle = new UiLocalStyleOverrides
+                {
+                    BackgroundColor = Background,
+                    BorderColor = Border,
+                    BorderThickness = 1.0f,
+                    CornerRadius = 3.0f,
+                    Padding = UiThickness.Symmetric(5.0f, 0.0f),
+                },
+            };
+            Badge.AddChild(new TextWidget
+            {
+                Text = Label,
+                HitTestVisible = false,
+                Slot = new UiLayoutSlot
+                {
+                    Width = UiAxisSize.Auto,
+                    Height = UiAxisSize.Fill(),
+                    VerticalAlignment = UiAlignment.Center,
+                },
+                LocalStyle = new UiLocalStyleOverrides
+                {
+                    FontRole = UiFontRole.Bold,
+                    FontSize = 9.5f,
+                    TextColor = Foreground,
+                    VerticalAlignment = UiVerticalAlignment.Center,
+                },
+            });
+            return Badge;
+        }
+
+        private static PanelWidget BuildSourcePreviewCard(string SourceText)
+        {
+            var (Card, Body) = AssetEditorRetainedUi.CreateSectionCard("Source", "Read-Only");
+            Body.Gap = 1.0f;
+
+            var Normalized = (SourceText ?? string.Empty).Replace("\r\n", "\n", StringComparison.Ordinal);
+            var Lines = Normalized.Split('\n');
+            const int MaxLines = 120;
+            var RenderedCount = Math.Min(Lines.Length, MaxLines);
+            for (var Index = 0; Index < RenderedCount; Index++)
+            {
+                var RawLine = Lines[Index];
+                var Display = RawLine.Length <= 180 ? RawLine : RawLine[..180] + " ...";
+                var RowBg = (Index & 1) == 0
+                    ? AssetEditorRetainedUi.RecessedWellColor
+                    : AssetEditorRetainedUi.ZebraRowColor;
+
+                var Row = new HorizontalStackWidget
+                {
+                    Gap = 6.0f,
+                    Padding = UiThickness.Symmetric(4.0f, 0.0f),
+                    Slot = new UiLayoutSlot
+                    {
+                        Width = UiAxisSize.Fill(),
+                        Height = UiAxisSize.Fixed(16.0f),
+                    },
+                    LocalStyle = new UiLocalStyleOverrides
+                    {
+                        BackgroundColor = RowBg,
+                    },
+                };
+                Row.AddChild(new TextWidget
+                {
+                    Text = (Index + 1).ToString(CultureInfo.InvariantCulture).PadLeft(3),
+                    HitTestVisible = false,
+                    Slot = new UiLayoutSlot
+                    {
+                        Width = UiAxisSize.Fixed(26.0f),
+                        Height = UiAxisSize.Fill(),
+                    },
+                    LocalStyle = new UiLocalStyleOverrides
+                    {
+                        FontRole = UiFontRole.Mono,
+                        FontSize = 10.5f,
+                        TextColor = AssetEditorRetainedUi.TextMutedColor,
+                        TextAlignment = UiTextAlignment.Right,
+                        VerticalAlignment = UiVerticalAlignment.Center,
+                    },
+                });
+                Row.AddChild(new TextWidget
+                {
+                    Text = Display,
+                    HitTestVisible = false,
+                    Slot = new UiLayoutSlot
+                    {
+                        Width = UiAxisSize.Fill(),
+                        Height = UiAxisSize.Fill(),
+                    },
+                    LocalStyle = new UiLocalStyleOverrides
+                    {
+                        FontRole = UiFontRole.Mono,
+                        FontSize = 10.5f,
+                        TextColor = AssetEditorRetainedUi.TextPrimaryColor,
+                        VerticalAlignment = UiVerticalAlignment.Center,
+                        TextOverflow = UiTextOverflow.Ellipsis,
+                    },
+                });
+                Body.AddChild(Row);
             }
+
+            if (Lines.Length > RenderedCount)
+            {
+                var Omitted = Lines.Length - RenderedCount;
+                Body.AddChild(new TextWidget
+                {
+                    Text = $"{Omitted} additional lines omitted",
+                    HitTestVisible = false,
+                    Slot = new UiLayoutSlot
+                    {
+                        Width = UiAxisSize.Fill(),
+                        Height = UiAxisSize.Fixed(20.0f),
+                    },
+                    LocalStyle = new UiLocalStyleOverrides
+                    {
+                        FontSize = 10.5f,
+                        TextColor = AssetEditorRetainedUi.WarningColor,
+                        VerticalAlignment = UiVerticalAlignment.Center,
+                    },
+                });
+            }
+
+            return Card;
         }
     }
 }

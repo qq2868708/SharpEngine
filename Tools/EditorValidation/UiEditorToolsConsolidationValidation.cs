@@ -1,11 +1,14 @@
 using System.Buffers.Binary;
 using System.IO;
+using System.Reflection;
 using System.Text;
 using System.Text.Json.Nodes;
+using SharpEngine.Animation;
 using SharpEngine.Assets;
 using SharpEngine.Editor;
 using SharpEngine.Editor.Layout;
 using SharpEngine.Logging;
+using SharpEngine.Timeline;
 using SharpEngine.UI;
 
 namespace SharpEngine.EditorValidation;
@@ -383,6 +386,7 @@ internal static class UiEditorToolsConsolidationValidation
             ValidateMilestoneFAssetEditorsRetainedUi(EngineRootPath, ProjectRootPath, Runtime, AssertCheck);
             ValidateMilestoneGUiDocumentEditorRetainedUi(ProjectRootPath, Runtime, AssertCheck);
             ValidateMilestoneHControlsAndAssetEditorsRetainedUi(ProjectRootPath, Runtime, AssertCheck);
+            ValidateMilestoneIExtensionAssetEditorsRetainedUi(ProjectRootPath, Runtime, AssertCheck);
         }
 
         void ValidateMilestoneFAssetEditorsRetainedUi(
@@ -1343,6 +1347,415 @@ internal static class UiEditorToolsConsolidationValidation
                     DataAssetEditor.IsDirty &&
                     TitleInputAfter is not null && string.Equals(TitleInputAfter.Value, "Milestone H Synced", StringComparison.Ordinal),
                     "MilestoneH: DataAssetEditorInstance exposes all 5 Retained UI hosts, pairs constrained SliderWidget, and syncs field edits");
+            }
+        }
+
+        void ValidateMilestoneIExtensionAssetEditorsRetainedUi(
+            string TempRootDir,
+            EditorRuntime LiveEditorRuntime,
+            Action<bool, string> AssertCheck)
+        {
+            // 1. CustomPaintWidget: SemanticChildrenProvider, SemanticTargetResolver, BeginPointerCapture, EndPointerCapture, PointerCancelCustom
+            var PaintHost = new UiHost("main", "val.slot.mi.custompaint");
+            var CapturedActive = false;
+            var OutOfBoundsMoveObserved = false;
+            var PointerUpObserved = false;
+            var PointerCancelObserved = false;
+            var CustomPaint = new CustomPaintWidget
+            {
+                Id = "miCustomCanvas",
+                Interactive = true,
+                Slot = new UiLayoutSlot
+                {
+                    Width = UiAxisSize.Fixed(240.0f),
+                    Height = UiAxisSize.Fixed(120.0f),
+                    OffsetX = 20.0f,
+                    OffsetY = 16.0f,
+                },
+            };
+            CustomPaint.SemanticChildrenProvider = Bounds =>
+            {
+                return
+                [
+                    new UiCustomSemanticChild(
+                        "miCustomHandle",
+                        "slider",
+                        new UiRect(Bounds.X + 40.0f, Bounds.Y + 10.0f, 16.0f, 80.0f),
+                        Text: "Handle",
+                        Value: "0.50",
+                        Action: "probe.mi:handle",
+                        Enabled: true,
+                        Interactive: true,
+                        Selected: true,
+                        Checked: false,
+                        Expanded: false),
+                ];
+            };
+            CustomPaint.SemanticTargetResolver = (Bounds, LogicalX, LogicalY) =>
+            {
+                if (CapturedActive)
+                {
+                    return "miCustomHandle";
+                }
+                var LocalX = LogicalX - Bounds.X;
+                var LocalY = LogicalY - Bounds.Y;
+                if (LocalX >= 40.0f && LocalX <= 56.0f && LocalY >= 10.0f && LocalY <= 90.0f)
+                {
+                    return "miCustomHandle";
+                }
+                return null;
+            };
+            CustomPaint.PointerDownCustom += (LogicalX, LogicalY, Button, Modifiers) =>
+            {
+                if (Button == 1)
+                {
+                    CapturedActive = true;
+                    CustomPaint.BeginPointerCapture();
+                    return true;
+                }
+                return false;
+            };
+            CustomPaint.PointerMoveCustom += (LogicalX, LogicalY, Buttons, Modifiers) =>
+            {
+                if (CapturedActive && LogicalX > CustomPaint.ArrangedBounds.Right + 20.0f)
+                {
+                    OutOfBoundsMoveObserved = true;
+                    return true;
+                }
+                return CapturedActive;
+            };
+            CustomPaint.PointerUpCustom += (LogicalX, LogicalY, Button, Modifiers) =>
+            {
+                if (CapturedActive)
+                {
+                    PointerUpObserved = true;
+                    CapturedActive = false;
+                    CustomPaint.EndPointerCapture();
+                    return true;
+                }
+                return false;
+            };
+            CustomPaint.PointerCancelCustom += () =>
+            {
+                PointerCancelObserved = true;
+                CapturedActive = false;
+                CustomPaint.EndPointerCapture();
+            };
+
+            var PaintRoot = new CanvasWidget
+            {
+                Slot = new UiLayoutSlot
+                {
+                    Width = UiAxisSize.Fill(),
+                    Height = UiAxisSize.Fill(),
+                },
+            };
+            PaintRoot.AddChild(CustomPaint);
+            PaintHost.Root = PaintRoot;
+            PaintHost.Update(0.016f, 400.0f, 200.0f);
+
+            var PaintSnapshot = JsonNode.Parse(PaintHost.DescribeCanvasSnapshotJson())?.AsObject();
+            var HandleElement = FindSnapshotElement(PaintSnapshot, "miCustomHandle");
+            var HandleX = HandleElement?["bounds"]?["x"]?.GetValue<float>() ?? -1.0f;
+            var HandleRole = HandleElement?["role"]?.GetValue<string>();
+            var HandleSelected = HandleElement?["selected"]?.GetValue<bool>() ?? false;
+            var HandleHasAction = HasSnapshotAction(HandleElement, "probe.mi:handle");
+
+            bool Handled;
+            string Fragment;
+            var DownOk = PaintHost.DispatchPointer(
+                1,
+                68,
+                50,
+                1,
+                1,
+                0,
+                0.0f,
+                0.0f,
+                "host/main/id/miCustomHandle",
+                out Handled,
+                out Fragment);
+            var MoveOk = PaintHost.DispatchPointer(
+                0,
+                320,
+                50,
+                0,
+                1,
+                0,
+                0.0f,
+                0.0f,
+                "host/main/id/miCustomHandle",
+                out Handled,
+                out Fragment);
+            PaintHost.DispatchPointer(2, 320, 50, 1, 0, 0, 0.0f, 0.0f, string.Empty, out Handled, out Fragment);
+
+            // Verify PointerCancelCustom fires when capture is cancelled (event kind 3 = cancel)
+            PaintHost.DispatchPointer(1, 68, 50, 1, 1, 0, 0.0f, 0.0f, string.Empty, out Handled, out Fragment);
+            PaintHost.DispatchPointer(3, 0, 0, 0, 0, 0, 0.0f, 0.0f, string.Empty, out Handled, out Fragment);
+
+            AssertCheck(
+                HandleElement is not null &&
+                string.Equals(HandleRole, "slider", StringComparison.Ordinal) &&
+                MathF.Abs(HandleX - 60.0f) < 1.0f &&
+                HandleSelected &&
+                HandleHasAction &&
+                DownOk &&
+                MoveOk &&
+                OutOfBoundsMoveObserved &&
+                PointerUpObserved &&
+                PointerCancelObserved &&
+                !CapturedActive,
+                "MilestoneI: CustomPaintWidget exposes SemanticChildrenProvider, SemanticTargetResolver, BeginPointerCapture/EndPointerCapture, and PointerCancelCustom");
+
+            // 2. TimelineRetainedPanel: transport bar, ruler/playhead semantic bounds, and in-place time updates
+            var Registry = LiveEditorRuntime.Assets;
+            AssertCheck(Registry is not null,
+                "MilestoneI: EditorRuntime exposes AssetRegistry for extension asset editor verification");
+            if (Registry is null)
+            {
+                return;
+            }
+
+            var ProbeTimelineDoc = TimelineContent.Load(Registry, "engine://timelines/robot-walk");
+            var ProbeView = new TimelineView(ProbeTimelineDoc);
+            var ProbePanel = new TimelineRetainedPanel(() => ProbeView);
+            var PanelHost = new UiHost("main", "val.slot.mi.timeline-panel");
+            PanelHost.Root = ProbePanel.BuildRoot();
+            PanelHost.Update(0.016f, 920.0f, 260.0f);
+
+            var StartBtn = PanelHost.FindById("timelineStart") as ButtonWidget;
+            var PlayBtn = PanelHost.FindById("timelinePlay") as ButtonWidget;
+            var PauseBtn = PanelHost.FindById("timelinePause") as ButtonWidget;
+            var StopBtn = PanelHost.FindById("timelineStop") as ButtonWidget;
+            var TimeLabel = PanelHost.FindById("timelineCurrentTime") as TextWidget;
+            var TimelineCanvas = PanelHost.FindById("timelineViewHost") as CustomPaintWidget;
+            var SignatureBeforeSeek = ProbePanel.BuildSignature();
+            var InitialTimeText = TimeLabel?.Text ?? string.Empty;
+
+            ProbeView.Seek(0.45);
+            ProbePanel.InvalidateCanvas();
+            PanelHost.Update(0.016f, 920.0f, 260.0f);
+            var SignatureAfterSeek = ProbePanel.BuildSignature();
+            var CanvasAfterSeek = PanelHost.FindById("timelineViewHost") as CustomPaintWidget;
+            var TimeLabelAfterSeek = PanelHost.FindById("timelineCurrentTime") as TextWidget;
+
+            var PanelSnapshot = JsonNode.Parse(PanelHost.DescribeCanvasSnapshotJson())?.AsObject();
+            var RulerNode = FindSnapshotElement(PanelSnapshot, "timelineRuler");
+            var PlayheadNode = FindSnapshotElement(PanelSnapshot, "timelinePlayhead");
+            var CanvasBounds = TimelineCanvas is null ? default : TimelineCanvas.ArrangedBounds;
+            var ExpectedViewSnap = ProbeView.BuildSnapshot(CanvasBounds.Width, CanvasBounds.Height);
+            var RulerX = RulerNode?["bounds"]?["x"]?.GetValue<float>() ?? -999.0f;
+            var PlayheadX = PlayheadNode?["bounds"]?["x"]?.GetValue<float>() ?? -999.0f;
+            var ExpectedPlayheadX = CanvasBounds.X + ExpectedViewSnap.PlayheadX;
+
+            AssertCheck(
+                StartBtn is not null && PlayBtn is not null && PauseBtn is not null && StopBtn is not null &&
+                TimeLabel is not null && TimelineCanvas is not null &&
+                string.Equals(SignatureBeforeSeek, SignatureAfterSeek, StringComparison.Ordinal) &&
+                ReferenceEquals(TimelineCanvas, CanvasAfterSeek) &&
+                ReferenceEquals(TimeLabel, TimeLabelAfterSeek) &&
+                !string.Equals(InitialTimeText, TimeLabel.Text, StringComparison.Ordinal) &&
+                TimeLabel.Text.Contains("0.45", StringComparison.Ordinal) &&
+                RulerNode is not null && MathF.Abs(RulerX - CanvasBounds.X) < 1.0f &&
+                PlayheadNode is not null && MathF.Abs(PlayheadX - ExpectedPlayheadX) < 1.0f,
+                "MilestoneI: TimelineRetainedPanel exposes transport bar, exact ruler/playhead semantic bounds (Playhead.X == Canvas.X + PlayheadX), and in-place time updates");
+
+            // Helper to reflect internal GetPaneUiHost(string PaneId) on extension editor instances
+            static UiHost? GetExtensionPaneHost(IAssetEditorInstance EditorInstance, string PaneId)
+            {
+                var Method = EditorInstance.GetType().GetMethod(
+                    "GetPaneUiHost",
+                    BindingFlags.Instance | BindingFlags.NonPublic | BindingFlags.Public);
+                return Method?.Invoke(EditorInstance, [PaneId]) as UiHost;
+            }
+
+            var MilestoneIDir = Path.Combine(TempRootDir, "MilestoneIRetainedEditors");
+            Directory.CreateDirectory(MilestoneIDir);
+
+            // 3. TimelineAssetEditorInstance Retained UI pane hosts & sync
+            var TimelineAssetDesc = Registry.Assets.FirstOrDefault(Asset =>
+                Asset.Exists && string.Equals(Asset.Id, "engine://timelines/robot-walk", StringComparison.OrdinalIgnoreCase));
+            var TimelineAssetPath = TimelineAssetDesc is null ? null : Registry.ResolvePath(TimelineAssetDesc);
+            AssertCheck(TimelineAssetDesc is not null && !string.IsNullOrEmpty(TimelineAssetPath),
+                "MilestoneI: AssetRegistry resolves engine://timelines/robot-walk for TimelineAssetEditorInstance verification");
+            if (TimelineAssetDesc is not null && !string.IsNullOrEmpty(TimelineAssetPath))
+            {
+                var TimelineEditorType = typeof(TimelineRetainedPanel).Assembly.GetType(
+                    "SharpEngine.Timeline.TimelineAssetEditorInstance", true)!;
+                using var TimelineEditor = (IAssetEditorInstance)Activator.CreateInstance(
+                    TimelineEditorType,
+                    BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic,
+                    null,
+                    [new EditorAssetOpenContext(LiveEditorRuntime, TimelineAssetDesc, TimelineAssetPath, "timeline-editor", "val-mi-timeline")],
+                    null)!;
+                TimelineEditor.Update(0.016f);
+
+                var TimelineHost = GetExtensionPaneHost(TimelineEditor, "timeline");
+                var DetailsHost = GetExtensionPaneHost(TimelineEditor, "details");
+                var TimelineMarkup = TimelineEditor.BuildPaneMarkup("timeline");
+                var DetailsMarkup = TimelineEditor.BuildPaneMarkup("details");
+                TimelineHost?.Update(0.016f, 920.0f, 260.0f);
+                DetailsHost?.Update(0.016f, 340.0f, 540.0f);
+
+                AssertCheck(
+                    TimelineHost is not null && TimelineHost.Root is not null &&
+                    DetailsHost is not null && DetailsHost.Root is not null &&
+                    TimelineMarkup.Contains("data-native-ui-canvas=\"timeline-editor:val-mi-timeline:timeline\"", StringComparison.Ordinal) &&
+                    DetailsMarkup.Contains("data-native-ui-canvas=\"timeline-editor:val-mi-timeline:details\"", StringComparison.Ordinal) &&
+                    TimelineHost.FindById("timelineViewHost") is CustomPaintWidget &&
+                    TimelineHost.FindById("timelinePlay") is ButtonWidget,
+                    "MilestoneI: TimelineAssetEditorInstance exposes timeline/details Retained UI hosts with TimelineRetainedPanel");
+            }
+
+            // 4. SkeletalAnimationEditorExtension Retained UI pane hosts & animationRootMotion sync
+            var EngineSkeletalAnim = Registry.Assets.FirstOrDefault(Asset =>
+                Asset.Exists && string.Equals(Asset.Id, "engine://animations/robot-walk", StringComparison.OrdinalIgnoreCase));
+            var EngineSkeletalAnimPath = EngineSkeletalAnim is null ? null : Registry.ResolvePath(EngineSkeletalAnim);
+            AssertCheck(EngineSkeletalAnim is not null && !string.IsNullOrEmpty(EngineSkeletalAnimPath),
+                "MilestoneI: AssetRegistry resolves engine://animations/robot-walk for SkeletalAnimation editor verification");
+            if (EngineSkeletalAnim is not null && !string.IsNullOrEmpty(EngineSkeletalAnimPath))
+            {
+                var WritableAnimPath = Path.Combine(MilestoneIDir, "ProbeWalk.sskeletalanimation");
+                File.Copy(EngineSkeletalAnimPath, WritableAnimPath, true);
+                var WritableAnimDesc = new AssetDescriptor
+                {
+                    Id = EngineSkeletalAnim.Id,
+                    Type = "SkeletalAnimation",
+                    Name = "ProbeWalk",
+                    RelativePath = "Animations/ProbeWalk.sskeletalanimation",
+                    Source = AssetSource.Project,
+                };
+                var SkeletalExtType = typeof(AnimationEditorModule).Assembly.GetType(
+                    "SharpEngine.Animation.SkeletalAnimationEditorExtension", true)!;
+                var SkeletalOpenMethod = SkeletalExtType.GetMethod(
+                    "OpenAsset",
+                    BindingFlags.Static | BindingFlags.NonPublic)!;
+                using var SkeletalEditor = (IAssetEditorInstance)SkeletalOpenMethod.Invoke(
+                    null,
+                    [new EditorAssetOpenContext(LiveEditorRuntime, WritableAnimDesc, WritableAnimPath, "skeletal-animation-editor", "val-mi-skel-anim")])!;
+                SkeletalEditor.Update(0.016f);
+
+                var TimelineHost = GetExtensionPaneHost(SkeletalEditor, "timeline");
+                var DetailsHost = GetExtensionPaneHost(SkeletalEditor, "details");
+                var TimelineMarkup = SkeletalEditor.BuildPaneMarkup("timeline");
+                var DetailsMarkup = SkeletalEditor.BuildPaneMarkup("details");
+                TimelineHost?.Update(0.016f, 900.0f, 260.0f);
+                DetailsHost?.Update(0.016f, 340.0f, 540.0f);
+
+                var RootMotionBtnBefore = DetailsHost?.FindById("animationRootMotion") as ButtonWidget;
+                var TextBefore = RootMotionBtnBefore?.Text ?? string.Empty;
+                var ActionBefore = RootMotionBtnBefore?.ActionName ?? string.Empty;
+                var EnabledBefore = RootMotionBtnBefore?.Enabled ?? false;
+
+                SkeletalEditor.ExecuteCommand("root-motion");
+                SkeletalEditor.Update(0.016f);
+                DetailsHost?.Update(0.016f, 340.0f, 540.0f);
+                var RootMotionBtnAfter = DetailsHost?.FindById("animationRootMotion") as ButtonWidget;
+
+                AssertCheck(
+                    TimelineHost is not null && TimelineHost.Root is not null &&
+                    DetailsHost is not null && DetailsHost.Root is not null &&
+                    TimelineMarkup.Contains("data-native-ui-canvas=\"skeletal-animation-editor:val-mi-skel-anim:timeline\"", StringComparison.Ordinal) &&
+                    DetailsMarkup.Contains("data-native-ui-canvas=\"skeletal-animation-editor:val-mi-skel-anim:details\"", StringComparison.Ordinal) &&
+                    TimelineHost.FindById("timelineViewHost") is CustomPaintWidget &&
+                    RootMotionBtnBefore is not null && EnabledBefore &&
+                    string.Equals(ActionBefore, "editor.timeline-root-motion", StringComparison.Ordinal) &&
+                    SkeletalEditor.IsDirty &&
+                    RootMotionBtnAfter is not null &&
+                    !string.Equals(TextBefore, RootMotionBtnAfter.Text, StringComparison.Ordinal),
+                    "MilestoneI: SkeletalAnimation editor exposes timeline/details Retained UI hosts and syncs animationRootMotion toggle");
+            }
+
+            // 5. AnimationStateMachineEditorExtension Retained UI pane hosts, 2D Bezier graph canvas, blend fill & sync
+            var EngineStateMachine = Registry.Assets.FirstOrDefault(Asset =>
+                Asset.Exists && string.Equals(Asset.Type, "AnimationStateMachine", StringComparison.OrdinalIgnoreCase));
+            var EngineStateMachinePath = EngineStateMachine is null ? null : Registry.ResolvePath(EngineStateMachine);
+            AssertCheck(EngineStateMachine is not null && !string.IsNullOrEmpty(EngineStateMachinePath),
+                "MilestoneI: AssetRegistry resolves an AnimationStateMachine asset for state machine editor verification");
+            if (EngineStateMachine is not null && !string.IsNullOrEmpty(EngineStateMachinePath))
+            {
+                var StateMachineExtType = typeof(AnimationEditorModule).Assembly.GetType(
+                    "SharpEngine.Animation.AnimationStateMachineEditorExtension", true)!;
+                var StateMachineOpenMethod = StateMachineExtType.GetMethod(
+                    "OpenAsset",
+                    BindingFlags.Static | BindingFlags.NonPublic)!;
+
+                // 5a. Read-only preset: preview parameters remain editable, 2D Bezier canvas & blend fill active
+                using (var ReadOnlySmEditor = (IAssetEditorInstance)StateMachineOpenMethod.Invoke(
+                    null,
+                    [new EditorAssetOpenContext(LiveEditorRuntime, EngineStateMachine, EngineStateMachinePath, "timeline-editor", "val-mi-sm-ro")])!)
+                {
+                    ReadOnlySmEditor.Update(0.016f);
+                    var PreviewHost = GetExtensionPaneHost(ReadOnlySmEditor, "preview");
+                    var TimelineHost = GetExtensionPaneHost(ReadOnlySmEditor, "timeline");
+                    var DetailsHost = GetExtensionPaneHost(ReadOnlySmEditor, "details");
+                    PreviewHost?.Update(0.016f, 680.0f, 50.0f);
+                    TimelineHost?.Update(0.016f, 520.0f, 480.0f);
+                    DetailsHost?.Update(0.016f, 360.0f, 540.0f);
+
+                    var BlendFill = PreviewHost?.FindById("stateMachineBlendFill") as PanelWidget;
+                    var GraphScroll = TimelineHost?.FindById("animationStateMachineGraph") as ScrollViewWidget;
+                    var GraphCanvas = TimelineHost?.FindById("stateMachineNodeCanvas") as CustomPaintWidget;
+                    var AuthoringScroll = DetailsHost?.FindById("stateMachineAuthoring") as ScrollViewWidget;
+                    var NameInput = DetailsHost?.FindById("stateMachineField-name") as TextInputWidget;
+                    var PreviewParamInput = TimelineHost?.FindById("stateMachinePreviewParameter-speed") as TextInputWidget;
+
+                    // Trigger transition blend and verify stateMachineBlendFill grows in-place
+                    ReadOnlySmEditor.TryHandleAction("editor.state-machine-preview:parameter:speed:2");
+                    ReadOnlySmEditor.ExecuteCommand("step");
+                    ReadOnlySmEditor.ExecuteCommand("step");
+                    ReadOnlySmEditor.Update(0.016f);
+                    PreviewHost?.Update(0.016f, 680.0f, 50.0f);
+                    var BlendFillAfterStep = PreviewHost?.FindById("stateMachineBlendFill") as PanelWidget;
+
+                    AssertCheck(
+                        PreviewHost is not null && TimelineHost is not null && DetailsHost is not null &&
+                        BlendFill is not null && ReferenceEquals(BlendFill, BlendFillAfterStep) &&
+                        BlendFill.ArrangedBounds.Width > 4.0f &&
+                        BlendFill.ArrangedBounds.Height > 4.0f &&
+                        GraphScroll is not null && GraphCanvas is not null &&
+                        AuthoringScroll is not null &&
+                        NameInput is not null && !NameInput.Enabled &&
+                        PreviewParamInput is not null && !PreviewParamInput.ReadOnly && PreviewParamInput.Enabled,
+                        "MilestoneI: Read-only AnimationStateMachine exposes previewBar/stateMachineBlendFill, 2D Bezier graph canvas (animationStateMachineGraph), stateMachineAuthoring, and editable preview parameters");
+                }
+
+                // 5b. Writable project copy: authoring mutation syncs stateMachineAuthoring & stateMachineCurve-0
+                var WritableSmPath = Path.Combine(MilestoneIDir, "ProbeController.sanimationstatemachine");
+                File.Copy(EngineStateMachinePath, WritableSmPath, true);
+                var WritableSmDesc = new AssetDescriptor
+                {
+                    Id = EngineStateMachine.Id,
+                    Type = "AnimationStateMachine",
+                    Name = "ProbeController",
+                    RelativePath = "Animations/ProbeController.sanimationstatemachine",
+                    Source = AssetSource.Project,
+                };
+                using (var WritableSmEditor = (IAssetEditorInstance)StateMachineOpenMethod.Invoke(
+                    null,
+                    [new EditorAssetOpenContext(LiveEditorRuntime, WritableSmDesc, WritableSmPath, "timeline-editor", "val-mi-sm-rw")])!)
+                {
+                    WritableSmEditor.Update(0.016f);
+                    var DetailsHost = GetExtensionPaneHost(WritableSmEditor, "details");
+                    DetailsHost?.Update(0.016f, 360.0f, 540.0f);
+
+                    var CurveBtnBefore = DetailsHost?.FindById("stateMachineCurve-0") as ButtonWidget;
+                    var CurveTextBefore = CurveBtnBefore?.Text ?? string.Empty;
+                    var CurveActionBefore = CurveBtnBefore?.ActionName ?? string.Empty;
+                    var HandledCurve = !string.IsNullOrEmpty(CurveActionBefore) &&
+                        WritableSmEditor.TryHandleAction(CurveActionBefore);
+                    WritableSmEditor.Update(0.016f);
+                    DetailsHost?.Update(0.016f, 360.0f, 540.0f);
+                    var CurveBtnAfter = DetailsHost?.FindById("stateMachineCurve-0") as ButtonWidget;
+
+                    AssertCheck(
+                        CurveBtnBefore is not null &&
+                        HandledCurve &&
+                        WritableSmEditor.IsDirty &&
+                        CurveBtnAfter is not null &&
+                        !string.Equals(CurveTextBefore, CurveBtnAfter.Text, StringComparison.Ordinal),
+                        "MilestoneI: Writable AnimationStateMachine syncs stateMachineCurve-0 and authoring state in Retained UI");
+                }
             }
         }
 
