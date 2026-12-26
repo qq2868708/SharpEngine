@@ -1,0 +1,53 @@
+{
+  "schemaVersion": 3,
+  "kind": "prefab",
+  "worldId": "starter-pillar-prefab",
+  "name": "Starter Pillar",
+  "activeCameraId": null,
+  "entities": [
+    {
+      "entityId": "starter-pillar-root",
+      "name": "Starter Pillar",
+      "parentId": null,
+      "activeSelf": true,
+      "components": [
+        {
+          "componentId": "starter-pillar-transform",
+          "typeId": "engine.transform",
+          "schemaVersion": 1,
+          "enabled": true,
+          "state": {
+            "Position": [0, 1.6, 0],
+            "Rotation": [0, 0, 0],
+            "Scale": [0.8, 3.2, 0.8]
+          }
+        },
+        {
+          "componentId": "starter-pillar-mesh",
+          "typeId": "engine.mesh-renderer",
+          "schemaVersion": 1,
+          "enabled": true,
+          "state": {
+            "Mesh": "engine://meshes/cube",
+            "Material": "project://starter-content/materials/matte-clay",
+            "Color": [1, 1, 1, 1]
+          }
+        },
+        {
+          "componentId": "starter-pillar-collider",
+          "typeId": "engine.box-collider",
+          "schemaVersion": 2,
+          "enabled": true,
+          "state": {
+            "Center": [0, 0, 0],
+            "Layer": 0,
+            "CollisionMask": 4294967295,
+            "IsTrigger": false,
+            "BlocksNavigation": true,
+            "Size": [1, 1, 1]
+          }
+        }
+      ]
+    }
+  ]
+}

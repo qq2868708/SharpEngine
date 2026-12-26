@@ -1,0 +1,9 @@
+{
+  "schemaVersion": 2,
+  "name": "Starter Frosted Glass",
+  "shader": "Standard",
+  "baseColor": [0.72, 0.86, 0.96, 0.42],
+  "metallic": 0.05,
+  "roughness": 0.18,
+  "blendMode": "AlphaBlend"
+}

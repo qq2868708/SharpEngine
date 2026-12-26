@@ -1,0 +1,13 @@
+{
+  "$schema": "https://sharpengine.dev/schemas/audio-v1.json",
+  "schemaVersion": 1,
+  "kind": "audio",
+  "assetId": "project://starter-content/audio/click",
+  "name": "Starter UI Click",
+  "sourcePath": "StarterContent/Audio/Sfx_Starter_Click.wav",
+  "defaultBus": "Ui",
+  "defaultVolume": 0.85,
+  "defaultLoop": false,
+  "loadMode": "DecompressOnLoad",
+  "sourceSha256": "80F213E2B9487F4DEFC765F30C3CD8C6A06262AE4DC872BA1F399A4F442DFE16"
+}

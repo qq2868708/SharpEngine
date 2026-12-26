@@ -1,0 +1,218 @@
+{
+  "$schema": "https://sharpengine.dev/schemas/assets-v2.json",
+  "schemaVersion": 2,
+  "assets": [
+    {
+      "id": "starter-content/materials/polished-metal",
+      "type": "Material",
+      "name": "Starter Polished Metal",
+      "path": "StarterContent/Materials/M_Starter_PolishedMetal.smaterial",
+      "importer": "SharpEngine.MaterialJson",
+      "tags": [
+        "starter-content",
+        "material",
+        "pbr",
+        "metal"
+      ]
+    },
+    {
+      "id": "starter-content/materials/warm-copper",
+      "type": "Material",
+      "name": "Starter Warm Copper",
+      "path": "StarterContent/Materials/M_Starter_WarmCopper.smaterial",
+      "importer": "SharpEngine.MaterialJson",
+      "tags": [
+        "starter-content",
+        "material",
+        "pbr",
+        "metal"
+      ]
+    },
+    {
+      "id": "starter-content/materials/matte-clay",
+      "type": "Material",
+      "name": "Starter Matte Clay",
+      "path": "StarterContent/Materials/M_Starter_MatteClay.smaterial",
+      "importer": "SharpEngine.MaterialJson",
+      "tags": [
+        "starter-content",
+        "material",
+        "pbr",
+        "matte"
+      ]
+    },
+    {
+      "id": "starter-content/materials/slate-floor",
+      "type": "Material",
+      "name": "Starter Slate Floor",
+      "path": "StarterContent/Materials/M_Starter_SlateFloor.smaterial",
+      "importer": "SharpEngine.MaterialJson",
+      "tags": [
+        "starter-content",
+        "material",
+        "pbr",
+        "floor"
+      ]
+    },
+    {
+      "id": "starter-content/materials/emissive-cyan",
+      "type": "Material",
+      "name": "Starter Emissive Cyan",
+      "path": "StarterContent/Materials/M_Starter_EmissiveCyan.smaterial",
+      "importer": "SharpEngine.MaterialJson",
+      "tags": [
+        "starter-content",
+        "material",
+        "pbr",
+        "emissive"
+      ]
+    },
+    {
+      "id": "starter-content/materials/emissive-amber",
+      "type": "Material",
+      "name": "Starter Emissive Amber",
+      "path": "StarterContent/Materials/M_Starter_EmissiveAmber.smaterial",
+      "importer": "SharpEngine.MaterialJson",
+      "tags": [
+        "starter-content",
+        "material",
+        "pbr",
+        "emissive"
+      ]
+    },
+    {
+      "id": "starter-content/materials/frosted-glass",
+      "type": "Material",
+      "name": "Starter Frosted Glass",
+      "path": "StarterContent/Materials/M_Starter_FrostedGlass.smaterial",
+      "importer": "SharpEngine.MaterialJson",
+      "tags": [
+        "starter-content",
+        "material",
+        "pbr",
+        "glass"
+      ]
+    },
+    {
+      "id": "starter-content/prefabs/floor-tile",
+      "type": "Prefab",
+      "name": "Starter Floor Tile",
+      "path": "StarterContent/Prefabs/PF_Starter_FloorTile.sprefab",
+      "importer": "SharpEngine.PrefabJson",
+      "tags": [
+        "starter-content",
+        "prefab",
+        "architecture"
+      ]
+    },
+    {
+      "id": "starter-content/prefabs/pillar",
+      "type": "Prefab",
+      "name": "Starter Pillar",
+      "path": "StarterContent/Prefabs/PF_Starter_Pillar.sprefab",
+      "importer": "SharpEngine.PrefabJson",
+      "tags": [
+        "starter-content",
+        "prefab",
+        "architecture"
+      ]
+    },
+    {
+      "id": "starter-content/prefabs/crate",
+      "type": "Prefab",
+      "name": "Starter Crate",
+      "path": "StarterContent/Prefabs/PF_Starter_Crate.sprefab",
+      "importer": "SharpEngine.PrefabJson",
+      "tags": [
+        "starter-content",
+        "prefab",
+        "physics"
+      ]
+    },
+    {
+      "id": "starter-content/prefabs/beacon-light",
+      "type": "Prefab",
+      "name": "Starter Beacon Light",
+      "path": "StarterContent/Prefabs/PF_Starter_BeaconLight.sprefab",
+      "importer": "SharpEngine.PrefabJson",
+      "tags": [
+        "starter-content",
+        "prefab",
+        "lighting"
+      ]
+    },
+    {
+      "id": "starter-content/ui/starter-theme",
+      "type": "UiTheme",
+      "name": "Starter Dark Theme",
+      "path": "StarterContent/UI/StarterTheme.suitheme",
+      "importer": "SharpEngine.UiThemeJson",
+      "tags": [
+        "starter-content",
+        "ui",
+        "theme"
+      ]
+    },
+    {
+      "id": "starter-content/ui/starter-styles",
+      "type": "UiStyle",
+      "name": "Starter UI Styles",
+      "path": "StarterContent/UI/StarterStyles.suistyle",
+      "importer": "SharpEngine.UiStyleJson",
+      "tags": [
+        "starter-content",
+        "ui",
+        "style"
+      ]
+    },
+    {
+      "id": "starter-content/ui/starter-hud",
+      "type": "UiDocument",
+      "name": "Starter Minimal HUD",
+      "path": "StarterContent/UI/StarterHud.sui",
+      "importer": "SharpEngine.UiDocumentJson",
+      "tags": [
+        "starter-content",
+        "ui",
+        "hud"
+      ]
+    },
+    {
+      "id": "starter-content/audio/click",
+      "type": "Audio",
+      "name": "Starter UI Click",
+      "path": "StarterContent/Audio/Sfx_Starter_Click.saudio",
+      "importer": "SharpEngine.AudioJson",
+      "tags": [
+        "starter-content",
+        "audio",
+        "ui",
+        "sfx"
+      ]
+    },
+    {
+      "id": "starter-content/audio/chime",
+      "type": "Audio",
+      "name": "Starter Chime",
+      "path": "StarterContent/Audio/Sfx_Starter_Chime.saudio",
+      "importer": "SharpEngine.AudioJson",
+      "tags": [
+        "starter-content",
+        "audio",
+        "sfx"
+      ]
+    },
+    {
+      "id": "starter-content/worlds/starter-minimal",
+      "type": "World",
+      "name": "Starter Minimal",
+      "path": "StarterContent/Worlds/StarterMinimal.sworld",
+      "importer": "SharpEngine.WorldJson",
+      "tags": [
+        "starter-content",
+        "world",
+        "minimal"
+      ]
+    }
+  ]
+}

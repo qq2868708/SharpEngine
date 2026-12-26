@@ -1,0 +1,53 @@
+{
+  "schemaVersion": 3,
+  "kind": "prefab",
+  "worldId": "starter-floor-tile-prefab",
+  "name": "Starter Floor Tile",
+  "activeCameraId": null,
+  "entities": [
+    {
+      "entityId": "starter-floor-tile-root",
+      "name": "Starter Floor Tile",
+      "parentId": null,
+      "activeSelf": true,
+      "components": [
+        {
+          "componentId": "starter-floor-tile-transform",
+          "typeId": "engine.transform",
+          "schemaVersion": 1,
+          "enabled": true,
+          "state": {
+            "Position": [0, 0, 0],
+            "Rotation": [0, 0, 0],
+            "Scale": [6, 0.4, 6]
+          }
+        },
+        {
+          "componentId": "starter-floor-tile-mesh",
+          "typeId": "engine.mesh-renderer",
+          "schemaVersion": 1,
+          "enabled": true,
+          "state": {
+            "Mesh": "engine://meshes/cube",
+            "Material": "project://starter-content/materials/slate-floor",
+            "Color": [1, 1, 1, 1]
+          }
+        },
+        {
+          "componentId": "starter-floor-tile-collider",
+          "typeId": "engine.box-collider",
+          "schemaVersion": 2,
+          "enabled": true,
+          "state": {
+            "Center": [0, 0, 0],
+            "Layer": 0,
+            "CollisionMask": 4294967295,
+            "IsTrigger": false,
+            "BlocksNavigation": false,
+            "Size": [1, 1, 1]
+          }
+        }
+      ]
+    }
+  ]
+}

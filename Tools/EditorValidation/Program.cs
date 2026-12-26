@@ -910,6 +910,7 @@ try
     EditorExtensionValidation.Run(Require);
     SharpEngine.EditorValidation.UiEditorToolsConsolidationValidation.Run(root, temporary.FullName, runtime, Require);
     runtime.Shutdown();
+    ContentPacksValidation.Run(root, temporary.FullName, Require);
 
     var untitledRoot = Directory.CreateDirectory(Path.Combine(temporary.FullName, "UntitledProject"));
     Directory.CreateDirectory(Path.Combine(untitledRoot.FullName, "Content", "Assets"));

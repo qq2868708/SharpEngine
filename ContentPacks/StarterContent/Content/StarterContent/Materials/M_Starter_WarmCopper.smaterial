@@ -1,0 +1,8 @@
+{
+  "schemaVersion": 2,
+  "name": "Starter Warm Copper",
+  "shader": "Standard",
+  "baseColor": [0.86, 0.54, 0.32, 1.0],
+  "metallic": 0.88,
+  "roughness": 0.28
+}

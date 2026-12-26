@@ -1,0 +1,40 @@
+{
+  "$schema": "https://sharpengine.dev/schemas/ui-theme-v1.json",
+  "schemaVersion": 1,
+  "name": "Starter Dark Theme",
+  "colors": {
+    "bg.canvas": "#0B1019E6",
+    "bg.surface": "#121A26E8",
+    "bg.elevated": "#1A2434FF",
+    "bg.input": "#0E1520FF",
+    "text.primary": "#F1F5F9FF",
+    "text.muted": "#94A3B8FF",
+    "accent.primary": "#22D3EEFF",
+    "accent.hover": "#67E8F9FF",
+    "accent.pressed": "#0891B2FF",
+    "accent.warm": "#F59E0BFF",
+    "border.default": "#2A374AFF",
+    "border.accent": "#22D3EE99"
+  },
+  "fontSizes": {
+    "xs": 11.0,
+    "sm": 13.0,
+    "md": 15.0,
+    "lg": 19.0,
+    "xl": 24.0
+  },
+  "radii": {
+    "none": 0.0,
+    "sm": 4.0,
+    "md": 8.0,
+    "lg": 12.0,
+    "pill": 999.0
+  },
+  "spacing": {
+    "xs": 4.0,
+    "sm": 8.0,
+    "md": 12.0,
+    "lg": 16.0,
+    "xl": 24.0
+  }
+}

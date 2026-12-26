@@ -248,6 +248,7 @@ internal sealed class ContentManagerContextMenus : IDisposable
                 }
             }
             Sections.Add(new("content.create.advanced", "Advanced Assets", [], Advanced));
+            Sections.Add(new EditorPopupSection("content.packs", "Content Packs", Resolve(["core.add-content-pack"])));
         }
         var Primary = Kind switch
         {

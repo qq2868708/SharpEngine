@@ -17,6 +17,8 @@ internal sealed class BrowserUiApplication
     private readonly Action<string> OpenProject;
     private readonly string CoverCache;
     private readonly List<ProjectTemplateDescriptor> Templates = [];
+    private readonly List<ContentPackDescriptor> ContentPacks = [];
+    private ContentPackDescriptor? StarterContentPack;
     private Task<WorkResult>? Work;
     private ProjectPreview? Preview;
     private string? CoverTexture;
@@ -32,6 +34,8 @@ internal sealed class BrowserUiApplication
     private string ImportProjectName = "";
     private string LastSuggestedImportName = "";
     private ZipSampleInspection? ZipInspection;
+    private bool IncludeStarterContent;
+    private bool StarterContentUserOverridden;
     private bool Creating;
     private bool Importing;
     private bool CloseRequested;
@@ -56,6 +60,15 @@ internal sealed class BrowserUiApplication
             Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
             "SharpEngine",
             "Previews");
+        try
+        {
+            ContentPacks.AddRange(Browser.DiscoverContentPacks());
+            StarterContentPack = FindStarterContentPack();
+        }
+        catch (Exception Error)
+        {
+            Diagnostic = Error.Message;
+        }
         try
         {
             Templates.AddRange(Browser.DiscoverTemplates());
@@ -270,6 +283,38 @@ internal sealed class BrowserUiApplication
         }
     }
 
+    internal bool CurrentIncludeStarterContent
+    {
+        get
+        {
+            return IncludeStarterContent;
+        }
+    }
+
+    internal bool HasStarterContentPack
+    {
+        get
+        {
+            return StarterContentPack is not null;
+        }
+    }
+
+    internal ContentPackDescriptor? CurrentStarterContentPack
+    {
+        get
+        {
+            return StarterContentPack;
+        }
+    }
+
+    internal IReadOnlyList<ContentPackDescriptor> AvailableContentPacks
+    {
+        get
+        {
+            return ContentPacks;
+        }
+    }
+
     internal ProjectPreview InspectProject(string ManifestPath)
     {
         return Browser.Preview(ManifestPath);
@@ -312,6 +357,17 @@ internal sealed class BrowserUiApplication
             }).ToArray(),
             zipPath = ZipPath,
             zipInspection = ZipInspection,
+            includeStarterContent = IncludeStarterContent,
+            availableContentPacks = ContentPacks.Select(Pack => new
+            {
+                id = Pack.Id,
+                displayName = Pack.DisplayName,
+                category = Pack.Category,
+                version = Pack.Version,
+                assetCount = Pack.AssetCount,
+                description = Pack.Description,
+                tags = Pack.Tags.ToArray(),
+            }).ToArray(),
             editorAssemblyLoaded = AppDomain.CurrentDomain.GetAssemblies().Any(Assembly =>
                 Assembly.GetName().Name == "SharpEngine.Editor"),
             projectModulesLoaded = AppDomain.CurrentDomain.GetAssemblies().Any(Assembly =>
@@ -390,6 +446,19 @@ internal sealed class BrowserUiApplication
             SelectTemplate(Action["browser.template.select:".Length..]);
             return;
         }
+        if (Action.StartsWith("browser.set-starter-content:", StringComparison.Ordinal))
+        {
+            var RawValue = Action["browser.set-starter-content:".Length..].Trim();
+            var Parsed = false;
+            var Valid = bool.TryParse(RawValue, out Parsed);
+            if (!Valid)
+            {
+                throw new ArgumentException($"Invalid starter content flag: {RawValue}");
+            }
+            IncludeStarterContent = Parsed && HasStarterContentPack;
+            StarterContentUserOverridden = true;
+            return;
+        }
         switch (Action)
         {
             case "browser.pick-project":
@@ -431,18 +500,40 @@ internal sealed class BrowserUiApplication
                 }
                 break;
             }
+            case "browser.toggle-starter-content":
+            {
+                if (HasStarterContentPack)
+                {
+                    IncludeStarterContent = !IncludeStarterContent;
+                }
+                else
+                {
+                    IncludeStarterContent = false;
+                }
+                StarterContentUserOverridden = true;
+                break;
+            }
             case "browser.create":
             {
                 var Name = ProjectName;
                 var Parent = ParentDirectory;
                 var TemplateId = SelectedTemplateId;
+                var ShouldIncludeStarterContent = IncludeStarterContent && HasStarterContentPack;
                 if (!string.IsNullOrWhiteSpace(TemplateId) && Templates.Count > 0)
                 {
-                    Begin("正在创建项目", () => new WorkResult("created", Browser.CreateFromTemplate(TemplateId, Name, Parent)));
+                    Begin("正在创建项目", () => new WorkResult("created", Browser.CreateFromTemplate(TemplateId, Name, Parent, ShouldIncludeStarterContent)));
                 }
                 else
                 {
-                    Begin("正在创建项目", () => new WorkResult("created", Browser.Create(Name, Parent)));
+                    Begin("正在创建项目", () =>
+                    {
+                        var ManifestPath = Browser.Create(Name, Parent);
+                        if (ShouldIncludeStarterContent)
+                        {
+                            Browser.InstallStarterContentPack(ManifestPath);
+                        }
+                        return new WorkResult("created", ManifestPath);
+                    });
                 }
                 break;
             }
@@ -532,6 +623,10 @@ internal sealed class BrowserUiApplication
         {
             SelectedTemplateId = "";
             TemplateCoverTexture = null;
+            if (!StarterContentUserOverridden)
+            {
+                IncludeStarterContent = HasStarterContentPack;
+            }
             return;
         }
         ProjectTemplateDescriptor? DefaultTemplate = null;
@@ -597,6 +692,10 @@ internal sealed class BrowserUiApplication
         {
             ProjectName = Found.DefaultProjectName;
         }
+        if (!StarterContentUserOverridden)
+        {
+            IncludeStarterContent = HasStarterContentPack && Found.IsDefaultBlankTemplate;
+        }
 
         TemplateCoverTexture = null;
         if (!string.IsNullOrWhiteSpace(Found.CoverImagePath) && File.Exists(Found.CoverImagePath))
@@ -610,6 +709,18 @@ internal sealed class BrowserUiApplication
                 TemplateCoverTexture = null;
             }
         }
+    }
+
+    private ContentPackDescriptor? FindStarterContentPack()
+    {
+        for (var Index = 0; Index < ContentPacks.Count; Index++)
+        {
+            if (string.Equals(ContentPacks[Index].Id, ContentPackCatalog.StarterContentPackId, StringComparison.OrdinalIgnoreCase))
+            {
+                return ContentPacks[Index];
+            }
+        }
+        return null;
     }
 
     private void InspectCurrentZip()

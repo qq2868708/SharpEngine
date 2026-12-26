@@ -595,7 +595,8 @@ public static unsafe class BrowserEntrypoint
                  "properties":{"operation":{"enum":["preview","show-create","select-template","create","show-import","import-zip","open","close"]},
                  "expectedRevision":{"type":"integer","minimum":1},"path":{"type":"string"},
                  "name":{"type":"string"},"parent":{"type":"string"},
-                 "templateId":{"type":"string"},"zipPath":{"type":"string"}}}
+                 "templateId":{"type":"string"},"zipPath":{"type":"string"},
+                 "includeStarterContent":{"type":"boolean"}}}
                 """),
             ["_meta"] = new JsonObject
             {
@@ -646,6 +647,12 @@ public static unsafe class BrowserEntrypoint
                 if (!string.IsNullOrWhiteSpace(TemplateId))
                 {
                     State.Handle("browser.template.select:" + TemplateId);
+                }
+                var IncludeStarterContentNode = Arguments["includeStarterContent"];
+                if (IncludeStarterContentNode is not null)
+                {
+                    var IncludeStarterContent = IncludeStarterContentNode.GetValue<bool>();
+                    State.Handle("browser.set-starter-content:" + (IncludeStarterContent ? "true" : "false"));
                 }
                 var Name = Required("name");
                 var Parent = Required("parent");

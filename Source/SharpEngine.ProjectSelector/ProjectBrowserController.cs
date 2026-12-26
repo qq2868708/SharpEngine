@@ -149,6 +149,15 @@ public sealed partial class ProjectBrowserController : UiControllerBase
     [UiBindWidget("browser-parent-input")]
     private TextInputWidget? ParentInput;
 
+    [UiBindWidget("browser-starter-content-row")]
+    private HorizontalStackWidget? StarterContentRow;
+
+    [UiBindWidget("browser-include-starter-content")]
+    private CheckBoxWidget? StarterContentCheckBox;
+
+    [UiBindWidget("browser-starter-content-hint")]
+    private TextWidget? StarterContentHintText;
+
     [UiBindWidget("browser-create-actions")]
     private WrapStackWidget? CreateActionsRow;
 
@@ -580,6 +589,28 @@ public sealed partial class ProjectBrowserController : UiControllerBase
             };
         }
 
+        if (StarterContentRow is not null)
+        {
+            StarterContentRow.Gap = Narrow ? 4.0f : 8.0f;
+        }
+
+        if (StarterContentCheckBox is not null)
+        {
+            StarterContentCheckBox.Slot = StarterContentCheckBox.Slot with
+            {
+                Width = Narrow ? UiAxisSize.Fill() : UiAxisSize.Auto,
+                Height = UiAxisSize.Fixed(24.0f),
+            };
+        }
+
+        if (StarterContentHintText is not null)
+        {
+            var ShowStarterContent = Application is not null &&
+                Application.IsCreating &&
+                Application.HasStarterContentPack;
+            StarterContentHintText.Visible = ShowStarterContent && !Narrow;
+        }
+
         if (ImportView is not null)
         {
             ImportView.Gap = Narrow || CompactHeight ? 6.0f : 8.0f;
@@ -839,6 +870,39 @@ public sealed partial class ProjectBrowserController : UiControllerBase
         {
             ParentInput.Visible = Creating;
         }
+        var ShowStarterContent = Creating && State.HasStarterContentPack;
+        if (StarterContentRow is not null)
+        {
+            StarterContentRow.Visible = ShowStarterContent;
+        }
+        if (StarterContentCheckBox is not null)
+        {
+            StarterContentCheckBox.Visible = ShowStarterContent;
+            StarterContentCheckBox.Enabled = !Busy && State.HasStarterContentPack;
+            if (StarterContentCheckBox.Checked != State.CurrentIncludeStarterContent)
+            {
+                SuppressInputEvents = true;
+                try
+                {
+                    StarterContentCheckBox.Checked = State.CurrentIncludeStarterContent;
+                }
+                finally
+                {
+                    SuppressInputEvents = false;
+                }
+            }
+            StarterContentCheckBox.LocalStyle = StarterContentCheckBox.LocalStyle with
+            {
+                TextColor = !Busy && State.HasStarterContentPack
+                    ? new UiColor(214, 222, 235, 255)
+                    : new UiColor(104, 119, 139, 255),
+            };
+        }
+        if (StarterContentHintText is not null)
+        {
+            StarterContentHintText.Visible = ShowStarterContent && !CurrentNarrow;
+            StarterContentHintText.Text = FormatStarterContentHint(State.CurrentStarterContentPack);
+        }
         if (CreateActionsRow is not null)
         {
             CreateActionsRow.Visible = Creating;
@@ -1075,6 +1139,17 @@ public sealed partial class ProjectBrowserController : UiControllerBase
         {
             ImportBackButton.ActionName = "browser.back";
             ImportBackButton.Clicked += () => InvokeAction("browser.back");
+        }
+        if (StarterContentCheckBox is not null)
+        {
+            StarterContentCheckBox.ActionName = "browser.set-starter-content:";
+            StarterContentCheckBox.CheckedChanged += Checked =>
+            {
+                if (!SuppressInputEvents)
+                {
+                    InvokeAction("browser.set-starter-content:" + (Checked ? "true" : "false"));
+                }
+            };
         }
 
         if (PathInput is not null)
@@ -1546,6 +1621,23 @@ public sealed partial class ProjectBrowserController : UiControllerBase
             CardButton.Clicked += () => InvokeAction("browser.template.select:" + TemplateId);
             TemplateGallery.AddChild(CardButton);
         }
+    }
+
+    private static string FormatStarterContentHint(ContentPackDescriptor? Pack)
+    {
+        if (Pack is null)
+        {
+            return string.Empty;
+        }
+        if (Pack.AssetCount > 0)
+        {
+            return $"含基础 PBR 材质、预制体、UI 样式、音效与演示关卡 ({Pack.AssetCount} 个资产)";
+        }
+        if (!string.IsNullOrWhiteSpace(Pack.Description))
+        {
+            return Pack.Description;
+        }
+        return Pack.DisplayName;
     }
 
     private static string BuildCardSummary(string Description, int MaxVisualUnits)

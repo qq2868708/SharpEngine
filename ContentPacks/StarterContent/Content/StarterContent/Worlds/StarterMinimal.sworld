@@ -1,0 +1,751 @@
+{
+  "schemaVersion": 3,
+  "kind": "world",
+  "worldId": "starter-minimal-world",
+  "name": "Starter Minimal",
+  "activeCameraId": "starter-main-camera",
+  "entities": [
+    {
+      "entityId": "starter-main-camera",
+      "name": "Main Camera",
+      "parentId": null,
+      "activeSelf": true,
+      "components": [
+        {
+          "componentId": "starter-main-camera-transform",
+          "typeId": "engine.transform",
+          "schemaVersion": 1,
+          "enabled": true,
+          "state": {
+            "Position": [0, 4.4, 10.6],
+            "Rotation": [-20, 0, 0],
+            "Scale": [1, 1, 1]
+          }
+        },
+        {
+          "componentId": "starter-main-camera-cam",
+          "typeId": "engine.camera",
+          "schemaVersion": 1,
+          "enabled": true,
+          "state": {
+            "FieldOfView": 50,
+            "NearPlane": 0.1,
+            "FarPlane": 150
+          }
+        },
+        {
+          "componentId": "starter-main-camera-post-process",
+          "typeId": "engine.post-process",
+          "schemaVersion": 1,
+          "enabled": true,
+          "state": {
+            "ToneMappingMode": "AcesFilmic",
+            "Exposure": 1.05,
+            "BloomEnabled": true,
+            "BloomThreshold": 1.0,
+            "BloomIntensity": 0.3,
+            "BloomRadius": 1.0,
+            "SsaoEnabled": true,
+            "SsaoRadius": 0.55,
+            "SsaoIntensity": 0.8,
+            "SsaoBias": 0.025,
+            "VignetteIntensity": 0.1,
+            "IblIntensity": 1.0
+          }
+        }
+      ]
+    },
+    {
+      "entityId": "starter-sun-light",
+      "name": "Sun Directional Light",
+      "parentId": null,
+      "activeSelf": true,
+      "components": [
+        {
+          "componentId": "starter-sun-light-transform",
+          "typeId": "engine.transform",
+          "schemaVersion": 1,
+          "enabled": true,
+          "state": {
+            "Position": [0, 10, 0],
+            "Rotation": [-45, -30, 0],
+            "Scale": [1, 1, 1]
+          }
+        },
+        {
+          "componentId": "starter-sun-light-dir",
+          "typeId": "engine.directional-light",
+          "schemaVersion": 2,
+          "enabled": true,
+          "state": {
+            "Color": [1, 0.95, 0.88, 1],
+            "Intensity": 2.4,
+            "CastShadows": true,
+            "ShadowBias": 0.0015,
+            "ShadowNormalBias": 0.02
+          }
+        }
+      ]
+    },
+    {
+      "entityId": "starter-sky-light",
+      "name": "Sky Light",
+      "parentId": null,
+      "activeSelf": true,
+      "components": [
+        {
+          "componentId": "starter-sky-light-transform",
+          "typeId": "engine.transform",
+          "schemaVersion": 1,
+          "enabled": true,
+          "state": {
+            "Position": [0, 0, 0],
+            "Rotation": [0, 0, 0],
+            "Scale": [1, 1, 1]
+          }
+        },
+        {
+          "componentId": "starter-sky-light-comp",
+          "typeId": "engine.sky-light",
+          "schemaVersion": 2,
+          "enabled": true,
+          "state": {
+            "Color": [0.68, 0.8, 1, 1],
+            "Intensity": 0.45,
+            "RenderSkyDome": true,
+            "ZenithColor": [0.14, 0.28, 0.56, 1],
+            "HorizonColor": [0.58, 0.72, 0.88, 1],
+            "GroundColor": [0.16, 0.17, 0.2, 1],
+            "FogEnabled": false,
+            "FogColor": [0.58, 0.72, 0.88, 1],
+            "FogStart": 25,
+            "FogDensity": 0.015
+          }
+        }
+      ]
+    },
+    {
+      "entityId": "starter-slate-floor",
+      "name": "Slate Floor",
+      "parentId": null,
+      "activeSelf": true,
+      "components": [
+        {
+          "componentId": "starter-slate-floor-transform",
+          "typeId": "engine.transform",
+          "schemaVersion": 1,
+          "enabled": true,
+          "state": {
+            "Position": [0, -0.2, 0],
+            "Rotation": [0, 0, 0],
+            "Scale": [16, 0.4, 16]
+          }
+        },
+        {
+          "componentId": "starter-slate-floor-mesh",
+          "typeId": "engine.mesh-renderer",
+          "schemaVersion": 1,
+          "enabled": true,
+          "state": {
+            "Mesh": "engine://meshes/cube",
+            "Material": "project://starter-content/materials/slate-floor",
+            "Color": [1, 1, 1, 1]
+          }
+        },
+        {
+          "componentId": "starter-slate-floor-collider",
+          "typeId": "engine.box-collider",
+          "schemaVersion": 2,
+          "enabled": true,
+          "state": {
+            "Center": [0, 0, 0],
+            "Layer": 0,
+            "CollisionMask": 4294967295,
+            "IsTrigger": false,
+            "BlocksNavigation": false,
+            "Size": [1, 1, 1]
+          }
+        },
+        {
+          "componentId": "starter-slate-floor-rb",
+          "typeId": "engine.rigid-body",
+          "schemaVersion": 2,
+          "enabled": true,
+          "state": {
+            "BodyType": "Static",
+            "Mass": 1,
+            "LinearDamping": 0.05,
+            "AngularDamping": 0.05,
+            "GravityScale": 1,
+            "UseGravity": true,
+            "Restitution": 0.15,
+            "Friction": 0.65,
+            "FreezePositionX": false,
+            "FreezePositionY": false,
+            "FreezePositionZ": false,
+            "FreezeRotationX": false,
+            "FreezeRotationY": false,
+            "FreezeRotationZ": false,
+            "EnableCcd": false
+          }
+        }
+      ]
+    },
+    {
+      "entityId": "starter-pillar-bl",
+      "name": "Pillar Back Left",
+      "parentId": null,
+      "activeSelf": true,
+      "components": [
+        {
+          "componentId": "starter-pillar-bl-transform",
+          "typeId": "engine.transform",
+          "schemaVersion": 1,
+          "enabled": true,
+          "state": {
+            "Position": [-4.2, 1.6, -3.6],
+            "Rotation": [0, 0, 0],
+            "Scale": [0.8, 3.2, 0.8]
+          }
+        },
+        {
+          "componentId": "starter-pillar-bl-mesh",
+          "typeId": "engine.mesh-renderer",
+          "schemaVersion": 1,
+          "enabled": true,
+          "state": {
+            "Mesh": "engine://meshes/cube",
+            "Material": "project://starter-content/materials/matte-clay",
+            "Color": [1, 1, 1, 1]
+          }
+        },
+        {
+          "componentId": "starter-pillar-bl-collider",
+          "typeId": "engine.box-collider",
+          "schemaVersion": 2,
+          "enabled": true,
+          "state": {
+            "Center": [0, 0, 0],
+            "Layer": 0,
+            "CollisionMask": 4294967295,
+            "IsTrigger": false,
+            "BlocksNavigation": true,
+            "Size": [1, 1, 1]
+          }
+        }
+      ]
+    },
+    {
+      "entityId": "starter-pillar-bl-cap",
+      "name": "Pillar Back Left Cap",
+      "parentId": null,
+      "activeSelf": true,
+      "components": [
+        {
+          "componentId": "starter-pillar-bl-cap-transform",
+          "typeId": "engine.transform",
+          "schemaVersion": 1,
+          "enabled": true,
+          "state": {
+            "Position": [-4.2, 3.28, -3.6],
+            "Rotation": [0, 0, 0],
+            "Scale": [1.0, 0.16, 1.0]
+          }
+        },
+        {
+          "componentId": "starter-pillar-bl-cap-mesh",
+          "typeId": "engine.mesh-renderer",
+          "schemaVersion": 1,
+          "enabled": true,
+          "state": {
+            "Mesh": "engine://meshes/cube",
+            "Material": "project://starter-content/materials/warm-copper",
+            "Color": [1, 1, 1, 1]
+          }
+        }
+      ]
+    },
+    {
+      "entityId": "starter-pillar-br",
+      "name": "Pillar Back Right",
+      "parentId": null,
+      "activeSelf": true,
+      "components": [
+        {
+          "componentId": "starter-pillar-br-transform",
+          "typeId": "engine.transform",
+          "schemaVersion": 1,
+          "enabled": true,
+          "state": {
+            "Position": [4.2, 1.6, -3.6],
+            "Rotation": [0, 0, 0],
+            "Scale": [0.8, 3.2, 0.8]
+          }
+        },
+        {
+          "componentId": "starter-pillar-br-mesh",
+          "typeId": "engine.mesh-renderer",
+          "schemaVersion": 1,
+          "enabled": true,
+          "state": {
+            "Mesh": "engine://meshes/cube",
+            "Material": "project://starter-content/materials/matte-clay",
+            "Color": [1, 1, 1, 1]
+          }
+        },
+        {
+          "componentId": "starter-pillar-br-collider",
+          "typeId": "engine.box-collider",
+          "schemaVersion": 2,
+          "enabled": true,
+          "state": {
+            "Center": [0, 0, 0],
+            "Layer": 0,
+            "CollisionMask": 4294967295,
+            "IsTrigger": false,
+            "BlocksNavigation": true,
+            "Size": [1, 1, 1]
+          }
+        }
+      ]
+    },
+    {
+      "entityId": "starter-pillar-br-cap",
+      "name": "Pillar Back Right Cap",
+      "parentId": null,
+      "activeSelf": true,
+      "components": [
+        {
+          "componentId": "starter-pillar-br-cap-transform",
+          "typeId": "engine.transform",
+          "schemaVersion": 1,
+          "enabled": true,
+          "state": {
+            "Position": [4.2, 3.28, -3.6],
+            "Rotation": [0, 0, 0],
+            "Scale": [1.0, 0.16, 1.0]
+          }
+        },
+        {
+          "componentId": "starter-pillar-br-cap-mesh",
+          "typeId": "engine.mesh-renderer",
+          "schemaVersion": 1,
+          "enabled": true,
+          "state": {
+            "Mesh": "engine://meshes/cube",
+            "Material": "project://starter-content/materials/warm-copper",
+            "Color": [1, 1, 1, 1]
+          }
+        }
+      ]
+    },
+    {
+      "entityId": "starter-pillar-fl",
+      "name": "Pillar Front Left",
+      "parentId": null,
+      "activeSelf": true,
+      "components": [
+        {
+          "componentId": "starter-pillar-fl-transform",
+          "typeId": "engine.transform",
+          "schemaVersion": 1,
+          "enabled": true,
+          "state": {
+            "Position": [-4.2, 1.6, 2.2],
+            "Rotation": [0, 0, 0],
+            "Scale": [0.8, 3.2, 0.8]
+          }
+        },
+        {
+          "componentId": "starter-pillar-fl-mesh",
+          "typeId": "engine.mesh-renderer",
+          "schemaVersion": 1,
+          "enabled": true,
+          "state": {
+            "Mesh": "engine://meshes/cube",
+            "Material": "project://starter-content/materials/matte-clay",
+            "Color": [1, 1, 1, 1]
+          }
+        },
+        {
+          "componentId": "starter-pillar-fl-collider",
+          "typeId": "engine.box-collider",
+          "schemaVersion": 2,
+          "enabled": true,
+          "state": {
+            "Center": [0, 0, 0],
+            "Layer": 0,
+            "CollisionMask": 4294967295,
+            "IsTrigger": false,
+            "BlocksNavigation": true,
+            "Size": [1, 1, 1]
+          }
+        }
+      ]
+    },
+    {
+      "entityId": "starter-pillar-fl-cap",
+      "name": "Pillar Front Left Cap",
+      "parentId": null,
+      "activeSelf": true,
+      "components": [
+        {
+          "componentId": "starter-pillar-fl-cap-transform",
+          "typeId": "engine.transform",
+          "schemaVersion": 1,
+          "enabled": true,
+          "state": {
+            "Position": [-4.2, 3.28, 2.2],
+            "Rotation": [0, 0, 0],
+            "Scale": [1.0, 0.16, 1.0]
+          }
+        },
+        {
+          "componentId": "starter-pillar-fl-cap-mesh",
+          "typeId": "engine.mesh-renderer",
+          "schemaVersion": 1,
+          "enabled": true,
+          "state": {
+            "Mesh": "engine://meshes/cube",
+            "Material": "project://starter-content/materials/warm-copper",
+            "Color": [1, 1, 1, 1]
+          }
+        }
+      ]
+    },
+    {
+      "entityId": "starter-pillar-fr",
+      "name": "Pillar Front Right",
+      "parentId": null,
+      "activeSelf": true,
+      "components": [
+        {
+          "componentId": "starter-pillar-fr-transform",
+          "typeId": "engine.transform",
+          "schemaVersion": 1,
+          "enabled": true,
+          "state": {
+            "Position": [4.2, 1.6, 2.2],
+            "Rotation": [0, 0, 0],
+            "Scale": [0.8, 3.2, 0.8]
+          }
+        },
+        {
+          "componentId": "starter-pillar-fr-mesh",
+          "typeId": "engine.mesh-renderer",
+          "schemaVersion": 1,
+          "enabled": true,
+          "state": {
+            "Mesh": "engine://meshes/cube",
+            "Material": "project://starter-content/materials/matte-clay",
+            "Color": [1, 1, 1, 1]
+          }
+        },
+        {
+          "componentId": "starter-pillar-fr-collider",
+          "typeId": "engine.box-collider",
+          "schemaVersion": 2,
+          "enabled": true,
+          "state": {
+            "Center": [0, 0, 0],
+            "Layer": 0,
+            "CollisionMask": 4294967295,
+            "IsTrigger": false,
+            "BlocksNavigation": true,
+            "Size": [1, 1, 1]
+          }
+        }
+      ]
+    },
+    {
+      "entityId": "starter-pillar-fr-cap",
+      "name": "Pillar Front Right Cap",
+      "parentId": null,
+      "activeSelf": true,
+      "components": [
+        {
+          "componentId": "starter-pillar-fr-cap-transform",
+          "typeId": "engine.transform",
+          "schemaVersion": 1,
+          "enabled": true,
+          "state": {
+            "Position": [4.2, 3.28, 2.2],
+            "Rotation": [0, 0, 0],
+            "Scale": [1.0, 0.16, 1.0]
+          }
+        },
+        {
+          "componentId": "starter-pillar-fr-cap-mesh",
+          "typeId": "engine.mesh-renderer",
+          "schemaVersion": 1,
+          "enabled": true,
+          "state": {
+            "Mesh": "engine://meshes/cube",
+            "Material": "project://starter-content/materials/warm-copper",
+            "Color": [1, 1, 1, 1]
+          }
+        }
+      ]
+    },
+    {
+      "entityId": "starter-copper-crate",
+      "name": "Warm Copper Crate",
+      "parentId": null,
+      "activeSelf": true,
+      "components": [
+        {
+          "componentId": "starter-copper-crate-transform",
+          "typeId": "engine.transform",
+          "schemaVersion": 1,
+          "enabled": true,
+          "state": {
+            "Position": [-1.6, 0.5, -0.4],
+            "Rotation": [0, 18, 0],
+            "Scale": [1, 1, 1]
+          }
+        },
+        {
+          "componentId": "starter-copper-crate-mesh",
+          "typeId": "engine.mesh-renderer",
+          "schemaVersion": 1,
+          "enabled": true,
+          "state": {
+            "Mesh": "engine://meshes/cube",
+            "Material": "project://starter-content/materials/warm-copper",
+            "Color": [1, 1, 1, 1]
+          }
+        },
+        {
+          "componentId": "starter-copper-crate-collider",
+          "typeId": "engine.box-collider",
+          "schemaVersion": 2,
+          "enabled": true,
+          "state": {
+            "Center": [0, 0, 0],
+            "Layer": 0,
+            "CollisionMask": 4294967295,
+            "IsTrigger": false,
+            "BlocksNavigation": false,
+            "Size": [1, 1, 1]
+          }
+        },
+        {
+          "componentId": "starter-copper-crate-rb",
+          "typeId": "engine.rigid-body",
+          "schemaVersion": 2,
+          "enabled": true,
+          "state": {
+            "BodyType": "Dynamic",
+            "Mass": 2,
+            "LinearDamping": 0.06,
+            "AngularDamping": 0.08,
+            "GravityScale": 1,
+            "UseGravity": true,
+            "Restitution": 0.15,
+            "Friction": 0.55,
+            "FreezePositionX": false,
+            "FreezePositionY": false,
+            "FreezePositionZ": false,
+            "FreezeRotationX": false,
+            "FreezeRotationY": false,
+            "FreezeRotationZ": false,
+            "EnableCcd": false
+          }
+        }
+      ]
+    },
+    {
+      "entityId": "starter-metal-crate",
+      "name": "Polished Metal Crate",
+      "parentId": null,
+      "activeSelf": true,
+      "components": [
+        {
+          "componentId": "starter-metal-crate-transform",
+          "typeId": "engine.transform",
+          "schemaVersion": 1,
+          "enabled": true,
+          "state": {
+            "Position": [1.6, 0.5, -0.6],
+            "Rotation": [0, -22, 0],
+            "Scale": [1, 1, 1]
+          }
+        },
+        {
+          "componentId": "starter-metal-crate-mesh",
+          "typeId": "engine.mesh-renderer",
+          "schemaVersion": 1,
+          "enabled": true,
+          "state": {
+            "Mesh": "engine://meshes/cube",
+            "Material": "project://starter-content/materials/polished-metal",
+            "Color": [1, 1, 1, 1]
+          }
+        },
+        {
+          "componentId": "starter-metal-crate-collider",
+          "typeId": "engine.box-collider",
+          "schemaVersion": 2,
+          "enabled": true,
+          "state": {
+            "Center": [0, 0, 0],
+            "Layer": 0,
+            "CollisionMask": 4294967295,
+            "IsTrigger": false,
+            "BlocksNavigation": false,
+            "Size": [1, 1, 1]
+          }
+        },
+        {
+          "componentId": "starter-metal-crate-rb",
+          "typeId": "engine.rigid-body",
+          "schemaVersion": 2,
+          "enabled": true,
+          "state": {
+            "BodyType": "Dynamic",
+            "Mass": 2.4,
+            "LinearDamping": 0.06,
+            "AngularDamping": 0.08,
+            "GravityScale": 1,
+            "UseGravity": true,
+            "Restitution": 0.12,
+            "Friction": 0.5,
+            "FreezePositionX": false,
+            "FreezePositionY": false,
+            "FreezePositionZ": false,
+            "FreezeRotationX": false,
+            "FreezeRotationY": false,
+            "FreezeRotationZ": false,
+            "EnableCcd": false
+          }
+        }
+      ]
+    },
+    {
+      "entityId": "starter-glass-pedestal",
+      "name": "Frosted Glass Pedestal",
+      "parentId": null,
+      "activeSelf": true,
+      "components": [
+        {
+          "componentId": "starter-glass-pedestal-transform",
+          "typeId": "engine.transform",
+          "schemaVersion": 1,
+          "enabled": true,
+          "state": {
+            "Position": [0, 0.65, -1.8],
+            "Rotation": [0, 0, 0],
+            "Scale": [1.6, 1.3, 1.6]
+          }
+        },
+        {
+          "componentId": "starter-glass-pedestal-mesh",
+          "typeId": "engine.mesh-renderer",
+          "schemaVersion": 1,
+          "enabled": true,
+          "state": {
+            "Mesh": "engine://meshes/cube",
+            "Material": "project://starter-content/materials/frosted-glass",
+            "Color": [1, 1, 1, 1]
+          }
+        },
+        {
+          "componentId": "starter-glass-pedestal-collider",
+          "typeId": "engine.box-collider",
+          "schemaVersion": 2,
+          "enabled": true,
+          "state": {
+            "Center": [0, 0, 0],
+            "Layer": 0,
+            "CollisionMask": 4294967295,
+            "IsTrigger": false,
+            "BlocksNavigation": true,
+            "Size": [1, 1, 1]
+          }
+        }
+      ]
+    },
+    {
+      "entityId": "starter-cyan-beacon",
+      "name": "Emissive Cyan Beacon",
+      "parentId": null,
+      "activeSelf": true,
+      "components": [
+        {
+          "componentId": "starter-cyan-beacon-transform",
+          "typeId": "engine.transform",
+          "schemaVersion": 1,
+          "enabled": true,
+          "state": {
+            "Position": [-2.8, 1.6, -2.4],
+            "Rotation": [0, 0, 0],
+            "Scale": [0.42, 0.42, 0.42]
+          }
+        },
+        {
+          "componentId": "starter-cyan-beacon-mesh",
+          "typeId": "engine.mesh-renderer",
+          "schemaVersion": 1,
+          "enabled": true,
+          "state": {
+            "Mesh": "engine://meshes/sphere",
+            "Material": "project://starter-content/materials/emissive-cyan",
+            "Color": [1, 1, 1, 1]
+          }
+        },
+        {
+          "componentId": "starter-cyan-beacon-light",
+          "typeId": "engine.point-light",
+          "schemaVersion": 1,
+          "enabled": true,
+          "state": {
+            "Color": [0.18, 0.88, 1, 1],
+            "Intensity": 4.8,
+            "Range": 11
+          }
+        }
+      ]
+    },
+    {
+      "entityId": "starter-amber-beacon",
+      "name": "Emissive Amber Beacon",
+      "parentId": null,
+      "activeSelf": true,
+      "components": [
+        {
+          "componentId": "starter-amber-beacon-transform",
+          "typeId": "engine.transform",
+          "schemaVersion": 1,
+          "enabled": true,
+          "state": {
+            "Position": [2.8, 1.6, -2.4],
+            "Rotation": [0, 0, 0],
+            "Scale": [0.42, 0.42, 0.42]
+          }
+        },
+        {
+          "componentId": "starter-amber-beacon-mesh",
+          "typeId": "engine.mesh-renderer",
+          "schemaVersion": 1,
+          "enabled": true,
+          "state": {
+            "Mesh": "engine://meshes/sphere",
+            "Material": "project://starter-content/materials/emissive-amber",
+            "Color": [1, 1, 1, 1]
+          }
+        },
+        {
+          "componentId": "starter-amber-beacon-light",
+          "typeId": "engine.point-light",
+          "schemaVersion": 1,
+          "enabled": true,
+          "state": {
+            "Color": [1, 0.68, 0.22, 1],
+            "Intensity": 4.5,
+            "Range": 11
+          }
+        }
+      ]
+    }
+  ]
+}

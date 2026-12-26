@@ -1,0 +1,94 @@
+{
+  "$schema": "https://sharpengine.dev/schemas/ui-document-v2.json",
+  "schemaVersion": 2,
+  "name": "Starter Minimal HUD",
+  "referenceSize": {
+    "width": 1280,
+    "height": 720
+  },
+  "theme": "project://starter-content/ui/starter-theme",
+  "styles": [
+    "project://starter-content/ui/starter-styles"
+  ],
+  "root": {
+    "id": "starter-hud-overlay",
+    "type": "Overlay",
+    "name": "StarterHudOverlay",
+    "slot": {
+      "widthMode": "Fill",
+      "heightMode": "Fill"
+    },
+    "children": [
+      {
+        "id": "starter-hud-card",
+        "type": "Panel",
+        "name": "StarterHudCard",
+        "styleId": "starter-card",
+        "slot": {
+          "widthMode": "Fixed",
+          "width": 320,
+          "heightMode": "Auto",
+          "horizontalAlignment": "Start",
+          "verticalAlignment": "Start",
+          "margin": [20, 20, 20, 20]
+        },
+        "children": [
+          {
+            "id": "starter-hud-stack",
+            "type": "VerticalStack",
+            "name": "StarterHudStack",
+            "props": {
+              "gap": 8
+            },
+            "children": [
+              {
+                "id": "starter-hud-title",
+                "type": "Text",
+                "name": "StarterHudTitle",
+                "styleId": "starter-title",
+                "props": {
+                  "text": "STARTER MINIMAL"
+                }
+              },
+              {
+                "id": "starter-hud-subtitle",
+                "type": "Text",
+                "name": "StarterHudSubtitle",
+                "styleId": "starter-muted",
+                "props": {
+                  "text": "SharpEngine Starter Content HUD"
+                }
+              },
+              {
+                "id": "starter-hud-energy",
+                "type": "ProgressBar",
+                "name": "StarterHudEnergy",
+                "styleId": "starter-progress",
+                "slot": {
+                  "widthMode": "Fill",
+                  "heightMode": "Fixed",
+                  "height": 14
+                },
+                "props": {
+                  "min": 0,
+                  "max": 100,
+                  "value": 75,
+                  "showPercentage": true
+                }
+              },
+              {
+                "id": "starter-hud-action",
+                "type": "Button",
+                "name": "StarterHudAction",
+                "styleId": "starter-button",
+                "props": {
+                  "text": "Start"
+                }
+              }
+            ]
+          }
+        ]
+      }
+    ]
+  }
+}

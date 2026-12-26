@@ -1,0 +1,20 @@
+{
+  "schemaVersion": 1,
+  "id": "starter-content",
+  "displayName": "初学者内容包 (Starter Content)",
+  "version": "0.2.0",
+  "category": "Content",
+  "kind": "Content",
+  "targetSubdirectory": "StarterContent",
+  "contentRoot": "Content",
+  "assetsManifest": "assets.json",
+  "defaultWorldAssetId": "project://starter-content/worlds/starter-minimal",
+  "description": "开箱即用的基础 PBR 材质、建筑与物理预制体、Retained UI 主题样式、基础音效及 Minimal 演示关卡。",
+  "tags": [
+    "Materials",
+    "Prefabs",
+    "UI",
+    "Audio",
+    "World"
+  ]
+}

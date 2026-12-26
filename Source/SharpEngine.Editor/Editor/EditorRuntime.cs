@@ -250,6 +250,7 @@ public sealed partial class EditorRuntime
             TryResolveStandaloneWindowHost(ProjectSettingsWindowHost, HostId, out Host) ||
             TryResolveStandaloneWindowHost(SourceWizardWindow, HostId, out Host) ||
             TryResolveStandaloneWindowHost(ContentCreationWindow, HostId, out Host) ||
+            TryResolveStandaloneWindowHost(ContentPacksWindow, HostId, out Host) ||
             TryResolveStandaloneWindowHost(McpSettingsWindow, HostId, out Host) ||
             TryResolveStandaloneWindowHost(ProjectPluginsWindow, HostId, out Host) ||
             TryResolveStandaloneWindowHost(PrefabEditorWindow, HostId, out Host))
@@ -716,6 +717,7 @@ public sealed partial class EditorRuntime
         UpdateSettingsWindows(DeltaSeconds);
         UpdateSourceWizardWindow(DeltaSeconds);
         UpdateContentCreationWindow(DeltaSeconds);
+        UpdateContentPacksWindow(DeltaSeconds);
         UpdateMcpSettingsWindow(DeltaSeconds);
         UpdatePluginsWindow(DeltaSeconds);
         UpdatePrefabEditorWindow(DeltaSeconds);
@@ -727,6 +729,7 @@ public sealed partial class EditorRuntime
             (ProjectSettingsWindowHost?.HasUncommittedTextEdit == true) ||
             (SourceWizardWindow?.HasUncommittedTextEdit == true) ||
             (ContentCreationWindow?.HasUncommittedTextEdit == true) ||
+            (ContentPacksWindow?.HasUncommittedTextEdit == true) ||
             (McpSettingsWindow?.HasUncommittedTextEdit == true) ||
             (ProjectPluginsWindow?.HasUncommittedTextEdit == true) ||
             (PrefabEditorWindow?.HasUncommittedTextEdit == true);
@@ -1240,6 +1243,15 @@ public sealed partial class EditorRuntime
         {
             return;
         }
+        if (action == "editor.add-content-pack")
+        {
+            OpenContentPacksDialog();
+            return;
+        }
+        if (HandleContentPacksAction(actionHostId, action))
+        {
+            return;
+        }
         if (AssetOpeners.TryHandleHostAction(actionHostId, action)) return;
         if (HandleSettingsValueAction(actionHostId, action))
         {
@@ -1650,6 +1662,7 @@ public sealed partial class EditorRuntime
     public void Shutdown()
     {
         ShutdownContentCreation();
+        ShutdownContentPacks();
         PopupMenus.Clear();
         StopRuntimeInstance();
         ShutdownMcp();

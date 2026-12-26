@@ -980,6 +980,70 @@
                                 }
                               },
                               {
+                                "id": "browser-starter-content-row",
+                                "type": "HorizontalStack",
+                                "name": "browser-starter-content-row",
+                                "visible": false,
+                                "slot": {
+                                  "widthMode": "Fill",
+                                  "width": 1,
+                                  "heightMode": "Fixed",
+                                  "height": 24
+                                },
+                                "props": {
+                                  "gap": 8
+                                },
+                                "children": [
+                                  {
+                                    "id": "browser-include-starter-content",
+                                    "type": "CheckBox",
+                                    "name": "browser-include-starter-content",
+                                    "visible": false,
+                                    "slot": {
+                                      "widthMode": "Auto",
+                                      "heightMode": "Fixed",
+                                      "height": 24,
+                                      "verticalAlignment": "Center"
+                                    },
+                                    "props": {
+                                      "text": "包含初学者内容包 (Starter Content)",
+                                      "checked": true
+                                    },
+                                    "localStyle": {
+                                      "backgroundColor": "#191D24",
+                                      "borderColor": "#383F4C",
+                                      "accentColor": "#479B85",
+                                      "borderThickness": 1,
+                                      "cornerRadius": "3",
+                                      "fontSize": "12",
+                                      "textColor": "#D6DEEB",
+                                      "padding": [0, 2, 0, 2]
+                                    }
+                                  },
+                                  {
+                                    "id": "browser-starter-content-hint",
+                                    "type": "Text",
+                                    "name": "browser-starter-content-hint",
+                                    "visible": false,
+                                    "slot": {
+                                      "widthMode": "Fill",
+                                      "width": 1,
+                                      "heightMode": "Fixed",
+                                      "height": 24
+                                    },
+                                    "props": {
+                                      "text": "含基础 PBR 材质、预制体、UI 样式、音效与演示关卡 (17 个资产)"
+                                    },
+                                    "localStyle": {
+                                      "fontSize": "11",
+                                      "textColor": "#8EA1B8",
+                                      "verticalAlignment": "Center",
+                                      "textOverflow": "Ellipsis"
+                                    }
+                                  }
+                                ]
+                              },
+                              {
                                 "id": "browser-create-actions",
                                 "type": "WrapStack",
                                 "name": "browser-create-actions",

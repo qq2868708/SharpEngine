@@ -1,0 +1,76 @@
+{
+  "schemaVersion": 3,
+  "kind": "prefab",
+  "worldId": "starter-crate-prefab",
+  "name": "Starter Crate",
+  "activeCameraId": null,
+  "entities": [
+    {
+      "entityId": "starter-crate-root",
+      "name": "Starter Crate",
+      "parentId": null,
+      "activeSelf": true,
+      "components": [
+        {
+          "componentId": "starter-crate-transform",
+          "typeId": "engine.transform",
+          "schemaVersion": 1,
+          "enabled": true,
+          "state": {
+            "Position": [0, 0.5, 0],
+            "Rotation": [0, 0, 0],
+            "Scale": [1, 1, 1]
+          }
+        },
+        {
+          "componentId": "starter-crate-mesh",
+          "typeId": "engine.mesh-renderer",
+          "schemaVersion": 1,
+          "enabled": true,
+          "state": {
+            "Mesh": "engine://meshes/cube",
+            "Material": "project://starter-content/materials/warm-copper",
+            "Color": [1, 1, 1, 1]
+          }
+        },
+        {
+          "componentId": "starter-crate-collider",
+          "typeId": "engine.box-collider",
+          "schemaVersion": 2,
+          "enabled": true,
+          "state": {
+            "Center": [0, 0, 0],
+            "Layer": 0,
+            "CollisionMask": 4294967295,
+            "IsTrigger": false,
+            "BlocksNavigation": false,
+            "Size": [1, 1, 1]
+          }
+        },
+        {
+          "componentId": "starter-crate-rigid-body",
+          "typeId": "engine.rigid-body",
+          "schemaVersion": 2,
+          "enabled": true,
+          "state": {
+            "BodyType": "Dynamic",
+            "Mass": 2,
+            "LinearDamping": 0.06,
+            "AngularDamping": 0.08,
+            "GravityScale": 1,
+            "UseGravity": true,
+            "Restitution": 0.15,
+            "Friction": 0.55,
+            "FreezePositionX": false,
+            "FreezePositionY": false,
+            "FreezePositionZ": false,
+            "FreezeRotationX": false,
+            "FreezeRotationY": false,
+            "FreezeRotationZ": false,
+            "EnableCcd": false
+          }
+        }
+      ]
+    }
+  ]
+}

@@ -5,6 +5,7 @@ using System.Drawing;
 using System.Drawing.Imaging;
 using System.Runtime.InteropServices;
 using System.Security.Cryptography;
+using SharpEngine.Assets;
 
 namespace SharpEngine.ProjectSelector;
 
@@ -38,7 +39,16 @@ internal sealed class ProjectBrowser
         return ProjectTemplateCatalog.Discover(EngineRoot);
     }
 
-    internal string CreateFromTemplate(string TemplateId, string Name, string Parent)
+    internal IReadOnlyList<ContentPackDescriptor> DiscoverContentPacks()
+    {
+        return ContentPackCatalog.Discover(EngineRoot);
+    }
+
+    internal string CreateFromTemplate(
+        string TemplateId,
+        string Name,
+        string Parent,
+        bool IncludeStarterContent = false)
     {
         if (string.IsNullOrWhiteSpace(TemplateId))
         {
@@ -61,13 +71,47 @@ internal sealed class ProjectBrowser
             throw new KeyNotFoundException($"Project template was not found: {TemplateId}");
         }
 
+        string ManifestPath;
         if (Selected.IsDefaultBlankTemplate)
         {
             ProjectSampleImporter.ValidateProjectName(Name);
-            return Create(Name, Parent);
+            ManifestPath = Create(Name, Parent);
+        }
+        else
+        {
+            ManifestPath = ProjectSampleImporter.CloneSampleDirectory(EngineRoot, Selected, Name, Parent);
         }
 
-        return ProjectSampleImporter.CloneSampleDirectory(EngineRoot, Selected, Name, Parent);
+        if (IncludeStarterContent)
+        {
+            InstallStarterContentPack(ManifestPath);
+        }
+
+        return ManifestPath;
+    }
+
+    internal void InstallStarterContentPack(string ManifestPath)
+    {
+        var Pack = ContentPackCatalog.FindById(EngineRoot, ContentPackCatalog.StarterContentPackId);
+        if (Pack is null)
+        {
+            return;
+        }
+
+        var ProjectRoot = Path.GetDirectoryName(ManifestPath);
+        if (string.IsNullOrWhiteSpace(ProjectRoot))
+        {
+            throw new IOException($"Could not determine project root from manifest path: {ManifestPath}");
+        }
+
+        var Result = ContentPackInstaller.Install(
+            Pack,
+            ProjectRoot,
+            new ContentPackInstallOptions(OverwriteExisting: false, ApplyDefaultWorldIfBlank: false));
+        if (!Result.Success)
+        {
+            throw new IOException(Result.Message);
+        }
     }
 
     internal ZipSampleInspection InspectZipSample(string ZipPath)

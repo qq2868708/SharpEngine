@@ -1,0 +1,10 @@
+{
+  "schemaVersion": 2,
+  "name": "Starter Emissive Amber",
+  "shader": "Standard",
+  "baseColor": [0.98, 0.68, 0.22, 1.0],
+  "metallic": 0.1,
+  "roughness": 0.25,
+  "emissiveColor": [1.0, 0.64, 0.16, 1.0],
+  "emissiveIntensity": 2.6
+}

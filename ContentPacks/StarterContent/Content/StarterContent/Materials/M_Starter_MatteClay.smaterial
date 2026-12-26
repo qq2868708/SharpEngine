@@ -1,0 +1,8 @@
+{
+  "schemaVersion": 2,
+  "name": "Starter Matte Clay",
+  "shader": "Standard",
+  "baseColor": [0.82, 0.79, 0.74, 1.0],
+  "metallic": 0.0,
+  "roughness": 0.85
+}

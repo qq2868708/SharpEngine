@@ -1,0 +1,50 @@
+{
+  "schemaVersion": 3,
+  "kind": "prefab",
+  "worldId": "starter-beacon-light-prefab",
+  "name": "Starter Beacon Light",
+  "activeCameraId": null,
+  "entities": [
+    {
+      "entityId": "starter-beacon-light-root",
+      "name": "Starter Beacon Light",
+      "parentId": null,
+      "activeSelf": true,
+      "components": [
+        {
+          "componentId": "starter-beacon-light-transform",
+          "typeId": "engine.transform",
+          "schemaVersion": 1,
+          "enabled": true,
+          "state": {
+            "Position": [0, 1.5, 0],
+            "Rotation": [0, 0, 0],
+            "Scale": [0.45, 0.45, 0.45]
+          }
+        },
+        {
+          "componentId": "starter-beacon-light-mesh",
+          "typeId": "engine.mesh-renderer",
+          "schemaVersion": 1,
+          "enabled": true,
+          "state": {
+            "Mesh": "engine://meshes/sphere",
+            "Material": "project://starter-content/materials/emissive-cyan",
+            "Color": [1, 1, 1, 1]
+          }
+        },
+        {
+          "componentId": "starter-beacon-light-point",
+          "typeId": "engine.point-light",
+          "schemaVersion": 1,
+          "enabled": true,
+          "state": {
+            "Color": [0.18, 0.88, 1, 1],
+            "Intensity": 4.5,
+            "Range": 10
+          }
+        }
+      ]
+    }
+  ]
+}

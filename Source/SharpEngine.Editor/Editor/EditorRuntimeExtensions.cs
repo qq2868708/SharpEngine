@@ -126,6 +126,10 @@ public sealed partial class EditorRuntime
             _ => InvokeUiAction("editor.project-plugins"), _ => _projectManifest is not null));
         _commands.Register(new EditorCommand("core.show-project-content", "Show Project Content",
             _ => InvokeUiAction("editor.assets-menu")));
+        _commands.Register(new EditorCommand("core.add-content-pack", "Add Content Pack...",
+            _ => InvokeUiAction("editor.add-content-pack"),
+            _ => _projectManifest is not null && PlayState == EditorPlayState.Stopped,
+            "Import built-in Starter Content or external .spack/.zip content packs into this project"));
         RegisterPaneVisibilityCommand("view.hierarchy", "Hierarchy", EditorPaneIds.Hierarchy);
         RegisterPaneVisibilityCommand("view.content", "Content Manager 1", EditorPaneIds.Content);
         RegisterPaneVisibilityCommand("view.content-2", "Content Manager 2", EditorPaneIds.Content2);
@@ -204,6 +208,7 @@ public sealed partial class EditorRuntime
         _menus.RegisterItem(new EditorMenuItem("assets", "content", "core.browse-current-level", 100));
         _menus.RegisterItem(new EditorMenuItem("assets", "content", "core.show-project-content", 200));
         _menus.RegisterItem(new EditorMenuItem("assets", "content", "core.new-prefab", 300));
+        _menus.RegisterItem(new EditorMenuItem("assets", "content", "core.add-content-pack", 400));
         _menus.RegisterItem(new EditorMenuItem("edit", "history", "core.new-entity", 300));
         _menus.RegisterItem(new EditorMenuItem("edit", "history", "core.step", 400));
         _menus.RegisterItem(new EditorMenuItem("view", "panes", "view.hierarchy", 100));

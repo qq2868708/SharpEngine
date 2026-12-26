@@ -1,0 +1,8 @@
+{
+  "schemaVersion": 2,
+  "name": "Starter Slate Floor",
+  "shader": "Standard",
+  "baseColor": [0.24, 0.28, 0.34, 1.0],
+  "metallic": 0.12,
+  "roughness": 0.55
+}

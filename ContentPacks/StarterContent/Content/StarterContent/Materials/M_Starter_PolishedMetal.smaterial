@@ -1,0 +1,8 @@
+{
+  "schemaVersion": 2,
+  "name": "Starter Polished Metal",
+  "shader": "Standard",
+  "baseColor": [0.84, 0.87, 0.92, 1.0],
+  "metallic": 0.95,
+  "roughness": 0.15
+}

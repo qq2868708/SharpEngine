@@ -1,0 +1,13 @@
+{
+  "$schema": "https://sharpengine.dev/schemas/audio-v1.json",
+  "schemaVersion": 1,
+  "kind": "audio",
+  "assetId": "project://starter-content/audio/chime",
+  "name": "Starter Chime",
+  "sourcePath": "StarterContent/Audio/Sfx_Starter_Chime.wav",
+  "defaultBus": "Sfx",
+  "defaultVolume": 0.9,
+  "defaultLoop": false,
+  "loadMode": "DecompressOnLoad",
+  "sourceSha256": "C67A1DEDAC54DB315B8E20D8DB3B75731E049C83FED6444CCE8AFA2568E956A2"
+}
