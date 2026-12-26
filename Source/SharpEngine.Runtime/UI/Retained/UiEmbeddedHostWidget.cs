@@ -197,12 +197,13 @@ public sealed class UiEmbeddedHostWidget : UiWidget, IDisposable
 
     internal protected override bool OnPointerUp(float X, float Y, uint Button, uint Modifiers)
     {
+        var ParentHost = Host;
         var LocalX = X - ArrangedBounds.X;
         var LocalY = Y - ArrangedBounds.Y;
         var Handled = RoutePointer(2, LocalX, LocalY, Button, 0, Modifiers, 0.0f, 0.0f);
         if (!ChildHost.HasActivePointerCaptureOrDrag)
         {
-            ReleasePointerCapture();
+            ParentHost?.ReleasePointerCapture(this);
         }
         return Handled;
     }

@@ -1,9 +1,0 @@
-#browserCanvas
-{
-    display: block;
-    flex: 1 1 0px;
-    width: 100%;
-    min-width: 0px;
-    min-height: 0px;
-    background-color: #171a20;
-}

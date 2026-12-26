@@ -71,7 +71,7 @@ public:
         bool EnableValidation = false,
         bool VSyncExplicit = false);
 
-    // Secondary hybrid mode: coexists alongside RmlUiShell on MainWindow and owns
+    // Secondary mode: coexists alongside an external shell on MainWindow and owns
     // standalone retained secondary windows (e.g. settings.*, source.create, etc.).
     bool InitializeSecondary(
         HWND MainWindow,

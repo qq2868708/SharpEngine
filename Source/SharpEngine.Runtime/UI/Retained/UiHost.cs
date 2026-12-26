@@ -510,6 +510,40 @@ public sealed class UiHost
         MarkPaintDirty();
     }
 
+    internal void NotifyWidgetDetached(UiWidget Widget)
+    {
+        if (ReferenceEquals(CapturedWidget, Widget))
+        {
+            CapturedWidget = null;
+        }
+        if (ReferenceEquals(PressedWidget, Widget))
+        {
+            PressedWidget.IsPressed = false;
+            PressedWidget = null;
+        }
+        if (ReferenceEquals(HoveredWidget, Widget))
+        {
+            HoveredWidget.IsHovered = false;
+            HoveredWidget = null;
+        }
+        if (ReferenceEquals(FocusedWidget, Widget))
+        {
+            FocusedWidget.IsFocused = false;
+            FocusedWidget = null;
+        }
+        if (ReferenceEquals(DragCandidateWidget, Widget))
+        {
+            DragCandidateWidget = null;
+            DragCandidateBehavior = null;
+        }
+        if (ReferenceEquals(CurrentDropTargetWidget, Widget))
+        {
+            CurrentDropTargetWidget = null;
+            CurrentDropTargetBehavior = null;
+            CurrentDropTargetCanAccept = false;
+        }
+    }
+
     public void Focus(UiWidget? Widget)
     {
         if (ReferenceEquals(FocusedWidget, Widget))

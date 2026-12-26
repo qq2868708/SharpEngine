@@ -1195,6 +1195,7 @@ public abstract class UiWidget
         Host = NewHost;
         if (NewHost is null && PreviousHost is not null)
         {
+            PreviousHost.NotifyWidgetDetached(this);
             for (var I = AttachedBehaviors.Count - 1; I >= 0; I--)
             {
                 AttachedBehaviors[I].DetachInternal();

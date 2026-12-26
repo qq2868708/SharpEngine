@@ -11,10 +11,6 @@
 #include <limits>
 #include "RenderOffscreenUi.h"
 
-#ifndef SHARPENGINE_GAME
-#include "../../UI/RmlUiRenderAdapter.h"
-#endif
-
 RenderBackend_Offscreen::RenderBackend_Offscreen() = default;
 RenderBackend_Offscreen::~RenderBackend_Offscreen() { Shutdown(); }
 
@@ -112,18 +108,12 @@ bool RenderBackend_Offscreen::Initialize(const RenderInitDesc* desc)
     Initialized = true;
     Clear();
     Ui = std::make_unique<UiRenderer>(*this);
-#ifndef SHARPENGINE_GAME
-    RmlAdapter = std::make_unique<RmlUiRenderAdapter>(Ui.get());
-#endif
     EngineLog::Info("RenderCore", "RenderOffscreen initialized without a native graphics device");
     return true;
 }
 
 void RenderBackend_Offscreen::Shutdown()
 {
-#ifndef SHARPENGINE_GAME
-    RmlAdapter.reset();
-#endif
     Ui.reset();
     Pixels.clear();
     Depth.clear();
@@ -139,12 +129,6 @@ void RenderBackend_Offscreen::BeginFrame()
     ++Stats.FramesBegun;
     Clear();
     Ui->BeginFrame();
-#ifndef SHARPENGINE_GAME
-    if (RmlAdapter)
-    {
-        RmlAdapter->ResetState();
-    }
-#endif
 }
 
 void RenderBackend_Offscreen::SubmitFrame(const RenderFrame* frame)
@@ -169,10 +153,6 @@ void RenderBackend_Offscreen::EndFrame()
 }
 
 INativeUiRenderer* RenderBackend_Offscreen::GetNativeUiRenderer() { return Ui.get(); }
-
-#ifndef SHARPENGINE_GAME
-Rml::RenderInterface* RenderBackend_Offscreen::GetUiRenderer() { return RmlAdapter.get(); }
-#endif
 
 uint32_t RenderBackend_Offscreen::GetUiDrawCalls() const { return Ui ? Ui->DrawCalls : 0; }
 

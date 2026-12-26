@@ -3,9 +3,6 @@
 #include "NativeVulkanSurface.h"
 #include "../../../Logging/EngineLog.h"
 #include "../RenderCapture.h"
-#ifndef SHARPENGINE_GAME
-#include "../../../UI/RmlUiRenderAdapter.h"
-#endif
 #include <algorithm>
 #include <cmath>
 #include <string>
@@ -115,21 +112,11 @@ namespace
 struct RenderBackend_Vulkan::Surface
 {
     NativeVulkanSurface VulkanSurface;
-#ifndef SHARPENGINE_GAME
-    RmlUiRenderAdapter UiAdapter;
-#endif
     GpuSceneRenderer_Vulkan SceneRenderer;
     SharpVulkanDeviceContext DeviceContext{};
     bool Ready = false;
     bool Presented = false;
     bool GpuSceneRendered = false;
-
-    Surface()
-#ifndef SHARPENGINE_GAME
-        : UiAdapter(&VulkanSurface)
-#endif
-    {
-    }
 
     ~Surface()
     {
@@ -206,9 +193,6 @@ bool RenderBackend_Vulkan::Initialize(const RenderInitDesc* Desc)
 void RenderBackend_Vulkan::Shutdown() { State.reset(); }
 bool RenderBackend_Vulkan::MakeCurrent() { return State && State->Ready; }
 INativeUiRenderer* RenderBackend_Vulkan::GetNativeUiRenderer() { return State ? &State->VulkanSurface : nullptr; }
-#ifndef SHARPENGINE_GAME
-Rml::RenderInterface* RenderBackend_Vulkan::GetUiRenderer() { return State ? &State->UiAdapter : nullptr; }
-#endif
 uint32_t RenderBackend_Vulkan::GetUiDrawCalls() const { return State ? State->VulkanSurface.GetUiDrawCalls() : 0; }
 bool RenderBackend_Vulkan::WasPresented() const { return State && State->Presented; }
 
@@ -229,9 +213,6 @@ void RenderBackend_Vulkan::BeginFrame()
     ++Stats.FramesBegun;
     State->Presented = false;
     State->GpuSceneRendered = false;
-#ifndef SHARPENGINE_GAME
-    State->UiAdapter.ResetState();
-#endif
     State->VulkanSurface.BeginFrame();
     State->SceneRenderer.BeginFrame();
 }

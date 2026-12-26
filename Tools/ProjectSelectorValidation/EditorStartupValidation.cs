@@ -26,8 +26,11 @@ internal static class EditorStartupValidation
         }
         string[] Resources =
         [
-            "Content/UI/Rml/ProjectBrowser.rml", "Content/UI/Rml/ProjectBrowser.rcss", "Content/UI/Rml/Editor.rcss",
-            "Resources/Editor/Icons/minimize.tga", "Resources/Editor/Icons/maximize.tga", "Resources/Editor/Icons/close.tga",
+            "Content/UI/Editor/ProjectBrowser.sui",
+            "Resources/Editor/Icons/folder.tga",
+            "Resources/Editor/Icons/minimize.tga",
+            "Resources/Editor/Icons/maximize.tga",
+            "Resources/Editor/Icons/close.tga",
         ];
         foreach (var Resource in Resources)
         {
@@ -66,13 +69,13 @@ internal static class EditorStartupValidation
         var Browser = Run("--project-browser", "--mcp-isolated", "--frames", "3", "--browser-observation", Observation,
             "--browser-recent-file", Path.Combine(FixtureRoot, "recent.json"));
         Check(Browser.ExitCode == 0 && Browser.Output.Contains("Project browser ready"),
-            "Projectless native startup must render the engine RmlUi Project Browser: " + Browser.Output);
+            "Projectless native startup must render the engine Retained UI Project Browser: " + Browser.Output);
         using var State = JsonDocument.Parse(File.ReadAllText(Path.Combine(Observation, "browser-state.json")));
         Check(!State.RootElement.GetProperty("editorAssemblyLoaded").GetBoolean() &&
             !State.RootElement.GetProperty("projectModulesLoaded").GetBoolean(),
             "Project Browser must not load the Editor assembly or project Modules");
         Check(File.ReadAllText(Path.Combine(Observation, "browser-ui.json")).Contains("browser-path-input"),
-            "Browser observation must use the live native RmlUi tree");
+            "Browser observation must use the live native Retained UI tree");
         var Invalid = Run("--project", Path.Combine(FixtureRoot, "Missing.sharpproject"), "--no-splash");
         Check(Invalid.ExitCode != 0, "Invalid explicit projects must fail instead of entering an empty Editor");
     }

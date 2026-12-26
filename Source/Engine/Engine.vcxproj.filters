@@ -141,18 +141,6 @@
     <ClInclude Include="UI\EngineResourcePath.h">
       <Filter>UI</Filter>
     </ClInclude>
-    <ClInclude Include="UI\RmlUiRenderAdapter.h">
-      <Filter>UI</Filter>
-    </ClInclude>
-    <ClInclude Include="UI\RmlUiShell.h">
-      <Filter>UI</Filter>
-    </ClInclude>
-    <ClInclude Include="UI\RmlRuntimeUi.h">
-      <Filter>UI</Filter>
-    </ClInclude>
-    <ClInclude Include="UI\RmlViewport3DInput.h">
-      <Filter>UI</Filter>
-    </ClInclude>
     <ClInclude Include="UI\UiFontAtlas.h">
       <Filter>UI</Filter>
     </ClInclude>
@@ -228,9 +216,6 @@
     </ClCompile>
     <ClCompile Include="Audio\AudioOutput.cpp">
       <Filter>Audio</Filter>
-    </ClCompile>
-    <ClCompile Include="UI\RmlUiShell.cpp">
-      <Filter>UI</Filter>
     </ClCompile>
     <ClCompile Include="UI\UiFontAtlas.cpp">
       <Filter>UI</Filter>

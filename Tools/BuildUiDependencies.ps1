@@ -5,19 +5,16 @@ $ErrorActionPreference='Stop'
 $engineRoot=Split-Path $PSScriptRoot -Parent
 $cmakeConfiguration=switch ($Configuration) { 'Debug' {'Debug'} 'Development' {'RelWithDebInfo'} 'Shipping' {'Release'} }
 $buildDirectory=Join-Path $engineRoot "Intermediate/Win64/$Configuration/$Target/External/UI"
-$buildRmlUi=if ($Target -eq 'Game') { 'OFF' } else { 'ON' }
-if ($Target -eq 'Game')
+$buildRmlUi='OFF'
+$staleRmlDirectory=Join-Path $buildDirectory 'RmlUi'
+if (Test-Path $staleRmlDirectory)
 {
-    $staleRmlDirectory=Join-Path $buildDirectory 'RmlUi'
-    if (Test-Path $staleRmlDirectory)
-    {
-        Remove-Item -Recurse -Force $staleRmlDirectory
-    }
-    $staleLibDirectory=Join-Path $buildDirectory $cmakeConfiguration
-    if (Test-Path $staleLibDirectory)
-    {
-        Get-ChildItem -LiteralPath $staleLibDirectory -Filter 'rmlui*' -File | Remove-Item -Force
-    }
+    Remove-Item -Recurse -Force $staleRmlDirectory
+}
+$staleLibDirectory=Join-Path $buildDirectory $cmakeConfiguration
+if (Test-Path $staleLibDirectory)
+{
+    Get-ChildItem -LiteralPath $staleLibDirectory -Filter 'rmlui*' -File | Remove-Item -Force
 }
 $vswhere=Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio\Installer\vswhere.exe'
 $visualStudio=& $vswhere -latest -prerelease -property installationPath

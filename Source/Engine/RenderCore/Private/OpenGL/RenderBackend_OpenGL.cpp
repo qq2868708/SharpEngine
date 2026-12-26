@@ -6,10 +6,6 @@
 #include "../../Public/RenderCore.h"
 #include "../RenderCapture.h"
 
-#ifndef SHARPENGINE_GAME
-#include "../../../UI/RmlUiRenderAdapter.h"
-#endif
-
 #include <algorithm>
 #include <array>
 #include <cstddef>
@@ -624,9 +620,6 @@ void main()
 struct RenderBackend_OpenGL::Surface
 {
     std::unique_ptr<NativeUiRenderer_OpenGL> NativeRenderer;
-#ifndef SHARPENGINE_GAME
-    std::unique_ptr<RmlUiRenderAdapter> RmlAdapter;
-#endif
     GpuSceneRenderer_OpenGL SceneRenderer;
     HWND Window = nullptr;
     HDC Dc = nullptr;
@@ -641,9 +634,6 @@ struct RenderBackend_OpenGL::Surface
         {
             wglMakeCurrent(Dc, Context);
             SceneRenderer.Shutdown();
-#ifndef SHARPENGINE_GAME
-            RmlAdapter.reset();
-#endif
             NativeRenderer.reset();
             if (Gl3Loaded && GOpenGL3SurfaceCount > 0 && --GOpenGL3SurfaceCount == 0)
             {
@@ -769,9 +759,6 @@ bool RenderBackend_OpenGL::Initialize(const RenderInitDesc* Desc)
         EngineLog::Error("RenderCore", "OpenGL native 2D UI renderer initialization failed");
         return false;
     }
-#ifndef SHARPENGINE_GAME
-    State->RmlAdapter = std::make_unique<RmlUiRenderAdapter>(State->NativeRenderer.get());
-#endif
     if (!State->SceneRenderer.Initialize())
     {
         EngineLog::Warning("RenderCore",
@@ -807,12 +794,6 @@ void RenderBackend_OpenGL::BeginFrame()
     State->Presented = false;
     State->GpuSceneRendered = false;
     State->NativeRenderer->BeginFrame();
-#ifndef SHARPENGINE_GAME
-    if (State->RmlAdapter)
-    {
-        State->RmlAdapter->ResetState();
-    }
-#endif
     State->SceneRenderer.BeginFrame();
 }
 
@@ -946,13 +927,6 @@ INativeUiRenderer* RenderBackend_OpenGL::GetNativeUiRenderer()
 {
     return State ? State->NativeRenderer.get() : nullptr;
 }
-
-#ifndef SHARPENGINE_GAME
-Rml::RenderInterface* RenderBackend_OpenGL::GetUiRenderer()
-{
-    return State ? State->RmlAdapter.get() : nullptr;
-}
-#endif
 
 bool RenderBackend_OpenGL::MakeCurrent()
 {

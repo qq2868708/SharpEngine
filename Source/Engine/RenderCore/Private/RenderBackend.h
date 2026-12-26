@@ -6,13 +6,6 @@
 #include "RenderBackend_Stats.h"
 #include "../Public/GpuScene.h"
 
-#ifndef SHARPENGINE_GAME
-namespace Rml
-{
-    class RenderInterface;
-}
-#endif
-
 struct RenderInitDesc;
 struct RenderFrame;
 
@@ -36,10 +29,6 @@ public:
     virtual void RequestScreenshot(const wchar_t* path) = 0;
     virtual RenderBackendStats GetStats() const { return {}; }
     virtual INativeUiRenderer* GetNativeUiRenderer() { return nullptr; }
-#ifndef SHARPENGINE_GAME
-    // Editor RmlUi shell compatibility adapter backed by GetNativeUiRenderer().
-    virtual Rml::RenderInterface* GetUiRenderer() { return nullptr; }
-#endif
     virtual bool MakeCurrent() { return true; }
     virtual uint32_t GetUiDrawCalls() const { return 0; }
     virtual bool WasPresented() const { return true; }

@@ -54,12 +54,6 @@
     <SharpVulkanInclude Condition="'$(SharpEngineWithVulkan)' == '1'">$(VULKAN_SDK)\Include;</SharpVulkanInclude>
     <SharpVulkanLibraryDirectory Condition="'$(SharpEngineWithVulkan)' == '1'">$(VULKAN_SDK)\Lib;</SharpVulkanLibraryDirectory>
     <SharpVulkanLibraries Condition="'$(SharpEngineWithVulkan)' == '1'">vulkan-1.lib;</SharpVulkanLibraries>
-    <SharpEngineWithRmlUi Condition="'$(SharpEngineTarget)' != 'Game' and '$(SharpEngineTarget)' != 'Server'">1</SharpEngineWithRmlUi>
-    <SharpEngineWithRmlUi Condition="'$(SharpEngineWithRmlUi)' == ''">0</SharpEngineWithRmlUi>
-    <SharpRmlUiInclude Condition="'$(SharpEngineWithRmlUi)' == '1'">$(SharpEngineRoot)\External\RmlUi\Include;$(SharpEngineRoot)\External\RmlUi\Backends;</SharpRmlUiInclude>
-    <SharpRmlUiLibraries Condition="'$(SharpEngineWithRmlUi)' == '1'">rmlui.lib;</SharpRmlUiLibraries>
-    <SharpRmlUiDefines Condition="'$(SharpEngineWithRmlUi)' == '1'">RMLUI_STATIC_LIB;</SharpRmlUiDefines>
-    <SharpRmlUiDebugDefines Condition="'$(SharpEngineWithRmlUi)' == '1'">RMLUI_VK_DEBUG;</SharpRmlUiDebugDefines>
   </PropertyGroup>
   <ImportGroup Label="ExtensionSettings" />
   <ImportGroup Label="Shared" />
@@ -87,16 +81,13 @@
     <SharpUiConfiguration>Release</SharpUiConfiguration>
     <SharpFreeTypeLibrary>freetype.lib</SharpFreeTypeLibrary>
   </PropertyGroup>
-  <PropertyGroup>
-    <SharpRmlUiLibraryDirectory Condition="'$(SharpEngineWithRmlUi)' == '1'">$(SharpUiBuildDir)\$(SharpUiConfiguration);</SharpRmlUiLibraryDirectory>
-  </PropertyGroup>
   <ItemDefinitionGroup>
     <ClCompile>
       <WarningLevel>Level3</WarningLevel>
       <SDLCheck>true</SDLCheck>
       <ConformanceMode>true</ConformanceMode>
       <LanguageStandard>stdcpp20</LanguageStandard>
-      <AdditionalIncludeDirectories>$(ProjectDir);$(SharpEngineRoot)\External\FreeType\include;$(SharpRmlUiInclude)$(SharpVulkanInclude)$(SharpRenderShaderDir);%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
+      <AdditionalIncludeDirectories>$(ProjectDir);$(SharpEngineRoot)\External\FreeType\include;$(SharpVulkanInclude)$(SharpRenderShaderDir);%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
       <AdditionalOptions>/utf-8 %(AdditionalOptions)</AdditionalOptions>
       <PreprocessorDefinitions>SHARPENGINE_WITH_VULKAN=$(SharpEngineWithVulkan);%(PreprocessorDefinitions)</PreprocessorDefinitions>
       <PreprocessorDefinitions Condition="'$(SharpEngineTarget)' == 'Game'">SHARPENGINE_GAME;%(PreprocessorDefinitions)</PreprocessorDefinitions>
@@ -107,13 +98,13 @@
       <SubSystem Condition="'$(SharpEngineTarget)' == 'Server'">Console</SubSystem>
       <EntryPointSymbol>wmainCRTStartup</EntryPointSymbol>
       <ImportLibrary>$(IntDir)$(TargetName).lib</ImportLibrary>
-      <AdditionalLibraryDirectories>$(SharpRmlUiLibraryDirectory)$(SharpUiBuildDir)\FreeType\$(SharpUiConfiguration);$(SharpVulkanLibraryDirectory)%(AdditionalLibraryDirectories)</AdditionalLibraryDirectories>
-      <AdditionalDependencies Condition="'$(SharpEngineTarget)' != 'Server'">$(SharpRmlUiLibraries)opengl32.lib;ole32.lib;uuid.lib;winmm.lib;$(SharpFreeTypeLibrary);$(SharpVulkanLibraries)%(AdditionalDependencies)</AdditionalDependencies>
+      <AdditionalLibraryDirectories>$(SharpUiBuildDir)\FreeType\$(SharpUiConfiguration);$(SharpVulkanLibraryDirectory)%(AdditionalLibraryDirectories)</AdditionalLibraryDirectories>
+      <AdditionalDependencies Condition="'$(SharpEngineTarget)' != 'Server'">opengl32.lib;ole32.lib;uuid.lib;winmm.lib;$(SharpFreeTypeLibrary);$(SharpVulkanLibraries)%(AdditionalDependencies)</AdditionalDependencies>
     </Link>
   </ItemDefinitionGroup>
   <ItemDefinitionGroup Condition="'$(Configuration)|$(Platform)'=='Debug|x64'">
     <ClCompile>
-      <PreprocessorDefinitions>$(SharpRmlUiDefines)$(SharpRmlUiDebugDefines)_DEBUG;_CONSOLE;%(PreprocessorDefinitions)</PreprocessorDefinitions>
+      <PreprocessorDefinitions>_DEBUG;_CONSOLE;%(PreprocessorDefinitions)</PreprocessorDefinitions>
       <Optimization>Disabled</Optimization>
       <RuntimeLibrary>MultiThreadedDebugDLL</RuntimeLibrary>
       <DebugInformationFormat>ProgramDatabase</DebugInformationFormat>
@@ -124,7 +115,7 @@
   </ItemDefinitionGroup>
   <ItemDefinitionGroup Condition="'$(Configuration)|$(Platform)'=='Development|x64'">
     <ClCompile>
-      <PreprocessorDefinitions>$(SharpRmlUiDefines)SHARPENGINE_DEVELOPMENT;NDEBUG;_CONSOLE;%(PreprocessorDefinitions)</PreprocessorDefinitions>
+      <PreprocessorDefinitions>SHARPENGINE_DEVELOPMENT;NDEBUG;_CONSOLE;%(PreprocessorDefinitions)</PreprocessorDefinitions>
       <Optimization>MaxSpeed</Optimization>
       <RuntimeLibrary>MultiThreadedDLL</RuntimeLibrary>
       <DebugInformationFormat>ProgramDatabase</DebugInformationFormat>
@@ -138,7 +129,7 @@
   </ItemDefinitionGroup>
   <ItemDefinitionGroup Condition="'$(Configuration)|$(Platform)'=='Shipping|x64'">
     <ClCompile>
-      <PreprocessorDefinitions>$(SharpRmlUiDefines)SHARPENGINE_SHIPPING;NDEBUG;_CONSOLE;%(PreprocessorDefinitions)</PreprocessorDefinitions>
+      <PreprocessorDefinitions>SHARPENGINE_SHIPPING;NDEBUG;_CONSOLE;%(PreprocessorDefinitions)</PreprocessorDefinitions>
       <Optimization>MaxSpeed</Optimization>
       <RuntimeLibrary>MultiThreadedDLL</RuntimeLibrary>
       <DebugInformationFormat>None</DebugInformationFormat>
@@ -181,17 +172,10 @@
     <ClInclude Include="RenderCore\Public\RenderCore.h" />
     <ClInclude Include="RenderCore\Public\GpuScene.h" />
     <ClInclude Include="UI\EngineResourcePath.h" />
-    <ClInclude Include="UI\RmlUiRenderAdapter.h" />
-    <ClInclude Include="UI\RmlUiShell.h" />
     <ClInclude Include="UI\UiFontAtlas.h" />
     <ClInclude Include="UI\NativeUiCanvas.h" />
     <ClInclude Include="UI\NativeWindowShell.h" Condition="'$(SharpEngineTarget)' != 'Game' and '$(SharpEngineTarget)' != 'Server'" />
-    <ClInclude Include="UI\RmlColorPicker.h" />
-    <ClInclude Include="UI\RmlControlTooltip.h" />
-    <ClInclude Include="UI\RmlViewport3DInput.h" />
-    <ClInclude Include="UI\RmlRuntimeUi.h" />
     <ClInclude Include="UI\GameUiShell.h" />
-    <ClInclude Include="UI\UiObservation.h" />
     <ClInclude Include="RenderCore\Public\RenderOptions.h" />
     <ClInclude Include="RenderCore\Private\RenderCapture.h" />
     <ClInclude Include="Platform\Windows\SharpEngineBranding.h" />
@@ -222,12 +206,11 @@
     <ClCompile Include="Logging\EngineLog.cpp" />
     <ClCompile Include="Platform\Windows\WindowsPlatform.cpp" />
     <ClCompile Include="Platform\Windows\Window\Win32Window.cpp" />
-    <ClCompile Include="RenderCore\Private\RenderCore.cpp;UI\RmlUiShell.cpp;UI\NativeWindowShell.cpp;UI\UiFontAtlas.cpp;UI\NativeUiCanvas.cpp" Condition="'$(SharpEngineTarget)' != 'Game'" />
+    <ClCompile Include="RenderCore\Private\RenderCore.cpp;UI\NativeWindowShell.cpp;UI\UiFontAtlas.cpp;UI\NativeUiCanvas.cpp" Condition="'$(SharpEngineTarget)' != 'Game'" />
     <ClCompile Include="RenderCore\Private\Common\*.cpp;RenderCore\Private\Vulkan\*.cpp" Condition="'$(SharpEngineTarget)' != 'Game' and '$(SharpEngineWithVulkan)' == '1'" />
     <ClCompile Include="RenderCore\Private\RenderCore.cpp" Condition="'$(SharpEngineTarget)' == 'Game'" />
     <ClCompile Include="RenderCore\Private\Vulkan\RenderBackend_Vulkan.cpp" Condition="'$(SharpEngineTarget)' == 'Game' and '$(SharpEngineWithVulkan)' == '1'" />
     <ClCompile Include="UI\GameUiShell.cpp;UI\UiFontAtlas.cpp;UI\NativeUiCanvas.cpp" Condition="'$(SharpEngineTarget)' == 'Game'" />
-    <ClCompile Include="$(SharpEngineRoot)\External\RmlUi\Backends\RmlUi_Platform_Win32.cpp" Condition="'$(SharpEngineTarget)' != 'Game'" />
   </ItemGroup>
   <ItemGroup Condition="'$(SharpEngineTarget)' == 'Server'">
     <ClCompile Include="Server\ServerMain.cpp" />

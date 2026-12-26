@@ -14,7 +14,6 @@
 #include "ManagedHost.h"
 #include "Audio/AudioOutput.h"
 #include "Logging/EngineLog.h"
-#include "UI/RmlUiShell.h"
 #include "UI/NativeWindowShell.h"
 #include "UI/NativeUiCanvas.h"
 #include "UI/UiFontAtlas.h"
@@ -22,7 +21,6 @@
 
 namespace
 {
-    [[maybe_unused]] RmlUiShell* GUi{};
     NativeWindowShell* GNativeShell{};
     ManagedHost* GManaged{};
     StartupSplash* GSplash{};
@@ -250,9 +248,9 @@ namespace
         return 1;
     }
     uint8_t __cdecl SetHostUiDocument(const char* HostId, const char* AnchorId,
-        const char* Rml, const char* SourcePath, float, float)
+        const char* Markup, const char* SourcePath, float, float)
     {
-        return (HostId && AnchorId && Rml && SourcePath) ? 1 : 0;
+        return (HostId && AnchorId && Markup && SourcePath) ? 1 : 0;
     }
     uint8_t __cdecl GetUiElementRect(const char* Id, float* X, float* Y,
                                      float* W, float* H)
@@ -719,7 +717,6 @@ int wmain(int argc,wchar_t** argv)
         Platform::Shutdown();
         return -1;
     }
-    GUi = nullptr;
     GNativeShell = &nativeShell;
     AudioOutput Audio;
     const bool AudioSilentMode = BrowserMode || RenderOffscreen || mcpIsolated || frameLimit > 0 || NoAudio;
@@ -799,7 +796,6 @@ int wmain(int argc,wchar_t** argv)
         GManaged = nullptr;
         GNativeShell = nullptr;
         nativeShell.Shutdown();
-        GUi = nullptr;
         Platform::Shutdown();
         return -1;
     }
@@ -921,7 +917,6 @@ int wmain(int argc,wchar_t** argv)
     Audio.Shutdown();
     GNativeShell = nullptr;
     nativeShell.Shutdown();
-    GUi = nullptr;
     NativeUiTextureRegistry::Shared().Clear();
     UiFontAtlas::Shared().Shutdown();
     Platform::Shutdown();

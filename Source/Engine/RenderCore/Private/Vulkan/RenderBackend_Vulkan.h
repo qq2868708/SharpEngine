@@ -22,9 +22,6 @@ public:
     void Resize(uint32_t Width, uint32_t Height) override;
     void RequestScreenshot(const wchar_t* Path) override;
     INativeUiRenderer* GetNativeUiRenderer() override;
-#ifndef SHARPENGINE_GAME
-    Rml::RenderInterface* GetUiRenderer() override;
-#endif
     bool MakeCurrent() override;
     uint32_t GetUiDrawCalls() const override;
     bool WasPresented() const override;
