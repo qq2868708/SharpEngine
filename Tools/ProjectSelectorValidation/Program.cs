@@ -29,6 +29,7 @@ try
     EditorStartupValidation.Run(engineRoot, temporary.FullName, Check, NativeConfiguration);
     PluginOutputValidation.Run(engineRoot, temporary.FullName, Check);
     PluginSelectionValidation.Run(temporary.FullName, Check);
+    TemplateAndZipImportValidation.Run(engineRoot, temporary.FullName, Check);
     if (args.Contains("--plugin-selection-only", StringComparer.OrdinalIgnoreCase))
     {
         Console.WriteLine($"PASS: {assertions} Plugin selection and project browser assertions");

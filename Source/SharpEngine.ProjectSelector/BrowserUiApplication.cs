@@ -13,17 +13,27 @@ internal sealed class BrowserUiApplication
     private readonly List<string> Projects = [];
     private readonly Func<string?> PickProject;
     private readonly Func<string?> PickDirectory;
+    private readonly Func<string?>? PickZip;
     private readonly Action<string> OpenProject;
     private readonly string CoverCache;
+    private readonly List<ProjectTemplateDescriptor> Templates = [];
     private Task<WorkResult>? Work;
     private ProjectPreview? Preview;
     private string? CoverTexture;
+    private string? TemplateCoverTexture;
     private string Status = "选择一个项目以开始";
     private string Diagnostic = "";
     private string ManifestInput = "";
     private string ProjectName = "MyGame";
     private string ParentDirectory = Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments);
+    private string SelectedTemplateId = "";
+    private string TemplateCategoryFilter = "all";
+    private string ZipPath = "";
+    private string ImportProjectName = "";
+    private string LastSuggestedImportName = "";
+    private ZipSampleInspection? ZipInspection;
     private bool Creating;
+    private bool Importing;
     private bool CloseRequested;
     private ulong StateRevision = 1;
 
@@ -33,17 +43,28 @@ internal sealed class BrowserUiApplication
         Func<string?> PickProject,
         Func<string?> PickDirectory,
         Action<string> OpenProject,
-        string? CoverCache = null)
+        string? CoverCache = null,
+        Func<string?>? PickZip = null)
     {
         this.Browser = Browser;
         this.Configuration = Configuration;
         this.PickProject = PickProject;
         this.PickDirectory = PickDirectory;
+        this.PickZip = PickZip;
         this.OpenProject = OpenProject;
         this.CoverCache = CoverCache ?? Path.Combine(
             Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
             "SharpEngine",
             "Previews");
+        try
+        {
+            Templates.AddRange(Browser.DiscoverTemplates());
+            SelectDefaultTemplate();
+        }
+        catch (Exception Error)
+        {
+            Diagnostic = Error.Message;
+        }
         try
         {
             Projects.AddRange(Browser.Recent());
@@ -154,6 +175,101 @@ internal sealed class BrowserUiApplication
         }
     }
 
+    internal bool IsImporting
+    {
+        get
+        {
+            return Importing;
+        }
+    }
+
+    internal IReadOnlyList<ProjectTemplateDescriptor> AllTemplates
+    {
+        get
+        {
+            return Templates;
+        }
+    }
+
+    internal string CurrentTemplateCategoryFilter
+    {
+        get
+        {
+            return TemplateCategoryFilter;
+        }
+    }
+
+    internal string CurrentSelectedTemplateId
+    {
+        get
+        {
+            return SelectedTemplateId;
+        }
+    }
+
+    internal IReadOnlyList<ProjectTemplateDescriptor> FilteredTemplates
+    {
+        get
+        {
+            if (string.Equals(TemplateCategoryFilter, "template", StringComparison.OrdinalIgnoreCase))
+            {
+                return Templates.Where(Item => Item.Kind == ProjectTemplateKind.BlankTemplate).ToArray();
+            }
+            if (string.Equals(TemplateCategoryFilter, "sample", StringComparison.OrdinalIgnoreCase))
+            {
+                return Templates.Where(Item => Item.Kind == ProjectTemplateKind.Sample).ToArray();
+            }
+            return Templates;
+        }
+    }
+
+    internal ProjectTemplateDescriptor? SelectedTemplate
+    {
+        get
+        {
+            for (var Index = 0; Index < Templates.Count; Index++)
+            {
+                if (string.Equals(Templates[Index].Id, SelectedTemplateId, StringComparison.OrdinalIgnoreCase))
+                {
+                    return Templates[Index];
+                }
+            }
+            return null;
+        }
+    }
+
+    internal string? CurrentTemplateCoverTexture
+    {
+        get
+        {
+            return TemplateCoverTexture;
+        }
+    }
+
+    internal string CurrentZipPath
+    {
+        get
+        {
+            return ZipPath;
+        }
+    }
+
+    internal string CurrentImportProjectName
+    {
+        get
+        {
+            return ImportProjectName;
+        }
+    }
+
+    internal ZipSampleInspection? CurrentZipInspection
+    {
+        get
+        {
+            return ZipInspection;
+        }
+    }
+
     internal ProjectPreview InspectProject(string ManifestPath)
     {
         return Browser.Preview(ManifestPath);
@@ -179,6 +295,23 @@ internal sealed class BrowserUiApplication
             selectedProject = Preview,
             projects = Projects.ToArray(),
             creating = Creating,
+            importing = Importing,
+            selectedTemplateId = SelectedTemplateId,
+            templateCategoryFilter = TemplateCategoryFilter,
+            templates = Templates.Select(Item => new
+            {
+                id = Item.Id,
+                displayName = Item.DisplayName,
+                category = Item.Category,
+                kind = Item.Kind == ProjectTemplateKind.BlankTemplate ? "template" : "sample",
+                description = Item.Description,
+                tags = Item.Tags.ToArray(),
+                defaultProjectName = Item.DefaultProjectName,
+                hasCover = !string.IsNullOrWhiteSpace(Item.CoverImagePath),
+                isDefaultBlankTemplate = Item.IsDefaultBlankTemplate,
+            }).ToArray(),
+            zipPath = ZipPath,
+            zipInspection = ZipInspection,
             editorAssemblyLoaded = AppDomain.CurrentDomain.GetAssemblies().Any(Assembly =>
                 Assembly.GetName().Name == "SharpEngine.Editor"),
             projectModulesLoaded = AppDomain.CurrentDomain.GetAssemblies().Any(Assembly =>
@@ -213,6 +346,18 @@ internal sealed class BrowserUiApplication
             {
                 ParentDirectory = Action["browser.input.parent:".Length..];
             }
+            else if (Action.StartsWith("browser.input.zip:", StringComparison.Ordinal))
+            {
+                ZipPath = Action["browser.input.zip:".Length..];
+            }
+            else if (Action.StartsWith("browser.input.import-name:", StringComparison.Ordinal))
+            {
+                ImportProjectName = Action["browser.input.import-name:".Length..];
+            }
+            else if (Action.StartsWith("browser.input.import-parent:", StringComparison.Ordinal))
+            {
+                ParentDirectory = Action["browser.input.import-parent:".Length..];
+            }
             else
             {
                 Execute(Action);
@@ -235,6 +380,16 @@ internal sealed class BrowserUiApplication
             Select(Projects[Index]);
             return;
         }
+        if (Action.StartsWith("browser.template.filter:", StringComparison.Ordinal))
+        {
+            SetTemplateFilter(Action["browser.template.filter:".Length..]);
+            return;
+        }
+        if (Action.StartsWith("browser.template.select:", StringComparison.Ordinal))
+        {
+            SelectTemplate(Action["browser.template.select:".Length..]);
+            return;
+        }
         switch (Action)
         {
             case "browser.pick-project":
@@ -254,6 +409,17 @@ internal sealed class BrowserUiApplication
             case "browser.show-create":
             {
                 Creating = true;
+                Importing = false;
+                if (string.IsNullOrWhiteSpace(SelectedTemplateId) && Templates.Count > 0)
+                {
+                    SelectDefaultTemplate();
+                }
+                break;
+            }
+            case "browser.show-import":
+            {
+                Creating = false;
+                Importing = true;
                 break;
             }
             case "browser.pick-parent":
@@ -269,7 +435,38 @@ internal sealed class BrowserUiApplication
             {
                 var Name = ProjectName;
                 var Parent = ParentDirectory;
-                Begin("正在创建项目", () => new WorkResult("created", Browser.Create(Name, Parent)));
+                var TemplateId = SelectedTemplateId;
+                if (!string.IsNullOrWhiteSpace(TemplateId) && Templates.Count > 0)
+                {
+                    Begin("正在创建项目", () => new WorkResult("created", Browser.CreateFromTemplate(TemplateId, Name, Parent)));
+                }
+                else
+                {
+                    Begin("正在创建项目", () => new WorkResult("created", Browser.Create(Name, Parent)));
+                }
+                break;
+            }
+            case "browser.pick-zip":
+            {
+                var Chosen = PickZip?.Invoke();
+                if (!string.IsNullOrWhiteSpace(Chosen))
+                {
+                    ZipPath = Chosen;
+                    InspectCurrentZip();
+                }
+                break;
+            }
+            case "browser.inspect-zip":
+            {
+                InspectCurrentZip();
+                break;
+            }
+            case "browser.import-zip":
+            {
+                var Zip = ZipPath.Trim().Trim('"');
+                var Name = ImportProjectName.Trim();
+                var Parent = ParentDirectory.Trim().Trim('"');
+                Begin("正在导入示例包", () => new WorkResult("imported", Browser.ImportZipSample(Zip, Name, Parent)));
                 break;
             }
             case "browser.open":
@@ -285,6 +482,7 @@ internal sealed class BrowserUiApplication
             case "browser.back":
             {
                 Creating = false;
+                Importing = false;
                 break;
             }
             default:
@@ -319,11 +517,130 @@ internal sealed class BrowserUiApplication
         Preview = Browser.Preview(Manifest);
         ManifestInput = Manifest;
         Creating = false;
+        Importing = false;
         CoverTexture = null;
         Status = Preview.Diagnostic;
         if (Preview.Compatible && Preview.ImagePath is not null)
         {
             CoverTexture = Browser.CreateCoverTexture(Preview.ImagePath, CoverCache);
+        }
+    }
+
+    private void SelectDefaultTemplate()
+    {
+        if (Templates.Count == 0)
+        {
+            SelectedTemplateId = "";
+            TemplateCoverTexture = null;
+            return;
+        }
+        ProjectTemplateDescriptor? DefaultTemplate = null;
+        for (var Index = 0; Index < Templates.Count; Index++)
+        {
+            if (Templates[Index].IsDefaultBlankTemplate)
+            {
+                DefaultTemplate = Templates[Index];
+                break;
+            }
+        }
+        if (DefaultTemplate is null)
+        {
+            for (var Index = 0; Index < Templates.Count; Index++)
+            {
+                if (string.Equals(Templates[Index].Id, "basic-project", StringComparison.OrdinalIgnoreCase))
+                {
+                    DefaultTemplate = Templates[Index];
+                    break;
+                }
+            }
+        }
+        DefaultTemplate ??= Templates[0];
+        SelectTemplate(DefaultTemplate.Id);
+    }
+
+    private void SetTemplateFilter(string Filter)
+    {
+        var Normalized = (Filter ?? string.Empty).Trim().ToLowerInvariant();
+        if (Normalized is not ("all" or "template" or "sample"))
+        {
+            throw new ArgumentException($"Unknown template filter: {Filter}");
+        }
+        TemplateCategoryFilter = Normalized;
+        var Visible = FilteredTemplates;
+        if (Visible.Count > 0 && !Visible.Any(Item => string.Equals(Item.Id, SelectedTemplateId, StringComparison.OrdinalIgnoreCase)))
+        {
+            SelectTemplate(Visible[0].Id);
+        }
+    }
+
+    private void SelectTemplate(string TemplateId)
+    {
+        ProjectTemplateDescriptor? Found = null;
+        for (var Index = 0; Index < Templates.Count; Index++)
+        {
+            if (string.Equals(Templates[Index].Id, TemplateId, StringComparison.OrdinalIgnoreCase))
+            {
+                Found = Templates[Index];
+                break;
+            }
+        }
+        if (Found is null)
+        {
+            throw new ArgumentException($"Unknown project template: {TemplateId}");
+        }
+
+        var ShouldUpdateProjectName = string.IsNullOrWhiteSpace(ProjectName) ||
+            string.Equals(ProjectName, "MyGame", StringComparison.OrdinalIgnoreCase) ||
+            Templates.Any(Item => string.Equals(Item.DefaultProjectName, ProjectName, StringComparison.OrdinalIgnoreCase));
+        SelectedTemplateId = Found.Id;
+        if (ShouldUpdateProjectName && !string.IsNullOrWhiteSpace(Found.DefaultProjectName))
+        {
+            ProjectName = Found.DefaultProjectName;
+        }
+
+        TemplateCoverTexture = null;
+        if (!string.IsNullOrWhiteSpace(Found.CoverImagePath) && File.Exists(Found.CoverImagePath))
+        {
+            try
+            {
+                TemplateCoverTexture = Browser.CreateCoverTexture(Found.CoverImagePath, CoverCache);
+            }
+            catch
+            {
+                TemplateCoverTexture = null;
+            }
+        }
+    }
+
+    private void InspectCurrentZip()
+    {
+        var NormalizedZip = ZipPath.Trim().Trim('"');
+        if (string.IsNullOrWhiteSpace(NormalizedZip))
+        {
+            ZipInspection = null;
+            Diagnostic = "请先选择或输入 .zip 示例包路径";
+            Status = "操作未完成";
+            return;
+        }
+        var Inspection = Browser.InspectZipSample(NormalizedZip);
+        ZipInspection = Inspection;
+        if (Inspection.Valid)
+        {
+            var ShouldFillName = string.IsNullOrWhiteSpace(ImportProjectName) ||
+                (!string.IsNullOrWhiteSpace(LastSuggestedImportName) &&
+                 string.Equals(ImportProjectName, LastSuggestedImportName, StringComparison.OrdinalIgnoreCase));
+            if (ShouldFillName && !string.IsNullOrWhiteSpace(Inspection.SuggestedProjectName))
+            {
+                ImportProjectName = Inspection.SuggestedProjectName;
+                LastSuggestedImportName = Inspection.SuggestedProjectName;
+            }
+            Diagnostic = "";
+            Status = $"示例包校验通过：{Inspection.DisplayName}";
+        }
+        else
+        {
+            Diagnostic = Inspection.Diagnostic;
+            Status = "示例包校验失败";
         }
     }
 
@@ -348,6 +665,13 @@ internal sealed class BrowserUiApplication
             {
                 AddProject(Result.Manifest!);
                 Status = "项目已创建，点击打开项目进入 Editor";
+            }
+            else if (Result.Kind == "imported")
+            {
+                AddProject(Result.Manifest!);
+                Importing = false;
+                Creating = false;
+                Status = "示例包已导入，点击打开项目进入 Editor";
             }
             else if (Result.Kind == "opened")
             {

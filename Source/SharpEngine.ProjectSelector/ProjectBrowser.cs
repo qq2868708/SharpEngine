@@ -25,6 +25,61 @@ internal sealed class ProjectBrowser
             "SharpEngine", "projects.json");
     }
 
+    internal string Root
+    {
+        get
+        {
+            return EngineRoot;
+        }
+    }
+
+    internal IReadOnlyList<ProjectTemplateDescriptor> DiscoverTemplates()
+    {
+        return ProjectTemplateCatalog.Discover(EngineRoot);
+    }
+
+    internal string CreateFromTemplate(string TemplateId, string Name, string Parent)
+    {
+        if (string.IsNullOrWhiteSpace(TemplateId))
+        {
+            throw new ArgumentException("Template id is required", nameof(TemplateId));
+        }
+
+        var Templates = DiscoverTemplates();
+        ProjectTemplateDescriptor? Selected = null;
+        foreach (var Candidate in Templates)
+        {
+            if (string.Equals(Candidate.Id, TemplateId.Trim(), StringComparison.OrdinalIgnoreCase))
+            {
+                Selected = Candidate;
+                break;
+            }
+        }
+
+        if (Selected is null)
+        {
+            throw new KeyNotFoundException($"Project template was not found: {TemplateId}");
+        }
+
+        if (Selected.IsDefaultBlankTemplate)
+        {
+            ProjectSampleImporter.ValidateProjectName(Name);
+            return Create(Name, Parent);
+        }
+
+        return ProjectSampleImporter.CloneSampleDirectory(EngineRoot, Selected, Name, Parent);
+    }
+
+    internal ZipSampleInspection InspectZipSample(string ZipPath)
+    {
+        return ProjectSampleImporter.InspectZipSample(ZipPath);
+    }
+
+    internal string ImportZipSample(string ZipPath, string Name, string Parent)
+    {
+        return ProjectSampleImporter.ImportFromZip(EngineRoot, ZipPath, Name, Parent);
+    }
+
     internal IReadOnlyList<string> Recent()
     {
         if (!File.Exists(RecentPath))

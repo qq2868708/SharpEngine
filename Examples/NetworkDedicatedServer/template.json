@@ -1,0 +1,15 @@
+{
+  "schemaVersion": 1,
+  "id": "network-dedicated-server",
+  "displayName": "Dedicated Server Sample",
+  "category": "内置示例",
+  "kind": "sample",
+  "description": "权威专用服务器联机示例，展示网络 Schema 握手、命令路由、玩家权限校验与双客户端状态同步流程。",
+  "tags": [
+    "Multiplayer",
+    "Server",
+    "RPC"
+  ],
+  "defaultProjectName": "MyDedicatedServer",
+  "sortOrder": 30
+}

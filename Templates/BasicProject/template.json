@@ -1,0 +1,15 @@
+{
+  "schemaVersion": 1,
+  "id": "basic-project",
+  "displayName": "空白项目 (Basic Project)",
+  "category": "空白模板",
+  "kind": "template",
+  "description": "包含 Runtime 与 Editor 模块、基础输入映射与初始场景的标准空白项目模板，适合从零开始搭建游戏。",
+  "tags": [
+    "Blank",
+    "Runtime",
+    "Editor"
+  ],
+  "defaultProjectName": "MyGame",
+  "sortOrder": 0
+}
