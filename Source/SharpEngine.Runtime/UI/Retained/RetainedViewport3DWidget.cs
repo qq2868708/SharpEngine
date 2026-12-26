@@ -50,6 +50,12 @@ public sealed class RetainedViewport3DWidget : UiWidget
         set;
     }
 
+    public bool PassiveInputMode
+    {
+        get;
+        set;
+    }
+
     public OrbitCameraController? CameraController
     {
         get;
@@ -205,6 +211,10 @@ public sealed class RetainedViewport3DWidget : UiWidget
             return false;
         }
         Host?.Focus(this);
+        if (PassiveInputMode)
+        {
+            return false;
+        }
 
         if (Button == RightButton || Button == MiddleButton)
         {
@@ -237,6 +247,10 @@ public sealed class RetainedViewport3DWidget : UiWidget
 
     internal protected override bool OnPointerMove(float X, float Y, uint Buttons, uint Modifiers)
     {
+        if (PassiveInputMode)
+        {
+            return false;
+        }
         if (ActiveCaptureButton == 0)
         {
             return false;
@@ -283,6 +297,10 @@ public sealed class RetainedViewport3DWidget : UiWidget
 
     internal protected override bool OnPointerUp(float X, float Y, uint Button, uint Modifiers)
     {
+        if (PassiveInputMode)
+        {
+            return false;
+        }
         if (ActiveCaptureButton != 0 && Button == ActiveCaptureButton)
         {
             var CompletedButton = ActiveCaptureButton;
@@ -311,7 +329,7 @@ public sealed class RetainedViewport3DWidget : UiWidget
 
     internal protected override bool OnWheel(float X, float Y, float WheelX, float WheelY, uint Modifiers)
     {
-        if (!Enabled)
+        if (!Enabled || PassiveInputMode)
         {
             return false;
         }
@@ -333,6 +351,10 @@ public sealed class RetainedViewport3DWidget : UiWidget
 
     internal protected override bool OnKeyDown(uint KeyCode, uint Modifiers)
     {
+        if (PassiveInputMode)
+        {
+            return false;
+        }
         if (KeyCode == EscapeKeyCode && ActiveCaptureButton != 0)
         {
             CancelActiveCapture();
@@ -349,6 +371,10 @@ public sealed class RetainedViewport3DWidget : UiWidget
 
     internal protected override bool OnKeyUp(uint KeyCode, uint Modifiers)
     {
+        if (PassiveInputMode)
+        {
+            return false;
+        }
         var Handler = KeyInput;
         if (Handler is not null)
         {

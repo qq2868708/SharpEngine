@@ -33,6 +33,7 @@ internal sealed class EditorPieUiScreenHost : IUiLayeredScreenHost, IDisposable
         this.UnhandledBackgroundPointerDown = UnhandledBackgroundPointerDown;
 
         Host = new UiHost("main", CanvasSlotId);
+        Host.EmbeddedOnly = NativeUiBridge.HasWindowShellApi;
         Host.TexturePathResolver = ResolveTexturePath;
         Host.ActionTriggered += Action =>
         {
@@ -47,6 +48,14 @@ internal sealed class EditorPieUiScreenHost : IUiLayeredScreenHost, IDisposable
             Host,
             CustomPointerHandler: HandlePointer,
             CustomKeyHandler: HandleKey);
+    }
+
+    internal UiHost CanvasHost
+    {
+        get
+        {
+            return Host;
+        }
     }
 
     internal bool HasVisibleScreens
@@ -95,11 +104,7 @@ internal sealed class EditorPieUiScreenHost : IUiLayeredScreenHost, IDisposable
     {
         Playing = false;
         Presenter.Clear();
-        unsafe
-        {
-            NativeUiBridge.SubmitCanvas(Host.HostId, CanvasSlotId, null);
-        }
-        NativeUiBridge.PublishSnapshot(Host.HostId, CanvasSlotId, "[]");
+        Host.ClearNativeSubmission();
         MarkupDirtyCallback?.Invoke();
     }
 
@@ -143,11 +148,7 @@ internal sealed class EditorPieUiScreenHost : IUiLayeredScreenHost, IDisposable
         if (PendingEntries.Count == 0)
         {
             Presenter.Clear();
-            unsafe
-            {
-                NativeUiBridge.SubmitCanvas(Host.HostId, CanvasSlotId, null);
-            }
-            NativeUiBridge.PublishSnapshot(Host.HostId, CanvasSlotId, "[]");
+            Host.ClearNativeSubmission();
         }
         else
         {
@@ -172,11 +173,7 @@ internal sealed class EditorPieUiScreenHost : IUiLayeredScreenHost, IDisposable
         Presenter.Clear();
         if (Playing)
         {
-            unsafe
-            {
-                NativeUiBridge.SubmitCanvas(Host.HostId, CanvasSlotId, null);
-            }
-            NativeUiBridge.PublishSnapshot(Host.HostId, CanvasSlotId, "[]");
+            Host.ClearNativeSubmission();
         }
         if (WasVisible != HasVisibleScreens)
         {

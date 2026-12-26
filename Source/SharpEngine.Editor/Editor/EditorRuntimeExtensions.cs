@@ -296,7 +296,16 @@ public sealed partial class EditorRuntime
 
     private void RefreshExtensionUi()
     {
-        if (!_nativeApi.HasDocumentUi) return;
+        if (MainShell is not null)
+        {
+            MainShell.SyncChrome(_extensionUiDirty);
+            _extensionUiDirty = false;
+            return;
+        }
+        if (!_nativeApi.HasDocumentUi)
+        {
+            return;
+        }
         var menus = BuildMenuMarkup();
         var left = BuildToolbarMarkup(EditorToolbarAlignment.Left);
         var center = BuildToolbarMarkup(EditorToolbarAlignment.Center);
@@ -399,6 +408,16 @@ public sealed partial class EditorRuntime
             markup.Append("</div>");
         }
         markup.Append("</div>");
+    }
+
+    internal string ResolveToolbarToolLabel(EditorToolbarTool Tool)
+    {
+        return SafeToolLabel(Tool);
+    }
+
+    internal string? ResolveToolbarToolIcon(EditorToolbarTool Tool)
+    {
+        return SafeToolIcon(Tool);
     }
 
     private string SafeToolLabel(EditorToolbarTool tool)

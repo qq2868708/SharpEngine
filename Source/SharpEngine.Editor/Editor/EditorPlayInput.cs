@@ -11,6 +11,7 @@ public sealed partial class EditorRuntime
         {
             return;
         }
+        MainShell?.FocusViewport();
         PlayInputRequested = _nativeApi.SetGameplayInputCapture(true);
         if (!PlayInputRequested)
         {

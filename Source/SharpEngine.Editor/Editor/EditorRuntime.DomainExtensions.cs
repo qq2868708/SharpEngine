@@ -1,5 +1,6 @@
 using System.Text;
 using SharpEngine.Editor.Layout;
+using SharpEngine.Interop;
 using SharpEngine.Logging;
 using SharpEngine.UI;
 
@@ -243,6 +244,7 @@ public sealed partial class EditorRuntime
 
         var SlotId = "ext.pane." + PaneId;
         var CanvasHost = new UiHost("main", SlotId);
+        CanvasHost.EmbeddedOnly = NativeUiBridge.HasWindowShellApi;
         CanvasHost.TexturePathResolver = UriOrPath => UiEditorHostBridge.ResolveTexturePath(_assets, UriOrPath);
         var PaneContext = new EditorPaneContext(
             PaneId,
@@ -286,6 +288,7 @@ public sealed partial class EditorRuntime
 
         var SlotId = "ext.overlay." + OverlayId;
         var CanvasHost = new UiHost("main", SlotId);
+        CanvasHost.EmbeddedOnly = NativeUiBridge.HasWindowShellApi;
         CanvasHost.TexturePathResolver = UriOrPath => UiEditorHostBridge.ResolveTexturePath(_assets, UriOrPath);
         var OverlayContext = new EditorViewportOverlayContext(
             OverlayId,
@@ -478,7 +481,7 @@ public sealed partial class EditorRuntime
                 var OwningHostId = Location.HostId ?? "main";
                 Entry.CanvasHost.HostId = OwningHostId;
                 UiRect PaneBounds;
-                if (_nativeApi.TryGetHostUiElementRect(OwningHostId, "extPaneCanvas-" + Entry.PaneId, out PaneBounds) &&
+                if (TryGetNativeElementRect(OwningHostId, "extPaneCanvas-" + Entry.PaneId, out PaneBounds) &&
                     PaneBounds.Width > 1.0f &&
                     PaneBounds.Height > 1.0f)
                 {
@@ -516,7 +519,7 @@ public sealed partial class EditorRuntime
                     continue;
                 }
                 UiRect OverlayBounds;
-                if (_nativeApi.TryGetHostUiElementRect("main", "extOverlayCanvas-" + Entry.OverlayId, out OverlayBounds) &&
+                if (TryGetNativeElementRect("main", "extOverlayCanvas-" + Entry.OverlayId, out OverlayBounds) &&
                     OverlayBounds.Width > 1.0f &&
                     OverlayBounds.Height > 1.0f)
                 {
@@ -531,6 +534,67 @@ public sealed partial class EditorRuntime
                 }
             }
         }
+    }
+
+    internal bool TryGetDynamicPaneHost(
+        string PaneId,
+        out string SlotId,
+        out string ElementId,
+        out UiHost? CanvasHost)
+    {
+        DynamicPaneRegistration? Entry;
+        if (DynamicPanes.TryGetValue(PaneId, out Entry) && Entry is not null)
+        {
+            SlotId = Entry.SlotId;
+            ElementId = "extPaneCanvas-" + Entry.PaneId;
+            CanvasHost = Entry.CanvasHost;
+            return true;
+        }
+        SlotId = string.Empty;
+        ElementId = string.Empty;
+        CanvasHost = null;
+        return false;
+    }
+
+    internal readonly record struct VisibleViewportOverlayInfo(
+        string OverlayId,
+        string SlotId,
+        string ElementId,
+        UiHost CanvasHost,
+        EditorViewportOverlayAnchor Anchor,
+        int Width,
+        int Height);
+
+    internal IReadOnlyList<VisibleViewportOverlayInfo> SnapshotVisibleViewportOverlays()
+    {
+        if (ViewportOverlays.Count == 0)
+        {
+            return Array.Empty<VisibleViewportOverlayInfo>();
+        }
+        var Ordered = ViewportOverlays
+            .OrderBy(Item => Item.Extension.Order)
+            .ThenBy(Item => Item.OverlayId, StringComparer.Ordinal)
+            .ToArray();
+        var Result = new List<VisibleViewportOverlayInfo>(Ordered.Length);
+        for (var Index = 0; Index < Ordered.Length; Index++)
+        {
+            var Entry = Ordered[Index];
+            var Visible = SafeIsOverlayVisible(Entry.Extension, Entry.OverlayContext);
+            Entry.LastVisible = Visible;
+            if (!Visible)
+            {
+                continue;
+            }
+            Result.Add(new VisibleViewportOverlayInfo(
+                Entry.OverlayId,
+                Entry.SlotId,
+                "extOverlayCanvas-" + Entry.OverlayId,
+                Entry.CanvasHost,
+                Entry.Extension.Anchor,
+                Math.Clamp(Entry.Extension.Width, 32, 1280),
+                Math.Clamp(Entry.Extension.Height, 24, 960)));
+        }
+        return Result;
     }
 
     private Dictionary<string, string>? CollectDynamicPaneTitles()

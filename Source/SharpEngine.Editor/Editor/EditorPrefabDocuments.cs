@@ -3,6 +3,8 @@ using System.Text.Json;
 using System.Text.Json.Nodes;
 using SharpEngine.Assets;
 using SharpEngine.Components;
+using SharpEngine.Interop;
+using SharpEngine.UI;
 using SharpEngine.World;
 using SharpEngine.Editor.Layout;
 
@@ -20,10 +22,15 @@ public sealed partial class EditorRuntime
         public string? AssetId = assetId;
         public bool Dirty = dirty;
     }
+    private const string PrefabEditorHostId = "prefab-editor";
+    private const string PrefabEditorSlotId = "standalone.prefab-editor";
+    private const string PrefabEditorElementId = "standaloneCanvas-prefab-editor";
     private SceneDocumentTab? _mainWorldTab;
     private readonly Dictionary<string, SceneDocumentTab> _prefabTabs = new(StringComparer.OrdinalIgnoreCase);
     private string? _activePrefabPath;
     private bool _prefabWindowOpen;
+    private int PrefabEditorViewVersion = 1;
+    private StandaloneRetainedWindowHost? PrefabEditorWindow;
     private SceneDocumentTab CaptureDocumentTab() => new(_world!, _authoring!, _selection, _worldIsUntitled, _worldAssetId, _dirty);
     private void RememberDocumentTab()
     {
@@ -192,9 +199,266 @@ public sealed partial class EditorRuntime
         RefreshAssets();
         return (_projectRoot is null ? "engine://" : "project://") + Id;
     }
+    private void UpdatePrefabEditorWindow(float DeltaSeconds)
+    {
+        PrefabEditorWindow?.Update(DeltaSeconds);
+    }
+
+    private void ClosePrefabEditorWindow()
+    {
+        _prefabWindowOpen = false;
+        if (PrefabEditorWindow is not null)
+        {
+            PrefabEditorWindow.Close(DestroyNativeWindow: true);
+        }
+        else
+        {
+            _nativeApi.DestroyDockWindow(PrefabEditorHostId);
+        }
+    }
+
+    private void ShutdownPrefabEditorWindow()
+    {
+        ClosePrefabEditorWindow();
+        PrefabEditorWindow?.Dispose();
+        PrefabEditorWindow = null;
+    }
+
+    private StandaloneRetainedWindowHost EnsurePrefabEditorWindow()
+    {
+        if (PrefabEditorWindow is null)
+        {
+            PrefabEditorWindow = new StandaloneRetainedWindowHost(
+                this,
+                PrefabEditorHostId,
+                PrefabEditorSlotId,
+                PrefabEditorElementId,
+                BuildPrefabEditorSignature,
+                RebuildPrefabEditorRoot,
+                OnAfterInput: null,
+                FallbackWidth: 520.0f,
+                FallbackHeight: 420.0f);
+        }
+        return PrefabEditorWindow;
+    }
+
+    private string BuildPrefabEditorSignature()
+    {
+        var Builder = new StringBuilder();
+        Builder.Append(PrefabEditorViewVersion).Append('|')
+            .Append(_activePrefabPath ?? string.Empty).Append('|')
+            .Append(SelectedEntityId ?? string.Empty).Append('|')
+            .Append(_prefabTabs.Count).Append('|')
+            .Append(DocumentRevision);
+        return Builder.ToString();
+    }
+
+    private void RebuildPrefabEditorRoot(UiHost Host)
+    {
+        var Root = new VerticalStackWidget
+        {
+            Id = "prefab-editor-root",
+            Gap = 8.0f,
+            Padding = UiThickness.All(10.0f),
+            Slot = new UiLayoutSlot
+            {
+                Width = UiAxisSize.Fill(),
+                Height = UiAxisSize.Fill(),
+            },
+            LocalStyle = new UiLocalStyleOverrides
+            {
+                BackgroundColor = AssetEditorRetainedUi.RecessedWellColor,
+            },
+        };
+
+        var TabsRow = new HorizontalStackWidget
+        {
+            Id = "prefab-tabs",
+            Gap = 6.0f,
+            Slot = new UiLayoutSlot
+            {
+                Width = UiAxisSize.Fill(),
+                Height = UiAxisSize.Auto,
+            },
+        };
+        TabsRow.AddChild(AssetEditorRetainedUi.CreateButton(
+            "prefab-tab-world",
+            "World",
+            () => InvokeUiAction("editor.prefab-world"),
+            Enabled: true,
+            Accent: false,
+            Danger: false,
+            Selected: _activePrefabPath is null,
+            ActionName: "editor.prefab-world",
+            Height: 26.0f));
+        foreach (var Pair in _prefabTabs)
+        {
+            var TabPath = Pair.Key;
+            var Tab = Pair.Value;
+            var Action = "editor.prefab-open:" + Uri.EscapeDataString(TabPath);
+            var Label = Tab.World.Name + (Tab.Session.IsDirty ? " *" : string.Empty);
+            var IsSelected = string.Equals(_activePrefabPath, TabPath, StringComparison.OrdinalIgnoreCase);
+            TabsRow.AddChild(AssetEditorRetainedUi.CreateButton(
+                "prefab-tab-" + Tab.World.Name,
+                Label,
+                () => InvokeUiAction(Action),
+                Enabled: true,
+                Accent: false,
+                Danger: false,
+                Selected: IsSelected,
+                ActionName: Action,
+                Height: 26.0f));
+        }
+        Root.AddChild(TabsRow);
+
+        var ToolbarRow = new HorizontalStackWidget
+        {
+            Id = "prefab-toolbar",
+            Gap = 6.0f,
+            Slot = new UiLayoutSlot
+            {
+                Width = UiAxisSize.Fill(),
+                Height = UiAxisSize.Auto,
+            },
+        };
+        ToolbarRow.AddChild(AssetEditorRetainedUi.CreateButton(
+            "prefab-new",
+            "New Prefab",
+            () => InvokeUiAction("editor.prefab-new"),
+            Enabled: PlayState == EditorPlayState.Stopped,
+            Accent: false,
+            Danger: false,
+            Selected: false,
+            ActionName: "editor.prefab-new",
+            Height: 26.0f));
+        ToolbarRow.AddChild(AssetEditorRetainedUi.CreateButton(
+            "prefab-save",
+            "Save",
+            () => InvokeUiAction("editor.prefab-save"),
+            Enabled: _activePrefabPath is not null,
+            Accent: true,
+            Danger: false,
+            Selected: false,
+            ActionName: "editor.prefab-save",
+            Height: 26.0f));
+        ToolbarRow.AddChild(AssetEditorRetainedUi.CreateButton(
+            "prefab-add-entity",
+            "+ Entity",
+            () => InvokeUiAction("editor.component-create-entity"),
+            Enabled: true,
+            Accent: false,
+            Danger: false,
+            Selected: false,
+            ActionName: "editor.component-create-entity",
+            Height: 26.0f));
+        ToolbarRow.AddChild(AssetEditorRetainedUi.CreateButton(
+            "prefab-undo",
+            "Undo",
+            () => InvokeUiAction("editor.command:core.undo"),
+            Enabled: PlayState == EditorPlayState.Stopped && _authoring?.CanUndo == true,
+            Accent: false,
+            Danger: false,
+            Selected: false,
+            ActionName: "editor.command:core.undo",
+            Height: 26.0f));
+        ToolbarRow.AddChild(AssetEditorRetainedUi.CreateButton(
+            "prefab-redo",
+            "Redo",
+            () => InvokeUiAction("editor.command:core.redo"),
+            Enabled: PlayState == EditorPlayState.Stopped && _authoring?.CanRedo == true,
+            Accent: false,
+            Danger: false,
+            Selected: false,
+            ActionName: "editor.command:core.redo",
+            Height: 26.0f));
+        Root.AddChild(ToolbarRow);
+
+        var EntitiesScroll = new ScrollViewWidget
+        {
+            Id = "prefab-entities-scroll",
+            AllowVertical = true,
+            AllowHorizontal = false,
+            WheelStep = 36.0f,
+            Slot = new UiLayoutSlot
+            {
+                Width = UiAxisSize.Fill(),
+                Height = UiAxisSize.Fill(),
+                ClipContent = true,
+            },
+        };
+        var EntitiesStack = new VerticalStackWidget
+        {
+            Gap = 4.0f,
+            Slot = new UiLayoutSlot
+            {
+                Width = UiAxisSize.Fill(),
+                Height = UiAxisSize.Auto,
+            },
+        };
+        if (_activePrefabPath is not null && _world is not null)
+        {
+            foreach (var Entity in _world.Entities)
+            {
+                var EntityId = Entity.Id;
+                var SelectAction = "editor.prefab-select:" + EntityId;
+                var IsSelected = string.Equals(SelectedEntityId, EntityId, StringComparison.OrdinalIgnoreCase);
+                EntitiesStack.AddChild(AssetEditorRetainedUi.CreateButton(
+                    "prefab-entity-" + EntityId,
+                    Entity.Name,
+                    () => InvokeUiAction(SelectAction),
+                    Enabled: true,
+                    Accent: false,
+                    Danger: false,
+                    Selected: IsSelected,
+                    ActionName: SelectAction,
+                    Height: 26.0f));
+            }
+        }
+        EntitiesScroll.AddChild(EntitiesStack);
+        Root.AddChild(EntitiesScroll);
+
+        Root.AddChild(new TextWidget
+        {
+            Id = "prefab-editor-hint",
+            Text = "Select an entity to edit its components in Inspector.",
+            HitTestVisible = false,
+            Slot = new UiLayoutSlot
+            {
+                Width = UiAxisSize.Fill(),
+                Height = UiAxisSize.Fixed(20.0f),
+            },
+            LocalStyle = new UiLocalStyleOverrides
+            {
+                FontSize = 11.0f,
+                TextColor = AssetEditorRetainedUi.TextMutedColor,
+                VerticalAlignment = UiVerticalAlignment.Center,
+            },
+        });
+
+        Host.Root = Root;
+    }
+
     private void RefreshPrefabEditor()
     {
-        if (!_prefabWindowOpen) return;
+        if (!_prefabWindowOpen)
+        {
+            return;
+        }
+        PrefabEditorViewVersion++;
+        if (NativeUiBridge.HasWindowShellApi)
+        {
+            var Window = EnsurePrefabEditorWindow();
+            if (!Window.IsOpen)
+            {
+                Window.Open("Prefab Editor");
+            }
+            else
+            {
+                Window.Sync(Force: true);
+                Window.Update(0.0f);
+            }
+            return;
+        }
         var markup = new StringBuilder("<div class=\"prefab-editor\"><div class=\"prefab-tabs\"><button data-action=\"editor.prefab-world\">World</button>");
         foreach (var (path, tab) in _prefabTabs)
             markup.Append("<button data-action=\"editor.prefab-open:").Append(Uri.EscapeDataString(path)).Append("\">").Append(Escape(tab.World.Name)).Append(tab.Session.IsDirty ? " *" : "").Append("</button>");

@@ -123,6 +123,7 @@ public sealed partial class EditorRuntime
     private readonly Dictionary<string, string> _dockMarkup = new(StringComparer.Ordinal);
     private readonly Dictionary<string, string> _contentMarkup = new(StringComparer.Ordinal);
     private readonly HashSet<string> _liveDockHosts = new(StringComparer.Ordinal);
+    private MainEditorRetainedShell? MainShell;
     private EditorMcpSessionHost? _mcpSession;
     private IInputRuntime? _inputRuntime;
 
@@ -166,7 +167,7 @@ public sealed partial class EditorRuntime
         SharpEngine.UI.UiControllerRegistry.RegisterAssembly(typeof(EditorRuntime).Assembly);
         SharpEngine.UI.UiBehaviorRegistry.RegisterAssembly(typeof(EditorRuntime).Assembly);
         _commandContext = new EditorCommandContext(this);
-        PopupMenus = new EditorPopupMenu(_nativeApi, _commands);
+        PopupMenus = new EditorPopupMenu(_nativeApi, _commands, ResolveRetainedPopupHost);
         _context = new EditorContext(this, _commands, _menus, _toolbar, _contextMenus,
             CustomBarRegistry);
         EditorSubsystems = SubsystemLifetime.CreateEditorScope(this);
@@ -182,6 +183,148 @@ public sealed partial class EditorRuntime
     internal EditorNativeCanvasRegistry NativeCanvases { get; }
     internal EditorBuiltInRetainedTools BuiltInRetainedTools { get; }
     internal EditorServiceHub Services { get; }
+    internal uint InitialWindowWidth
+    {
+        get
+        {
+            return _windowWidth;
+        }
+    }
+    internal uint InitialWindowHeight
+    {
+        get
+        {
+            return _windowHeight;
+        }
+    }
+    internal EditorLayoutSession? LayoutSession
+    {
+        get
+        {
+            return _layout;
+        }
+    }
+    internal EditorPieUiScreenHost PieUiHost
+    {
+        get
+        {
+            return PieUiScreenHost;
+        }
+    }
+    internal string CurrentWorldTabTitle()
+    {
+        return WorldTabTitle();
+    }
+    internal IReadOnlyDictionary<string, string>? SnapshotDynamicPaneTitles()
+    {
+        return CollectDynamicPaneTitles();
+    }
+    internal void ApplyLayoutCommandFromShell(EditorLayoutCommand Command)
+    {
+        ApplyLayout(Command);
+    }
+    internal void ActivateContentManagerFromShell(string PaneId)
+    {
+        ActivateContentManager(PaneId);
+    }
+    internal (string? HostId, string? GroupId) FindPaneGroupInternal(string PaneId)
+    {
+        return FindPaneGroup(PaneId);
+    }
+    internal bool TryResolveRetainedShellHost(string HostId, out UiHost? Host)
+    {
+        Host = null;
+        if (string.IsNullOrWhiteSpace(HostId))
+        {
+            return false;
+        }
+        if (MainShell is not null && MainShell.TryGetHost(HostId, out Host))
+        {
+            return true;
+        }
+        if (AssetOpeners.TryGetShellHost(HostId, out Host))
+        {
+            return true;
+        }
+        if (TryResolveStandaloneWindowHost(EngineSettingsWindowHost, HostId, out Host) ||
+            TryResolveStandaloneWindowHost(ProjectSettingsWindowHost, HostId, out Host) ||
+            TryResolveStandaloneWindowHost(SourceWizardWindow, HostId, out Host) ||
+            TryResolveStandaloneWindowHost(ContentCreationWindow, HostId, out Host) ||
+            TryResolveStandaloneWindowHost(McpSettingsWindow, HostId, out Host) ||
+            TryResolveStandaloneWindowHost(ProjectPluginsWindow, HostId, out Host) ||
+            TryResolveStandaloneWindowHost(PrefabEditorWindow, HostId, out Host))
+        {
+            return true;
+        }
+        return false;
+    }
+    private static bool TryResolveStandaloneWindowHost(
+        StandaloneRetainedWindowHost? Window,
+        string HostId,
+        out UiHost? Host)
+    {
+        if (Window is not null &&
+            Window.IsOpen &&
+            string.Equals(Window.HostId, HostId, StringComparison.Ordinal))
+        {
+            Host = Window.Host;
+            return true;
+        }
+        Host = null;
+        return false;
+    }
+    private UiHost? ResolveRetainedPopupHost(string HostId)
+    {
+        UiHost? Host;
+        if (TryResolveRetainedShellHost(HostId, out Host))
+        {
+            return Host;
+        }
+        return null;
+    }
+    internal bool TryGetShellHostElementRect(string HostId, string ElementId, out UiRect Bounds)
+    {
+        Bounds = default;
+        if (string.IsNullOrWhiteSpace(HostId) || string.IsNullOrWhiteSpace(ElementId))
+        {
+            return false;
+        }
+        UiHost? Host;
+        if (!TryResolveRetainedShellHost(HostId, out Host) || Host is null)
+        {
+            return false;
+        }
+        var Widget = Host.FindById(ElementId);
+        if (Widget is null || !Widget.Visible)
+        {
+            return false;
+        }
+        var Scale = Host.EffectiveScale;
+        if (!float.IsFinite(Scale) || Scale <= 0.0f)
+        {
+            Scale = 1.0f;
+        }
+        var Arranged = Widget.ArrangedBounds;
+        var Physical = new UiRect(
+            Arranged.X * Scale,
+            Arranged.Y * Scale,
+            Arranged.Width * Scale,
+            Arranged.Height * Scale);
+        if (Physical.Width <= 1.0f || Physical.Height <= 1.0f)
+        {
+            return false;
+        }
+        Bounds = Physical;
+        return true;
+    }
+    private bool TryGetMainViewportRect(out UiRect Viewport)
+    {
+        if (MainShell is not null && MainShell.TryGetMainViewportRect(out Viewport))
+        {
+            return true;
+        }
+        return _nativeApi.TryGetViewportRect(out Viewport);
+    }
     internal string? ProjectRoot
     {
         get
@@ -575,6 +718,7 @@ public sealed partial class EditorRuntime
         UpdateContentCreationWindow(DeltaSeconds);
         UpdateMcpSettingsWindow(DeltaSeconds);
         UpdatePluginsWindow(DeltaSeconds);
+        UpdatePrefabEditorWindow(DeltaSeconds);
     }
 
     private bool HasUncommittedStandaloneTextEdit()
@@ -584,7 +728,8 @@ public sealed partial class EditorRuntime
             (SourceWizardWindow?.HasUncommittedTextEdit == true) ||
             (ContentCreationWindow?.HasUncommittedTextEdit == true) ||
             (McpSettingsWindow?.HasUncommittedTextEdit == true) ||
-            (ProjectPluginsWindow?.HasUncommittedTextEdit == true);
+            (ProjectPluginsWindow?.HasUncommittedTextEdit == true) ||
+            (PrefabEditorWindow?.HasUncommittedTextEdit == true);
     }
 
     public void Initialize() { Initialize(null); }
@@ -648,6 +793,10 @@ public sealed partial class EditorRuntime
             ApplyActiveContentSelection();
         ReportProgress?.Invoke(63, "EditorUI", "Building editor panels and live session");
         RegisterBuiltInEditorUi();
+        if (NativeUiBridge.HasWindowShellApi)
+        {
+            MainShell = new MainEditorRetainedShell(this);
+        }
         RefreshDockUi(force: true);
         RefreshWorldTitle();
         SetText("projectTitle", _projectRoot is null ? "Engine workspace" : Path.GetFileName(_projectRoot));
@@ -678,6 +827,11 @@ public sealed partial class EditorRuntime
             ["assembly"] = typeof(EditorRuntime).Assembly.GetName().Name ?? string.Empty,
         });
         InitializeMcp();
+        if (MainShell is not null)
+        {
+            RefreshExtensionUi();
+            MainShell.Update(0.0f);
+        }
     }
 
     private void HideLegacyAssetEditorPanes()
@@ -717,6 +871,7 @@ public sealed partial class EditorRuntime
     {
         SubsystemLifetime.Update(DeltaSeconds);
         AssetOpeners.Update(DeltaSeconds);
+        PopupMenus.PruneClosedPopups();
         if (ValueRefreshPending && !ValueEditing && !ValuePointerCommit)
         {
             ValueRefreshPending = false;
@@ -743,8 +898,9 @@ public sealed partial class EditorRuntime
         BuiltInRetainedTools.Tick(DeltaSeconds);
         UpdateStandaloneRetainedWindows(DeltaSeconds);
         // Conditions can depend on project C# state. Compare the resulting markup
-        // before publishing, so an unchanged state preserves RmlUi focus/hover.
+        // before publishing, so an unchanged state preserves UI focus/hover.
         RefreshExtensionUi();
+        MainShell?.Update(DeltaSeconds);
         if (_world is null || _assets is null)
         {
             _mcpSession?.Pump();
@@ -763,12 +919,12 @@ public sealed partial class EditorRuntime
                 : 0.0f;
             UiRect PlayUiBounds;
             UiRect FallbackViewport;
-            if (_nativeApi.TryGetHostUiElementRect("main", "playUiCanvas", out PlayUiBounds) &&
+            if (TryGetNativeElementRect("main", "playUiCanvas", out PlayUiBounds) &&
                 PlayUiBounds.Width > 1.0f && PlayUiBounds.Height > 1.0f)
             {
                 PieUiScreenHost.Tick(PlayUiDelta, PlayUiBounds.Width, PlayUiBounds.Height);
             }
-            else if (_nativeApi.TryGetViewportRect(out FallbackViewport) &&
+            else if (TryGetMainViewportRect(out FallbackViewport) &&
                 FallbackViewport.Width > 1.0f && FallbackViewport.Height > 1.0f)
             {
                 PieUiScreenHost.Tick(PlayUiDelta, FallbackViewport.Width, FallbackViewport.Height);
@@ -785,7 +941,8 @@ public sealed partial class EditorRuntime
             UpdateComponentRuntime(ClampedDelta);
             AudioRuntimeService.PumpOutput(ClampedDelta);
         }
-        if (_nativeApi.TryGetViewportRect(out var viewport))
+        UiRect viewport;
+        if (TryGetMainViewportRect(out viewport))
         {
             var SceneStart = Stopwatch.GetTimestamp();
             _lastViewport = viewport;
@@ -798,7 +955,10 @@ public sealed partial class EditorRuntime
             {
                 GpuFrame = GpuSceneBuilder.BuildFrame(_world, viewport, _assets,
                     SelectedEntityId);
-                GpuSubmitted = GpuSceneBridge.Submit(GpuFrame, _windowHeight);
+                var TargetWindowHeight = MainShell is not null && MainShell.MainClientHeight > 1.0f
+                    ? (uint)MathF.Round(MainShell.MainClientHeight)
+                    : _windowHeight;
+                GpuSubmitted = GpuSceneBridge.Submit(GpuFrame, TargetWindowHeight);
                 if (GpuSubmitted)
                 {
                     TriangleCount = GpuFrame.Instances.Sum(Instance =>
@@ -866,6 +1026,7 @@ public sealed partial class EditorRuntime
                 _statsFrames = 0;
             }
         }
+        MainShell?.Update(0.0f);
         _mcpSession?.Pump();
     }
 
@@ -876,6 +1037,10 @@ public sealed partial class EditorRuntime
 
     internal bool TryGetUiElementRect(string Id, out UiRect Bounds)
     {
+        if (MainShell is not null && MainShell.TryGetElementRect("main", Id, out Bounds))
+        {
+            return true;
+        }
         return _nativeApi.TryGetUiElementRect(Id, out Bounds);
     }
 
@@ -1137,14 +1302,23 @@ public sealed partial class EditorRuntime
         {
             return;
         }
-        if (actionHostId == "prefab-editor" && action == "window.closed")
+        if (actionHostId == "prefab-editor" && (action == "window.closed" || action == "window.close-requested"))
         {
-            ActivateMainWorld(); _prefabWindowOpen = false;
-            _nativeApi.DestroyDockWindow("prefab-editor"); return;
+            ActivateMainWorld();
+            ClosePrefabEditorWindow();
+            return;
         }
         if (action == "window.close-requested")
         {
-            HandleMainWindowClose();
+            if (actionHostId == "main")
+            {
+                HandleMainWindowClose();
+            }
+            else
+            {
+                ApplyLayout(new EditorLayoutCommand(EditorLayoutCommandKind.CloseFloatingHost,
+                    TargetHostId: actionHostId));
+            }
             return;
         }
         MarkExtensionUiDirty();
@@ -1486,6 +1660,7 @@ public sealed partial class EditorRuntime
         ShutdownDevelopmentSettings();
         ShutdownSourceWizard();
         ShutdownProjectPlugins();
+        ShutdownPrefabEditorWindow();
         SubsystemLifetime.Dispose();
         AudioRuntimeService.Dispose();
         _contentManagers?.Dispose();
@@ -1495,6 +1670,8 @@ public sealed partial class EditorRuntime
         CustomBarRegistry.Clear();
         PieUiScreenHost.Dispose();
         BuiltInRetainedTools.Dispose();
+        MainShell?.Dispose();
+        MainShell = null;
         NativeCanvases.Clear();
         AssetOpeners.Clear();
         _commands.Clear();
@@ -2058,7 +2235,22 @@ public sealed partial class EditorRuntime
 
     private void RefreshDockUi(bool force = false)
     {
-        if (_layout is null || _world is null) return;
+        if (_layout is null || _world is null)
+        {
+            return;
+        }
+        if (MainShell is not null)
+        {
+            MainShell.SyncDockLayout(force);
+            _liveDockHosts.Clear();
+            foreach (var Floating in _layout.FloatingHosts)
+            {
+                _liveDockHosts.Add(Floating.HostId);
+            }
+            BuiltInRetainedTools.SyncDockSurfaces();
+            MainShell.Update(0.0f);
+            return;
+        }
         var title = WorldTabTitle();
         var DynamicTitles = CollectDynamicPaneTitles();
         var document = _layout.Document;
@@ -2134,9 +2326,13 @@ public sealed partial class EditorRuntime
 
     private void RefreshWorldTitle()
     {
-        if (_world is null) return;
+        if (_world is null)
+        {
+            return;
+        }
         var tabTitle = WorldTabTitle();
         SetText("dock-tab-label-viewport", tabTitle);
+        MainShell?.SetWorldTabTitle(tabTitle);
         _nativeApi.SetWindowTitle(_windowHandle, $"SharpEngine - {tabTitle}");
     }
 
@@ -2367,13 +2563,16 @@ public sealed partial class EditorRuntime
     private void RefreshContentManager(string paneId, ContentManager manager)
     {
         _contentRefreshVersion++;
-        var isActive = paneId == _contentManagers?.ActivePaneId;
-        _nativeApi.SetUiProperty($"{paneId}-pane", "border-top-color",
-            isActive ? "#68a9f2" : "transparent");
-        _nativeApi.SetUiProperty($"dock-tab-{paneId}", "border-top-color",
-            isActive ? "#68a9f2" : "transparent");
-        _nativeApi.SetUiProperty($"dock-tab-{paneId}", "color",
-            isActive ? "#f2f7ff" : "#a7b3c4");
+        if (!NativeUiBridge.HasWindowShellApi)
+        {
+            var isActive = paneId == _contentManagers?.ActivePaneId;
+            _nativeApi.SetUiProperty($"{paneId}-pane", "border-top-color",
+                isActive ? "#68a9f2" : "transparent");
+            _nativeApi.SetUiProperty($"dock-tab-{paneId}", "border-top-color",
+                isActive ? "#68a9f2" : "transparent");
+            _nativeApi.SetUiProperty($"dock-tab-{paneId}", "color",
+                isActive ? "#f2f7ff" : "#a7b3c4");
+        }
         BuiltInRetainedTools.SyncContentIfVisible(paneId);
     }
 
@@ -2525,18 +2724,22 @@ public sealed partial class EditorRuntime
 
     private void RefreshViewportModeUi()
     {
-        var selectedSceneEntity = SelectedEntityId is not null &&
-            _world?.Entities.Any(entity => entity.Id == SelectedEntityId) == true;
-        foreach (var tool in new[] { "move", "rotate", "scale" })
+        if (!NativeUiBridge.HasWindowShellApi)
         {
-            var id = $"{tool}Tool";
-            _nativeApi.SetUiProperty(id, "display", selectedSceneEntity ? "block" : "none");
-            _nativeApi.SetUiProperty(id, "background-color", _viewportTool == tool ? "#315f8b" : "#2a323e");
-            _nativeApi.SetUiProperty(id, "border-color", _viewportTool == tool ? "#6a9ed1" : "#48576a");
+            var selectedSceneEntity = SelectedEntityId is not null &&
+                _world?.Entities.Any(entity => entity.Id == SelectedEntityId) == true;
+            foreach (var tool in new[] { "move", "rotate", "scale" })
+            {
+                var id = $"{tool}Tool";
+                _nativeApi.SetUiProperty(id, "display", selectedSceneEntity ? "block" : "none");
+                _nativeApi.SetUiProperty(id, "background-color", _viewportTool == tool ? "#315f8b" : "#2a323e");
+                _nativeApi.SetUiProperty(id, "border-color", _viewportTool == tool ? "#6a9ed1" : "#48576a");
+            }
+            _nativeApi.SetUiProperty("viewportProjection", "display", "block");
         }
-        _nativeApi.SetUiProperty("viewportProjection", "display", "block");
         SetText("viewportProjection", "Perspective");
         SetText("viewportHelp", BuildNavigationHelp());
+        MainShell?.SyncViewportModeUi();
     }
 
     private void UpdateNavigationMovement(float deltaSeconds)
@@ -2883,7 +3086,11 @@ public sealed partial class EditorRuntime
             return;
         }
         _uiText[id] = value;
-        _nativeApi.SetUiText(id, value);
+        MainShell?.SetText(id, value);
+        if (!NativeUiBridge.HasWindowShellApi)
+        {
+            _nativeApi.SetUiText(id, value);
+        }
     }
 
     private static string Format(WorldVector3 vector) => string.Create(CultureInfo.InvariantCulture,

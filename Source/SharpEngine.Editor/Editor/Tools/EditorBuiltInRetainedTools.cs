@@ -4,6 +4,7 @@ using System.Reflection;
 using System.Text.Json.Nodes;
 using SharpEngine.Assets;
 using SharpEngine.Editor.Layout;
+using SharpEngine.Interop;
 using SharpEngine.Logging;
 using SharpEngine.UI;
 using SharpEngine.World;
@@ -18,8 +19,8 @@ internal sealed class EditorBuiltInRetainedTools : IDisposable
     internal const string HierarchyElementId = "builtinPaneCanvas-hierarchy";
     internal const string InspectorSlotId = "builtin.pane.inspector";
     internal const string InspectorElementId = "builtinPaneCanvas-inspector";
-    private const string ConsoleElementId = "builtinPaneCanvas-console";
-    private const string LogsElementId = "builtinPaneCanvas-logs";
+    internal const string ConsoleElementId = "builtinPaneCanvas-console";
+    internal const string LogsElementId = "builtinPaneCanvas-logs";
 
     internal static string ContentSlotId(string PaneId) { return "builtin.pane." + PaneId; }
     internal static string ContentElementId(string PaneId) { return "builtinPaneCanvas-" + PaneId; }
@@ -145,6 +146,22 @@ internal sealed class EditorBuiltInRetainedTools : IDisposable
         }
     }
 
+    internal UiHost? ConsoleUiHost
+    {
+        get
+        {
+            return ConsoleHost;
+        }
+    }
+
+    internal UiHost? LogsUiHost
+    {
+        get
+        {
+            return LogsHost;
+        }
+    }
+
     internal UiHost? HierarchyUiHost
     {
         get
@@ -202,6 +219,7 @@ internal sealed class EditorBuiltInRetainedTools : IDisposable
 
         var ConsoleDoc = LoadBuiltInDocument(Runtime.EngineRootPath, "CommandConsole.sui");
         ConsoleHost = new UiHost("main", ConsoleSlotId);
+        ConsoleHost.EmbeddedOnly = NativeUiBridge.HasWindowShellApi;
         ConsoleHost.TexturePathResolver = UriOrPath => UiEditorHostBridge.ResolveTexturePath(Assets, UriOrPath);
         ConsoleScreen = Instantiator.Instantiate(ConsoleDoc);
         ConsoleController = ConsoleScreen.GetController<EditorCommandConsoleController>();
@@ -214,6 +232,7 @@ internal sealed class EditorBuiltInRetainedTools : IDisposable
 
         var LogsDoc = LoadBuiltInDocument(Runtime.EngineRootPath, "OutputLog.sui");
         LogsHost = new UiHost("main", LogsSlotId);
+        LogsHost.EmbeddedOnly = NativeUiBridge.HasWindowShellApi;
         LogsHost.TexturePathResolver = UriOrPath => UiEditorHostBridge.ResolveTexturePath(Assets, UriOrPath);
         LogsScreen = Instantiator.Instantiate(LogsDoc);
         LogsController = LogsScreen.GetController<EditorOutputLogController>();
@@ -226,6 +245,7 @@ internal sealed class EditorBuiltInRetainedTools : IDisposable
 
         var HierarchyDoc = LoadBuiltInDocument(Runtime.EngineRootPath, "SceneHierarchy.sui");
         HierarchyHost = new UiHost("main", HierarchySlotId);
+        HierarchyHost.EmbeddedOnly = NativeUiBridge.HasWindowShellApi;
         HierarchyHost.TexturePathResolver = UriOrPath => UiEditorHostBridge.ResolveTexturePath(Assets, UriOrPath);
         HierarchyScreen = Instantiator.Instantiate(HierarchyDoc);
         HierarchyController = HierarchyScreen.GetController<EditorSceneHierarchyController>();
@@ -238,6 +258,7 @@ internal sealed class EditorBuiltInRetainedTools : IDisposable
 
         var InspectorDoc = LoadBuiltInDocument(Runtime.EngineRootPath, "Inspector.sui");
         InspectorHost = new UiHost("main", InspectorSlotId);
+        InspectorHost.EmbeddedOnly = NativeUiBridge.HasWindowShellApi;
         InspectorHost.TexturePathResolver = UriOrPath => UiEditorHostBridge.ResolveTexturePath(Assets, UriOrPath);
         InspectorScreen = Instantiator.Instantiate(InspectorDoc);
         InspectorController = InspectorScreen.GetController<EditorInspectorController>();
@@ -254,6 +275,7 @@ internal sealed class EditorBuiltInRetainedTools : IDisposable
             var SlotId = ContentSlotId(PaneId);
             var ElementId = ContentElementId(PaneId);
             var Host = new UiHost("main", SlotId);
+            Host.EmbeddedOnly = NativeUiBridge.HasWindowShellApi;
             Host.TexturePathResolver = UriOrPath => UiEditorHostBridge.ResolveTexturePath(Assets, UriOrPath);
             var Screen = Instantiator.Instantiate(ContentDoc);
             var Controller = Screen.GetController<EditorContentManagerController>();
@@ -775,6 +797,14 @@ public sealed partial class EditorRuntime
 
     internal bool TryGetNativeElementRect(string HostId, string ElementId, out UiRect Bounds)
     {
+        if (MainShell is not null && MainShell.TryGetElementRect(HostId, ElementId, out Bounds))
+        {
+            return true;
+        }
+        if (TryGetShellHostElementRect(HostId, ElementId, out Bounds))
+        {
+            return true;
+        }
         return _nativeApi.TryGetHostUiElementRect(HostId, ElementId, out Bounds);
     }
 
@@ -992,6 +1022,7 @@ public sealed partial class EditorRuntime
             RefreshExtensionUi();
         }
         BuiltInRetainedTools.SyncDockSurfaces();
+        MainShell?.FlushAfterInput();
     }
 
     internal (bool Found, UiRect Bounds) ResolveNativeCanvasSlotBounds(string HostId, string SlotId)
@@ -999,6 +1030,15 @@ public sealed partial class EditorRuntime
         if (string.IsNullOrWhiteSpace(HostId) || string.IsNullOrWhiteSpace(SlotId))
         {
             return (false, default);
+        }
+        if (SlotId.StartsWith("shell.", StringComparison.Ordinal))
+        {
+            return (false, default);
+        }
+        UiRect EmbeddedBounds;
+        if (MainShell is not null && MainShell.TryGetEmbeddedSlotBounds(HostId, SlotId, out EmbeddedBounds))
+        {
+            return (true, EmbeddedBounds);
         }
         string? ElementId = null;
         const string BuiltInPrefix = "builtin.pane.";
@@ -1016,7 +1056,7 @@ public sealed partial class EditorRuntime
             return (false, default);
         }
         UiRect Bounds;
-        if (_nativeApi.TryGetHostUiElementRect(HostId, ElementId, out Bounds) &&
+        if (TryGetNativeElementRect(HostId, ElementId, out Bounds) &&
             Bounds.Width > 1.0f &&
             Bounds.Height > 1.0f)
         {

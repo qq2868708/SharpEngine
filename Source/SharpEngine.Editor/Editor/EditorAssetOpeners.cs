@@ -3,6 +3,7 @@ using System.Text.Json.Nodes;
 using SharpEngine.Assets;
 using SharpEngine.Components;
 using SharpEngine.Editor.Layout;
+using SharpEngine.Interop;
 using SharpEngine.Logging;
 using SharpEngine.Modules;
 using SharpEngine.UI;
@@ -85,6 +86,7 @@ public sealed class EditorAssetOpenContext : SharpEngine.UI.IViewport3DHost
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(SlotId);
         var CanvasHost = new UiHost(EditorRootId, SlotId);
+        CanvasHost.EmbeddedOnly = NativeUiBridge.HasWindowShellApi;
         CanvasHost.TexturePathResolver = UriOrPath =>
             UiEditorHostBridge.ResolveTexturePath(Runtime.Assets, UriOrPath);
         Runtime.NativeCanvases.Register(SlotId, CanvasHost);
@@ -125,6 +127,10 @@ public sealed class EditorAssetOpenContext : SharpEngine.UI.IViewport3DHost
 
     internal bool TryGetElementHostAndRect(string ElementId, out string? HostId, out SharpEngine.UI.UiRect Bounds)
     {
+        if (NativeUiBridge.HasWindowShellApi)
+        {
+            return Runtime.AssetOpeners.TryGetRetainedElementHostAndRect(EditorRootId, ElementId, out HostId, out Bounds);
+        }
         var Found = Runtime.TryGetAssetEditorElementRect(EditorRootId, ElementId, out Bounds);
         if (Found)
         {
@@ -226,6 +232,60 @@ public sealed class EditorAssetOpenerRegistry
     internal EditorAssetOpenerRegistry(EditorRuntime Runtime)
     {
         this.Runtime = Runtime;
+    }
+
+    internal bool TryGetShellHost(string HostId, out UiHost? Host)
+    {
+        EnsureOwnerThread();
+        if (!string.IsNullOrWhiteSpace(HostId))
+        {
+            foreach (var Editor in Editors.Values)
+            {
+                if (Editor.TryGetShellHost(HostId, out Host) && Host is not null)
+                {
+                    return true;
+                }
+            }
+        }
+        Host = null;
+        return false;
+    }
+
+    internal bool TryGetRetainedElementHostAndRect(
+        string RootId,
+        string ElementId,
+        out string? HostId,
+        out UiRect Bounds)
+    {
+        foreach (var Editor in Editors.Values)
+        {
+            if (string.Equals(Editor.RootId, RootId, StringComparison.Ordinal))
+            {
+                return Editor.TryGetRetainedElementHostAndRect(ElementId, out HostId, out Bounds);
+            }
+        }
+        HostId = null;
+        Bounds = default;
+        return false;
+    }
+
+    internal bool TryGetRetainedElementRectInHost(
+        string HostId,
+        string ElementId,
+        out UiRect Bounds)
+    {
+        if (!string.IsNullOrWhiteSpace(HostId))
+        {
+            foreach (var Editor in Editors.Values)
+            {
+                if (Editor.TryGetRetainedElementRectInHost(HostId, ElementId, out Bounds))
+                {
+                    return true;
+                }
+            }
+        }
+        Bounds = default;
+        return false;
     }
 
     internal bool TryGetFloatingElementRect(string RootId, string ElementId, out SharpEngine.UI.UiRect Bounds)

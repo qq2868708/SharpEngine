@@ -141,11 +141,7 @@ internal sealed class EditorNativeCanvasRegistry
                 ExternalDragTargetSlotId = null;
             }
             Removed.Host.Root = null;
-            unsafe
-            {
-                NativeUiBridge.SubmitCanvas(Removed.Host.HostId, SlotId, null);
-            }
-            NativeUiBridge.PublishSnapshot(Removed.Host.HostId, SlotId, "[]");
+            Removed.Host.ClearNativeSubmission();
         }
     }
 
@@ -162,11 +158,7 @@ internal sealed class EditorNativeCanvasRegistry
         {
             var Item = Snapshot[Index];
             Item.Host.Root = null;
-            unsafe
-            {
-                NativeUiBridge.SubmitCanvas(Item.Host.HostId, Item.SlotId, null);
-            }
-            NativeUiBridge.PublishSnapshot(Item.Host.HostId, Item.SlotId, "[]");
+            Item.Host.ClearNativeSubmission();
         }
     }
 

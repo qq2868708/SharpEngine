@@ -22,127 +22,13 @@
 
 namespace
 {
-    RmlUiShell* GUi{};
+    [[maybe_unused]] RmlUiShell* GUi{};
     NativeWindowShell* GNativeShell{};
-    std::string GHybridLastSnapshot;
     ManagedHost* GManaged{};
     StartupSplash* GSplash{};
     AudioOutput* GAudio{};
     SharpEngine::Windows::XInputGamepad GGamepad;
 
-    bool IsStandaloneRetainedHost(std::string_view HostId)
-    {
-        return HostId == "settings.engine" ||
-            HostId == "settings.project" ||
-            HostId == "source.create" ||
-            HostId == "content.create" ||
-            HostId == "settings.mcp" ||
-            HostId == "settings.plugins";
-    }
-
-    size_t FindMatchingJsonBracket(std::string_view Json, size_t OpenPos)
-    {
-        if (OpenPos >= Json.size() || Json[OpenPos] != '[')
-        {
-            return std::string_view::npos;
-        }
-        int Depth = 0;
-        bool InString = false;
-        bool Escaped = false;
-        for (size_t Index = OpenPos; Index < Json.size(); ++Index)
-        {
-            const char Ch = Json[Index];
-            if (InString)
-            {
-                if (Escaped)
-                {
-                    Escaped = false;
-                }
-                else if (Ch == '\\')
-                {
-                    Escaped = true;
-                }
-                else if (Ch == '"')
-                {
-                    InString = false;
-                }
-                continue;
-            }
-            if (Ch == '"')
-            {
-                InString = true;
-            }
-            else if (Ch == '[')
-            {
-                ++Depth;
-            }
-            else if (Ch == ']')
-            {
-                --Depth;
-                if (Depth == 0)
-                {
-                    return Index;
-                }
-            }
-        }
-        return std::string_view::npos;
-    }
-
-    std::string MergeHybridUiSnapshot(
-        const std::string& RmlJson,
-        const std::string& ExtraHostsJson,
-        uint64_t CombinedStateRevision)
-    {
-        std::string Merged = RmlJson;
-        const std::string RevPrefix = "\"stateRevision\":";
-        const size_t RevPos = Merged.find(RevPrefix);
-        if (RevPos != std::string::npos)
-        {
-            const size_t ValueStart = RevPos + RevPrefix.size();
-            size_t ValueEnd = ValueStart;
-            while (ValueEnd < Merged.size() &&
-                   Merged[ValueEnd] >= '0' && Merged[ValueEnd] <= '9')
-            {
-                ++ValueEnd;
-            }
-            if (ValueEnd > ValueStart)
-            {
-                Merged.replace(ValueStart, ValueEnd - ValueStart, std::to_string(CombinedStateRevision));
-            }
-        }
-
-        if (!ExtraHostsJson.empty())
-        {
-            const std::string HostsPrefix = "\"hosts\":[";
-            const size_t HostsPos = Merged.find(HostsPrefix);
-            if (HostsPos != std::string::npos)
-            {
-                const size_t ArrayOpen = HostsPos + HostsPrefix.size() - 1;
-                const size_t ArrayClose = FindMatchingJsonBracket(Merged, ArrayOpen);
-                if (ArrayClose != std::string_view::npos)
-                {
-                    bool HasExistingHosts = false;
-                    for (size_t Index = ArrayOpen + 1; Index < ArrayClose; ++Index)
-                    {
-                        const char Ch = Merged[Index];
-                        if (Ch != ' ' && Ch != '\t' && Ch != '\r' && Ch != '\n')
-                        {
-                            HasExistingHosts = true;
-                            break;
-                        }
-                    }
-                    std::string Insertion;
-                    if (HasExistingHosts)
-                    {
-                        Insertion.push_back(',');
-                    }
-                    Insertion.append(ExtraHostsJson);
-                    Merged.insert(ArrayClose, Insertion);
-                }
-            }
-        }
-        return Merged;
-    }
     uint8_t __cdecl GetGamepadState(uint32_t UserIndex, NativeGamepadState* OutState)
     {
         if (OutState == nullptr)
@@ -157,34 +43,18 @@ namespace
     }
     uint8_t __cdecl SetCursorMode(uint32_t Mode)
     {
-        if (GUi)
-        {
-            return GUi->SetCursorMode(Mode) ? 1 : 0;
-        }
         return GNativeShell && GNativeShell->SetCursorMode(Mode) ? 1 : 0;
     }
     uint32_t __cdecl GetCursorMode()
     {
-        if (GUi)
-        {
-            return GUi->GetCursorMode();
-        }
         return GNativeShell ? GNativeShell->GetCursorMode() : 0u;
     }
     uint8_t __cdecl SetWindowMode(uint32_t Mode)
     {
-        if (GUi)
-        {
-            return GUi->SetWindowMode(Mode) ? 1 : 0;
-        }
         return GNativeShell && GNativeShell->SetWindowMode(Mode) ? 1 : 0;
     }
     uint32_t __cdecl GetWindowMode()
     {
-        if (GUi)
-        {
-            return GUi->GetWindowMode();
-        }
         return GNativeShell ? GNativeShell->GetWindowMode() : 0u;
     }
     uint8_t __cdecl AudioGetStatus(uint32_t* OutSampleRate, uint32_t* OutQueuedFrames)
@@ -302,351 +172,215 @@ namespace
         dialog->Release();
         return succeeded;
     }
-    void __cdecl SetUiText(const char* id, const char* text) { if (GUi) GUi->SetText(id,text); }
-    void __cdecl SetUiMarkup(const char* id, const char* markup) { if (GUi) GUi->SetMarkup(id,markup); }
-    void __cdecl SetUiProperty(const char* id, const char* name, const char* value) { if (GUi) GUi->SetProperty(id,name,value); }
-    void* __cdecl CreateDockWindow(const char* hostId, const char* title)
+    void __cdecl SetUiText(const char*, const char*)
     {
-        GHybridLastSnapshot.clear();
-        if (!hostId || !title)
+    }
+    void __cdecl SetUiMarkup(const char*, const char*)
+    {
+    }
+    void __cdecl SetUiProperty(const char*, const char*, const char*)
+    {
+    }
+    void* __cdecl CreateDockWindow(const char* HostId, const char* Title)
+    {
+        if (!HostId || !Title || !GNativeShell)
         {
             return nullptr;
         }
-        if (GNativeShell && (GUi == nullptr || IsStandaloneRetainedHost(hostId)))
-        {
-            return GNativeShell->CreateWindowHost("main", hostId, title, false);
-        }
-        return GUi ? GUi->CreateDockWindow(hostId, title) : nullptr;
+        return GNativeShell->CreateWindowHost("main", HostId, Title, false);
     }
-    uint8_t __cdecl DestroyDockWindow(const char* hostId)
+    uint8_t __cdecl DestroyDockWindow(const char* HostId)
     {
-        GHybridLastSnapshot.clear();
-        if (!hostId)
+        if (!HostId || !GNativeShell)
         {
             return 0;
         }
-        if (GNativeShell && GNativeShell->HasHost(hostId))
-        {
-            return GNativeShell->DestroyWindowHost(hostId) ? 1 : 0;
-        }
-        return GUi && GUi->DestroyDockWindow(hostId) ? 1 : 0;
+        return GNativeShell->DestroyWindowHost(HostId) ? 1 : 0;
     }
-    void* __cdecl CreateEditorWindow(const char* hostId, const char* title)
+    void* __cdecl CreateEditorWindow(const char* HostId, const char* Title)
     {
-        GHybridLastSnapshot.clear();
-        if (!hostId || !title)
+        if (!HostId || !Title || !GNativeShell)
         {
             return nullptr;
         }
-        if (GUi)
-        {
-            return GUi->CreateEditorWindow(hostId, title);
-        }
-        return GNativeShell ? GNativeShell->CreateWindowHost(hostId, hostId, title, true) : nullptr;
+        return GNativeShell->CreateWindowHost(HostId, HostId, Title, true);
     }
-    void* __cdecl CreateOwnedDockWindow(const char* rootId, const char* hostId,
-                                        const char* title)
+    void* __cdecl CreateOwnedDockWindow(const char* RootId, const char* HostId,
+                                        const char* Title)
     {
-        GHybridLastSnapshot.clear();
-        if (!rootId || !hostId || !title)
+        if (!RootId || !HostId || !Title || !GNativeShell)
         {
             return nullptr;
         }
-        if (GUi)
-        {
-            return GUi->CreateOwnedDockWindow(rootId, hostId, title);
-        }
-        return GNativeShell ? GNativeShell->CreateWindowHost(rootId, hostId, title, false) : nullptr;
+        return GNativeShell->CreateWindowHost(RootId, HostId, Title, false);
     }
-    uint8_t __cdecl DestroyEditorWindow(const char* rootId)
+    uint8_t __cdecl DestroyEditorWindow(const char* RootId)
     {
-        GHybridLastSnapshot.clear();
-        if (!rootId)
+        if (!RootId || !GNativeShell)
         {
             return 0;
         }
-        if (GNativeShell && GNativeShell->HasHost(rootId))
-        {
-            return GNativeShell->DestroyEditorWindow(rootId) ? 1 : 0;
-        }
-        return GUi && GUi->DestroyEditorWindow(rootId) ? 1 : 0;
+        return GNativeShell->DestroyEditorWindow(RootId) ? 1 : 0;
     }
-    uint8_t __cdecl SetHostMarkup(const char* hostId, const char* id,
-                                  const char* markup)
+    uint8_t __cdecl SetHostMarkup(const char* HostId, const char* Id,
+                                  const char* Markup)
     {
-        return GUi && hostId && id && markup &&
-            GUi->SetHostMarkup(hostId,id,markup) ? 1 : 0;
+        return (HostId && Id && Markup) ? 1 : 0;
     }
-    uint8_t __cdecl SetHostUiProperty(const char* hostId, const char* id,
-                                      const char* name, const char* value)
+    uint8_t __cdecl SetHostUiProperty(const char* HostId, const char* Id,
+                                      const char* Name, const char* Value)
     {
-        return GUi && hostId && id && name && value &&
-            GUi->SetHostUiProperty(hostId,id,name,value) ? 1 : 0;
+        return (HostId && Id && Name && Value) ? 1 : 0;
     }
-    uint8_t __cdecl GetViewportRect(float* x,float* y,float* w,float* h)
+    uint8_t __cdecl GetViewportRect(float* X, float* Y, float* W, float* H)
     {
-        if (!x || !y || !w || !h)
+        if (!X || !Y || !W || !H || !GNativeShell)
         {
             return 0;
         }
-        if (GUi)
-        {
-            UiViewportRect r{};
-            if (!GUi->GetViewport(r))
-            {
-                return 0;
-            }
-            *x = r.X;
-            *y = r.Y;
-            *w = r.Width;
-            *h = r.Height;
-            return 1;
-        }
-        if (GNativeShell)
-        {
-            NativeUiRectF Rect{};
-            if (!GNativeShell->GetHostElementRect("main", "scene", Rect))
-            {
-                return 0;
-            }
-            *x = Rect.X;
-            *y = Rect.Y;
-            *w = Rect.Width;
-            *h = Rect.Height;
-            return 1;
-        }
-        return 0;
-    }
-    uint8_t __cdecl SetHostUiDocument(const char* HostId, const char* AnchorId,
-        const char* Rml, const char* SourcePath, float Width, float Height)
-    {
-        return GUi && HostId && AnchorId && Rml && SourcePath &&
-            GUi->SetHostUiDocument(HostId, AnchorId, Rml, SourcePath, Width, Height) ? 1 : 0;
-    }
-    uint8_t __cdecl GetUiElementRect(const char* id, float* x, float* y,
-                                     float* w, float* h)
-    {
-        if (!id || !x || !y || !w || !h)
+        NativeUiRectF Rect{};
+        if (!GNativeShell->GetHostElementRect("main", "scene", Rect))
         {
             return 0;
         }
-        if (GUi)
-        {
-            UiViewportRect r{};
-            if (!GUi->GetUiElementRect(id, r))
-            {
-                return 0;
-            }
-            *x = r.X;
-            *y = r.Y;
-            *w = r.Width;
-            *h = r.Height;
-            return 1;
-        }
-        if (GNativeShell)
-        {
-            NativeUiRectF Rect{};
-            if (!GNativeShell->GetHostElementRect("main", id, Rect))
-            {
-                return 0;
-            }
-            *x = Rect.X;
-            *y = Rect.Y;
-            *w = Rect.Width;
-            *h = Rect.Height;
-            return 1;
-        }
-        return 0;
-    }
-    uint32_t __cdecl GetHostUiElementLayout(const char* HostId, const char* Id, char* Result, uint32_t Capacity)
-    {
-        if (!GUi || !HostId || !Id)
-        {
-            return 0;
-        }
-        const auto Text = GUi->GetHostUiElementLayout(HostId, Id);
-        const auto Required = static_cast<uint32_t>(Text.size() + 1);
-        if (Result && Capacity >= Required)
-        {
-            memcpy(Result, Text.c_str(), Required);
-        }
-        return Required;
-    }
-    uint8_t __cdecl GetHostUiElementRect(const char* hostId, const char* id,
-                                         float* x, float* y, float* w, float* h)
-    {
-        if (!hostId || !id || !x || !y || !w || !h)
-        {
-            return 0;
-        }
-        if (GNativeShell && GNativeShell->HasHost(hostId))
-        {
-            NativeUiRectF Rect{};
-            if (!GNativeShell->GetHostElementRect(hostId, id, Rect))
-            {
-                return 0;
-            }
-            *x = Rect.X;
-            *y = Rect.Y;
-            *w = Rect.Width;
-            *h = Rect.Height;
-            return 1;
-        }
-        UiViewportRect r{};
-        if (!GUi || !GUi->GetHostUiElementRect(hostId, id, r))
-        {
-            return 0;
-        }
-        *x = r.X;
-        *y = r.Y;
-        *w = r.Width;
-        *h = r.Height;
+        *X = Rect.X;
+        *Y = Rect.Y;
+        *W = Rect.Width;
+        *H = Rect.Height;
         return 1;
     }
-    void __cdecl SubmitViewportFrame(const float* triangles,uint32_t triangleVertices,const float* lines,uint32_t lineVertices)
+    uint8_t __cdecl SetHostUiDocument(const char* HostId, const char* AnchorId,
+        const char* Rml, const char* SourcePath, float, float)
     {
-        if (GUi)
+        return (HostId && AnchorId && Rml && SourcePath) ? 1 : 0;
+    }
+    uint8_t __cdecl GetUiElementRect(const char* Id, float* X, float* Y,
+                                     float* W, float* H)
+    {
+        if (!Id || !X || !Y || !W || !H || !GNativeShell)
         {
-            UiViewportRect r{};
-            if (!GUi->GetViewport(r))
-            {
-                return;
-            }
-            GUi->SubmitScene(r, reinterpret_cast<const UiSceneVertex*>(triangles),
-                static_cast<int>(triangleVertices), reinterpret_cast<const UiSceneVertex*>(lines),
-                static_cast<int>(lineVertices));
-            return;
+            return 0;
         }
+        NativeUiRectF Rect{};
+        if (!GNativeShell->GetHostElementRect("main", Id, Rect))
+        {
+            return 0;
+        }
+        *X = Rect.X;
+        *Y = Rect.Y;
+        *W = Rect.Width;
+        *H = Rect.Height;
+        return 1;
+    }
+    uint32_t __cdecl GetHostUiElementLayout(const char*, const char*, char*, uint32_t)
+    {
+        return 0;
+    }
+    uint8_t __cdecl GetHostUiElementRect(const char* HostId, const char* Id,
+                                         float* X, float* Y, float* W, float* H)
+    {
+        if (!HostId || !Id || !X || !Y || !W || !H || !GNativeShell)
+        {
+            return 0;
+        }
+        NativeUiRectF Rect{};
+        if (!GNativeShell->GetHostElementRect(HostId, Id, Rect))
+        {
+            return 0;
+        }
+        *X = Rect.X;
+        *Y = Rect.Y;
+        *W = Rect.Width;
+        *H = Rect.Height;
+        return 1;
+    }
+    void __cdecl SubmitViewportFrame(const float* Triangles, uint32_t TriangleVertices,
+                                     const float* Lines, uint32_t LineVertices)
+    {
         if (GNativeShell)
         {
             GNativeShell->SubmitScene(
-                reinterpret_cast<const UiSceneVertex*>(triangles),
-                static_cast<int>(triangleVertices),
-                reinterpret_cast<const UiSceneVertex*>(lines),
-                static_cast<int>(lineVertices));
+                reinterpret_cast<const UiSceneVertex*>(Triangles),
+                static_cast<int>(TriangleVertices),
+                reinterpret_cast<const UiSceneVertex*>(Lines),
+                static_cast<int>(LineVertices));
         }
     }
-    void __cdecl SubmitTimelinePreviewFrame(const float* triangles,
-                                            uint32_t triangleVertices,
-                                            const float* lines,
-                                            uint32_t lineVertices)
+    void __cdecl SubmitTimelinePreviewFrame(const float* Triangles,
+                                            uint32_t TriangleVertices,
+                                            const float* Lines,
+                                            uint32_t LineVertices)
     {
-        if (GUi)
-        {
-            GUi->SubmitTimelineScene(reinterpret_cast<const UiSceneVertex*>(triangles),
-                static_cast<int>(triangleVertices),
-                reinterpret_cast<const UiSceneVertex*>(lines),
-                static_cast<int>(lineVertices));
-            return;
-        }
         if (GNativeShell)
         {
             GNativeShell->SubmitTimelineScene(
-                reinterpret_cast<const UiSceneVertex*>(triangles),
-                static_cast<int>(triangleVertices),
-                reinterpret_cast<const UiSceneVertex*>(lines),
-                static_cast<int>(lineVertices));
+                reinterpret_cast<const UiSceneVertex*>(Triangles),
+                static_cast<int>(TriangleVertices),
+                reinterpret_cast<const UiSceneVertex*>(Lines),
+                static_cast<int>(LineVertices));
         }
     }
-    void __cdecl SubmitHostViewportFrame(const char* hostId, const char* kind,
-                                         const float* triangles,
-                                         uint32_t triangleVertices,
-                                         const float* lines,
-                                         uint32_t lineVertices)
+    void __cdecl SubmitHostViewportFrame(const char* HostId, const char* Kind,
+                                         const float* Triangles,
+                                         uint32_t TriangleVertices,
+                                         const float* Lines,
+                                         uint32_t LineVertices)
     {
-        if (!hostId || !kind)
+        if (!HostId || !Kind || !GNativeShell)
         {
             return;
         }
-        if (GNativeShell && GNativeShell->HasHost(hostId))
-        {
-            GNativeShell->SubmitHostScene(hostId, kind,
-                reinterpret_cast<const UiSceneVertex*>(triangles),
-                static_cast<int>(triangleVertices),
-                reinterpret_cast<const UiSceneVertex*>(lines),
-                static_cast<int>(lineVertices));
-            return;
-        }
-        if (GUi)
-        {
-            GUi->SubmitHostScene(hostId, kind,
-                reinterpret_cast<const UiSceneVertex*>(triangles),
-                static_cast<int>(triangleVertices),
-                reinterpret_cast<const UiSceneVertex*>(lines),
-                static_cast<int>(lineVertices));
-        }
+        GNativeShell->SubmitHostScene(
+            HostId,
+            Kind,
+            reinterpret_cast<const UiSceneVertex*>(Triangles),
+            static_cast<int>(TriangleVertices),
+            reinterpret_cast<const UiSceneVertex*>(Lines),
+            static_cast<int>(LineVertices));
     }
-    uint8_t __cdecl EnsureGpuMesh(const GpuMeshUpload* upload)
+    uint8_t __cdecl EnsureGpuMesh(const GpuMeshUpload* Upload)
     {
-        if (GUi)
-        {
-            return GUi->EnsureGpuMesh(upload) ? 1 : 0;
-        }
-        return GNativeShell && GNativeShell->EnsureGpuMesh(upload) ? 1 : 0;
+        return GNativeShell && GNativeShell->EnsureGpuMesh(Upload) ? 1 : 0;
     }
-    uint8_t __cdecl EnsureGpuTexture(const GpuTextureUpload* upload)
+    uint8_t __cdecl EnsureGpuTexture(const GpuTextureUpload* Upload)
     {
-        if (GUi)
-        {
-            return GUi->EnsureGpuTexture(upload) ? 1 : 0;
-        }
-        return GNativeShell && GNativeShell->EnsureGpuTexture(upload) ? 1 : 0;
+        return GNativeShell && GNativeShell->EnsureGpuTexture(Upload) ? 1 : 0;
     }
-    uint8_t __cdecl SubmitGpuScene(const GpuSceneFrame* frame)
+    uint8_t __cdecl SubmitGpuScene(const GpuSceneFrame* Frame)
     {
-        if (GUi)
-        {
-            return GUi->SubmitGpuScene(frame) ? 1 : 0;
-        }
-        return GNativeShell && GNativeShell->SubmitGpuScene(frame) ? 1 : 0;
+        return GNativeShell && GNativeShell->SubmitGpuScene(Frame) ? 1 : 0;
     }
-    uint8_t __cdecl SupportsHostGpuScene(const char* hostId)
+    uint8_t __cdecl SupportsHostGpuScene(const char* HostId)
     {
-        if (!hostId)
+        if (!HostId || !GNativeShell)
         {
             return 0;
         }
-        if (GNativeShell && GNativeShell->HasHost(hostId))
-        {
-            return GNativeShell->SupportsHostGpuScene(hostId) ? 1 : 0;
-        }
-        return GUi && GUi->SupportsHostGpuScene(hostId) ? 1 : 0;
+        return GNativeShell->SupportsHostGpuScene(HostId) ? 1 : 0;
     }
-    uint8_t __cdecl EnsureHostGpuMesh(const char* hostId, const GpuMeshUpload* upload)
+    uint8_t __cdecl EnsureHostGpuMesh(const char* HostId, const GpuMeshUpload* Upload)
     {
-        if (!hostId)
+        if (!HostId || !GNativeShell)
         {
             return 0;
         }
-        if (GNativeShell && GNativeShell->HasHost(hostId))
-        {
-            return GNativeShell->EnsureHostGpuMesh(hostId, upload) ? 1 : 0;
-        }
-        return GUi && GUi->EnsureHostGpuMesh(hostId, upload) ? 1 : 0;
+        return GNativeShell->EnsureHostGpuMesh(HostId, Upload) ? 1 : 0;
     }
-    uint8_t __cdecl EnsureHostGpuTexture(const char* hostId, const GpuTextureUpload* upload)
+    uint8_t __cdecl EnsureHostGpuTexture(const char* HostId, const GpuTextureUpload* Upload)
     {
-        if (!hostId)
+        if (!HostId || !GNativeShell)
         {
             return 0;
         }
-        if (GNativeShell && GNativeShell->HasHost(hostId))
-        {
-            return GNativeShell->EnsureHostGpuTexture(hostId, upload) ? 1 : 0;
-        }
-        return GUi && GUi->EnsureHostGpuTexture(hostId, upload) ? 1 : 0;
+        return GNativeShell->EnsureHostGpuTexture(HostId, Upload) ? 1 : 0;
     }
-    uint8_t __cdecl SubmitHostGpuScene(const char* hostId, const char* kind, const GpuSceneFrame* frame)
+    uint8_t __cdecl SubmitHostGpuScene(const char* HostId, const char* Kind, const GpuSceneFrame* Frame)
     {
-        if (!hostId || !kind)
+        if (!HostId || !Kind || !GNativeShell)
         {
             return 0;
         }
-        if (GNativeShell && GNativeShell->HasHost(hostId))
-        {
-            return GNativeShell->SubmitHostGpuScene(hostId, kind, frame) ? 1 : 0;
-        }
-        return GUi && GUi->SubmitHostGpuScene(hostId, kind, frame) ? 1 : 0;
+        return GNativeShell->SubmitHostGpuScene(HostId, Kind, Frame) ? 1 : 0;
     }
     uint8_t __cdecl QueryUiGlyphs(uint32_t fontRole, float pixelSize,
                                   const uint32_t* codepoints, uint32_t count,
@@ -676,158 +410,84 @@ namespace
         return NativeUiTextureRegistry::Shared().RegisterFromPathOrUri(
             uriOrPathUtf8, EngineRootPath, ProjectRootPath, outWidth, outHeight);
     }
-    uint8_t __cdecl SubmitUiCanvas(const char* hostIdUtf8, const char* slotIdUtf8,
-                                   const NativeUiCanvasBatch* batch)
+    uint8_t __cdecl SubmitUiCanvas(const char* HostIdUtf8, const char* SlotIdUtf8,
+                                   const NativeUiCanvasBatch* Batch)
     {
-        GHybridLastSnapshot.clear();
-        if (!hostIdUtf8 || !slotIdUtf8)
+        if (!HostIdUtf8 || !SlotIdUtf8 || !GNativeShell)
         {
             return 0;
         }
-        if (GNativeShell && GNativeShell->HasHost(hostIdUtf8))
-        {
-            return GNativeShell->SetHostUiCanvas(hostIdUtf8, slotIdUtf8, batch) ? 1 : 0;
-        }
-        return GUi && GUi->SetHostUiCanvas(hostIdUtf8, slotIdUtf8, batch) ? 1 : 0;
+        return GNativeShell->SetHostUiCanvas(HostIdUtf8, SlotIdUtf8, Batch) ? 1 : 0;
     }
-    void __cdecl PublishUiSnapshot(const char* hostIdUtf8, const char* slotIdUtf8,
-                                   const char* elementsJsonUtf8)
+    void __cdecl PublishUiSnapshot(const char* HostIdUtf8, const char* SlotIdUtf8,
+                                   const char* ElementsJsonUtf8)
     {
-        GHybridLastSnapshot.clear();
-        if (!hostIdUtf8 || !slotIdUtf8 || !elementsJsonUtf8)
+        if (!HostIdUtf8 || !SlotIdUtf8 || !ElementsJsonUtf8 || !GNativeShell)
         {
             return;
         }
-        if (GNativeShell && GNativeShell->HasHost(hostIdUtf8))
-        {
-            GNativeShell->PublishHostUiSnapshot(hostIdUtf8, slotIdUtf8, elementsJsonUtf8);
-            return;
-        }
-        if (GUi)
-        {
-            GUi->PublishHostUiSnapshot(hostIdUtf8, slotIdUtf8, elementsJsonUtf8);
-        }
+        GNativeShell->PublishHostUiSnapshot(HostIdUtf8, SlotIdUtf8, ElementsJsonUtf8);
     }
     uint8_t __cdecl SetWindowCaptionRegions(
-        const char* hostIdUtf8,
-        const NativeUiRectF* captionRect,
-        const NativeUiRectF* exclusionRects,
-        uint32_t exclusionCount)
+        const char* HostIdUtf8,
+        const NativeUiRectF* CaptionRect,
+        const NativeUiRectF* ExclusionRects,
+        uint32_t ExclusionCount)
     {
-        if (!hostIdUtf8 || !GNativeShell || !GNativeShell->HasHost(hostIdUtf8))
+        if (!HostIdUtf8 || !GNativeShell)
         {
             return 0;
         }
         return GNativeShell->SetWindowCaptionRegions(
-            hostIdUtf8, captionRect, exclusionRects, exclusionCount) ? 1 : 0;
+            HostIdUtf8, CaptionRect, ExclusionRects, ExclusionCount) ? 1 : 0;
     }
-    uint8_t __cdecl InvokeWindowCommand(const char* hostIdUtf8, uint32_t command)
+    uint8_t __cdecl InvokeWindowCommand(const char* HostIdUtf8, uint32_t Command)
     {
-        if (!hostIdUtf8)
+        if (!HostIdUtf8 || !GNativeShell)
         {
             return 0;
         }
-        if (GNativeShell && GNativeShell->HasHost(hostIdUtf8))
-        {
-            return GNativeShell->InvokeWindowCommand(hostIdUtf8, command) ? 1 : 0;
-        }
-        if (GUi)
-        {
-            HWND Window = GUi->GetHostWindow(hostIdUtf8);
-            if (!Window)
-            {
-                return 0;
-            }
-            if (command == 0u)
-            {
-                ShowWindow(Window, SW_MINIMIZE);
-                return 1;
-            }
-            if (command == 1u)
-            {
-                ShowWindow(Window, IsZoomed(Window) ? SW_RESTORE : SW_MAXIMIZE);
-                return 1;
-            }
-            if (command == 2u)
-            {
-                PostMessageW(Window, WM_CLOSE, 0, 0);
-                return 1;
-            }
-            if (command == 3u)
-            {
-                SetForegroundWindow(Window);
-                return 1;
-            }
-        }
-        return 0;
+        return GNativeShell->InvokeWindowCommand(HostIdUtf8, Command) ? 1 : 0;
     }
     uint8_t __cdecl GetWindowClientSize(
-        const char* hostIdUtf8,
-        float* outWidth,
-        float* outHeight,
-        uint8_t* outMaximized)
+        const char* HostIdUtf8,
+        float* OutWidth,
+        float* OutHeight,
+        uint8_t* OutMaximized)
     {
-        if (!hostIdUtf8 || !outWidth || !outHeight)
+        if (!HostIdUtf8 || !OutWidth || !OutHeight || !GNativeShell)
         {
             return 0;
         }
-        if (GNativeShell && GNativeShell->HasHost(hostIdUtf8))
-        {
-            return GNativeShell->GetWindowClientSize(
-                hostIdUtf8, *outWidth, *outHeight, outMaximized) ? 1 : 0;
-        }
-        if (GUi)
-        {
-            HWND Window = GUi->GetHostWindow(hostIdUtf8);
-            RECT Client{};
-            if (!Window || !GetClientRect(Window, &Client))
-            {
-                return 0;
-            }
-            *outWidth = static_cast<float>(Client.right > 0 ? Client.right : 0);
-            *outHeight = static_cast<float>(Client.bottom > 0 ? Client.bottom : 0);
-            if (outMaximized != nullptr)
-            {
-                *outMaximized = IsZoomed(Window) ? 1u : 0u;
-            }
-            return 1;
-        }
-        return 0;
+        return GNativeShell->GetWindowClientSize(
+            HostIdUtf8, *OutWidth, *OutHeight, OutMaximized) ? 1 : 0;
     }
     uint8_t __cdecl SetUiViewportSlots(
-        const char* hostIdUtf8,
-        const char* slotIdUtf8,
-        const char* slotKindsUtf8)
+        const char* HostIdUtf8,
+        const char* SlotIdUtf8,
+        const char* SlotKindsUtf8)
     {
-        if (!hostIdUtf8 || !slotIdUtf8)
+        if (!HostIdUtf8 || !SlotIdUtf8 || !GNativeShell)
         {
             return 0;
         }
-        if (GNativeShell && GNativeShell->HasHost(hostIdUtf8))
-        {
-            return GNativeShell->SetHostUiViewportSlots(hostIdUtf8, slotIdUtf8, slotKindsUtf8) ? 1 : 0;
-        }
-        return 0;
+        return GNativeShell->SetHostUiViewportSlots(HostIdUtf8, SlotIdUtf8, SlotKindsUtf8) ? 1 : 0;
     }
-    uint8_t __cdecl GetRenderStats(RenderStats* stats)
+    uint8_t __cdecl GetRenderStats(RenderStats* Stats)
     {
-        if (!stats)
+        if (!Stats || !GNativeShell)
         {
             return 0;
         }
-        if (GUi)
-        {
-            return GUi->GetRenderStats(*stats) ? 1 : 0;
-        }
-        return GNativeShell && GNativeShell->GetRenderStats(*stats) ? 1 : 0;
+        return GNativeShell->GetRenderStats(*Stats) ? 1 : 0;
     }
     uint8_t __cdecl SetGameplayInputCapture(uint8_t Enabled)
     {
-        return GUi && GUi->SetGameplayInputCapture(Enabled != 0) ? 1 : 0;
+        return GNativeShell && GNativeShell->SetGameplayInputCapture(Enabled != 0) ? 1 : 0;
     }
     uint8_t __cdecl GetGameplayInputCapture()
     {
-        return GUi && GUi->IsGameplayInputCaptured() ? 1 : 0;
+        return GNativeShell && GNativeShell->IsGameplayInputCaptured() ? 1 : 0;
     }
     void __cdecl ViewportInput(void* windowHandle, int32_t x, int32_t y,
                                uint32_t inputEvent, uint32_t buttons,
@@ -844,134 +504,61 @@ namespace
             memcpy(result,value.c_str(),required);
         return required;
     }
-    uint32_t __cdecl GetUiSnapshot(uint64_t layoutRevision,
-                                    uint64_t documentRevision,
-                                    char* result, uint32_t capacity)
+    uint32_t __cdecl GetUiSnapshot(uint64_t LayoutRevision,
+                                    uint64_t DocumentRevision,
+                                    char* Result, uint32_t Capacity)
     {
-        if (GUi == nullptr)
-        {
-            if (GNativeShell == nullptr)
-            {
-                return 0;
-            }
-            return CopyUtf8Result(
-                GNativeShell->DescribeUi(layoutRevision, documentRevision, result == nullptr),
-                result,
-                capacity);
-        }
         if (GNativeShell == nullptr)
         {
-            return CopyUtf8Result(
-                GUi->DescribeUi(layoutRevision, documentRevision, result == nullptr),
-                result,
-                capacity);
+            return 0;
         }
-        if (result != nullptr && !GHybridLastSnapshot.empty())
-        {
-            return CopyUtf8Result(GHybridLastSnapshot, result, capacity);
-        }
-        const std::string RmlJson = GUi->DescribeUi(layoutRevision, documentRevision, true);
-        const uint64_t SharedFrameId = GUi->CurrentFrameId();
-        GNativeShell->RenderAndPinForFrame(SharedFrameId);
-        const std::string ExtraHosts = GNativeShell->BuildHostsJson();
-        const uint64_t CombinedRevision =
-            GUi->CurrentStateRevision() + GNativeShell->CurrentStateRevision();
-        GHybridLastSnapshot = MergeHybridUiSnapshot(RmlJson, ExtraHosts, CombinedRevision);
-        return CopyUtf8Result(GHybridLastSnapshot, result, capacity);
+        return CopyUtf8Result(
+            GNativeShell->DescribeUi(LayoutRevision, DocumentRevision, Result == nullptr),
+            Result,
+            Capacity);
     }
-    uint32_t __cdecl UiPointer(const char* hostId, uint32_t event,
-                               int32_t x, int32_t y, uint32_t button,
-                               uint32_t buttons, uint32_t modifiers,
-                               uint32_t pointerId, uint64_t expectedFrameId,
-                               float wheelX, float wheelY,
-                               const char* expectedElementId,
-                               char* result, uint32_t capacity)
+    uint32_t __cdecl UiPointer(const char* HostId, uint32_t Event,
+                               int32_t X, int32_t Y, uint32_t Button,
+                               uint32_t Buttons, uint32_t Modifiers,
+                               uint32_t PointerId, uint64_t ExpectedFrameId,
+                               float WheelX, float WheelY,
+                               const char* ExpectedElementId,
+                               char* Result, uint32_t Capacity)
     {
-        GHybridLastSnapshot.clear();
-        if (!hostId)
+        if (!HostId || !GNativeShell)
         {
             return 0;
         }
-        const std::string_view Expected = expectedElementId ? expectedElementId : "";
-        if (GNativeShell && (GUi == nullptr || GNativeShell->HasHost(hostId)))
-        {
-            const std::string Json = GNativeShell->PointerInput(
-                hostId, event, x, y, button, buttons,
-                modifiers, pointerId, expectedFrameId, wheelX, wheelY, Expected);
-            if (GUi)
-            {
-                GUi->SyncMinimumFrameId(GNativeShell->CurrentFrameId());
-            }
-            return CopyUtf8Result(Json, result, capacity);
-        }
-        if (!GUi)
-        {
-            return 0;
-        }
-        const std::string Json = GUi->PointerInput(
-            hostId, event, x, y, button, buttons,
-            modifiers, pointerId, expectedFrameId, wheelX, wheelY, Expected);
-        if (GNativeShell)
-        {
-            GNativeShell->SyncMinimumFrameId(GUi->CurrentFrameId());
-        }
-        return CopyUtf8Result(Json, result, capacity);
+        const std::string_view Expected = ExpectedElementId ? ExpectedElementId : "";
+        const std::string Json = GNativeShell->PointerInput(
+            HostId, Event, X, Y, Button, Buttons,
+            Modifiers, PointerId, ExpectedFrameId, WheelX, WheelY, Expected);
+        return CopyUtf8Result(Json, Result, Capacity);
     }
-    uint32_t __cdecl UiKey(const char* hostId, uint32_t event, uint32_t key,
-                           uint32_t modifiers, const char* text,
-                           uint64_t expectedFrameId,
-                           char* result, uint32_t capacity)
+    uint32_t __cdecl UiKey(const char* HostId, uint32_t Event, uint32_t Key,
+                           uint32_t Modifiers, const char* Text,
+                           uint64_t ExpectedFrameId,
+                           char* Result, uint32_t Capacity)
     {
-        GHybridLastSnapshot.clear();
-        if (!hostId)
+        if (!HostId || !GNativeShell)
         {
             return 0;
         }
-        const std::string_view TextView = text ? text : "";
-        if (GNativeShell && (GUi == nullptr || GNativeShell->HasHost(hostId)))
-        {
-            const std::string Json = GNativeShell->KeyInput(
-                hostId, event, key, modifiers, TextView, expectedFrameId);
-            if (GUi)
-            {
-                GUi->SyncMinimumFrameId(GNativeShell->CurrentFrameId());
-            }
-            return CopyUtf8Result(Json, result, capacity);
-        }
-        if (!GUi)
-        {
-            return 0;
-        }
-        const std::string Json = GUi->KeyInput(
-            hostId, event, key, modifiers, TextView, expectedFrameId);
-        if (GNativeShell)
-        {
-            GNativeShell->SyncMinimumFrameId(GUi->CurrentFrameId());
-        }
-        return CopyUtf8Result(Json, result, capacity);
+        const std::string_view TextView = Text ? Text : "";
+        const std::string Json = GNativeShell->KeyInput(
+            HostId, Event, Key, Modifiers, TextView, ExpectedFrameId);
+        return CopyUtf8Result(Json, Result, Capacity);
     }
-    uint32_t __cdecl ReadUiFrame(uint64_t frameId, const char* hostId,
-                                 uint8_t* pixels, uint32_t capacity,
-                                 uint32_t* width, uint32_t* height)
+    uint32_t __cdecl ReadUiFrame(uint64_t FrameId, const char* HostId,
+                                 uint8_t* Pixels, uint32_t Capacity,
+                                 uint32_t* Width, uint32_t* Height)
     {
-        if (!hostId || !width || !height)
+        if (!HostId || !Width || !Height || !GNativeShell)
         {
             return 0;
         }
-        if (GNativeShell)
-        {
-            const uint32_t Bytes = GNativeShell->ReadFrame(
-                frameId, hostId, pixels, capacity, *width, *height);
-            if (Bytes > 0)
-            {
-                return Bytes;
-            }
-        }
-        if (GUi)
-        {
-            return GUi->ReadFrame(frameId, hostId, pixels, capacity, *width, *height);
-        }
-        return 0;
+        return GNativeShell->ReadFrame(
+            FrameId, HostId, Pixels, Capacity, *Width, *Height);
     }
     std::filesystem::path ExecutableDirectory()
     {
@@ -1112,58 +699,28 @@ int wmain(int argc,wchar_t** argv)
         BrowserMode ? L"SharpEngine Project Browser" : L"SharpEngine Editor", false);
     if (!window.Window) { Platform::Shutdown(); return -1; }
     if (mcpIsolated) ShowWindow(static_cast<HWND>(window.Window),SW_HIDE);
-    std::unique_ptr<RmlUiShell> ui;
     NativeWindowShell nativeShell;
-    if (BrowserMode)
+    Splash.Report(
+        16,
+        "RenderCore / NativeUI",
+        BrowserMode
+            ? "Initializing graphics, fonts and native project browser shell"
+            : "Initializing graphics, fonts and native editor shell");
+    if (!nativeShell.Initialize(
+        static_cast<HWND>(window.Window),
+        engineRoot,
+        renderOptions.Backend,
+        renderOptions.EnableVSync,
+        renderOptions.EnableValidation,
+        renderOptions.VSyncExplicit))
     {
-        Splash.Report(16, "RenderCore / NativeUI", "Initializing graphics, fonts and native project browser shell");
-        if (!nativeShell.Initialize(
-            static_cast<HWND>(window.Window),
-            engineRoot,
-            renderOptions.Backend,
-            renderOptions.EnableVSync,
-            renderOptions.EnableValidation,
-            renderOptions.VSyncExplicit))
-        {
-            EngineLog::Error("NativeWindowShell", "Initialization failed");
-            nativeShell.Shutdown();
-            Platform::Shutdown();
-            return -1;
-        }
-        GUi = nullptr;
-        GNativeShell = &nativeShell;
+        EngineLog::Error("NativeWindowShell", "Initialization failed");
+        nativeShell.Shutdown();
+        Platform::Shutdown();
+        return -1;
     }
-    else
-    {
-        ui = std::make_unique<RmlUiShell>();
-        Splash.Report(16, "RenderCore / RmlUi", "Initializing graphics, fonts and editor shell");
-        if (!ui->Initialize(static_cast<HWND>(window.Window), engineRoot,
-            renderOptions.Backend, renderOptions.EnableVSync,
-            renderOptions.EnableValidation, "Content/UI/Rml/Editor.rml",
-            renderOptions.VSyncExplicit))
-        {
-            EngineLog::Error("RmlUi", "Initialization failed");
-            ui->Shutdown();
-            Platform::Shutdown();
-            return -1;
-        }
-        if (!nativeShell.InitializeSecondary(
-            static_cast<HWND>(window.Window),
-            engineRoot,
-            renderOptions.Backend,
-            renderOptions.EnableVSync,
-            renderOptions.EnableValidation,
-            renderOptions.VSyncExplicit))
-        {
-            EngineLog::Error("NativeWindowShell", "Secondary initialization failed");
-            nativeShell.Shutdown();
-            ui->Shutdown();
-            Platform::Shutdown();
-            return -1;
-        }
-        GUi = ui.get();
-        GNativeShell = &nativeShell;
-    }
+    GUi = nullptr;
+    GNativeShell = &nativeShell;
     AudioOutput Audio;
     const bool AudioSilentMode = BrowserMode || RenderOffscreen || mcpIsolated || frameLimit > 0 || NoAudio;
     Audio.Initialize(AudioSilentMode);
@@ -1240,60 +797,50 @@ int wmain(int argc,wchar_t** argv)
         GAudio = nullptr;
         Audio.Shutdown();
         GManaged = nullptr;
-        GHybridLastSnapshot.clear();
         GNativeShell = nullptr;
         nativeShell.Shutdown();
         GUi = nullptr;
-        if (ui)
-        {
-            ui->Shutdown();
-            ui.reset();
-        }
         Platform::Shutdown();
         return -1;
     }
-    const auto HandleShellAction = [&managed, &ui, &nativeShell, BrowserMode](const char* hostId, const char* action)
+    const auto HandleShellAction = [&managed, &nativeShell, BrowserMode](const char* HostId, const char* Action)
     {
-        const std::string_view command = action ? action : "";
-        const std::string_view host = hostId ? hostId : "";
-        HWND hostWindow = nativeShell.GetHostWindow(host);
-        if (!hostWindow && ui)
+        const std::string_view Command = Action ? Action : "";
+        const std::string_view Host = HostId ? HostId : "";
+        HWND HostWindow = nativeShell.GetHostWindow(Host);
+        if (Command == "window.minimize")
         {
-            hostWindow = ui->GetHostWindow(host);
-        }
-        if (command == "window.minimize")
-        {
-            if (hostWindow)
+            if (HostWindow)
             {
-                ShowWindow(hostWindow, SW_MINIMIZE);
+                ShowWindow(HostWindow, SW_MINIMIZE);
             }
             return;
         }
-        if (command == "window.maximize")
+        if (Command == "window.maximize")
         {
-            if (hostWindow)
+            if (HostWindow)
             {
-                ShowWindow(hostWindow, IsZoomed(hostWindow) ? SW_RESTORE : SW_MAXIMIZE);
+                ShowWindow(HostWindow, IsZoomed(HostWindow) ? SW_RESTORE : SW_MAXIMIZE);
             }
             return;
         }
-        if (command == "window.close")
+        if (Command == "window.close")
         {
-            if (hostWindow)
+            if (HostWindow)
             {
-                PostMessageW(hostWindow, WM_CLOSE, 0, 0);
+                PostMessageW(HostWindow, WM_CLOSE, 0, 0);
             }
             return;
         }
         if (BrowserMode)
         {
-            managed.InvokeUiAction(action);
+            managed.InvokeUiAction(Action);
             return;
         }
-        std::string routed = "editor.host-action:";
-        routed.append(host).push_back(':');
-        routed.append(command);
-        managed.InvokeUiAction(routed.c_str());
+        std::string Routed = "editor.host-action:";
+        Routed.append(Host).push_back(':');
+        Routed.append(Command);
+        managed.InvokeUiAction(Routed.c_str());
     };
     const auto HandleInputEvent = [&managed](const char* hostId, uint32_t eventKind,
         uint32_t code, int32_t x, int32_t y, float valueX, float valueY,
@@ -1323,13 +870,6 @@ int wmain(int argc,wchar_t** argv)
     nativeShell.SetInputEventHandler(HandleInputEvent);
     nativeShell.SetCanvasPointerCallback(HandleCanvasPointer);
     nativeShell.SetCanvasKeyCallback(HandleCanvasKey);
-    if (ui)
-    {
-        ui->SetActionHandler(HandleShellAction);
-        ui->SetInputEventHandler(HandleInputEvent);
-        ui->SetCanvasPointerCallback(HandleCanvasPointer);
-        ui->SetCanvasKeyCallback(HandleCanvasKey);
-    }
     Splash.Report(98, "Editor", "Preparing the first editor frame");
     auto previous=std::chrono::steady_clock::now();
     uint32_t frames=0;
@@ -1341,39 +881,17 @@ int wmain(int argc,wchar_t** argv)
         if (!running) break;
         const auto now=std::chrono::steady_clock::now();
         managed.Update(std::chrono::duration<float>(now-previous).count()); previous=now;
-        if (BrowserMode)
+        if (!nativeShell.Render(false))
         {
-            if (!nativeShell.Render(false))
-            {
-                EngineLog::Error("NativeWindowShell", "Present failed");
-                renderFailed = true;
-                break;
-            }
-        }
-        else
-        {
-            if (!ui->Render(false))
-            {
-                EngineLog::Error("RmlUi", "Present failed");
-                renderFailed = true;
-                break;
-            }
-            if (!nativeShell.Render(false, ui->CurrentFrameId()))
-            {
-                EngineLog::Error("NativeWindowShell", "Secondary present failed");
-                renderFailed = true;
-                break;
-            }
+            EngineLog::Error("NativeWindowShell", "Present failed");
+            renderFailed = true;
+            break;
         }
         if (frames == 0)
         {
             Splash.Report(100, BrowserMode ? "ProjectBrowser" : "Editor", BrowserMode ? "Project browser ready" : "Editor ready");
             if (!mcpIsolated || McpVisible)
             {
-                if (ui)
-                {
-                    ui->ShowWindows();
-                }
                 nativeShell.ShowWindows();
             }
             Splash.Close();
@@ -1391,12 +909,9 @@ int wmain(int argc,wchar_t** argv)
     EngineLog::Info(BrowserMode ? "ProjectBrowser" : "Editor", "Frames rendered=" + std::to_string(frames));
     if (!screenshot.empty())
     {
-        const bool Captured = ui
-            ? ui->CaptureScreenshot(screenshot)
-            : nativeShell.CaptureScreenshot(screenshot);
-        if (!Captured)
+        if (!nativeShell.CaptureScreenshot(screenshot))
         {
-            EngineLog::Error(ui ? "RmlUi" : "NativeWindowShell", "Screenshot write failed");
+            EngineLog::Error("NativeWindowShell", "Screenshot write failed");
             renderFailed = true;
         }
     }
@@ -1404,15 +919,9 @@ int wmain(int argc,wchar_t** argv)
     GGamepad.Shutdown();
     GAudio = nullptr;
     Audio.Shutdown();
-    GHybridLastSnapshot.clear();
     GNativeShell = nullptr;
     nativeShell.Shutdown();
     GUi = nullptr;
-    if (ui)
-    {
-        ui->Shutdown();
-        ui.reset();
-    }
     NativeUiTextureRegistry::Shared().Clear();
     UiFontAtlas::Shared().Shutdown();
     Platform::Shutdown();

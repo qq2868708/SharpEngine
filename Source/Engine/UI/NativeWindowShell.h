@@ -91,10 +91,11 @@ public:
         std::string_view HostId,
         const char* TitleUtf8,
         bool TopLevelEditor = false,
-        int Width = 720,
-        int Height = 520);
+        int Width = 0,
+        int Height = 0);
     bool DestroyWindowHost(std::string_view HostId);
     bool DestroyEditorWindow(std::string_view RootId);
+    bool SetWindowTitle(std::string_view HostId, const char* TitleUtf8);
 
     bool HasHost(std::string_view HostId) const;
     HWND GetHostWindow(std::string_view HostId) const;
@@ -157,6 +158,8 @@ public:
         const GpuSceneFrame* Frame);
     bool GetRenderStats(RenderStats& Stats) const;
 
+    bool SetGameplayInputCapture(bool Enabled);
+    bool IsGameplayInputCaptured() const;
     bool SetCursorMode(uint32_t Mode);
     uint32_t GetCursorMode() const;
     bool SetWindowMode(uint32_t Mode);

@@ -6,6 +6,8 @@ using System.Text.Json.Nodes;
 using SharpEngine.Assets;
 using SharpEngine.Editor.Layout;
 using SharpEngine.Input;
+using SharpEngine.Interop;
+using SharpEngine.UI;
 using SharpEngine.World;
 
 namespace SharpEngine.Editor;
@@ -72,6 +74,7 @@ internal sealed class AssetEditorHost : IDisposable
     private readonly Dictionary<string, string> PublishedMarkup = new(StringComparer.Ordinal);
     private readonly Dictionary<string, DockPresentation> DockPresentations = new(StringComparer.Ordinal);
     private readonly List<IDisposable> ShortcutRegistrations = new();
+    private AssetEditorRetainedShell? RetainedShell;
     private bool Disposed;
     private bool ValueEditing;
     private bool ValueRefreshPending;
@@ -103,8 +106,44 @@ internal sealed class AssetEditorHost : IDisposable
         return TryGetFloatingHostForElement(ElementId, out HostId, out Bounds);
     }
 
+    internal bool TryGetShellHost(string HostId, out UiHost? Host)
+    {
+        if (Disposed || RetainedShell is null)
+        {
+            Host = null;
+            return false;
+        }
+        return RetainedShell.TryGetShellHost(HostId, out Host);
+    }
+
+    internal bool TryGetRetainedElementHostAndRect(string ElementId, out string? HostId, out UiRect Bounds)
+    {
+        if (Disposed || RetainedShell is null)
+        {
+            HostId = null;
+            Bounds = default;
+            return false;
+        }
+        return RetainedShell.TryGetElementHostAndRect(ElementId, out HostId, out Bounds);
+    }
+
+    internal bool TryGetRetainedElementRectInHost(string HostId, string ElementId, out UiRect Bounds)
+    {
+        if (Disposed || RetainedShell is null)
+        {
+            Bounds = default;
+            return false;
+        }
+        return RetainedShell.TryGetElementRectInHost(HostId, ElementId, out Bounds);
+    }
+
     internal bool TryGetFloatingHostForElement(string ElementId, out string? HostId, out SharpEngine.UI.UiRect Bounds)
     {
+        if (RetainedShell is not null &&
+            RetainedShell.TryGetFloatingElementHostAndRect(ElementId, out HostId, out Bounds))
+        {
+            return true;
+        }
         foreach (var Candidate in LiveFloatingHosts)
         {
             var Found = Runtime.TryGetAssetEditorElementRect(Candidate, ElementId, out Bounds);
@@ -133,8 +172,13 @@ internal sealed class AssetEditorHost : IDisposable
                 $"Could not create asset editor window '{RootId}'");
         }
 
+        if (NativeUiBridge.HasWindowShellApi && RetainedShell is null)
+        {
+            RetainedShell = new AssetEditorRetainedShell(Runtime, this, Instance, Panes, RootId);
+        }
+
         RegisterShortcuts();
-        Refresh(true);
+        Refresh(true, 0.0f);
     }
 
     /// <summary>Editor-route shortcut scope for this asset editor. A shortcut is only
@@ -210,6 +254,10 @@ internal sealed class AssetEditorHost : IDisposable
         if (Runtime.HasLiveUi)
         {
             Runtime.CreateAssetEditorWindow(RootId, WindowTitle());
+            if (NativeUiBridge.HasWindowShellApi)
+            {
+                NativeUiBridge.InvokeWindowCommand(RootId, NativeWindowCommand.Focus);
+            }
         }
     }
 
@@ -226,15 +274,124 @@ internal sealed class AssetEditorHost : IDisposable
         {
             ValueRefreshPending = false;
         }
-        Refresh(RefreshValues);
+        Refresh(RefreshValues, DeltaSeconds);
     }
 
     internal void RefreshChromeAfterRetainedInput()
     {
         if (!Disposed)
         {
-            Refresh(false);
+            Refresh(false, 0.0f);
         }
+    }
+
+    internal bool IsPaneVisible(string PaneId)
+    {
+        if (!Panes.ContainsKey(PaneId))
+        {
+            return false;
+        }
+        if (EditorLayoutValidator.EnumeratePanes(Layout.Document.MainHost.Root)
+            .Contains(PaneId, StringComparer.Ordinal))
+        {
+            return true;
+        }
+        for (var Index = 0; Index < Layout.FloatingHosts.Count; Index++)
+        {
+            if (EditorLayoutValidator.EnumeratePanes(Layout.FloatingHosts[Index].Root)
+                .Contains(PaneId, StringComparer.Ordinal))
+            {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    internal void HandleRetainedTabActivated(string HostId, string GroupId, string PaneId)
+    {
+        if (Disposed)
+        {
+            return;
+        }
+        ApplyLayout(new EditorLayoutCommand(
+            EditorLayoutCommandKind.ActivateTab,
+            PaneId,
+            TargetGroupId: GroupId,
+            TargetHostId: InternalHostId(HostId)));
+    }
+
+    internal void HandleRetainedPaneCloseRequested(string PaneId)
+    {
+        if (Disposed)
+        {
+            return;
+        }
+        ApplyLayout(new EditorLayoutCommand(EditorLayoutCommandKind.HidePane, PaneId));
+    }
+
+    internal void HandleRetainedSplitResizeCommitted(string HostId, IReadOnlyList<EditorSplitRatio> Ratios)
+    {
+        if (Disposed || Ratios.Count == 0)
+        {
+            return;
+        }
+        ApplyLayout(new EditorLayoutCommand(
+            EditorLayoutCommandKind.ResizeSplit,
+            TargetHostId: InternalHostId(HostId),
+            SplitRatios: Ratios));
+    }
+
+    internal void HandleRetainedDockDropRequested(RetainedDockDropEventArgs Args)
+    {
+        if (Disposed || Args.Zone == RetainedDockDropZone.Detach)
+        {
+            return;
+        }
+        var TargetHost = string.Equals(Args.TargetHostId, "none", StringComparison.Ordinal)
+            ? null
+            : InternalHostId(Args.TargetHostId);
+        if (TargetHost is null)
+        {
+            ApplyLayout(new EditorLayoutCommand(EditorLayoutCommandKind.DetachToFloating, Args.PaneId));
+            return;
+        }
+        if (Args.Zone == RetainedDockDropZone.Center)
+        {
+            ApplyLayout(new EditorLayoutCommand(
+                EditorLayoutCommandKind.MergeIntoCenter,
+                Args.PaneId,
+                TargetGroupId: Args.TargetId,
+                Index: Args.InsertionIndex,
+                TargetHostId: TargetHost));
+            return;
+        }
+        DockEdge? Edge = Args.Zone switch
+        {
+            RetainedDockDropZone.Left => DockEdge.Left,
+            RetainedDockDropZone.Right => DockEdge.Right,
+            RetainedDockDropZone.Top => DockEdge.Top,
+            RetainedDockDropZone.Bottom => DockEdge.Bottom,
+            _ => null,
+        };
+        if (Edge is not null)
+        {
+            ApplyLayout(new EditorLayoutCommand(
+                EditorLayoutCommandKind.SplitAtEdge,
+                Args.PaneId,
+                TargetNodeId: Args.TargetId,
+                Edge: Edge.Value,
+                Ratio: 0.25f,
+                TargetHostId: TargetHost));
+        }
+    }
+
+    internal void HandleRetainedFloatingTearOffRequested(RetainedDockFloatingTearOffEventArgs Args)
+    {
+        if (Disposed)
+        {
+            return;
+        }
+        ApplyLayout(new EditorLayoutCommand(EditorLayoutCommandKind.DetachToFloating, Args.PaneId));
     }
 
     public bool TryHandleAction(string HostId, string Action)
@@ -365,6 +522,11 @@ internal sealed class AssetEditorHost : IDisposable
             ShortcutRegistrations[Index].Dispose();
         }
         ShortcutRegistrations.Clear();
+        if (RetainedShell is not null)
+        {
+            RetainedShell.Dispose();
+            RetainedShell = null;
+        }
         Runtime.DestroyAssetEditorWindow(RootId);
         Instance.Dispose();
         LiveFloatingHosts.Clear();
@@ -423,14 +585,61 @@ internal sealed class AssetEditorHost : IDisposable
         return true;
     }
 
-    private void Refresh(bool Force)
+    private void Refresh(bool Force, float DeltaSeconds = 0.0f)
     {
         if ((ValueEditing || ValuePointerCommit) && !Force)
         {
+            if (RetainedShell is not null)
+            {
+                RetainedShell.Update(DeltaSeconds);
+            }
             return;
         }
         var Live = Instance as IAssetEditorLivePreview;
         var LiveRefresh = Live is not null && Live.ConsumeMarkupRefreshRequest();
+        if (RetainedShell is not null)
+        {
+            if (Live is not null)
+            {
+                _ = Live.DrainLiveProperties();
+            }
+            RetainedShell.SyncChrome(WindowTitle(), Instance.IsDirty, Instance.IsReadOnly);
+            if (Live is not { SuppressMarkupRefresh: true })
+            {
+                RetainedShell.SyncMainDockHost(Layout.Document.MainHost.Root, Layout.Revision, Force || LiveRefresh);
+                var DesiredRetained = new HashSet<string>(StringComparer.Ordinal);
+                foreach (var Floating in Layout.FloatingHosts)
+                {
+                    var NativeId = NativeHostId(Floating.HostId);
+                    DesiredRetained.Add(NativeId);
+                    var FirstPaneId = EditorLayoutValidator.EnumeratePanes(Floating.Root).First();
+                    var FirstPaneLabel = Panes[FirstPaneId].Label;
+                    if (!LiveFloatingHosts.Contains(NativeId))
+                    {
+                        Runtime.CreateAssetEditorFloatingWindow(RootId, NativeId, FirstPaneLabel);
+                    }
+                    RetainedShell.SyncFloatingDockHost(
+                        NativeId,
+                        Floating.Root,
+                        FirstPaneLabel,
+                        Layout.Revision,
+                        Force || LiveRefresh);
+                }
+                foreach (var HostId in LiveFloatingHosts.Where(HostId => !DesiredRetained.Contains(HostId))
+                    .ToArray())
+                {
+                    RetainedShell.DestroyFloatingDockHost(HostId);
+                    Runtime.DestroyAssetEditorFloatingWindow(HostId);
+                }
+                LiveFloatingHosts.Clear();
+                foreach (var HostId in DesiredRetained)
+                {
+                    LiveFloatingHosts.Add(HostId);
+                }
+            }
+            RetainedShell.Update(DeltaSeconds);
+            return;
+        }
         if (Live is not null)
         {
             foreach (var Property in Live.DrainLiveProperties())
@@ -790,8 +999,14 @@ public sealed partial class EditorRuntime
         _nativeApi.ReadHostUiElementLayout(HostId, ElementId);
 
     internal bool TryGetAssetEditorElementRect(string HostId, string ElementId,
-        out SharpEngine.UI.UiRect Bounds) =>
-        _nativeApi.TryGetHostUiElementRect(HostId, ElementId, out Bounds);
+        out SharpEngine.UI.UiRect Bounds)
+    {
+        if (NativeUiBridge.HasWindowShellApi)
+        {
+            return AssetOpeners.TryGetRetainedElementRectInHost(HostId, ElementId, out Bounds);
+        }
+        return _nativeApi.TryGetHostUiElementRect(HostId, ElementId, out Bounds);
+    }
 
     internal bool SetAssetEditorElementProperty(string HostId, string ElementId,
         string Name, string Value) =>

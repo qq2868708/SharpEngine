@@ -1,4 +1,5 @@
 using System.Globalization;
+using SharpEngine.Interop;
 using SharpEngine.UI;
 
 namespace SharpEngine.Editor;
@@ -130,6 +131,7 @@ internal sealed class AssetEditorRetainedPaneSet : IDisposable
         var SlotId = $"{Prefix}:{Context.EditorRootId}:{PaneId}";
         var ElementId = $"{Prefix}Canvas-{PaneId}";
         var Host = new UiHost(Context.EditorRootId, SlotId);
+        Host.EmbeddedOnly = NativeUiBridge.HasWindowShellApi;
         Host.TexturePathResolver = UriOrPath =>
             UiEditorHostBridge.ResolveTexturePath(Context.Runtime.Assets, UriOrPath);
         Context.Runtime.NativeCanvases.Register(
@@ -232,7 +234,10 @@ internal sealed class AssetEditorRetainedPaneSet : IDisposable
         for (var Index = 0; Index < OrderedPanes.Count; Index++)
         {
             var Entry = OrderedPanes[Index];
-            Entry.Host.ClearNativeSubmission();
+            if (!NativeUiBridge.HasWindowShellApi && Entry.Host.EmbeddingParent is null)
+            {
+                Entry.Host.ClearNativeSubmission();
+            }
             Context.Runtime.NativeCanvases.Unregister(Entry.SlotId);
         }
         PanesById.Clear();
@@ -342,6 +347,25 @@ internal sealed class AssetEditorRetainedPaneSet : IDisposable
             return;
         }
 
+        if (Entry.Host.EmbeddingParent is not null)
+        {
+            var EmbeddedBounds = Entry.Host.EmbeddedBoundsInParent;
+            if (EmbeddedBounds.Width > 1.0f && EmbeddedBounds.Height > 1.0f)
+            {
+                var ParentHostId = Entry.Host.EmbeddingParent.HostId;
+                if (!string.IsNullOrWhiteSpace(ParentHostId) &&
+                    !string.Equals(Entry.LastHostId, ParentHostId, StringComparison.Ordinal))
+                {
+                    Entry.Host.HostId = ParentHostId;
+                    Entry.LastHostId = ParentHostId;
+                }
+                Entry.WasVisible = true;
+                Entry.Host.Update(DeltaSeconds, EmbeddedBounds.Width, EmbeddedBounds.Height);
+                ApplyPendingScrollIfNeeded(Entry, EmbeddedBounds.Width, EmbeddedBounds.Height);
+            }
+            return;
+        }
+
         if (!Context.Runtime.HasLiveUi)
         {
             if (!string.Equals(Entry.LastHostId, Context.EditorRootId, StringComparison.Ordinal))
@@ -357,7 +381,10 @@ internal sealed class AssetEditorRetainedPaneSet : IDisposable
 
         if (Entry.WasVisible)
         {
-            Entry.Host.ClearNativeSubmission();
+            if (!NativeUiBridge.HasWindowShellApi)
+            {
+                Entry.Host.ClearNativeSubmission();
+            }
             Entry.WasVisible = false;
             Entry.LastHostId = string.Empty;
         }

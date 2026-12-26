@@ -346,6 +346,116 @@ namespace
         }
         return static_cast<float>(Dpi) / 96.0f;
     }
+
+    bool TryExtractJsonStringField(
+        std::string_view Json,
+        std::string_view Key,
+        std::string& Out,
+        bool& OutWasNull)
+    {
+        Out.clear();
+        OutWasNull = false;
+        if (Json.empty())
+        {
+            return false;
+        }
+        const size_t ElementsPos = Json.find("\"elements\":[");
+        const std::string_view Scope = ElementsPos != std::string_view::npos
+            ? Json.substr(0, ElementsPos)
+            : Json;
+        const std::string Pattern = "\"" + std::string(Key) + "\":";
+        const size_t Pos = Scope.find(Pattern);
+        if (Pos == std::string_view::npos)
+        {
+            return false;
+        }
+        size_t Cursor = Pos + Pattern.size();
+        while (Cursor < Scope.size() &&
+               (Scope[Cursor] == ' ' || Scope[Cursor] == '\t' ||
+                Scope[Cursor] == '\r' || Scope[Cursor] == '\n'))
+        {
+            ++Cursor;
+        }
+        if (Cursor >= Scope.size())
+        {
+            return false;
+        }
+        if (Scope.substr(Cursor).starts_with("null"))
+        {
+            OutWasNull = true;
+            return true;
+        }
+        if (Scope[Cursor] != '"')
+        {
+            return false;
+        }
+        ++Cursor;
+        std::string Result;
+        bool Escaped = false;
+        while (Cursor < Scope.size())
+        {
+            const char Ch = Scope[Cursor++];
+            if (Escaped)
+            {
+                if (Ch == '"' || Ch == '\\' || Ch == '/')
+                {
+                    Result.push_back(Ch);
+                }
+                else if (Ch == 'n')
+                {
+                    Result.push_back('\n');
+                }
+                else if (Ch == 'r')
+                {
+                    Result.push_back('\r');
+                }
+                else if (Ch == 't')
+                {
+                    Result.push_back('\t');
+                }
+                else
+                {
+                    Result.push_back(Ch);
+                }
+                Escaped = false;
+                continue;
+            }
+            if (Ch == '\\')
+            {
+                Escaped = true;
+                continue;
+            }
+            if (Ch == '"')
+            {
+                Out = std::move(Result);
+                return true;
+            }
+            Result.push_back(Ch);
+        }
+        return false;
+    }
+
+    bool IsViewportElementId(std::string_view ElementId)
+    {
+        if (ElementId.empty())
+        {
+            return false;
+        }
+        if (ElementId == "viewportCanvas")
+        {
+            return true;
+        }
+        if (ElementId.ends_with("/id/viewportCanvas"))
+        {
+            return true;
+        }
+        if (ElementId.starts_with("host/") &&
+            ElementId.find("/id/viewport") != std::string_view::npos)
+        {
+            return true;
+        }
+        return false;
+    }
 }
 
 struct NativeWindowShell::Impl
@@ -354,6 +464,7 @@ struct NativeWindowShell::Impl
     {
         NativeUiCanvasSurface Surface;
         std::string SnapshotJson;
+        std::string FocusedElementId;
         std::vector<std::string> ViewportSlotKinds;
     };
 
@@ -375,13 +486,37 @@ struct NativeWindowShell::Impl
         std::vector<NativeUiRectF> CaptionExclusions;
         std::map<std::string, CanvasSlot> Canvases;
         std::string PrimarySlotId;
+        std::string LastFocusedElementId;
         std::unordered_map<std::string, NativeUiRectF> ViewportRects;
         bool Win32Captured = false;
         bool McpCaptured = false;
+        bool ViewportPointerCaptured = false;
         int32_t PointerX = 0;
         int32_t PointerY = 0;
         bool PointerKnown = false;
         wchar_t PendingHighSurrogate = 0;
+
+        void RefreshLastFocusedElementId()
+        {
+            LastFocusedElementId.clear();
+            if (!PrimarySlotId.empty())
+            {
+                const auto PrimaryIt = Canvases.find(PrimarySlotId);
+                if (PrimaryIt != Canvases.end() && !PrimaryIt->second.FocusedElementId.empty())
+                {
+                    LastFocusedElementId = PrimaryIt->second.FocusedElementId;
+                    return;
+                }
+            }
+            for (const auto& Entry : Canvases)
+            {
+                if (!Entry.second.FocusedElementId.empty())
+                {
+                    LastFocusedElementId = Entry.second.FocusedElementId;
+                    return;
+                }
+            }
+        }
 
         void ReleaseCanvases()
         {
@@ -392,9 +527,11 @@ struct NativeWindowShell::Impl
             }
             Canvases.clear();
             PrimarySlotId.clear();
+            LastFocusedElementId.clear();
             ViewportRects.clear();
             Win32Captured = false;
             McpCaptured = false;
+            ViewportPointerCaptured = false;
             PendingHighSurrogate = 0;
         }
 
@@ -476,6 +613,7 @@ struct NativeWindowShell::Impl
 
     SharpEngine::Windows::GameplayInputCapture GameplayCapture;
     SharpEngine::Windows::BorderlessFullscreenController Fullscreen;
+    int CursorModeRequest = -1;
 
     static std::string SceneKey(std::string_view HostId, std::string_view Kind)
     {
@@ -497,6 +635,148 @@ struct NativeWindowShell::Impl
     Host* FindMainHost() const
     {
         return FindHost("main");
+    }
+
+    bool GameplayBounds(Host& Main, RECT& Bounds) const
+    {
+        if (!Main.Window)
+        {
+            return false;
+        }
+        const auto FoundScene = Main.ViewportRects.find("scene");
+        if (FoundScene != Main.ViewportRects.end() &&
+            FoundScene->second.Width > 0.0f && FoundScene->second.Height > 0.0f)
+        {
+            Bounds.left = static_cast<LONG>(std::lround(FoundScene->second.X));
+            Bounds.top = static_cast<LONG>(std::lround(FoundScene->second.Y));
+            Bounds.right = Bounds.left + static_cast<LONG>(std::lround(FoundScene->second.Width));
+            Bounds.bottom = Bounds.top + static_cast<LONG>(std::lround(FoundScene->second.Height));
+            MapWindowPoints(Main.Window, nullptr, reinterpret_cast<POINT*>(&Bounds), 2);
+            return true;
+        }
+        RECT Client{};
+        if (!GetClientRect(Main.Window, &Client) || Client.right <= 0 || Client.bottom <= 0)
+        {
+            return false;
+        }
+        Bounds = Client;
+        MapWindowPoints(Main.Window, nullptr, reinterpret_cast<POINT*>(&Bounds), 2);
+        return true;
+    }
+
+    void EmitInputEvent(
+        const char* HostId,
+        uint32_t EventKind,
+        uint32_t Code,
+        int32_t X,
+        int32_t Y,
+        float ValueX,
+        float ValueY,
+        uint32_t Buttons,
+        uint32_t Modifiers,
+        bool UiHandled,
+        bool ViewportFocused)
+    {
+        if (!InputEventHandler)
+        {
+            return;
+        }
+        ++CallbackDepth;
+        InputEventHandler(
+            HostId,
+            EventKind,
+            Code,
+            X,
+            Y,
+            ValueX,
+            ValueY,
+            Buttons,
+            Modifiers,
+            UiHandled,
+            ViewportFocused);
+        --CallbackDepth;
+    }
+
+    void ApplyGameplayCapture()
+    {
+        Host* Main = FindMainHost();
+        if (!Main || !Main->Window)
+        {
+            return;
+        }
+        if (CursorModeRequest < 0)
+        {
+            RECT Bounds{};
+            if (GameplayCapture.IsActive() && GameplayBounds(*Main, Bounds))
+            {
+                GameplayCapture.UpdateBounds(Bounds);
+            }
+            return;
+        }
+
+        const auto TargetMode = static_cast<SharpEngine::Windows::CursorMode>(CursorModeRequest);
+        CursorModeRequest = -1;
+        RECT Bounds{};
+        if (TargetMode == SharpEngine::Windows::CursorMode::Locked)
+        {
+            if (GameplayBounds(*Main, Bounds) &&
+                GameplayCapture.SetCursorMode(
+                    Main->Window,
+                    Bounds,
+                    SharpEngine::Windows::CursorMode::Locked))
+            {
+                Main->Win32Captured = false;
+                Main->ViewportPointerCaptured = false;
+                Main->PointerKnown = false;
+            }
+            else
+            {
+                EngineLog::Warning(
+                    "Input",
+                    "Gameplay capture acquisition failed: foreground=" +
+                        std::to_string(GetForegroundWindow() == Main->Window) +
+                        " visible=" + std::to_string(IsWindowVisible(Main->Window)) +
+                        " error=" + std::to_string(GetLastError()));
+                GameplayCapture.Release();
+                EmitInputEvent("main", 8u, 0u, 0, 0, 0.0f, 0.0f, 0u, 0u, false, false);
+            }
+        }
+        else if (TargetMode == SharpEngine::Windows::CursorMode::Hidden)
+        {
+            const bool WasLocked = GameplayCapture.IsActive();
+            GameplayBounds(*Main, Bounds);
+            GameplayCapture.SetCursorMode(
+                Main->Window,
+                Bounds,
+                SharpEngine::Windows::CursorMode::Hidden);
+            if (WasLocked)
+            {
+                EmitInputEvent("main", 8u, 0u, 0, 0, 0.0f, 0.0f, 0u, 0u, false, false);
+            }
+        }
+        else
+        {
+            const bool WasLocked = GameplayCapture.IsActive();
+            GameplayCapture.Release();
+            if (WasLocked &&
+                IsWindowVisible(Main->Window) &&
+                !IsIconic(Main->Window) &&
+                GetForegroundWindow() != Main->Window)
+            {
+                const bool Activated = SetForegroundWindow(Main->Window) != FALSE;
+                SetFocus(Main->Window);
+                EngineLog::Info(
+                    "Input",
+                    "Restored editor activation after gameplay capture release: activated=" +
+                        std::to_string(Activated) +
+                        " foreground=" + std::to_string(GetForegroundWindow() == Main->Window));
+            }
+            if (WasLocked)
+            {
+                EmitInputEvent("main", 8u, 0u, 0, 0, 0.0f, 0.0f, 0u, 0u, false, false);
+            }
+        }
+        ++StateRevision;
     }
 
     bool IsHostActive(const Host& Target) const
@@ -690,6 +970,16 @@ struct NativeWindowShell::Impl
             SceneTriangles = &Triangles;
             SceneLines = &Lines;
             GpuFrame = GpuScene.Get();
+            if (GpuFrame == nullptr && SceneTriangles->empty() && SceneLines->empty())
+            {
+                const auto Found = HostedScenes.find(SceneKey(TargetHost.Id, Kind));
+                if (Found != HostedScenes.end())
+                {
+                    SceneTriangles = &Found->second.Triangles;
+                    SceneLines = &Found->second.Lines;
+                    GpuFrame = Found->second.GpuScene.Get();
+                }
+            }
         }
         else if (TargetHost.Id == "main" && Kind == "timeline-preview")
         {
@@ -1202,6 +1492,7 @@ bool NativeWindowShell::InitializeSecondary(
 void NativeWindowShell::Shutdown()
 {
     auto& S = *State;
+    S.CursorModeRequest = -1;
     S.GameplayCapture.Release();
     S.CallbackDepth = 0;
     S.WindowProcedureDepth = 0;
@@ -1307,6 +1598,14 @@ HWND NativeWindowShell::CreateWindowHost(
         return nullptr;
     }
 
+    Impl::Host* RootHost = RootId == "main" ? S.FindMainHost() : S.FindHost(RootId);
+    if (!TopLevelEditor && S.OwnsMain &&
+        (!RootHost || RootHost->PendingDestroy || RootHost->RootId != RootId ||
+         (!RootHost->TopLevelEditor && RootHost->Id != "main")))
+    {
+        return nullptr;
+    }
+
     Impl::Host* Existing = S.FindHost(HostId);
     if (Existing != nullptr)
     {
@@ -1357,7 +1656,6 @@ HWND NativeWindowShell::CreateWindowHost(
     HostPtr->TopLevelEditor = TopLevelEditor;
     HostPtr->OwnsWindow = true;
 
-    Impl::Host* RootHost = RootId == "main" ? S.FindMainHost() : S.FindHost(RootId);
     HWND OwnerWindow = (RootHost && RootHost->Window) ? RootHost->Window : S.MainWindow;
     RECT OwnerBounds{};
     if (OwnerWindow)
@@ -1365,7 +1663,7 @@ HWND NativeWindowShell::CreateWindowHost(
         GetWindowRect(OwnerWindow, &OwnerBounds);
     }
 
-    const int WindowWidth = Width > 0 ? Width : (TopLevelEditor ? 1180 : 720);
+    const int WindowWidth = Width > 0 ? Width : (TopLevelEditor ? 1280 : 720);
     const int WindowHeight = Height > 0 ? Height : (TopLevelEditor ? 760 : 520);
     const std::wstring Title = Utf8ToWide(TitleUtf8);
     const DWORD ExtendedStyle =
@@ -1427,6 +1725,12 @@ HWND NativeWindowShell::CreateWindowHost(
     const HWND Result = HostPtr->Window;
     S.Hosts.push_back(std::move(HostPtr));
 
+    Impl::Host* Main = S.FindMainHost();
+    if (Main != nullptr)
+    {
+        S.MakeHostCurrent(*Main);
+    }
+
     if (!S.StartupPending)
     {
         ShowWindow(Result, IsWindowVisible(S.MainWindow) ? SW_SHOW : SW_SHOWNOACTIVATE);
@@ -1485,6 +1789,17 @@ bool NativeWindowShell::DestroyEditorWindow(std::string_view RootId)
         DestroyWindowHost(ChildId);
     }
     return DestroyWindowHost(RootId);
+}
+
+bool NativeWindowShell::SetWindowTitle(std::string_view HostId, const char* TitleUtf8)
+{
+    Impl::Host* Target = State->FindHost(HostId);
+    if (!Target || Target->PendingDestroy || !Target->Window || !TitleUtf8)
+    {
+        return false;
+    }
+    SetWindowTextW(Target->Window, Utf8ToWide(TitleUtf8).c_str());
+    return true;
 }
 
 bool NativeWindowShell::HasHost(std::string_view HostId) const
@@ -1605,11 +1920,30 @@ bool NativeWindowShell::GetHostElementRect(
     }
     if (!ElementId.empty())
     {
-        const auto FoundViewport = Target->ViewportRects.find(std::string(ElementId));
+        std::string_view LookupKey = ElementId;
+        if (LookupKey == "viewportCanvas" || LookupKey.ends_with("/id/viewportCanvas"))
+        {
+            LookupKey = "scene";
+        }
+        else if (LookupKey == "timelinePreviewViewport" ||
+                 LookupKey.ends_with("/id/timelinePreviewViewport"))
+        {
+            LookupKey = "timeline-preview";
+        }
+        const auto FoundViewport = Target->ViewportRects.find(std::string(LookupKey));
         if (FoundViewport != Target->ViewportRects.end())
         {
             OutRect = FoundViewport->second;
             return OutRect.Width > 0.0f && OutRect.Height > 0.0f;
+        }
+        if (LookupKey != ElementId)
+        {
+            const auto FoundDirect = Target->ViewportRects.find(std::string(ElementId));
+            if (FoundDirect != Target->ViewportRects.end())
+            {
+                OutRect = FoundDirect->second;
+                return OutRect.Width > 0.0f && OutRect.Height > 0.0f;
+            }
         }
     }
     RECT Client{};
@@ -1648,6 +1982,7 @@ bool NativeWindowShell::SetHostUiCanvas(
             Found->second.Surface.ReleaseResources(Renderer);
             Found->second.Surface.Clear();
             Found->second.SnapshotJson.clear();
+            Found->second.FocusedElementId.clear();
             Found->second.ViewportSlotKinds.clear();
             Target->Canvases.erase(Found);
         }
@@ -1657,6 +1992,7 @@ bool NativeWindowShell::SetHostUiCanvas(
                 ? std::string{}
                 : Target->Canvases.begin()->first;
         }
+        Target->RefreshLastFocusedElementId();
         S.LastSnapshot.clear();
         return true;
     }
@@ -1688,6 +2024,17 @@ void NativeWindowShell::PublishHostUiSnapshot(
     if (Slot.SnapshotJson != Next)
     {
         Slot.SnapshotJson = Next;
+        bool WasNull = false;
+        std::string ParsedFocus;
+        if (TryExtractJsonStringField(Next, "focusedElementId", ParsedFocus, WasNull))
+        {
+            Slot.FocusedElementId = WasNull ? std::string{} : std::move(ParsedFocus);
+        }
+        else
+        {
+            Slot.FocusedElementId.clear();
+        }
+        Target->RefreshLastFocusedElementId();
         ++S.StateRevision;
         S.LastSnapshot.clear();
     }
@@ -1898,19 +2245,39 @@ bool NativeWindowShell::GetRenderStats(RenderStats& Stats) const
     return true;
 }
 
+bool NativeWindowShell::SetGameplayInputCapture(bool Enabled)
+{
+    return SetCursorMode(Enabled ? 2u : 0u);
+}
+
+bool NativeWindowShell::IsGameplayInputCaptured() const
+{
+    return State->GameplayCapture.IsActive();
+}
+
 bool NativeWindowShell::SetCursorMode(uint32_t Mode)
 {
-    if (!State->Ready || Mode > 2u || !State->MainWindow)
+    if (!State->Ready || Mode > 2u)
     {
         return false;
     }
-    RECT Bounds{};
-    GetClientRect(State->MainWindow, &Bounds);
-    MapWindowPoints(State->MainWindow, nullptr, reinterpret_cast<POINT*>(&Bounds), 2);
-    return State->GameplayCapture.SetCursorMode(
-        State->MainWindow,
-        Bounds,
-        static_cast<SharpEngine::Windows::CursorMode>(Mode));
+    const auto TargetMode = static_cast<SharpEngine::Windows::CursorMode>(Mode);
+    const auto CurrentMode = State->GameplayCapture.GetCursorMode();
+    if (CurrentMode != SharpEngine::Windows::CursorMode::Locked &&
+        TargetMode != SharpEngine::Windows::CursorMode::Locked)
+    {
+        Impl::Host* Main = State->FindMainHost();
+        if (Main == nullptr || Main->Window == nullptr)
+        {
+            return false;
+        }
+        RECT Bounds{};
+        State->GameplayBounds(*Main, Bounds);
+        State->CursorModeRequest = -1;
+        return State->GameplayCapture.SetCursorMode(Main->Window, Bounds, TargetMode);
+    }
+    State->CursorModeRequest = static_cast<int>(Mode);
+    return true;
 }
 
 uint32_t NativeWindowShell::GetCursorMode() const
@@ -1920,12 +2287,17 @@ uint32_t NativeWindowShell::GetCursorMode() const
 
 bool NativeWindowShell::SetWindowMode(uint32_t Mode)
 {
-    if (!State->Ready || Mode > 1u || !State->MainWindow)
+    if (!State->Ready || Mode > 1u)
+    {
+        return false;
+    }
+    Impl::Host* Main = State->FindMainHost();
+    if (Main == nullptr || Main->Window == nullptr)
     {
         return false;
     }
     return State->Fullscreen.SetMode(
-        State->MainWindow,
+        Main->Window,
         static_cast<SharpEngine::Windows::WindowMode>(Mode));
 }
 
@@ -2038,6 +2410,64 @@ LRESULT CALLBACK NativeWindowShell::WindowProcedure(HWND Window, UINT Message, W
         }
     }
 
+    if (Message == WM_SETCURSOR && S.GameplayCapture.HandleSetCursor(Window, LParam))
+    {
+        return TRUE;
+    }
+
+    if (Message == WM_INPUT &&
+        S.GameplayCapture.IsActive() &&
+        S.GameplayCapture.Window() == Window)
+    {
+        float DeltaX = 0.0f;
+        float DeltaY = 0.0f;
+        const bool Moved = S.GameplayCapture.ReadMouseDelta(LParam, DeltaX, DeltaY);
+        if (Moved)
+        {
+            S.EmitInputEvent(
+                TargetHostId.c_str(),
+                2u,
+                0u,
+                HostPtr->PointerX,
+                HostPtr->PointerY,
+                DeltaX,
+                DeltaY,
+                0u,
+                Win32ModifiersMask(),
+                false,
+                true);
+        }
+        return DefWindowProcW(Window, Message, WParam, LParam);
+    }
+
+    if (Message == WM_ACTIVATE && LOWORD(WParam) == WA_INACTIVE)
+    {
+        if (HostPtr->Id == "main")
+        {
+            const bool WasLocked = S.GameplayCapture.IsActive();
+            if (S.GameplayCapture.HandleFocusLoss(Window))
+            {
+                S.CursorModeRequest = -1;
+                if (WasLocked)
+                {
+                    S.EmitInputEvent(
+                        TargetHostId.c_str(),
+                        8u,
+                        0u,
+                        0,
+                        0,
+                        0.0f,
+                        0.0f,
+                        0u,
+                        0u,
+                        false,
+                        false);
+                }
+            }
+        }
+        return CallOriginal();
+    }
+
     if (S.InjectedModifiers >= 0)
     {
         return CallOriginal();
@@ -2049,8 +2479,35 @@ LRESULT CALLBACK NativeWindowShell::WindowProcedure(HWND Window, UINT Message, W
     if (Message == WM_KILLFOCUS)
     {
         HostPtr->Win32Captured = false;
+        HostPtr->ViewportPointerCaptured = false;
         HostPtr->PointerKnown = false;
         HostPtr->PendingHighSurrogate = 0;
+        if (HostPtr->Id == "main")
+        {
+            const bool WasLocked = S.GameplayCapture.IsActive();
+            S.CursorModeRequest = -1;
+            const bool Released = S.GameplayCapture.HandleFocusLoss(Window);
+            if (Released && WasLocked)
+            {
+                S.EmitInputEvent(
+                    TargetHostId.c_str(),
+                    8u,
+                    0u,
+                    0,
+                    0,
+                    0.0f,
+                    0.0f,
+                    0u,
+                    0u,
+                    false,
+                    false);
+                HostPtr = S.FindHost(TargetHostId);
+                if (!HostPtr)
+                {
+                    return 0;
+                }
+            }
+        }
         if (!SlotId.empty() && S.CanvasPointer)
         {
             uint8_t Accepted = 0;
@@ -2073,10 +2530,7 @@ LRESULT CALLBACK NativeWindowShell::WindowProcedure(HWND Window, UINT Message, W
                 Unused);
             HostPtr = S.FindHost(TargetHostId);
         }
-        if (S.InputEventHandler)
-        {
-            S.InputEventHandler(TargetHostId.c_str(), 6u, 0, 0, 0, 0.0f, 0.0f, 0, 0, true, false);
-        }
+        S.EmitInputEvent(TargetHostId.c_str(), 6u, 0, 0, 0, 0.0f, 0.0f, 0, 0, true, false);
         return CallOriginal();
     }
 
@@ -2084,6 +2538,7 @@ LRESULT CALLBACK NativeWindowShell::WindowProcedure(HWND Window, UINT Message, W
     {
         const bool WasCaptured = HostPtr->Win32Captured;
         HostPtr->Win32Captured = false;
+        HostPtr->ViewportPointerCaptured = false;
         if (WasCaptured && !SlotId.empty() && S.CanvasPointer)
         {
             uint8_t Accepted = 0;
@@ -2106,19 +2561,28 @@ LRESULT CALLBACK NativeWindowShell::WindowProcedure(HWND Window, UINT Message, W
                 Unused);
             HostPtr = S.FindHost(TargetHostId);
         }
-        if (S.InputEventHandler)
+        if (S.GameplayCapture.IsActive() && S.GameplayCapture.Window() == Window)
         {
-            S.InputEventHandler(TargetHostId.c_str(), 7u, 0, 0, 0, 0.0f, 0.0f, 0, Modifiers, true, false);
+            S.CursorModeRequest = -1;
+            S.GameplayCapture.Release();
+            S.EmitInputEvent(TargetHostId.c_str(), 8u, 0, 0, 0, 0.0f, 0.0f, 0, 0, false, false);
         }
+        S.EmitInputEvent(TargetHostId.c_str(), 7u, 0, 0, 0, 0.0f, 0.0f, 0, Modifiers, true, false);
         return CallOriginal();
     }
+
+    const bool GameplayPointer = S.GameplayCapture.IsActive() &&
+        S.GameplayCapture.Window() == Window;
 
     const bool IsButtonDown =
         Message == WM_LBUTTONDOWN || Message == WM_LBUTTONDBLCLK ||
         Message == WM_RBUTTONDOWN || Message == WM_RBUTTONDBLCLK ||
-        Message == WM_MBUTTONDOWN || Message == WM_MBUTTONDBLCLK;
+        Message == WM_MBUTTONDOWN || Message == WM_MBUTTONDBLCLK ||
+        Message == WM_XBUTTONDOWN;
     const bool IsButtonUp =
-        Message == WM_LBUTTONUP || Message == WM_RBUTTONUP || Message == WM_MBUTTONUP;
+        Message == WM_LBUTTONUP || Message == WM_RBUTTONUP ||
+        Message == WM_MBUTTONUP || Message == WM_XBUTTONUP;
+    const bool IsXButton = Message == WM_XBUTTONDOWN || Message == WM_XBUTTONUP;
     const bool IsWheel = Message == WM_MOUSEWHEEL || Message == WM_MOUSEHWHEEL;
 
     if (Message == WM_MOUSEMOVE || IsButtonDown || IsButtonUp || IsWheel)
@@ -2141,6 +2605,7 @@ LRESULT CALLBACK NativeWindowShell::WindowProcedure(HWND Window, UINT Message, W
 
         uint32_t EventKind = 0u;
         uint32_t Button = 0u;
+        uint32_t ButtonBit = 0u;
         uint32_t InputCode = 0u;
         float WheelX = 0.0f;
         float WheelY = 0.0f;
@@ -2151,24 +2616,34 @@ LRESULT CALLBACK NativeWindowShell::WindowProcedure(HWND Window, UINT Message, W
             if (Message == WM_LBUTTONDOWN || Message == WM_LBUTTONDBLCLK)
             {
                 Button = 1u;
+                ButtonBit = MK_LBUTTON;
                 InputCode = 0u;
             }
             else if (Message == WM_RBUTTONDOWN || Message == WM_RBUTTONDBLCLK)
             {
                 Button = 2u;
+                ButtonBit = MK_RBUTTON;
                 InputCode = 1u;
+            }
+            else if (Message == WM_MBUTTONDOWN || Message == WM_MBUTTONDBLCLK)
+            {
+                Button = 3u;
+                ButtonBit = MK_MBUTTON;
+                InputCode = 2u;
             }
             else
             {
-                Button = 3u;
-                InputCode = 2u;
+                InputCode = GET_XBUTTON_WPARAM(WParam) == XBUTTON1 ? 3u : 4u;
             }
-            if (GetFocus() != Window)
+            if (!GameplayPointer)
             {
-                SetFocus(Window);
+                if (GetFocus() != Window)
+                {
+                    SetFocus(Window);
+                }
+                SetCapture(Window);
+                HostPtr->Win32Captured = true;
             }
-            SetCapture(Window);
-            HostPtr->Win32Captured = true;
         }
         else if (IsButtonUp)
         {
@@ -2176,17 +2651,24 @@ LRESULT CALLBACK NativeWindowShell::WindowProcedure(HWND Window, UINT Message, W
             if (Message == WM_LBUTTONUP)
             {
                 Button = 1u;
+                ButtonBit = MK_LBUTTON;
                 InputCode = 0u;
             }
             else if (Message == WM_RBUTTONUP)
             {
                 Button = 2u;
+                ButtonBit = MK_RBUTTON;
                 InputCode = 1u;
+            }
+            else if (Message == WM_MBUTTONUP)
+            {
+                Button = 3u;
+                ButtonBit = MK_MBUTTON;
+                InputCode = 2u;
             }
             else
             {
-                Button = 3u;
-                InputCode = 2u;
+                InputCode = GET_XBUTTON_WPARAM(WParam) == XBUTTON1 ? 3u : 4u;
             }
         }
         else if (IsWheel)
@@ -2200,8 +2682,8 @@ LRESULT CALLBACK NativeWindowShell::WindowProcedure(HWND Window, UINT Message, W
         const uint32_t Mask = static_cast<uint32_t>(LOWORD(WParam)) & (MK_LBUTTON | MK_RBUTTON | MK_MBUTTON);
         uint8_t Accepted = 0;
         uint8_t Handled = 0;
-        std::string Unused;
-        if (!SlotId.empty() && S.CanvasPointer)
+        std::string Fragment;
+        if (!GameplayPointer && !IsXButton && !SlotId.empty() && S.CanvasPointer)
         {
             S.CallCanvasPointer(
                 TargetHostId,
@@ -2217,7 +2699,7 @@ LRESULT CALLBACK NativeWindowShell::WindowProcedure(HWND Window, UINT Message, W
                 "",
                 Accepted,
                 Handled,
-                Unused);
+                Fragment);
             HostPtr = S.FindHost(TargetHostId);
             if (!HostPtr)
             {
@@ -2225,7 +2707,8 @@ LRESULT CALLBACK NativeWindowShell::WindowProcedure(HWND Window, UINT Message, W
             }
         }
 
-        if (IsButtonUp && (Mask & (MK_LBUTTON | MK_RBUTTON | MK_MBUTTON)) == 0)
+        if (IsButtonUp && (Mask & (MK_LBUTTON | MK_RBUTTON | MK_MBUTTON)) == 0 &&
+            !S.GameplayCapture.IsActive())
         {
             HostPtr->Win32Captured = false;
             if (GetCapture() == Window)
@@ -2234,11 +2717,41 @@ LRESULT CALLBACK NativeWindowShell::WindowProcedure(HWND Window, UINT Message, W
             }
         }
 
-        if (S.InputEventHandler)
+        bool TargetWasNull = false;
+        std::string TargetElementId;
+        TryExtractJsonStringField(Fragment, "targetElementId", TargetElementId, TargetWasNull);
+        bool HitViewport = GameplayPointer || IsViewportElementId(TargetElementId);
+        if (!HitViewport && Handled == 0 && TargetElementId.empty())
+        {
+            const auto FoundScene = HostPtr->ViewportRects.find("scene");
+            if (FoundScene != HostPtr->ViewportRects.end() &&
+                PointInRectF(X, Y, FoundScene->second))
+            {
+                HitViewport = true;
+            }
+        }
+        if (IsButtonDown && HitViewport && Handled == 0 && !GameplayPointer)
+        {
+            HostPtr->ViewportPointerCaptured = true;
+            HostPtr->LastFocusedElementId = !TargetElementId.empty()
+                ? TargetElementId
+                : ("host/" + TargetHostId + "/id/viewportCanvas");
+        }
+        const bool UiHandled = !GameplayPointer && Handled != 0;
+        const bool PointerViewport = GameplayPointer ||
+            (!UiHandled && (HitViewport || HostPtr->ViewportPointerCaptured));
+        if (IsButtonUp && (Mask & (MK_LBUTTON | MK_RBUTTON | MK_MBUTTON)) == 0)
+        {
+            HostPtr->ViewportPointerCaptured = false;
+        }
+
+        if (!(Message == WM_MOUSEMOVE && GameplayPointer))
         {
             uint32_t InputKind = 2u;
             float ValueX = DeltaX;
             float ValueY = DeltaY;
+            uint32_t InputButtons = static_cast<uint32_t>(LOWORD(WParam)) &
+                (MK_LBUTTON | MK_RBUTTON | MK_MBUTTON | MK_SHIFT | MK_CONTROL);
             if (IsButtonDown)
             {
                 InputKind = 3u;
@@ -2246,6 +2759,7 @@ LRESULT CALLBACK NativeWindowShell::WindowProcedure(HWND Window, UINT Message, W
             else if (IsButtonUp)
             {
                 InputKind = 4u;
+                InputButtons |= ButtonBit;
             }
             else if (IsWheel)
             {
@@ -2253,7 +2767,7 @@ LRESULT CALLBACK NativeWindowShell::WindowProcedure(HWND Window, UINT Message, W
                 ValueX = WheelX;
                 ValueY = Message == WM_MOUSEWHEEL ? -WheelY : 0.0f;
             }
-            S.InputEventHandler(
+            S.EmitInputEvent(
                 TargetHostId.c_str(),
                 InputKind,
                 InputCode,
@@ -2261,13 +2775,13 @@ LRESULT CALLBACK NativeWindowShell::WindowProcedure(HWND Window, UINT Message, W
                 Y,
                 ValueX,
                 ValueY,
-                Mask,
+                InputButtons,
                 Modifiers,
-                Handled != 0,
-                false);
+                UiHandled,
+                PointerViewport);
         }
 
-        if (Handled != 0)
+        if (GameplayPointer || Handled != 0)
         {
             return 0;
         }
@@ -2278,9 +2792,25 @@ LRESULT CALLBACK NativeWindowShell::WindowProcedure(HWND Window, UINT Message, W
         Message == WM_KEYUP || Message == WM_SYSKEYUP)
     {
         const uint32_t EventKind = (Message == WM_KEYDOWN || Message == WM_SYSKEYDOWN) ? 0u : 1u;
+        if (GameplayPointer)
+        {
+            S.EmitInputEvent(
+                TargetHostId.c_str(),
+                EventKind,
+                static_cast<uint32_t>(WParam),
+                0,
+                0,
+                0.0f,
+                0.0f,
+                0u,
+                Modifiers,
+                false,
+                true);
+            return 0;
+        }
         uint8_t Accepted = 0;
         uint8_t Handled = 0;
-        std::string Unused;
+        std::string Fragment;
         if (!SlotId.empty() && S.CanvasKey)
         {
             S.CallCanvasKey(
@@ -2292,28 +2822,32 @@ LRESULT CALLBACK NativeWindowShell::WindowProcedure(HWND Window, UINT Message, W
                 "",
                 Accepted,
                 Handled,
-                Unused);
+                Fragment);
             HostPtr = S.FindHost(TargetHostId);
             if (!HostPtr)
             {
                 return 0;
             }
+            bool FocusWasNull = false;
+            std::string FocusAfter;
+            if (TryExtractJsonStringField(Fragment, "focusAfter", FocusAfter, FocusWasNull))
+            {
+                HostPtr->LastFocusedElementId = FocusWasNull ? std::string{} : std::move(FocusAfter);
+            }
         }
-        if (S.InputEventHandler)
-        {
-            S.InputEventHandler(
-                TargetHostId.c_str(),
-                EventKind,
-                static_cast<uint32_t>(WParam),
-                0,
-                0,
-                0.0f,
-                0.0f,
-                0,
-                Modifiers,
-                Handled != 0,
-                false);
-        }
+        const bool ViewportFocused = Handled == 0 && IsViewportElementId(HostPtr->LastFocusedElementId);
+        S.EmitInputEvent(
+            TargetHostId.c_str(),
+            EventKind,
+            static_cast<uint32_t>(WParam),
+            0,
+            0,
+            0.0f,
+            0.0f,
+            0u,
+            Modifiers,
+            Handled != 0,
+            ViewportFocused);
         if (Handled != 0)
         {
             return 0;
@@ -2323,6 +2857,10 @@ LRESULT CALLBACK NativeWindowShell::WindowProcedure(HWND Window, UINT Message, W
 
     if (Message == WM_CHAR)
     {
+        if (GameplayPointer)
+        {
+            return 0;
+        }
         const wchar_t Ch = static_cast<wchar_t>(WParam);
         if (IS_HIGH_SURROGATE(Ch))
         {
@@ -2371,6 +2909,10 @@ LRESULT CALLBACK NativeWindowShell::WindowProcedure(HWND Window, UINT Message, W
 
     if (Message == WM_IME_COMPOSITION && (LParam & GCS_RESULTSTR) != 0)
     {
+        if (GameplayPointer)
+        {
+            return 0;
+        }
         const HIMC Imc = ImmGetContext(Window);
         if (Imc)
         {
@@ -2417,6 +2959,7 @@ bool NativeWindowShell::Render(bool ObserveUi, uint64_t ForcedFrameId)
         return false;
     }
 
+    S.ApplyGameplayCapture();
     S.FlushPendingDestroy();
 
     bool Presented = true;
@@ -2733,10 +3276,6 @@ std::string NativeWindowShell::PointerInput(
     {
         return Failure("UI_POINTER_SEQUENCE_INVALID", "event", "a matching button up", std::to_string(Button), false);
     }
-    if (Event != 1 && Event != 2 && Button != 0)
-    {
-        return Failure("UI_POINTER_SEQUENCE_INVALID", "button", "0", std::to_string(Button), false);
-    }
     if (Event == 1)
     {
         const HWND Capture = GetCapture();
@@ -2768,6 +3307,12 @@ std::string NativeWindowShell::PointerInput(
 
     const std::string TargetHostId = TargetHost->Id;
     const uint64_t BeforeRevision = S.StateRevision;
+    const float DeltaX = TargetHost->PointerKnown
+        ? static_cast<float>(X - TargetHost->PointerX)
+        : 0.0f;
+    const float DeltaY = TargetHost->PointerKnown
+        ? static_cast<float>(Y - TargetHost->PointerY)
+        : 0.0f;
     uint8_t Accepted = 0;
     uint8_t Handled = 0;
     std::string Fragment;
@@ -2807,6 +3352,13 @@ std::string NativeWindowShell::PointerInput(
         return Failure("UI_TARGET_CHANGED", "expectedElementId", std::string(ExpectedElementId), Fragment, true);
     }
 
+    if (TargetHost != nullptr)
+    {
+        TargetHost->PointerX = X;
+        TargetHost->PointerY = Y;
+        TargetHost->PointerKnown = true;
+    }
+
     if (Event == 1)
     {
         S.McpButtons |= ButtonBit;
@@ -2829,10 +3381,102 @@ std::string NativeWindowShell::PointerInput(
         if (TargetHost != nullptr)
         {
             TargetHost->McpCaptured = false;
-            if (GetCapture() == TargetHost->Window)
+            if (GetCapture() == TargetHost->Window && !S.GameplayCapture.IsActive())
             {
                 ReleaseCapture();
             }
+        }
+    }
+
+    if (TargetHost != nullptr)
+    {
+        if (Event == 3)
+        {
+            TargetHost->ViewportPointerCaptured = false;
+            S.EmitInputEvent(
+                TargetHostId.c_str(),
+                7u,
+                0u,
+                0,
+                0,
+                0.0f,
+                0.0f,
+                0u,
+                Modifiers,
+                true,
+                false);
+        }
+        else
+        {
+            bool TargetWasNull = false;
+            std::string TargetElementId;
+            TryExtractJsonStringField(Fragment, "targetElementId", TargetElementId, TargetWasNull);
+            bool HitViewport = IsViewportElementId(TargetElementId);
+            if (!HitViewport && Handled == 0)
+            {
+                if (!ExpectedElementId.empty())
+                {
+                    HitViewport = IsViewportElementId(ExpectedElementId);
+                }
+                else if (TargetElementId.empty())
+                {
+                    const auto FoundScene = TargetHost->ViewportRects.find("scene");
+                    if (FoundScene != TargetHost->ViewportRects.end() &&
+                        PointInRectF(X, Y, FoundScene->second))
+                    {
+                        HitViewport = true;
+                    }
+                }
+            }
+            if (Event == 1 && HitViewport && Handled == 0)
+            {
+                TargetHost->ViewportPointerCaptured = true;
+                TargetHost->LastFocusedElementId = !TargetElementId.empty()
+                    ? TargetElementId
+                    : ("host/" + TargetHostId + "/id/viewportCanvas");
+            }
+            const bool UiHandled = Handled != 0;
+            const bool PointerViewport = !UiHandled &&
+                (HitViewport || TargetHost->ViewportPointerCaptured);
+
+            uint32_t InputKind = 2u;
+            uint32_t InputCode = 0u;
+            float ValueX = DeltaX;
+            float ValueY = DeltaY;
+            uint32_t InputButtons = NextButtons;
+            if (Event == 1)
+            {
+                InputKind = 3u;
+                InputCode = Button == 1 ? 0u : Button == 2 ? 1u : Button == 3 ? 2u : 0u;
+            }
+            else if (Event == 2)
+            {
+                InputKind = 4u;
+                InputCode = Button == 1 ? 0u : Button == 2 ? 1u : Button == 3 ? 2u : 0u;
+                InputButtons |= ButtonBit;
+            }
+            else if (Event == 4)
+            {
+                InputKind = 5u;
+                ValueX = WheelX;
+                ValueY = -WheelY;
+            }
+            if (Event == 2 && S.McpButtons == 0)
+            {
+                TargetHost->ViewportPointerCaptured = false;
+            }
+            S.EmitInputEvent(
+                TargetHostId.c_str(),
+                InputKind,
+                InputCode,
+                X,
+                Y,
+                ValueX,
+                ValueY,
+                InputButtons,
+                Modifiers,
+                UiHandled,
+                PointerViewport);
         }
     }
 
@@ -2936,9 +3580,32 @@ std::string NativeWindowShell::KeyInput(
         return Failure("UI_TARGET_NOT_INTERACTIVE", "The host has no focused element", false);
     }
 
-    if (Event <= 1 && S.InputEventHandler && Handled == 0 && TargetHost != nullptr)
+    if (TargetHost != nullptr)
     {
-        S.InputEventHandler(TargetHostId.c_str(), Event, Key, 0, 0, 0.0f, 0.0f, 0, Modifiers, false, false);
+        bool FocusWasNull = false;
+        std::string FocusAfter;
+        if (TryExtractJsonStringField(Fragment, "focusAfter", FocusAfter, FocusWasNull))
+        {
+            TargetHost->LastFocusedElementId = FocusWasNull ? std::string{} : std::move(FocusAfter);
+        }
+    }
+
+    if (Event <= 1 && Handled == 0 && TargetHost != nullptr)
+    {
+        const bool ViewportFocused = IsViewportElementId(TargetHost->LastFocusedElementId) ||
+            (TargetHostId == "main" && S.GameplayCapture.IsActive());
+        S.EmitInputEvent(
+            TargetHostId.c_str(),
+            Event,
+            Key,
+            0,
+            0,
+            0.0f,
+            0.0f,
+            0u,
+            Modifiers,
+            false,
+            ViewportFocused);
     }
 
     if (!Render(true))

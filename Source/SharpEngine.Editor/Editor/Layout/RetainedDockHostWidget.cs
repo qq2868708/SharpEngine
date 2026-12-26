@@ -136,6 +136,11 @@ public sealed class RetainedDockHostWidget : UiWidget
         CancelSplitterDrag();
         CancelDockDrag();
 
+        var FocusedTab = Host?.Focused as DockTabButtonWidget;
+        var FocusedTabPaneId = FocusedTab is not null && FocusedTab.BelongsTo(this)
+            ? FocusedTab.PaneId
+            : null;
+
         DockHostIdValue = string.IsNullOrWhiteSpace(HostId) ? "main" : HostId;
         RootNodeValue = Root;
 
@@ -145,7 +150,31 @@ public sealed class RetainedDockHostWidget : UiWidget
 
         var Built = BuildNodeWidget(Root);
         AddChild(Built);
+        if (!string.IsNullOrEmpty(FocusedTabPaneId))
+        {
+            var RestoredTab = FindTabButton(FocusedTabPaneId);
+            if (RestoredTab is not null)
+            {
+                Host?.Focus(RestoredTab);
+            }
+        }
         InvalidateLayout();
+    }
+
+    private DockTabButtonWidget? FindTabButton(string PaneId)
+    {
+        for (var GroupIndex = 0; GroupIndex < AllTabGroups.Count; GroupIndex++)
+        {
+            var Tabs = AllTabGroups[GroupIndex].Tabs;
+            for (var TabIndex = 0; TabIndex < Tabs.Count; TabIndex++)
+            {
+                if (string.Equals(Tabs[TabIndex].PaneId, PaneId, StringComparison.Ordinal))
+                {
+                    return Tabs[TabIndex];
+                }
+            }
+        }
+        return null;
     }
 
     public UiWidget? GetCachedPaneWidget(string PaneId)
@@ -160,6 +189,27 @@ public sealed class RetainedDockHostWidget : UiWidget
             return Widget;
         }
         return null;
+    }
+
+    public void InvalidatePaneContent(string? PaneId = null)
+    {
+        if (string.IsNullOrEmpty(PaneId))
+        {
+            DetachCachedPaneWidgets();
+            PaneContentCache.Clear();
+            InvalidateLayout();
+            return;
+        }
+        UiWidget? Cached;
+        if (PaneContentCache.TryGetValue(PaneId, out Cached))
+        {
+            if (Cached.Parent is not null)
+            {
+                Cached.Parent.RemoveChild(Cached);
+            }
+            PaneContentCache.Remove(PaneId);
+            InvalidateLayout();
+        }
     }
 
     protected override UiSize MeasureCore(UiSize Available)
@@ -1684,6 +1734,7 @@ public sealed class RetainedDockHostWidget : UiWidget
             this.IsActiveTab = IsActiveTab;
 
             Interactive = true;
+            Focusable = true;
             SemanticId = PaneId;
             ActionName = "editor.dock-activate:" + Owner.DockHostId + ":" + GroupId + ":" + PaneId;
             Slot = new UiLayoutSlot
@@ -1717,6 +1768,11 @@ public sealed class RetainedDockHostWidget : UiWidget
         public bool IsActiveTab
         {
             get;
+        }
+
+        internal bool BelongsTo(RetainedDockHostWidget Candidate)
+        {
+            return ReferenceEquals(Owner, Candidate);
         }
 
         internal protected override string? ResolveCustomSnapshotId(string HostId)

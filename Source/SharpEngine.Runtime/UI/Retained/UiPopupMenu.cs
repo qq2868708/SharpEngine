@@ -13,7 +13,8 @@ public sealed record UiPopupMenuItem(
     IReadOnlyList<UiPopupMenuItem>? Children = null,
     bool Checked = false,
     bool IsSectionHeader = false,
-    string? Id = null)
+    string? Id = null,
+    string? Action = null)
 {
     public UiPopupMenuItem(
         string Label,
@@ -21,7 +22,21 @@ public sealed record UiPopupMenuItem(
         bool Enabled,
         bool IsSeparator,
         string? Shortcut)
-        : this(Label, OnInvoke, Enabled, IsSeparator, Shortcut, null, false, false, null)
+        : this(Label, OnInvoke, Enabled, IsSeparator, Shortcut, null, false, false, null, null)
+    {
+    }
+
+    public UiPopupMenuItem(
+        string Label,
+        Action? OnInvoke,
+        bool Enabled,
+        bool IsSeparator,
+        string? Shortcut,
+        IReadOnlyList<UiPopupMenuItem>? Children,
+        bool Checked,
+        bool IsSectionHeader,
+        string? Id)
+        : this(Label, OnInvoke, Enabled, IsSeparator, Shortcut, Children, Checked, IsSectionHeader, Id, null)
     {
     }
 }
@@ -35,7 +50,7 @@ public sealed class UiPopupMenuWidget : UiWidget
     private const float SectionHeaderHeight = 22.0f;
     private const float SeparatorHeight = 9.0f;
     private const float OuterPadding = 4.0f;
-    private const float MinMenuWidth = 176.0f;
+    private const float MinMenuWidth = 236.0f;
     private const float MaxMenuWidth = 360.0f;
     private const float ShortcutGap = 20.0f;
 
@@ -45,8 +60,15 @@ public sealed class UiPopupMenuWidget : UiWidget
     private int OpenSubmenuIndexValue = -1;
     private int HoveredIndex = -1;
     private int HighlightedIndex = -1;
+    private bool DismissedNotified;
 
-    public UiPopupMenuWidget(IReadOnlyList<UiPopupMenuItem> Items) : this(Items, null, "__context-menu")
+    public UiPopupMenuWidget(IReadOnlyList<UiPopupMenuItem> Items)
+        : this(Items, null, "contextMenu")
+    {
+    }
+
+    public UiPopupMenuWidget(IReadOnlyList<UiPopupMenuItem> Items, string? MenuId)
+        : this(Items, null, string.IsNullOrEmpty(MenuId) ? "contextMenu" : MenuId)
     {
     }
 
@@ -57,7 +79,9 @@ public sealed class UiPopupMenuWidget : UiWidget
     {
         ArgumentNullException.ThrowIfNull(Items);
         this.ParentMenu = ParentMenu;
-        Id = string.IsNullOrEmpty(MenuId) ? "__context-menu" : MenuId;
+        var ResolvedId = string.IsNullOrEmpty(MenuId) ? "contextMenu" : MenuId;
+        Id = ResolvedId;
+        SemanticId = ResolvedId;
         Interactive = true;
         Focusable = true;
         Slot = new UiLayoutSlot
@@ -432,16 +456,17 @@ public sealed class UiPopupMenuWidget : UiWidget
     internal protected override bool OnPointerMove(float X, float Y, uint Buttons, uint Modifiers)
     {
         var Next = HitTestItemIndex(Y);
-        if (Next != HoveredIndex)
+        var EffectiveHover = Next >= 0 && Next < ItemList.Count && ItemList[Next].Enabled ? Next : -1;
+        if (EffectiveHover != HoveredIndex)
         {
-            HoveredIndex = Next;
-            if (Next >= 0)
+            HoveredIndex = EffectiveHover;
+            if (EffectiveHover >= 0)
             {
-                HighlightedIndex = Next;
-                var Item = ItemList[Next];
+                HighlightedIndex = EffectiveHover;
+                var Item = ItemList[EffectiveHover];
                 if (HasSubmenu(Item) && Item.Enabled)
                 {
-                    OpenSubmenuAt(Next);
+                    OpenSubmenuAt(EffectiveHover);
                 }
                 else
                 {
@@ -460,14 +485,15 @@ public sealed class UiPopupMenuWidget : UiWidget
             return false;
         }
         var Index = HitTestItemIndex(Y);
-        HoveredIndex = Index;
-        if (Index >= 0)
+        var EffectiveIndex = Index >= 0 && Index < ItemList.Count && ItemList[Index].Enabled ? Index : -1;
+        HoveredIndex = EffectiveIndex;
+        if (EffectiveIndex >= 0)
         {
-            HighlightedIndex = Index;
-            var Item = ItemList[Index];
+            HighlightedIndex = EffectiveIndex;
+            var Item = ItemList[EffectiveIndex];
             if (HasSubmenu(Item) && Item.Enabled)
             {
-                OpenSubmenuAt(Index);
+                OpenSubmenuAt(EffectiveIndex);
             }
             else
             {
@@ -612,7 +638,8 @@ public sealed class UiPopupMenuWidget : UiWidget
                 Y += Height;
                 continue;
             }
-            if (!string.IsNullOrEmpty(Item.Id))
+            var ItemId = ResolveItemElementId(Index, Item);
+            if (!string.IsNullOrEmpty(ItemId))
             {
                 var RowRect = new UiRect(InnerLeft, Y, InnerW, Height);
                 var RowClip = RowRect.Intersect(ArrangedBounds);
@@ -622,7 +649,7 @@ public sealed class UiPopupMenuWidget : UiWidget
                     {
                         Builder.Append(',');
                     }
-                    var ElementIdValue = $"host/{HostId}/id/{Item.Id}";
+                    var ElementIdValue = $"host/{HostId}/id/{ItemId}";
                     var ScaledBounds = new UiRect(
                         RowRect.X * Scale,
                         RowRect.Y * Scale,
@@ -636,14 +663,14 @@ public sealed class UiPopupMenuWidget : UiWidget
                     var InteractiveItem = !Item.IsSectionHeader;
                     var ItemEnabled = Enabled && Item.Enabled && InteractiveItem;
                     var ItemExpanded = HasSubmenu(Item) && OpenSubmenuIndexValue == Index;
-                    var ItemHovered = InteractiveItem && HoveredIndex == Index;
-                    var ItemSelected = InteractiveItem && HighlightedIndex == Index;
+                    var ItemHovered = ItemEnabled && HoveredIndex == Index;
+                    var ItemSelected = ItemEnabled && HighlightedIndex == Index;
                     var RoleName = Item.IsSectionHeader ? "text" : "menuitem";
 
                     Builder.Append("{\"elementId\":").Append(JsonSerializer.Serialize(ElementIdValue));
                     Builder.Append(",\"parentId\":").Append(ParentSnapshotId is null ? "null" : JsonSerializer.Serialize(ParentSnapshotId));
                     Builder.Append(",\"role\":").Append(JsonSerializer.Serialize(RoleName));
-                    Builder.Append(",\"semanticId\":").Append(JsonSerializer.Serialize(Item.Id));
+                    Builder.Append(",\"semanticId\":").Append(JsonSerializer.Serialize(ItemId));
                     Builder.Append(",\"bounds\":{\"x\":").Append(UiColorUtilities.FormatFloat(ScaledBounds.X))
                            .Append(",\"y\":").Append(UiColorUtilities.FormatFloat(ScaledBounds.Y))
                            .Append(",\"width\":").Append(UiColorUtilities.FormatFloat(ScaledBounds.Width))
@@ -664,7 +691,12 @@ public sealed class UiPopupMenuWidget : UiWidget
                     Builder.Append(",\"hitTarget\":").Append(ItemEnabled ? "true" : "false");
                     Builder.Append(",\"text\":").Append(string.IsNullOrEmpty(Item.Label) ? "null" : JsonSerializer.Serialize(Item.Label));
                     Builder.Append(",\"value\":null");
-                    Builder.Append(",\"actions\":[],\"children\":[]}");
+                    Builder.Append(",\"actions\":[");
+                    if (ItemEnabled && !string.IsNullOrEmpty(Item.Action))
+                    {
+                        Builder.Append(JsonSerializer.Serialize(Item.Action));
+                    }
+                    Builder.Append("],\"children\":[]}");
                     NeedComma = true;
                 }
             }
@@ -694,10 +726,36 @@ public sealed class UiPopupMenuWidget : UiWidget
         if (Index >= 0 && Index < ItemList.Count)
         {
             var Item = ItemList[Index];
-            if (!string.IsNullOrEmpty(Item.Id))
+            var ItemId = ResolveItemElementId(Index, Item);
+            if (!string.IsNullOrEmpty(ItemId))
             {
-                return $"host/{HostId}/id/{Item.Id}";
+                return $"host/{HostId}/id/{ItemId}";
             }
+        }
+        return null;
+    }
+
+    internal void NotifyDismissedFromHost()
+    {
+        var Root = GetRootMenu();
+        if (Root.DismissedNotified)
+        {
+            return;
+        }
+        Root.DismissedNotified = true;
+        Root.CloseSubmenu();
+        Root.Dismissed?.Invoke();
+    }
+
+    private string? ResolveItemElementId(int Index, UiPopupMenuItem Item)
+    {
+        if (!string.IsNullOrEmpty(Item.Id))
+        {
+            return Item.Id;
+        }
+        if (!string.IsNullOrEmpty(Item.Action))
+        {
+            return Id + "-item-" + Index;
         }
         return null;
     }
@@ -793,8 +851,11 @@ public sealed class UiPopupMenuWidget : UiWidget
         var Root = GetRootMenu();
         var TargetHost = Root.Host;
         Root.CloseSubmenu();
-        TargetHost?.ClosePopup();
-        Root.Dismissed?.Invoke();
+        if (TargetHost is not null && ReferenceEquals(TargetHost.ActivePopup, Root))
+        {
+            TargetHost.ClosePopup();
+        }
+        Root.NotifyDismissedFromHost();
     }
 
     private UiPopupMenuWidget GetRootMenu()

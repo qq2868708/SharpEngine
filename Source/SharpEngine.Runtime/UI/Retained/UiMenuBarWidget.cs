@@ -1,17 +1,42 @@
+using System.Text;
+using System.Text.Json;
+
 namespace SharpEngine.UI;
 
 public sealed record UiMenuBarEntry(
     string Id,
     string Label,
     Func<IReadOnlyList<UiPopupMenuItem>> ItemsProvider,
-    bool Enabled = true)
+    bool Enabled = true,
+    string? ItemId = null,
+    string? PopupId = null)
 {
     public UiMenuBarEntry(
         string Id,
         string Label,
+        Func<IReadOnlyList<UiPopupMenuItem>> ItemsProvider,
+        bool Enabled)
+        : this(Id, Label, ItemsProvider, Enabled, null, null)
+    {
+    }
+
+    public UiMenuBarEntry(
+        string Id,
+        string Label,
         IReadOnlyList<UiPopupMenuItem> Items,
-        bool Enabled = true)
-        : this(Id, Label, () => Items, Enabled)
+        bool Enabled)
+        : this(Id, Label, () => Items, Enabled, null, null)
+    {
+    }
+
+    public UiMenuBarEntry(
+        string Id,
+        string Label,
+        IReadOnlyList<UiPopupMenuItem> Items,
+        bool Enabled = true,
+        string? ItemId = null,
+        string? PopupId = null)
+        : this(Id, Label, () => Items, Enabled, ItemId, PopupId)
     {
     }
 }
@@ -25,7 +50,9 @@ public sealed class UiMenuBarWidget : UiWidget
     private readonly List<MenuBarItemWidget> ItemWidgets = new();
     private readonly HorizontalStackWidget ItemsRow;
     private UiPopupMenuWidget? ActiveDropdown;
+    private Action? ActiveDropdownDismissHandler;
     private int OpenMenuIndexValue = -1;
+    private int SuppressNextOpenIndex = -1;
 
     public UiMenuBarWidget() : base("MenuBar", "menubar")
     {
@@ -137,15 +164,26 @@ public sealed class UiMenuBarWidget : UiWidget
             return;
         }
 
-        var Dropdown = new UiPopupMenuWidget(Items)
+        var PreviousDropdown = ActiveDropdown;
+        var PreviousHandler = ActiveDropdownDismissHandler;
+        if (PreviousDropdown is not null && PreviousHandler is not null)
         {
-            Id = "menu-popup-" + Entry.Id,
+            PreviousDropdown.Dismissed -= PreviousHandler;
+        }
+        ActiveDropdownDismissHandler = null;
+        SuppressNextOpenIndex = -1;
+
+        var PopupId = !string.IsNullOrEmpty(Entry.PopupId) ? Entry.PopupId : "menu-popup-" + Entry.Id;
+        var Dropdown = new UiPopupMenuWidget(Items, PopupId)
+        {
             HorizontalNavigateRequested = SwitchRelative,
         };
-        Dropdown.Dismissed += HandleDropdownDismissed;
+        Action DismissHandler = () => HandleDropdownDismissed(Dropdown);
+        Dropdown.Dismissed += DismissHandler;
 
         var AnchorWidget = ItemWidgets[Index];
         ActiveDropdown = Dropdown;
+        ActiveDropdownDismissHandler = DismissHandler;
         OpenMenuIndexValue = Index;
         UpdateItemExpandedStates();
 
@@ -159,13 +197,19 @@ public sealed class UiMenuBarWidget : UiWidget
     {
         var WasOpen = OpenMenuIndexValue >= 0 || ActiveDropdown is not null;
         var ClosingDropdown = ActiveDropdown;
+        var ClosingHandler = ActiveDropdownDismissHandler;
         ActiveDropdown = null;
+        ActiveDropdownDismissHandler = null;
         OpenMenuIndexValue = -1;
+        SuppressNextOpenIndex = -1;
         UpdateItemExpandedStates();
 
         if (ClosingDropdown is not null)
         {
-            ClosingDropdown.Dismissed -= HandleDropdownDismissed;
+            if (ClosingHandler is not null)
+            {
+                ClosingDropdown.Dismissed -= ClosingHandler;
+            }
             if (ReferenceEquals(Host?.ActivePopup, ClosingDropdown))
             {
                 Host?.ClosePopup();
@@ -186,6 +230,12 @@ public sealed class UiMenuBarWidget : UiWidget
         }
         // UiHost closes any open popup on PointerDown outside the popup before calling OnPointerDown.
         // If this item was the currently open menu, toggle it closed instead of immediately reopening.
+        if (SuppressNextOpenIndex == Index)
+        {
+            SuppressNextOpenIndex = -1;
+            return;
+        }
+        SuppressNextOpenIndex = -1;
         if (OpenMenuIndexValue == Index)
         {
             CloseMenu();
@@ -254,6 +304,39 @@ public sealed class UiMenuBarWidget : UiWidget
         base.AdvanceAnimation(DeltaSeconds, ref KeepAnimating);
     }
 
+    internal override void AppendSemanticChildren(StringBuilder Builder, string HostId, float Scale, ref bool NeedComma)
+    {
+        SyncClosedPopupState();
+        if (!Visible)
+        {
+            return;
+        }
+        var ParentSnapshotId = string.IsNullOrEmpty(AssignedSnapshotId) ? null : AssignedSnapshotId;
+        for (var Index = 0; Index < EntryList.Count; Index++)
+        {
+            var Entry = EntryList[Index];
+            if (string.IsNullOrEmpty(Entry.PopupId) || OpenMenuIndexValue == Index)
+            {
+                continue;
+            }
+            if (NeedComma)
+            {
+                Builder.Append(',');
+            }
+            var ElementIdValue = $"host/{HostId}/id/{Entry.PopupId}";
+            Builder.Append("{\"elementId\":").Append(JsonSerializer.Serialize(ElementIdValue));
+            Builder.Append(",\"parentId\":").Append(ParentSnapshotId is null ? "null" : JsonSerializer.Serialize(ParentSnapshotId));
+            Builder.Append(",\"role\":\"menu\"");
+            Builder.Append(",\"semanticId\":").Append(JsonSerializer.Serialize(Entry.PopupId));
+            Builder.Append(",\"bounds\":{\"x\":0,\"y\":0,\"width\":0,\"height\":0}");
+            Builder.Append(",\"clip\":{\"x\":0,\"y\":0,\"width\":0,\"height\":0}");
+            Builder.Append(",\"visible\":false,\"enabled\":false,\"focusable\":false,\"focused\":false,\"hovered\":false,\"selected\":false,\"checked\":false,\"expanded\":false");
+            Builder.Append(",\"zOrder\":").Append(Slot.ZOrder);
+            Builder.Append(",\"hitTarget\":false,\"text\":null,\"value\":null,\"actions\":[],\"children\":[]}");
+            NeedComma = true;
+        }
+    }
+
     private void SwitchRelative(int Delta)
     {
         if (EntryList.Count == 0)
@@ -293,15 +376,36 @@ public sealed class UiMenuBarWidget : UiWidget
         }
     }
 
-    private void HandleDropdownDismissed()
+    private void HandleDropdownDismissed(UiPopupMenuWidget Source)
     {
-        var WasOpen = OpenMenuIndexValue >= 0 || ActiveDropdown is not null;
-        if (ActiveDropdown is not null)
+        if (!ReferenceEquals(ActiveDropdown, Source))
         {
-            ActiveDropdown.Dismissed -= HandleDropdownDismissed;
+            return;
+        }
+        var PreviousIndex = OpenMenuIndexValue;
+        var WasOpen = PreviousIndex >= 0 || ActiveDropdown is not null;
+        if (ActiveDropdown is not null && ActiveDropdownDismissHandler is not null)
+        {
+            ActiveDropdown.Dismissed -= ActiveDropdownDismissHandler;
         }
         ActiveDropdown = null;
+        ActiveDropdownDismissHandler = null;
         OpenMenuIndexValue = -1;
+        var TargetHost = Host;
+        if (TargetHost is not null &&
+            TargetHost.IsClosingPopupOnPointerDown &&
+            PreviousIndex >= 0 &&
+            PreviousIndex < ItemWidgets.Count &&
+            ItemWidgets[PreviousIndex].ArrangedBounds.Contains(
+                TargetHost.LastPopupDismissPointerX,
+                TargetHost.LastPopupDismissPointerY))
+        {
+            SuppressNextOpenIndex = PreviousIndex;
+        }
+        else
+        {
+            SuppressNextOpenIndex = -1;
+        }
         UpdateItemExpandedStates();
         if (WasOpen)
         {
@@ -314,7 +418,7 @@ public sealed class UiMenuBarWidget : UiWidget
     {
         if (ActiveDropdown is not null && !ReferenceEquals(Host?.ActivePopup, ActiveDropdown))
         {
-            HandleDropdownDismissed();
+            HandleDropdownDismissed(ActiveDropdown);
         }
     }
 
@@ -338,7 +442,7 @@ public sealed class UiMenuBarWidget : UiWidget
             this.Owner = Owner;
             this.Index = Index;
             LabelText = Entry.Label;
-            var RootId = "menu-root-" + Entry.Id;
+            var RootId = !string.IsNullOrEmpty(Entry.ItemId) ? Entry.ItemId : "menu-root-" + Entry.Id;
             Id = RootId;
             SemanticId = RootId;
             ActionName = "menu.open:" + Entry.Id;
