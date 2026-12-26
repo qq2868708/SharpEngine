@@ -13,10 +13,13 @@ internal static class CollectionEditorsValidation
     internal static void RunSettings(EditorRuntime Runtime, Action<bool, string> Check)
     {
         string Id(string Field) { return "setting-collection-" + Uri.EscapeDataString("Project:validation.gameplay:" + Field + ":"); }
-        string Action(string Control, string Attribute = "data-action")
+        UiWidget Root()
         {
-            var Markup = XElement.Parse("<div>" + Runtime.BuildSettingsMarkup(SharpEngine.Settings.SettingsScope.Project) + "</div>");
-            return Markup.Descendants().Single(Element => Element.Attribute("id")?.Value == Control).Attribute(Attribute)!.Value;
+            return Runtime.GetSettingsUiHost(SharpEngine.Settings.SettingsScope.Project).Root!;
+        }
+        string Action(string Control)
+        {
+            return DescendantsAndSelf(Root()).Single(Widget => Widget.Id == Control).ActionName ?? string.Empty;
         }
         var TagsId = Id("tags");
         var Add = Action(TagsId + "-add");
@@ -29,7 +32,7 @@ internal static class CollectionEditorsValidation
         Runtime.InvokeUiAction(Add);
         Check(SharpEngine.Settings.DevelopmentSettings.Get<ValidationProjectSettings>().Tags.Count == 2,
             "Settings collection rejects stale structural commands");
-        Runtime.InvokeUiAction(Action(TagsId + "-value-1", "data-value-commit") + "extra");
+        Runtime.InvokeUiAction(Action(TagsId + "-value-1") + "extra");
         Runtime.InvokeUiAction(Action(TagsId + "-item-1-up"));
         Check(SharpEngine.Settings.DevelopmentSettings.Get<ValidationProjectSettings>().Tags.SequenceEqual(new[]
         {
@@ -41,15 +44,15 @@ internal static class CollectionEditorsValidation
             "One settings Undo restores the preceding collection order");
         Runtime.InvokeUiAction("editor.settings-redo:project:validation.gameplay");
         Runtime.InvokeUiAction(Action(TagsId + "-toggle"));
-        Check(!Runtime.BuildSettingsMarkup(SharpEngine.Settings.SettingsScope.Project).Contains(TagsId + "-value-0", StringComparison.Ordinal),
+        Check(Runtime.GetSettingsUiHost(SharpEngine.Settings.SettingsScope.Project).FindById(TagsId + "-value-0") is null,
             "Settings collection folding is independent of its data and Undo history");
         Runtime.InvokeUiAction(Action(TagsId + "-toggle"));
         Runtime.InvokeUiAction(Action(Id("profiles") + "-add"));
         var ProfileId = Id("profiles") + "-value-0-strength";
-        Runtime.InvokeUiAction(Action(ProfileId, "data-value-commit") + "-5");
+        Runtime.InvokeUiAction(Action(ProfileId) + "-5");
         Check(SharpEngine.Settings.DevelopmentSettings.Get<ValidationProjectSettings>().Profiles[0].Strength == 1,
             "Nested settings constraints reject invalid list element values atomically");
-        Runtime.InvokeUiAction(Action(ProfileId, "data-value-commit") + "4");
+        Runtime.InvokeUiAction(Action(ProfileId) + "4");
         Check(SharpEngine.Settings.DevelopmentSettings.Get<ValidationProjectSettings>().Profiles[0].Strength == 4,
             "Settings collections compose annotated object fields with primitive editors");
         Runtime.InvokeUiAction(Action(TagsId + "-item-0-remove"));
@@ -62,28 +65,26 @@ internal static class CollectionEditorsValidation
     private static void ValidateSettingsMaps(EditorRuntime Runtime,
         Action<bool, string> Check)
     {
-        XElement Markup()
+        UiWidget Root()
         {
-            return XElement.Parse("<div>" +
-                Runtime.BuildSettingsMarkup(SharpEngine.Settings.SettingsScope.Project) +
-                "</div>");
+            return Runtime.GetSettingsUiHost(SharpEngine.Settings.SettingsScope.Project).Root!;
         }
-        var Map = FindSettingsMap(Markup(), "Weights");
+        var Map = FindSettingsMap(Root(), "Weights");
         Check(MapKeys(Map).Length == 0 &&
-            Map.Descendants().Any(Element => Element.Value == "Empty map"),
+            DescendantsAndSelf(Map).OfType<TextWidget>().Any(Element => Element.Text == "Empty map"),
             "Settings Map rendering distinguishes an empty dictionary");
         Runtime.InvokeUiAction(ButtonAction(Map, "add"));
-        Map = FindSettingsMap(Markup(), "Weights");
+        Map = FindSettingsMap(Root(), "Weights");
         Runtime.InvokeUiAction(ButtonAction(Map, "add"));
         Check(SharpEngine.Settings.DevelopmentSettings.Get<ValidationProjectSettings>()
                 .Weights.Count == 2,
             "Settings Map Add uses TrySet and creates a typed default entry");
-        Map = FindSettingsMap(Markup(), "Weights");
+        Map = FindSettingsMap(Root(), "Weights");
         var Revision = SettingsRevision(Runtime);
         var InitialOrder = MapKeys(Map);
         var ViewMove = RowButtonAction(Map, InitialOrder[1], "up");
         Runtime.InvokeUiAction(ViewMove);
-        Map = FindSettingsMap(Markup(), "Weights");
+        Map = FindSettingsMap(Root(), "Weights");
         Check(MapKeys(Map).SequenceEqual(new[] { "New Key 2", "New Key" }) &&
             SettingsRevision(Runtime) == Revision &&
             SharpEngine.Settings.DevelopmentSettings.Get<ValidationProjectSettings>()
@@ -95,67 +96,66 @@ internal static class CollectionEditorsValidation
                 .Weights.Keys.SequenceEqual(new[] { "New Key" }),
             "Settings Map view movement does not add an Undo entry");
 
-        Map = FindSettingsMap(Markup(), "Vectors");
+        Map = FindSettingsMap(Root(), "Vectors");
         var VectorRow = FindSettingsRow(Map, "origin");
-        var Axis = VectorRow.Descendants("input").Single(Input =>
-            Input.Attribute("id")?.Value.EndsWith("-0", StringComparison.Ordinal) == true);
-        Runtime.InvokeUiAction(Axis.Attribute("data-value-commit")!.Value + "17");
+        var Axis = DescendantsAndSelf(VectorRow).OfType<TextInputWidget>().Single(Input =>
+            Input.Id.EndsWith("-0", StringComparison.Ordinal));
+        Runtime.InvokeUiAction((Axis.ActionName ?? string.Empty) + "17");
         var Vector = SharpEngine.Settings.DevelopmentSettings.Get<ValidationProjectSettings>()
             .Vectors["origin"];
         Check(Vector == new System.Numerics.Vector3(17, 2, 3),
             "Settings Map vector editing changes one component and preserves the others");
 
-        Map = FindSettingsMap(Markup(), "Colors");
-        var Picker = Map.Descendants().Single(Element =>
-            Element.Attribute("data-color-picker") is not null);
-        Runtime.InvokeUiAction(Picker.Attribute("data-color-prefix")!.Value +
-            "[0.8,0.7,0.6,0.5]");
+        Map = FindSettingsMap(Root(), "Colors");
+        var Picker = DescendantsAndSelf(Map).OfType<ColorPickerWidget>().Single();
+        Runtime.InvokeUiAction((Picker.ActionName ?? string.Empty) + "[0.8,0.7,0.6,0.5]");
         Check(SharpEngine.Settings.DevelopmentSettings.Get<ValidationProjectSettings>()
                 .Colors["accent"] ==
             new SharpEngine.Components.Color(0.8f, 0.7f, 0.6f, 0.5f),
             "Settings Map color values reuse the shared color picker transaction");
     }
 
-    private static XElement FindSettingsMap(XElement Markup, string Label)
+    private static PanelWidget FindSettingsMap(UiWidget Root, string Label)
     {
-        return Markup.DescendantsAndSelf().Single(Element =>
-            Element.Attribute("class")?.Value.Split(' ').Contains("se-map") == true &&
-            Element.Elements().Any(Header =>
-                Header.Attribute("class")?.Value == "se-map-header" &&
-                Header.Elements("button").Any(Button =>
-                    Button.Elements("span").FirstOrDefault()?.Value == Label)));
+        return DescendantsAndSelf(Root).OfType<PanelWidget>().Single(Panel =>
+            Panel.Id.StartsWith("setting-map-", StringComparison.Ordinal) &&
+            DescendantsAndSelf(Panel).OfType<ButtonWidget>().Any(Button =>
+                Button.Id == Panel.Id + "-toggle" && Button.Text == Label));
     }
 
-    private static string[] MapKeys(XElement Map)
+    private static string[] MapKeys(PanelWidget Map)
     {
-        return Map.Descendants().Where(Element =>
-                Element.Attribute("class")?.Value == "se-map-entry")
-            .Select(Row => Row.Descendants("input").Single(Input =>
-                Input.Attribute("id")?.Value.EndsWith("-key", StringComparison.Ordinal) == true)
-                .Attribute("value")?.Value ?? string.Empty).ToArray();
+        var EntryPrefix = Map.Id + "-entry-";
+        return DescendantsAndSelf(Map).OfType<TextInputWidget>()
+            .Where(Input =>
+                Input.Id.StartsWith(EntryPrefix, StringComparison.Ordinal) &&
+                Input.Id.EndsWith("-key", StringComparison.Ordinal))
+            .Select(Input => Input.Value)
+            .ToArray();
     }
 
-    private static XElement FindSettingsRow(XElement Map, string Key)
+    private static PanelWidget FindSettingsRow(PanelWidget Map, string Key)
     {
-        var KeyInput = Map.Descendants("input").Single(Input =>
-            Input.Attribute("id")?.Value.EndsWith("-key", StringComparison.Ordinal) == true &&
-            Input.Attribute("value")?.Value == Key);
-        return KeyInput.Ancestors().First(Element =>
-            Element.Attribute("class")?.Value == "se-map-entry");
+        var EntryPrefix = Map.Id + "-entry-";
+        return DescendantsAndSelf(Map).OfType<PanelWidget>().Single(Panel =>
+            Panel.Id.StartsWith(EntryPrefix, StringComparison.Ordinal) &&
+            DescendantsAndSelf(Panel).OfType<TextInputWidget>().Any(Input =>
+                Input.Id == Panel.Id + "-key" && Input.Value == Key));
     }
 
-    private static string ButtonAction(XElement Map, string Operation)
+    private static string ButtonAction(PanelWidget Map, string Operation)
     {
-        return Map.Descendants("button").Single(Button =>
-            Button.Attribute("id")?.Value.EndsWith("-" + Operation,
-                StringComparison.Ordinal) == true).Attribute("data-action")!.Value;
+        return DescendantsAndSelf(Map).OfType<ButtonWidget>()
+            .Single(Button => Button.Id == Map.Id + "-" + Operation)
+            .ActionName ?? string.Empty;
     }
 
-    private static string RowButtonAction(XElement Map, string Key, string Operation)
+    private static string RowButtonAction(PanelWidget Map, string Key, string Operation)
     {
-        return FindSettingsRow(Map, Key).Descendants("button").Single(Button =>
-            Button.Attribute("id")?.Value.EndsWith("-" + Operation,
-                StringComparison.Ordinal) == true).Attribute("data-action")!.Value;
+        var Row = FindSettingsRow(Map, Key);
+        return DescendantsAndSelf(Row).OfType<ButtonWidget>()
+            .Single(Button => Button.Id == Row.Id + "-" + Operation)
+            .ActionName ?? string.Empty;
     }
 
     private static long SettingsRevision(EditorRuntime Runtime)

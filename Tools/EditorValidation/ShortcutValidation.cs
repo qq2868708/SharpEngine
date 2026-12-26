@@ -33,7 +33,7 @@ internal static class ShortcutValidation
         Runtime.ApplyEngineShortcuts(Force: true);
         Runtime.InvokeUiAction("editor.settings-page:engine:" +
             EditorShortcutSettings.SettingsId);
-        var Markup = Runtime.BuildSettingsMarkup(SettingsScope.Engine);
+        var SettingsHost = Runtime.GetSettingsUiHost(SettingsScope.Engine);
         foreach (var Field in new[]
                  {
                      "playPause", "stop", "save", "undo", "redo", "redoAlternate", "releasePointer",
@@ -43,10 +43,8 @@ internal static class ShortcutValidation
                      "navigateRightAlternate", "navigateSpeedModifier",
                  })
         {
-            var NestedObject = Markup.Contains("id=\"setting-" + Field + "/key\"",
-                StringComparison.Ordinal);
-            var Scalar = Markup.Contains("id=\"setting-" + Field + "\"",
-                StringComparison.Ordinal);
+            var NestedObject = SettingsHost.FindById("setting-" + Field + "/key") is not null;
+            var Scalar = SettingsHost.FindById("setting-" + Field) is not null;
             Require(NestedObject || Scalar,
                 $"Engine Settings must expose the '{Field}' engine shortcut");
         }

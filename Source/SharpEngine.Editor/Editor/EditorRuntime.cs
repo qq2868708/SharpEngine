@@ -553,6 +553,27 @@ public sealed partial class EditorRuntime
         return frame is null ? null : UiPngEncoder.Encode(frame);
     }
 
+    internal nint CreateStandaloneDockWindow(string HostId, string Title)
+    {
+        return _nativeApi.CreateDockWindow(HostId, Title);
+    }
+
+    internal void DestroyStandaloneDockWindow(string HostId)
+    {
+        _nativeApi.DestroyDockWindow(HostId);
+    }
+
+    internal void SetStandaloneHostMarkup(string HostId, string ElementId, string Markup)
+    {
+        _nativeApi.SetHostMarkup(HostId, ElementId, Markup);
+    }
+
+    private void UpdateStandaloneRetainedWindows(float DeltaSeconds)
+    {
+        UpdateSettingsWindows(DeltaSeconds);
+        UpdateSourceWizardWindow(DeltaSeconds);
+    }
+
     public void Initialize() { Initialize(null); }
 
     internal void Initialize(Action<int, string, string>? ReportProgress)
@@ -707,6 +728,7 @@ public sealed partial class EditorRuntime
         }
         TickDynamicUiExtensions(DeltaSeconds);
         BuiltInRetainedTools.Tick(DeltaSeconds);
+        UpdateStandaloneRetainedWindows(DeltaSeconds);
         // Conditions can depend on project C# state. Compare the resulting markup
         // before publishing, so an unchanged state preserves RmlUi focus/hover.
         RefreshExtensionUi();
@@ -1452,6 +1474,7 @@ public sealed partial class EditorRuntime
         ClearDynamicExtensionSurfaces();
         PropertyInspector.Clear();
         ShutdownDevelopmentSettings();
+        ShutdownSourceWizard();
         SubsystemLifetime.Dispose();
         AudioRuntimeService.Dispose();
         _contentManagers?.Dispose();

@@ -12,14 +12,13 @@ internal static class StructEditorsValidation
 {
     internal static void RunSettings(EditorRuntime Runtime, Action<bool, string> Check)
     {
-        XElement Markup()
+        UiWidget Root()
         {
-            return XElement.Parse("<div>" + Runtime.BuildSettingsMarkup(
-                SharpEngine.Settings.SettingsScope.Project) + "</div>");
+            return Runtime.GetSettingsUiHost(SharpEngine.Settings.SettingsScope.Project).Root!;
         }
-        XElement Element(string Id)
+        UiWidget Element(string Id)
         {
-            return Markup().Descendants().Single(Node => Node.Attribute("id")?.Value == Id);
+            return DescendantsAndSelf(Root()).Single(Node => Node.Id == Id);
         }
         ValidationProjectSettings Value()
         {
@@ -27,11 +26,11 @@ internal static class StructEditorsValidation
         }
         string Commit(string Id)
         {
-            return Element(Id).Attribute("data-value-commit")!.Value;
+            return Element(Id).ActionName ?? string.Empty;
         }
         var GroupId = "setting-struct-" + Uri.EscapeDataString("Project:validation.gameplay:structure:[]");
-        Check(Element(GroupId + "-toggle").Attribute("aria-expanded")!.Value == "true" &&
-            Element("setting-structure/offset-0").Attribute("value")!.Value == "1",
+        Check(((ButtonWidget)Element(GroupId + "-toggle")).IsExpanded &&
+            ((TextInputWidget)Element("setting-structure/offset-0")).Value == "1",
             "Settings structs expand with shared groups and typed Vector controls");
         Runtime.InvokeUiAction(Commit("setting-structure/power") + "12");
         Check(Value().Structure.Power == 12 && Value().Structure.Offset == new Vector3(1, 2, 3),
@@ -39,14 +38,14 @@ internal static class StructEditorsValidation
         Runtime.InvokeUiAction(Commit("setting-structure/offset-1") + "8");
         Check(Value().Structure.Offset == new Vector3(1, 8, 3),
             "Settings struct Vector fields edit one axis through the shared transaction");
-        Runtime.InvokeUiAction(Element(GroupId + "-toggle").Attribute("data-action")!.Value);
-        Check(!Runtime.BuildSettingsMarkup(SharpEngine.Settings.SettingsScope.Project)
-                .Contains("setting-structure/power", StringComparison.Ordinal),
+        Runtime.InvokeUiAction(Commit(GroupId + "-toggle"));
+        Check(Runtime.GetSettingsUiHost(SharpEngine.Settings.SettingsScope.Project)
+                .FindById("setting-structure/power") is null,
             "Settings struct folding hides child editors");
         Runtime.InvokeUiAction("editor.settings-undo:project:validation.gameplay");
         Check(Value().Structure.Offset == new Vector3(1, 2, 3) && Value().Structure.Power == 12,
             "Folding a Settings struct does not enter its Undo history");
-        Runtime.InvokeUiAction(Element(GroupId + "-toggle").Attribute("data-action")!.Value);
+        Runtime.InvokeUiAction(Commit(GroupId + "-toggle"));
         var CollectionId = "setting-collection-" + Uri.EscapeDataString("Project:validation.gameplay:structures:");
         Runtime.InvokeUiAction(Commit(CollectionId + "-value-0-power") + "15");
         Check(Value().Structures[0].Power == 15,
@@ -59,7 +58,7 @@ internal static class StructEditorsValidation
             "Settings Map struct values commit their annotated members");
         var SamplesId = "setting-collection-" + Uri.EscapeDataString(
             "Project:validation.gameplay:structMap:entry/samples");
-        Runtime.InvokeUiAction(Element(SamplesId + "-add").Attribute("data-action")!.Value);
+        Runtime.InvokeUiAction(Commit(SamplesId + "-add"));
         Check(Value().StructMap["entry"].Samples.SequenceEqual(new[] { 4, 0 }),
             "Collections nested in Settings Map structs retain the root transaction guard");
     }

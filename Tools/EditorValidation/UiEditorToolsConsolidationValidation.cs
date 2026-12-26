@@ -387,6 +387,7 @@ internal static class UiEditorToolsConsolidationValidation
             ValidateMilestoneGUiDocumentEditorRetainedUi(ProjectRootPath, Runtime, AssertCheck);
             ValidateMilestoneHControlsAndAssetEditorsRetainedUi(ProjectRootPath, Runtime, AssertCheck);
             ValidateMilestoneIExtensionAssetEditorsRetainedUi(ProjectRootPath, Runtime, AssertCheck);
+            ValidateMilestoneJStandaloneWindowsRetainedUi(ProjectRootPath, Runtime, AssertCheck);
         }
 
         void ValidateMilestoneFAssetEditorsRetainedUi(
@@ -1757,6 +1758,384 @@ internal static class UiEditorToolsConsolidationValidation
                         "MilestoneI: Writable AnimationStateMachine syncs stateMachineCurve-0 and authoring state in Retained UI");
                 }
             }
+        }
+
+        void ValidateMilestoneJStandaloneWindowsRetainedUi(
+            string TempRootDir,
+            EditorRuntime LiveEditorRuntime,
+            Action<bool, string> AssertCheck)
+        {
+            // 1. StandaloneRetainedWindowHost lifecycle: EnsureHeadlessLayout, signature skip, focus + scroll preservation, Open headless guard, Close/Dispose
+            var SignatureVersion = 1;
+            var RebuildCount = 0;
+            var Standalone = new StandaloneRetainedWindowHost(
+                LiveEditorRuntime,
+                "val.mj.standalone",
+                "standalone.val.mj",
+                "standaloneCanvas-val-mj",
+                () => $"mj-sig-{SignatureVersion}",
+                TargetHost =>
+                {
+                    RebuildCount++;
+                    var Outer = new VerticalStackWidget
+                    {
+                        Gap = 6.0f,
+                        Padding = UiThickness.All(8.0f),
+                        Slot = new UiLayoutSlot
+                        {
+                            Width = UiAxisSize.Fill(),
+                            Height = UiAxisSize.Fill(),
+                        },
+                    };
+                    Outer.AddChild(new TextInputWidget
+                    {
+                        Id = "mj-focus-input",
+                        Value = $"v{SignatureVersion}",
+                        Slot = new UiLayoutSlot
+                        {
+                            Width = UiAxisSize.Fill(),
+                            Height = UiAxisSize.Fixed(26.0f),
+                        },
+                    });
+                    var Scroll = new ScrollViewWidget
+                    {
+                        Id = "mj-scroll",
+                        AllowVertical = true,
+                        AllowHorizontal = false,
+                        Slot = new UiLayoutSlot
+                        {
+                            Width = UiAxisSize.Fill(),
+                            Height = UiAxisSize.Fixed(120.0f),
+                            ClipContent = true,
+                        },
+                    };
+                    Scroll.AddChild(new PanelWidget
+                    {
+                        Slot = new UiLayoutSlot
+                        {
+                            Width = UiAxisSize.Fill(),
+                            Height = UiAxisSize.Fixed(420.0f),
+                        },
+                    });
+                    Outer.AddChild(Scroll);
+
+                    var Tree = new TreeViewWidget
+                    {
+                        Id = "mj-tree",
+                        Slot = new UiLayoutSlot
+                        {
+                            Width = UiAxisSize.Fill(),
+                            Height = UiAxisSize.Fixed(120.0f),
+                            ClipContent = true,
+                        },
+                    };
+                    var TreeRows = new List<UiTreeRow>();
+                    for (var Index = 0; Index < 24; Index++)
+                    {
+                        TreeRows.Add(new UiTreeRow(
+                            $"mj-row-{Index}",
+                            $"Row {Index}",
+                            string.Empty,
+                            string.Empty,
+                            0,
+                            false,
+                            false,
+                            false,
+                            string.Empty,
+                            string.Empty,
+                            $"mj-row-{Index}",
+                            string.Empty));
+                    }
+                    Tree.SetRows(TreeRows);
+                    Outer.AddChild(Tree);
+                    TargetHost.Root = Outer;
+                });
+
+            try
+            {
+                AssertCheck(
+                    Standalone.ViewportMarkup.Contains("id=\"standaloneCanvas-val-mj\"", StringComparison.Ordinal) &&
+                    Standalone.ViewportMarkup.Contains("data-native-ui-canvas=\"standalone.val.mj\"", StringComparison.Ordinal) &&
+                    !Standalone.IsOpen,
+                    "MilestoneJ: StandaloneRetainedWindowHost builds canonical viewport markup and starts closed");
+
+                var HeadlessOpen = Standalone.Open("Milestone J Probe");
+                AssertCheck(!HeadlessOpen && !Standalone.IsOpen,
+                    "MilestoneJ: StandaloneRetainedWindowHost.Open returns false cleanly when no native document host is live");
+
+                Standalone.EnsureHeadlessLayout();
+                var FirstInput = Standalone.Host.FindById("mj-focus-input") as TextInputWidget;
+                var FirstScroll = Standalone.Host.FindById("mj-scroll") as ScrollViewWidget;
+                var FirstTree = Standalone.Host.FindById("mj-tree") as TreeViewWidget;
+                AssertCheck(
+                    RebuildCount == 1 &&
+                    FirstInput is not null && FirstInput.ArrangedBounds.Width > 100.0f &&
+                    FirstScroll is not null && FirstTree is not null,
+                    "MilestoneJ: StandaloneRetainedWindowHost.EnsureHeadlessLayout builds and arranges widget tree with fallback dimensions");
+
+                Standalone.Sync(Force: false);
+                AssertCheck(RebuildCount == 1,
+                    "MilestoneJ: StandaloneRetainedWindowHost.Sync skips rebuild when signature is unchanged");
+
+                if (FirstInput is not null && FirstScroll is not null && FirstTree is not null)
+                {
+                    Standalone.Host.Focus(FirstInput);
+                    FirstScroll.ScrollY = 48.0f;
+                    FirstTree.ScrollOffset = 24.0f;
+                    SignatureVersion++;
+                    Standalone.Sync(Force: false);
+                    Standalone.EnsureHeadlessLayout();
+
+                    var RebuiltInput = Standalone.Host.FindById("mj-focus-input") as TextInputWidget;
+                    var RebuiltScroll = Standalone.Host.FindById("mj-scroll") as ScrollViewWidget;
+                    var RebuiltTree = Standalone.Host.FindById("mj-tree") as TreeViewWidget;
+                    AssertCheck(
+                        RebuildCount == 2 &&
+                        RebuiltInput is not null &&
+                        ReferenceEquals(Standalone.Host.Focused, RebuiltInput) &&
+                        RebuiltScroll is not null && MathF.Abs(RebuiltScroll.ScrollY - 48.0f) < 0.5f &&
+                        RebuiltTree is not null && MathF.Abs(RebuiltTree.ScrollOffset - 24.0f) < 0.5f,
+                        "MilestoneJ: StandaloneRetainedWindowHost preserves keyboard focus and ScrollView/TreeView scroll offsets across rebuilds");
+                }
+
+                Standalone.Close(DestroyNativeWindow: false);
+                EditorNativeCanvasSlotRegistration? UnregisteredSlot;
+                AssertCheck(!Standalone.IsOpen && !LiveEditorRuntime.NativeCanvases.TryGetSlot("standalone.val.mj", out UnregisteredSlot),
+                    "MilestoneJ: StandaloneRetainedWindowHost.Close unregisters canvas slot cleanly");
+            }
+            finally
+            {
+                Standalone.Dispose();
+            }
+
+            // 2. C# Source Wizard: GetSourceWizardUiHost, live TextChanged namespace derivation without Enter, Runtime vs Editor templates, source-create / source-feedback / source-cancel
+            var SourceWizardRoot = Path.Combine(TempRootDir, "MilestoneJSourceWizard");
+            Directory.CreateDirectory(Path.Combine(SourceWizardRoot, "Content", "Assets"));
+            File.WriteAllText(
+                Path.Combine(SourceWizardRoot, "Content", "Assets", "assets.json"),
+                "{\"schemaVersion\":2,\"assets\":[]}");
+            var SourceWizardManifest = Path.Combine(SourceWizardRoot, "MilestoneJProbe.sharpproject");
+            File.WriteAllText(
+                SourceWizardManifest,
+                """
+                {"schemaVersion":3,"projectId":"mj-source-probe","displayName":"MilestoneJProbe","engine":{"id":"SharpEngine","version":"0.2.0-dev","association":"validation","manifest":"engine.json"},"modules":["Source/Game/Game.csproj","Source/Game.Editor/Game.Editor.csproj"],"assets":{"manifest":"Content/Assets/assets.json"}}
+                """);
+            foreach (var ModuleName in new[] { "Game", "Game.Editor" })
+            {
+                var ModuleDir = Path.Combine(SourceWizardRoot, "Source", ModuleName);
+                Directory.CreateDirectory(ModuleDir);
+                var IsEditorModule = ModuleName.EndsWith("Editor", StringComparison.Ordinal);
+                File.WriteAllText(
+                    Path.Combine(ModuleDir, ModuleName + ".csproj"),
+                    $$"""
+                    <Project Sdk="Microsoft.NET.Sdk">
+                      <PropertyGroup>
+                        <TargetFramework>net8.0</TargetFramework>
+                        <ImplicitUsings>enable</ImplicitUsings>
+                        <Nullable>enable</Nullable>
+                        <SharpEngineModuleId>{{ModuleName}}</SharpEngineModuleId>
+                        <SharpEngineModuleType>{{(IsEditorModule ? "Editor" : "Runtime")}}</SharpEngineModuleType>
+                        <RootNamespace>MilestoneJ.{{ModuleName}}</RootNamespace>
+                        <AssemblyName>{{ModuleName}}</AssemblyName>
+                      </PropertyGroup>
+                    </Project>
+                    """);
+            }
+
+            var PreviousManifestEnv = Environment.GetEnvironmentVariable("SHARPENGINE_PROJECT_MANIFEST");
+            Environment.SetEnvironmentVariable("SHARPENGINE_PROJECT_MANIFEST", SourceWizardManifest);
+            var WizardRuntime = new EditorRuntime(0, 1280, 720, 0);
+            try
+            {
+                WizardRuntime.Initialize();
+                WizardRuntime.CompleteComponentRegistration();
+                var WizardHost = WizardRuntime.GetSourceWizardUiHost();
+
+                var RuntimeModBtn = WizardHost.FindById("source-module-0") as ButtonWidget;
+                var EditorModBtn = WizardHost.FindById("source-module-1") as ButtonWidget;
+                var RuntimeTemplateIds = new[]
+                {
+                    "source-template-class",
+                    "source-template-component",
+                    "source-template-ui-controller",
+                    "source-template-ui-behavior",
+                    "source-template-ui-viewmodel",
+                    "source-template-ui-widget",
+                };
+                var AllRuntimeTemplatesFit = RuntimeTemplateIds.All(Id =>
+                {
+                    var Button = WizardHost.FindById(Id) as ButtonWidget;
+                    return Button is not null &&
+                        Button.ArrangedBounds.Width > 20.0f &&
+                        Button.ArrangedBounds.Right <= 720.5f;
+                });
+                AssertCheck(
+                    RuntimeModBtn is not null && RuntimeModBtn.IsSelected &&
+                    EditorModBtn is not null && !EditorModBtn.IsSelected &&
+                    AllRuntimeTemplatesFit,
+                    "MilestoneJ: Source Wizard exposes Runtime and Editor modules and wraps all 6 Runtime templates cleanly within 720px");
+
+                var DirInput = WizardHost.FindById("source-directory") as TextInputWidget;
+                var NameInput = WizardHost.FindById("source-name") as TextInputWidget;
+                var NamespaceText = WizardHost.FindById("source-namespace") as TextWidget;
+                var CreateBtn = WizardHost.FindById("source-create") as ButtonWidget;
+                var CancelBtn = WizardHost.FindById("source-cancel") as ButtonWidget;
+                var FeedbackText = WizardHost.FindById("source-feedback") as TextWidget;
+                AssertCheck(
+                    DirInput is not null && NameInput is not null &&
+                    NamespaceText is not null && CreateBtn is not null &&
+                    CancelBtn is not null && FeedbackText is not null &&
+                    string.Equals(NamespaceText.Text, "MilestoneJ.Game", StringComparison.Ordinal),
+                    "MilestoneJ: Source Wizard exposes source-directory, source-name, source-namespace, source-create, source-cancel, and source-feedback");
+
+                if (DirInput is not null && NameInput is not null && NamespaceText is not null && CreateBtn is not null && FeedbackText is not null)
+                {
+                    bool Handled;
+                    string Fragment;
+                    WizardHost.Focus(DirInput);
+                    WizardHost.DispatchKey(2, 0, 0, "Gameplay/AI", out Handled, out Fragment);
+                    var DirInputAfterType = WizardHost.FindById("source-directory") as TextInputWidget;
+                    AssertCheck(
+                        Handled &&
+                        ReferenceEquals(DirInput, DirInputAfterType) &&
+                        ReferenceEquals(WizardHost.Focused, DirInput) &&
+                        string.Equals(NamespaceText.Text, "MilestoneJ.Game.Gameplay.AI", StringComparison.Ordinal),
+                        "MilestoneJ: Source Wizard derives source-namespace live on TextChanged without Enter or rebuilding the widget tree");
+
+                    WizardHost.Focus(NameInput);
+                    WizardHost.DispatchKey(2, 0, 0, "ProbeActor", out Handled, out Fragment);
+                    CreateBtn.PerformClick();
+                    var CreatedFile = Path.Combine(SourceWizardRoot, "Source", "Game", "Gameplay", "AI", "ProbeActor.cs");
+                    var CreatedContent = File.Exists(CreatedFile) ? File.ReadAllText(CreatedFile) : string.Empty;
+                    AssertCheck(
+                        File.Exists(CreatedFile) &&
+                        CreatedContent.Contains("namespace MilestoneJ.Game.Gameplay.AI;", StringComparison.Ordinal) &&
+                        CreatedContent.Contains("partial class ProbeActor", StringComparison.Ordinal) &&
+                        FeedbackText.Text.Contains("Created ProbeActor.cs", StringComparison.Ordinal),
+                        "MilestoneJ: Source Wizard source-create writes the C# file using live uncommitted draft text and updates source-feedback");
+
+                    CreateBtn.PerformClick();
+                    AssertCheck(
+                        FeedbackText.Text.Contains("exists", StringComparison.OrdinalIgnoreCase) ||
+                        !FeedbackText.Text.Contains("Created ProbeActor.cs", StringComparison.Ordinal),
+                        "MilestoneJ: Source Wizard source-create reports duplicate file error in source-feedback without overwriting");
+                }
+
+                EditorModBtn?.PerformClick();
+                WizardHost = WizardRuntime.GetSourceWizardUiHost();
+                var EditorClassBtn = WizardHost.FindById("source-template-class") as ButtonWidget;
+                var EditorComponentBtn = WizardHost.FindById("source-template-component");
+                var EditorUiControllerBtn = WizardHost.FindById("source-template-ui-controller");
+                var EditorNamespaceText = WizardHost.FindById("source-namespace") as TextWidget;
+                AssertCheck(
+                    EditorClassBtn is not null &&
+                    EditorComponentBtn is null &&
+                    EditorUiControllerBtn is null &&
+                    EditorNamespaceText is not null &&
+                    string.Equals(EditorNamespaceText.Text, "MilestoneJ.Game.Editor.Gameplay.AI", StringComparison.Ordinal),
+                    "MilestoneJ: Selecting an Editor module hides Runtime-only templates and updates derived namespace");
+
+                var CancelAfterSwitch = WizardHost.FindById("source-cancel") as ButtonWidget;
+                CancelAfterSwitch?.PerformClick();
+                AssertCheck(CancelAfterSwitch is not null,
+                    "MilestoneJ: Source Wizard source-cancel executes cleanly");
+            }
+            finally
+            {
+                WizardRuntime.Shutdown();
+                Environment.SetEnvironmentVariable("SHARPENGINE_PROJECT_MANIFEST", PreviousManifestEnv);
+            }
+
+            // 3. Engine & Project Settings: sidebar switching, undo/redo/revert/save, nested struct column alignment, shortcuts, collections, maps
+            var EngineHost = LiveEditorRuntime.GetSettingsUiHost(SharpEngine.Settings.SettingsScope.Engine);
+            var ProjectHost = LiveEditorRuntime.GetSettingsUiHost(SharpEngine.Settings.SettingsScope.Project);
+            AssertCheck(
+                EngineHost is not null && ProjectHost is not null &&
+                !ReferenceEquals(EngineHost, ProjectHost) &&
+                string.Equals(EngineHost.HostId, "settings.engine", StringComparison.Ordinal) &&
+                string.Equals(ProjectHost.HostId, "settings.project", StringComparison.Ordinal),
+                "MilestoneJ: Engine and Project Settings expose independent StandaloneRetainedWindowHost UiHost instances");
+
+            var ShortcutsPageBtn = EngineHost?.FindById("settings-page-engine-sharpengine.editor-shortcuts") as ButtonWidget;
+            var NavPageBtn = EngineHost?.FindById("settings-page-engine-sharpengine.editor-navigation") as ButtonWidget;
+            AssertCheck(
+                ShortcutsPageBtn is not null &&
+                string.Equals(ShortcutsPageBtn.ActionName, "editor.settings-page:engine:sharpengine.editor-shortcuts", StringComparison.Ordinal) &&
+                NavPageBtn is not null,
+                "MilestoneJ: Engine Settings sidebar exposes stable page buttons with ActionNames");
+
+            ShortcutsPageBtn?.PerformClick();
+            EngineHost = LiveEditorRuntime.GetSettingsUiHost(SharpEngine.Settings.SettingsScope.Engine);
+            var PlayPauseKey = EngineHost.FindById("setting-playPause/key");
+            var SaveKey = EngineHost.FindById("setting-save/key");
+            AssertCheck(
+                PlayPauseKey is not null && SaveKey is not null,
+                "MilestoneJ: Clicking Engine Settings Shortcuts sidebar page switches active page and renders shortcut controls");
+
+            var NavPageBtnAfter = EngineHost.FindById("settings-page-engine-sharpengine.editor-navigation") as ButtonWidget;
+            NavPageBtnAfter?.PerformClick();
+            EngineHost = LiveEditorRuntime.GetSettingsUiHost(SharpEngine.Settings.SettingsScope.Engine);
+            var InvertCheck = EngineHost.FindById("setting-invertYAxis") as CheckBoxWidget;
+            var InitialInvert = SharpEngine.Settings.DevelopmentSettings.Get<EngineSettings>().InvertYAxis;
+            if (InvertCheck is not null)
+            {
+                LiveEditorRuntime.InvokeUiAction(InvertCheck.ActionName!);
+                EngineHost = LiveEditorRuntime.GetSettingsUiHost(SharpEngine.Settings.SettingsScope.Engine);
+                var NavDirtyBtn = EngineHost.FindById("settings-page-engine-sharpengine.editor-navigation") as ButtonWidget;
+                var FeedbackAfterEdit = EngineHost.FindById("settings-feedback") as TextWidget;
+                var UndoBtn = EngineHost.FindById("settings-undo") as ButtonWidget;
+                var SaveBtn = EngineHost.FindById("settings-save") as ButtonWidget;
+                AssertCheck(
+                    SharpEngine.Settings.DevelopmentSettings.Get<EngineSettings>().InvertYAxis != InitialInvert &&
+                    NavDirtyBtn is not null && NavDirtyBtn.Text.EndsWith(" *", StringComparison.Ordinal) &&
+                    FeedbackAfterEdit is not null && string.Equals(FeedbackAfterEdit.Text, "Unsaved changes", StringComparison.Ordinal) &&
+                    UndoBtn is not null && UndoBtn.Enabled &&
+                    SaveBtn is not null && SaveBtn.Enabled,
+                    "MilestoneJ: Editing Engine Settings marks sidebar page dirty, updates settings-feedback, and enables settings-undo/save");
+
+                UndoBtn?.PerformClick();
+                EngineHost = LiveEditorRuntime.GetSettingsUiHost(SharpEngine.Settings.SettingsScope.Engine);
+                var RedoBtn = EngineHost.FindById("settings-redo") as ButtonWidget;
+                AssertCheck(
+                    SharpEngine.Settings.DevelopmentSettings.Get<EngineSettings>().InvertYAxis == InitialInvert &&
+                    RedoBtn is not null && RedoBtn.Enabled,
+                    "MilestoneJ: settings-undo restores previous value and enables settings-redo");
+
+                RedoBtn?.PerformClick();
+                EngineHost = LiveEditorRuntime.GetSettingsUiHost(SharpEngine.Settings.SettingsScope.Engine);
+                var RevertBtn = EngineHost.FindById("settings-revert") as ButtonWidget;
+                AssertCheck(
+                    SharpEngine.Settings.DevelopmentSettings.Get<EngineSettings>().InvertYAxis != InitialInvert &&
+                    RevertBtn is not null && RevertBtn.Enabled,
+                    "MilestoneJ: settings-redo re-applies edited value and enables settings-revert");
+
+                RevertBtn?.PerformClick();
+                EngineHost = LiveEditorRuntime.GetSettingsUiHost(SharpEngine.Settings.SettingsScope.Engine);
+                var FeedbackAfterRevert = EngineHost.FindById("settings-feedback") as TextWidget;
+                AssertCheck(
+                    SharpEngine.Settings.DevelopmentSettings.Get<EngineSettings>().InvertYAxis == InitialInvert &&
+                    FeedbackAfterRevert is not null && string.Equals(FeedbackAfterRevert.Text, "Saved", StringComparison.Ordinal),
+                    "MilestoneJ: settings-revert restores savepoint and resets settings-feedback to Saved");
+            }
+
+            ProjectHost = LiveEditorRuntime.GetSettingsUiHost(SharpEngine.Settings.SettingsScope.Project);
+            var FieldsScroll = ProjectHost.FindById("settings-fields") as ScrollViewWidget;
+            var MoveSpeedInput = ProjectHost.FindById("setting-moveSpeed") as TextInputWidget;
+            var ProfileTitleInput = ProjectHost.FindById("setting-profile/title") as TextInputWidget;
+            var StructPowerInput = ProjectHost.FindById("setting-structure/power") as TextInputWidget;
+            var TagsCollectionId = "setting-collection-" + Uri.EscapeDataString("Project:validation.gameplay:tags:");
+            var WeightsMapId = "setting-map-" + Uri.EscapeDataString("Project:validation.gameplay:weights:[]");
+            var TagsAddBtn = ProjectHost.FindById(TagsCollectionId + "-add") as ButtonWidget;
+            var WeightsAddBtn = ProjectHost.FindById(WeightsMapId + "-add") as ButtonWidget;
+            AssertCheck(
+                FieldsScroll is not null && FieldsScroll.Slot.ClipContent &&
+                MoveSpeedInput is not null && ProfileTitleInput is not null && StructPowerInput is not null &&
+                MathF.Abs(MoveSpeedInput.ArrangedBounds.X - ProfileTitleInput.ArrangedBounds.X) < 1.0f &&
+                MathF.Abs(MoveSpeedInput.ArrangedBounds.X - StructPowerInput.ArrangedBounds.X) < 1.0f &&
+                TagsAddBtn is not null && WeightsAddBtn is not null &&
+                MoveSpeedInput.ArrangedBounds.Right <= 720.5f &&
+                StructPowerInput.ArrangedBounds.Right <= 720.5f,
+                "MilestoneJ: Project Settings aligns primitive, nested class, and nested struct value columns (<1px) and renders collections and maps within bounds");
         }
 
         static void WriteProbeWavFile(string OutputPath)

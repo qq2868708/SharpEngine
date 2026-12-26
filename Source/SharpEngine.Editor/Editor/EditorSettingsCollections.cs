@@ -1,5 +1,4 @@
 using System.Globalization;
-using System.Text;
 using System.Text.Json.Nodes;
 using SharpEngine.Settings;
 using SharpEngine.UI;
@@ -69,11 +68,13 @@ public sealed partial class EditorRuntime
         {
             return false;
         }
+        SettingsScope? ResolvedScope = null;
         try
         {
             var Parts = Action[Prefix.Length..].Split(':', 2);
             var Payload = JsonNode.Parse(Uri.UnescapeDataString(Parts[0]))!;
             var Scope = Enum.Parse<SettingsScope>(Payload["scope"]!.GetValue<string>());
+            ResolvedScope = Scope;
             var Id = Payload["page"]!.GetValue<string>();
             var FieldPath = Payload["field"]!.GetValue<string>();
             var Path = Payload["path"]!.AsArray().Select(Node => Node!.GetValue<string>()).ToArray();
@@ -137,9 +138,13 @@ public sealed partial class EditorRuntime
                 var ElementType = CollectionEditing.ElementType(Type) ?? throw new InvalidDataException("Unsupported settings collection");
                 Result = CollectionEditing.Apply(Cursor, Operation, () =>
                 {
-                    object? Value = ElementType == typeof(string) ? string.Empty :
-                        ElementType.IsEnum ? Enum.GetValues(ElementType).GetValue(0) :
-                        CollectionEditing.ElementType(ElementType) is not null ? null : Activator.CreateInstance(ElementType);
+                    object? Value = ElementType == typeof(string)
+                        ? string.Empty
+                        : ElementType.IsEnum
+                            ? Enum.GetValues(ElementType).GetValue(0)
+                            : CollectionEditing.ElementType(ElementType) is not null
+                                ? null
+                                : Activator.CreateInstance(ElementType);
                     var Text = _developmentSettings.EditorValue(ElementType, Value);
                     return ElementType == typeof(string) || ElementType.IsEnum ? JsonValue.Create(Text) : JsonNode.Parse(Text);
                 });
@@ -169,14 +174,15 @@ public sealed partial class EditorRuntime
             {
                 throw new InvalidDataException(Error);
             }
+            SettingsFeedbackOverrides.Remove(Scope);
             SettingsInspectorRevision++;
-            if (SettingsValueEditing.Contains(Scope) || SettingsValuePointerCommit.Contains(Scope))
+            if (!SettingsValueEditing.Contains(Scope))
             {
-                SettingsCollectionRefreshPending.Add(Scope);
+                RefreshSettingsWindow(Scope);
             }
             else
             {
-                RefreshSettingsWindow(Scope);
+                SettingsCollectionRefreshPending.Add(Scope);
             }
             MarkExtensionUiDirty();
         }
@@ -184,12 +190,28 @@ public sealed partial class EditorRuntime
             InvalidDataException or System.Text.Json.JsonException or FormatException or OverflowException)
         {
             SetStatus(Error.Message);
+            if (ResolvedScope.HasValue)
+            {
+                SettingsFeedbackOverrides[ResolvedScope.Value] = Error.Message;
+                SettingsViewRevision++;
+                if (!SettingsValueEditing.Contains(ResolvedScope.Value))
+                {
+                    RefreshSettingsWindow(ResolvedScope.Value);
+                }
+            }
         }
         return true;
     }
 
-    private string BuildSettingsCollection(DevelopmentSettingsDescriptor Descriptor, string FieldPath,
-        string Label, Type Type, JsonNode? Value, JsonNode? Root, string[] Path)
+    private PanelWidget BuildSettingsCollectionWidget(
+        DevelopmentSettingsDescriptor Descriptor,
+        string FieldPath,
+        string Label,
+        Type Type,
+        JsonNode? Value,
+        JsonNode? Root,
+        string[] Path,
+        float CumulativeLeftInset)
     {
         if (Path.Length == 0)
         {
@@ -200,72 +222,307 @@ public sealed partial class EditorRuntime
         var Id = "setting-collection-" + Uri.EscapeDataString(Descriptor.Attribute.Scope + ":" +
             Descriptor.Attribute.Id + ":" + FieldPath + ":" + string.Join('/', Path));
         var Expanded = !CollapsedSettingCollections.Contains(Id);
-        var Rows = new List<UiCollectionItem>();
-        for (var Index = 0; Index < Items.Count; Index++)
+        var InnerLeftInset = CumulativeLeftInset + SettingsGroupCardPaddingLeft;
+
+        var Container = new PanelWidget
         {
-            var ItemPath = Path.Append(Index.ToString(CultureInfo.InvariantCulture)).ToArray();
-            Rows.Add(new UiCollectionItem(Id + "-item-" + Index,
-                Expanded ? BuildSettingsCollectionValue(Descriptor, FieldPath, ElementType, Items[Index], Root, ItemPath, Id + "-value-" + Index) : string.Empty,
-                SettingsCollectionBinding(Descriptor, FieldPath, Root, Path, "remove," + Index, Id),
-                SettingsCollectionBinding(Descriptor, FieldPath, Root, Path, "up," + Index, Id),
-                SettingsCollectionBinding(Descriptor, FieldPath, Root, Path, "down," + Index, Id)));
+            Id = Id,
+            Slot = new UiLayoutSlot
+            {
+                Width = UiAxisSize.Fill(),
+                Height = UiAxisSize.Auto,
+            },
+            LocalStyle = new UiLocalStyleOverrides
+            {
+                BackgroundColor = SettingsGroupBackgroundColor,
+                BorderColor = SettingsGroupBorderColor,
+                BorderThickness = 1.0f,
+                CornerRadius = 4.0f,
+                Padding = new UiThickness(SettingsGroupCardPaddingLeft, 6.0f, 8.0f, 6.0f),
+            },
+        };
+
+        var Stack = new VerticalStackWidget
+        {
+            Gap = 5.0f,
+            Slot = new UiLayoutSlot
+            {
+                Width = UiAxisSize.Fill(),
+                Height = UiAxisSize.Auto,
+            },
+        };
+
+        var Header = new HorizontalStackWidget
+        {
+            Gap = 6.0f,
+            Slot = new UiLayoutSlot
+            {
+                Width = UiAxisSize.Fill(),
+                Height = UiAxisSize.Auto,
+            },
+        };
+
+        var FoldAction = SettingsCollectionBinding(Descriptor, FieldPath, Root, Path, "fold", Id);
+        Header.AddChild(CreateSettingsSectionToggleButton(
+            Id + "-toggle",
+            Label,
+            Expanded,
+            FoldAction,
+            InnerLeftInset,
+            () => HandleSettingsCollectionAction(FoldAction)));
+        Header.AddChild(CreateSettingsBadgeText(
+            Value is null ? "null" : Items.Count.ToString(CultureInfo.InvariantCulture)));
+        Header.AddChild(new HorizontalStackWidget
+        {
+            HitTestVisible = false,
+            Slot = new UiLayoutSlot
+            {
+                Width = UiAxisSize.Fill(),
+                Height = UiAxisSize.Fixed(1.0f),
+            },
+        });
+        var AddAction = SettingsCollectionBinding(Descriptor, FieldPath, Root, Path, "add", Id);
+        Header.AddChild(CreateSettingsCompactButton(
+            Id + "-add",
+            "Add",
+            () => HandleSettingsCollectionAction(AddAction),
+            Enabled: true,
+            AddAction,
+            SettingsSmallAccentButtonStyle));
+        Stack.AddChild(Header);
+
+        if (Expanded)
+        {
+            if (Value is null)
+            {
+                Stack.AddChild(CreateSettingsMutedNoteText("Null collection"));
+            }
+            else if (Items.Count == 0)
+            {
+                Stack.AddChild(CreateSettingsMutedNoteText("Empty collection"));
+            }
+            else
+            {
+                var ItemsStack = new VerticalStackWidget
+                {
+                    Id = Id + "-items",
+                    Gap = 4.0f,
+                    Padding = new UiThickness(SettingsGroupChildrenIndent, 2.0f, 0.0f, 0.0f),
+                    Slot = new UiLayoutSlot
+                    {
+                        Width = UiAxisSize.Fill(),
+                        Height = UiAxisSize.Auto,
+                    },
+                };
+                var ItemsLeftInset = InnerLeftInset + SettingsGroupChildrenIndent;
+                for (var Index = 0; Index < Items.Count; Index++)
+                {
+                    var IndexText = Index.ToString(CultureInfo.InvariantCulture);
+                    var ItemPath = Path.Append(IndexText).ToArray();
+                    var ItemId = Id + "-item-" + IndexText;
+                    var UpEnabled = Index > 0;
+                    var DownEnabled = Index + 1 < Items.Count;
+                    var UpAction = UpEnabled
+                        ? SettingsCollectionBinding(Descriptor, FieldPath, Root, Path, "up," + IndexText, Id)
+                        : string.Empty;
+                    var DownAction = DownEnabled
+                        ? SettingsCollectionBinding(Descriptor, FieldPath, Root, Path, "down," + IndexText, Id)
+                        : string.Empty;
+                    var RemoveAction = SettingsCollectionBinding(Descriptor, FieldPath, Root, Path, "remove," + IndexText, Id);
+
+                    var ItemPanel = new PanelWidget
+                    {
+                        Id = ItemId,
+                        Slot = new UiLayoutSlot
+                        {
+                            Width = UiAxisSize.Fill(),
+                            Height = UiAxisSize.Auto,
+                        },
+                        LocalStyle = new UiLocalStyleOverrides
+                        {
+                            BackgroundColor = SettingsItemBackgroundColor,
+                            BorderColor = SettingsItemBorderColor,
+                            BorderThickness = 1.0f,
+                            CornerRadius = 3.0f,
+                            Padding = new UiThickness(SettingsItemCardPaddingLeft, 5.0f, 6.0f, 5.0f),
+                        },
+                    };
+                    var ItemStack = new VerticalStackWidget
+                    {
+                        Gap = 4.0f,
+                        Slot = new UiLayoutSlot
+                        {
+                            Width = UiAxisSize.Fill(),
+                            Height = UiAxisSize.Auto,
+                        },
+                    };
+                    var ItemToolbar = new HorizontalStackWidget
+                    {
+                        Gap = 4.0f,
+                        Slot = new UiLayoutSlot
+                        {
+                            Width = UiAxisSize.Fill(),
+                            Height = UiAxisSize.Auto,
+                        },
+                    };
+                    ItemToolbar.AddChild(new TextWidget
+                    {
+                        Text = "[" + IndexText + "]",
+                        HitTestVisible = false,
+                        Slot = new UiLayoutSlot
+                        {
+                            Width = UiAxisSize.Fill(),
+                            Height = UiAxisSize.Fixed(20.0f),
+                            VerticalAlignment = UiAlignment.Center,
+                        },
+                        LocalStyle = new UiLocalStyleOverrides
+                        {
+                            FontRole = UiFontRole.Mono,
+                            FontSize = 10.5f,
+                            TextColor = AssetEditorRetainedUi.TextMutedColor,
+                            VerticalAlignment = UiVerticalAlignment.Center,
+                        },
+                    });
+                    ItemToolbar.AddChild(CreateSettingsCompactButton(
+                        ItemId + "-up",
+                        "Up",
+                        () => HandleSettingsCollectionAction(UpAction),
+                        UpEnabled,
+                        UpAction,
+                        SettingsSmallNeutralButtonStyle));
+                    ItemToolbar.AddChild(CreateSettingsCompactButton(
+                        ItemId + "-down",
+                        "Down",
+                        () => HandleSettingsCollectionAction(DownAction),
+                        DownEnabled,
+                        DownAction,
+                        SettingsSmallNeutralButtonStyle));
+                    ItemToolbar.AddChild(CreateSettingsCompactButton(
+                        ItemId + "-remove",
+                        "Remove",
+                        () => HandleSettingsCollectionAction(RemoveAction),
+                        Enabled: true,
+                        RemoveAction,
+                        SettingsSmallDangerButtonStyle));
+                    ItemStack.AddChild(ItemToolbar);
+
+                    var ItemInnerLeftInset = ItemsLeftInset + SettingsItemCardPaddingLeft;
+                    ItemStack.AddChild(BuildSettingsCollectionValueWidget(
+                        Descriptor,
+                        FieldPath,
+                        ElementType,
+                        Items[Index],
+                        Root,
+                        ItemPath,
+                        Id + "-value-" + IndexText,
+                        ItemInnerLeftInset));
+                    ItemPanel.AddChild(ItemStack);
+                    ItemsStack.AddChild(ItemPanel);
+                }
+                Stack.AddChild(ItemsStack);
+            }
         }
-        return UiCollectionEditor.Render(Id, Label, Rows,
-            SettingsCollectionBinding(Descriptor, FieldPath, Root, Path, "fold", Id),
-            SettingsCollectionBinding(Descriptor, FieldPath, Root, Path, "add", Id), Expanded, IsNull: Value is null);
+
+        Container.AddChild(Stack);
+        return Container;
     }
 
-    private string BuildSettingsCollectionValue(DevelopmentSettingsDescriptor Descriptor, string FieldPath,
-        Type Type, JsonNode? Value, JsonNode? Root, string[] Path, string Id, string Label = "Value")
+    private UiWidget BuildSettingsCollectionValueWidget(
+        DevelopmentSettingsDescriptor Descriptor,
+        string FieldPath,
+        Type Type,
+        JsonNode? Value,
+        JsonNode? Root,
+        string[] Path,
+        string Id,
+        float CumulativeLeftInset,
+        string Label = "Value")
     {
         Type = Nullable.GetUnderlyingType(Type) ?? Type;
         if (IsSettingsNumericType(Type))
         {
-            return BuildSettingsNumericValue(Descriptor, FieldPath, Path, Label, Type,
-                Value, Root, Id);
+            return BuildSettingsNumericValueWidget(
+                Descriptor,
+                FieldPath,
+                Path,
+                Label,
+                Type,
+                Value,
+                Root,
+                Id,
+                CumulativeLeftInset);
         }
         if (MapEditing.ValueType(Type) is not null)
         {
-            return BuildSettingsMap(Descriptor, FieldPath, Label, Type, Value,
-                Root, Path);
+            return BuildSettingsMapWidget(
+                Descriptor,
+                FieldPath,
+                Label,
+                Type,
+                Value,
+                Root,
+                Path,
+                CumulativeLeftInset);
         }
         if (CollectionEditing.ElementType(Type) is not null)
         {
-            return BuildSettingsCollection(Descriptor, FieldPath, Label, Type, Value, Root, Path);
+            return BuildSettingsCollectionWidget(
+                Descriptor,
+                FieldPath,
+                Label,
+                Type,
+                Value,
+                Root,
+                Path,
+                CumulativeLeftInset);
         }
         var Object = Value as JsonObject;
         if (IsSettingsObject(Type) && Object is not null)
         {
-            return BuildSettingsStructure(Descriptor, FieldPath, Path, Label, () =>
-            {
-                var Markup = new StringBuilder();
-                foreach (var Field in GetSettingFields(Type))
+            return BuildSettingsStructureWidget(
+                Descriptor,
+                FieldPath,
+                Path,
+                Label,
+                CumulativeLeftInset,
+                (MembersStack, ChildLeftInset) =>
                 {
-                    Markup.Append(BuildSettingsCollectionValue(Descriptor, FieldPath, Field.Property.PropertyType,
-                        Object[Field.Attribute.Id], Root, Path.Append(Field.Attribute.Id).ToArray(),
-                        Id + "-" + Field.Attribute.Id, Field.Attribute.DisplayName ?? Field.Property.Name));
-                }
-                return Markup.ToString();
-            });
+                    foreach (var Field in GetSettingFields(Type))
+                    {
+                        MembersStack.AddChild(BuildSettingsCollectionValueWidget(
+                            Descriptor,
+                            FieldPath,
+                            Field.Property.PropertyType,
+                            Object[Field.Attribute.Id],
+                            Root,
+                            Path.Append(Field.Attribute.Id).ToArray(),
+                            Id + "-" + Field.Attribute.Id,
+                            ChildLeftInset,
+                            Field.Attribute.DisplayName ?? Field.Property.Name));
+                    }
+                });
         }
+
         var Binding = SettingsCollectionBinding(Descriptor, FieldPath, Root, Path, "value", Id);
-        if (Type == typeof(bool))
-        {
-            var Checked = Value?.GetValue<bool>() == true;
-            return UiValueEditors.Boolean(Label, Id, Checked, Binding + (!Checked ? "true" : "false"));
-        }
-        if (Type.IsEnum)
-        {
-            return UiValueEditors.Choice(Label, Id, Value?.GetValue<string>() ?? string.Empty,
-                Enum.GetNames(Type).Select(Name => (Name, Name)), Binding);
-        }
-        var Text = Type == typeof(string) ? Value?.GetValue<string>() ?? string.Empty : Value?.ToJsonString() ?? "null";
-        var Number = Type.IsPrimitive && Type != typeof(char);
-        return UiValueEditors.Text(Label, new UiValueInput(Id, Text, Binding, Kind: Number ? "number" : "text"));
+        return BuildSettingsJsonValueRowWidget(
+            Label,
+            Id,
+            Type,
+            Value,
+            CumulativeLeftInset,
+            Binding,
+            _ => string.Empty,
+            string.Empty,
+            HandledAction => HandleSettingsCollectionAction(HandledAction));
     }
 
-    private string SettingsCollectionBinding(DevelopmentSettingsDescriptor Descriptor, string FieldPath,
-        JsonNode? Root, string[] Path, string Operation, string Key)
+    private string SettingsCollectionBinding(
+        DevelopmentSettingsDescriptor Descriptor,
+        string FieldPath,
+        JsonNode? Root,
+        string[] Path,
+        string Operation,
+        string Key)
     {
         return "editor.settings-collection:" + Uri.EscapeDataString(new JsonObject
         {

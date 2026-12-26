@@ -383,9 +383,17 @@ try
         DevelopmentSettings.Get<ValidationProjectSettings>().Tags.SequenceEqual(["starter"]),
         "Project Settings should auto-register nested defaults from the project assembly");
     Require(runtime.BuildSettingsMarkup(SettingsScope.Engine).Contains(
-            "sharpengine.editor-navigation", StringComparison.Ordinal) &&
+            "data-native-ui-canvas=\"standalone.settings.engine\"", StringComparison.Ordinal) &&
         runtime.BuildSettingsMarkup(SettingsScope.Project).Contains(
-            "validation.gameplay", StringComparison.Ordinal),
+            "data-native-ui-canvas=\"standalone.settings.project\"", StringComparison.Ordinal) &&
+        runtime.GetSettingsUiHost(SettingsScope.Engine)
+            .FindById("settings-page-engine-sharpengine.editor-navigation") is not null &&
+        runtime.GetSettingsUiHost(SettingsScope.Engine)
+            .FindById("settings-page-engine-validation.gameplay") is null &&
+        runtime.GetSettingsUiHost(SettingsScope.Project)
+            .FindById("settings-page-project-validation.gameplay") is not null &&
+        runtime.GetSettingsUiHost(SettingsScope.Project)
+            .FindById("settings-page-project-sharpengine.editor-navigation") is null,
         "Engine and Project Settings panels must filter the shared registry by scope");
     var detachedSnapshot = DevelopmentSettings.Get<ValidationProjectSettings>();
     detachedSnapshot.Tags.Add("caller-mutation");

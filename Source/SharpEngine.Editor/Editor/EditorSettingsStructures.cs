@@ -1,6 +1,7 @@
+using System.Globalization;
 using System.Text.Json;
 using System.Text.Json.Nodes;
-using System.Globalization;
+using SharpEngine.Components;
 using SharpEngine.Settings;
 using SharpEngine.UI;
 
@@ -15,11 +16,16 @@ public sealed partial class EditorRuntime
         Type = Nullable.GetUnderlyingType(Type) ?? Type;
         return Type == typeof(System.Numerics.Vector2) || Type == typeof(System.Numerics.Vector3) ||
             Type == typeof(System.Numerics.Vector4) || Type == typeof(System.Numerics.Quaternion) ||
-            Type == typeof(SharpEngine.Components.Color);
+            Type == typeof(Color);
     }
 
-    private string BuildSettingsStructure(DevelopmentSettingsDescriptor Descriptor,
-        string FieldPath, string[] Path, string Label, Func<string> BuildMembers)
+    private PanelWidget BuildSettingsStructureWidget(
+        DevelopmentSettingsDescriptor Descriptor,
+        string FieldPath,
+        string[] Path,
+        string Label,
+        float CumulativeLeftInset,
+        Action<VerticalStackWidget, float> BuildMembers)
     {
         var Key = Descriptor.Attribute.Scope + ":" + Descriptor.Attribute.Id + ":" +
             FieldPath + ":" + JsonSerializer.Serialize(Path);
@@ -30,10 +36,73 @@ public sealed partial class EditorRuntime
             ["scope"] = Descriptor.Attribute.Scope.ToString(),
             ["key"] = Key,
         };
-        return UiStructEditor.Render(Id, Label,
-            Expanded ? BuildMembers() : string.Empty,
-            "editor.settings-structure-fold:" + Uri.EscapeDataString(Payload.ToJsonString()),
-            Expanded);
+        var FoldAction = "editor.settings-structure-fold:" + Uri.EscapeDataString(Payload.ToJsonString());
+        var InnerLeftInset = CumulativeLeftInset + SettingsGroupCardPaddingLeft;
+
+        var Container = new PanelWidget
+        {
+            Id = Id,
+            Slot = new UiLayoutSlot
+            {
+                Width = UiAxisSize.Fill(),
+                Height = UiAxisSize.Auto,
+            },
+            LocalStyle = new UiLocalStyleOverrides
+            {
+                BackgroundColor = SettingsGroupBackgroundColor,
+                BorderColor = SettingsGroupBorderColor,
+                BorderThickness = 1.0f,
+                CornerRadius = 4.0f,
+                Padding = new UiThickness(SettingsGroupCardPaddingLeft, 6.0f, 8.0f, 6.0f),
+            },
+        };
+
+        var Stack = new VerticalStackWidget
+        {
+            Gap = 5.0f,
+            Slot = new UiLayoutSlot
+            {
+                Width = UiAxisSize.Fill(),
+                Height = UiAxisSize.Auto,
+            },
+        };
+
+        var Header = new HorizontalStackWidget
+        {
+            Gap = 6.0f,
+            Slot = new UiLayoutSlot
+            {
+                Width = UiAxisSize.Fill(),
+                Height = UiAxisSize.Auto,
+            },
+        };
+        Header.AddChild(CreateSettingsSectionToggleButton(
+            Id + "-toggle",
+            Label,
+            Expanded,
+            FoldAction,
+            InnerLeftInset,
+            () => HandleSettingsStructureAction(FoldAction)));
+        Stack.AddChild(Header);
+
+        if (Expanded)
+        {
+            var MembersStack = new VerticalStackWidget
+            {
+                Gap = 5.0f,
+                Padding = new UiThickness(SettingsGroupChildrenIndent, 2.0f, 0.0f, 0.0f),
+                Slot = new UiLayoutSlot
+                {
+                    Width = UiAxisSize.Fill(),
+                    Height = UiAxisSize.Auto,
+                },
+            };
+            BuildMembers(MembersStack, InnerLeftInset + SettingsGroupChildrenIndent);
+            Stack.AddChild(MembersStack);
+        }
+
+        Container.AddChild(Stack);
+        return Container;
     }
 
     private bool HandleSettingsStructureAction(string Action)
@@ -60,9 +129,17 @@ public sealed partial class EditorRuntime
         return true;
     }
 
-    private string BuildSettingsNumericValue(DevelopmentSettingsDescriptor Descriptor,
-        string FieldPath, string[] Path, string Label, Type Type, JsonNode? Value,
-        JsonNode? Root, string Id)
+    private UiWidget BuildSettingsNumericValueWidget(
+        DevelopmentSettingsDescriptor Descriptor,
+        string FieldPath,
+        string[] Path,
+        string Label,
+        Type Type,
+        JsonNode? Value,
+        JsonNode? Root,
+        string Id,
+        float CumulativeLeftInset,
+        string? Description = null)
     {
         string Binding(string Operation)
         {
@@ -77,9 +154,18 @@ public sealed partial class EditorRuntime
                 ["operation"] = Operation,
             }.ToJsonString()) + ":";
         }
-        return MapEditing.ValueActionMarkup(Label, Id, Type, Value,
-            Binding(Type == typeof(SharpEngine.Components.Color) ? "color" : "value"),
-            Axis => Binding("axis," + Axis.ToString(CultureInfo.InvariantCulture)), false);
+        var EffectiveType = Nullable.GetUnderlyingType(Type) ?? Type;
+        return BuildSettingsJsonValueRowWidget(
+            Label,
+            Id,
+            EffectiveType,
+            Value,
+            CumulativeLeftInset,
+            Binding(EffectiveType == typeof(Color) ? "color" : "value"),
+            Axis => Binding("axis," + Axis.ToString(CultureInfo.InvariantCulture)),
+            Binding("color"),
+            HandledAction => HandleSettingsNumericAction(HandledAction),
+            Description);
     }
 
     private bool HandleSettingsNumericAction(string Action)
@@ -89,11 +175,13 @@ public sealed partial class EditorRuntime
         {
             return false;
         }
+        SettingsScope? ResolvedScope = null;
         try
         {
             var Parts = Action[Prefix.Length..].Split(':', 2);
             var Payload = JsonNode.Parse(Uri.UnescapeDataString(Parts[0]))!.AsObject();
             var Scope = Enum.Parse<SettingsScope>(Payload["scope"]!.GetValue<string>());
+            ResolvedScope = Scope;
             var Id = Payload["page"]!.GetValue<string>();
             var FieldPath = Payload["field"]!.GetValue<string>();
             var Descriptor = _developmentSettings!.Find(Scope, Id) ??
@@ -112,19 +200,37 @@ public sealed partial class EditorRuntime
             MapEditing.SetValue(Wrapper, new[] { "value" }.Concat(Path).ToArray(),
                 Payload["operation"]!.GetValue<string>(), Parts.Length > 1 ? Parts[1] : string.Empty,
                 Type, GetSettingsMemberType);
-            if (!_developmentSettings.TrySet(Scope, Id, FieldPath,
-                Wrapper["value"]?.ToJsonString() ?? "null", out var Error))
+            var Updated = _developmentSettings.TrySet(Scope, Id, FieldPath,
+                Wrapper["value"]?.ToJsonString() ?? "null", out var Error);
+            if (!Updated)
             {
                 throw new InvalidDataException(Error);
             }
+            SettingsFeedbackOverrides.Remove(Scope);
             SettingsInspectorRevision++;
-            SettingsCollectionRefreshPending.Add(Scope);
+            if (!SettingsValueEditing.Contains(Scope))
+            {
+                RefreshSettingsWindow(Scope);
+            }
+            else
+            {
+                SettingsCollectionRefreshPending.Add(Scope);
+            }
             MarkExtensionUiDirty();
         }
         catch (Exception Error) when (Error is ArgumentException or InvalidOperationException or
             InvalidDataException or JsonException or FormatException or OverflowException)
         {
             SetStatus(Error.Message);
+            if (ResolvedScope.HasValue)
+            {
+                SettingsFeedbackOverrides[ResolvedScope.Value] = Error.Message;
+                SettingsViewRevision++;
+                if (!SettingsValueEditing.Contains(ResolvedScope.Value))
+                {
+                    RefreshSettingsWindow(ResolvedScope.Value);
+                }
+            }
         }
         return true;
     }

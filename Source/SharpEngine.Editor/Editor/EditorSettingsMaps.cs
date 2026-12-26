@@ -18,11 +18,13 @@ public sealed partial class EditorRuntime
         {
             return false;
         }
+        SettingsScope? ResolvedScope = null;
         try
         {
             var Parts = Action[Prefix.Length..].Split(':', 2);
             var Payload = JsonNode.Parse(Uri.UnescapeDataString(Parts[0]))!.AsObject();
             var Scope = Enum.Parse<SettingsScope>(Payload["scope"]!.GetValue<string>());
+            ResolvedScope = Scope;
             var Id = Payload["page"]!.GetValue<string>();
             var FieldPath = Payload["field"]!.GetValue<string>();
             var Path = Payload["path"]!.AsArray()
@@ -113,20 +115,22 @@ public sealed partial class EditorRuntime
                 throw new InvalidDataException("MAP_OPERATION: unsupported operation");
             }
 
-            if (!_developmentSettings.TrySet(Scope, Id, FieldPath,
-                    Root?.ToJsonString() ?? "null", out var Error))
+            var Updated = _developmentSettings.TrySet(Scope, Id, FieldPath,
+                Root?.ToJsonString() ?? "null", out var Error);
+            if (!Updated)
             {
                 throw new InvalidDataException(Error);
             }
+            SettingsFeedbackOverrides.Remove(Scope);
             SettingsInspectorRevision++;
             UpdateSettingsMapOrder(ViewId, Order, Map, Key, Operation, Text, PreviousKeys);
-            if (SettingsValueEditing.Contains(Scope) || SettingsValuePointerCommit.Contains(Scope))
+            if (!SettingsValueEditing.Contains(Scope))
             {
-                SettingsCollectionRefreshPending.Add(Scope);
+                RefreshSettingsWindow(Scope);
             }
             else
             {
-                RefreshSettingsWindow(Scope);
+                SettingsCollectionRefreshPending.Add(Scope);
             }
             MarkExtensionUiDirty();
             SetStatus($"Settings map changed · {Id}/{FieldPath}");
@@ -135,13 +139,28 @@ public sealed partial class EditorRuntime
             InvalidDataException or JsonException or FormatException or OverflowException)
         {
             SetStatus(Error.Message);
+            if (ResolvedScope.HasValue)
+            {
+                SettingsFeedbackOverrides[ResolvedScope.Value] = Error.Message;
+                SettingsViewRevision++;
+                if (!SettingsValueEditing.Contains(ResolvedScope.Value))
+                {
+                    RefreshSettingsWindow(ResolvedScope.Value);
+                }
+            }
         }
         return true;
     }
 
-    private string BuildSettingsMap(DevelopmentSettingsDescriptor Descriptor,
-        string FieldPath, string Label, Type Type, JsonNode? Value, JsonNode? Root,
-        string[] Path)
+    private PanelWidget BuildSettingsMapWidget(
+        DevelopmentSettingsDescriptor Descriptor,
+        string FieldPath,
+        string Label,
+        Type Type,
+        JsonNode? Value,
+        JsonNode? Root,
+        string[] Path,
+        float CumulativeLeftInset)
     {
         if (Path.Length == 0)
         {
@@ -158,92 +177,338 @@ public sealed partial class EditorRuntime
         var Expanded = SettingsMapExpanded.GetValueOrDefault(ViewId, true);
         var Fingerprint = MapEditing.Fingerprint(Value);
         var Id = "setting-map-" + Uri.EscapeDataString(ViewId);
-        var Entries = new List<UiMapEntry>();
-        for (var Index = 0; Index < Order.Count; Index++)
+        var InnerLeftInset = CumulativeLeftInset + SettingsGroupCardPaddingLeft;
+
+        var Container = new PanelWidget
         {
-            var Key = Order[Index];
-            var EntryId = Id + "-entry-" + Convert.ToHexString(
-                SHA256.HashData(Encoding.UTF8.GetBytes(Key)))[..10];
-            var RenameAction = SettingsMapAction(Descriptor, FieldPath, Path,
-                Array.Empty<string>(), Fingerprint, "rename", Key);
-            var KeyMarkup = "<div class=\"se-map-key\">" +
-                MapEditing.KeyInput(EntryId + "-key", Key, RenameAction, false) + "</div>";
-            var ValueMarkup = BuildSettingsMapValue(Descriptor, FieldPath, EntryType,
-                Map![Key], Root, Path, Key, Array.Empty<string>(), EntryId + "-value",
-                Fingerprint);
-            Entries.Add(new UiMapEntry(EntryId, KeyMarkup, ValueMarkup,
-                SettingsMapAction(Descriptor, FieldPath, Path, Array.Empty<string>(),
-                    Fingerprint, "remove", Key),
-                Index == 0 ? string.Empty : SettingsMapAction(Descriptor, FieldPath,
-                    Path, Array.Empty<string>(), Fingerprint, "view-up", Key),
-                Index + 1 == Order.Count ? string.Empty : SettingsMapAction(Descriptor,
-                    FieldPath, Path, Array.Empty<string>(), Fingerprint, "view-down", Key)));
+            Id = Id,
+            Slot = new UiLayoutSlot
+            {
+                Width = UiAxisSize.Fill(),
+                Height = UiAxisSize.Auto,
+            },
+            LocalStyle = new UiLocalStyleOverrides
+            {
+                BackgroundColor = SettingsGroupBackgroundColor,
+                BorderColor = SettingsGroupBorderColor,
+                BorderThickness = 1.0f,
+                CornerRadius = 4.0f,
+                Padding = new UiThickness(SettingsGroupCardPaddingLeft, 6.0f, 8.0f, 6.0f),
+            },
+        };
+
+        var Stack = new VerticalStackWidget
+        {
+            Gap = 5.0f,
+            Slot = new UiLayoutSlot
+            {
+                Width = UiAxisSize.Fill(),
+                Height = UiAxisSize.Auto,
+            },
+        };
+
+        var Header = new HorizontalStackWidget
+        {
+            Gap = 6.0f,
+            Slot = new UiLayoutSlot
+            {
+                Width = UiAxisSize.Fill(),
+                Height = UiAxisSize.Auto,
+            },
+        };
+        var FoldAction = SettingsMapAction(Descriptor, FieldPath, Path, Array.Empty<string>(),
+            Fingerprint, "fold", string.Empty);
+        Header.AddChild(CreateSettingsSectionToggleButton(
+            Id + "-toggle",
+            Label,
+            Expanded,
+            FoldAction,
+            InnerLeftInset,
+            () => HandleSettingsMapAction(FoldAction)));
+        Header.AddChild(CreateSettingsBadgeText(
+            Value is null ? "null" : Order.Count.ToString(CultureInfo.InvariantCulture)));
+        Header.AddChild(new HorizontalStackWidget
+        {
+            HitTestVisible = false,
+            Slot = new UiLayoutSlot
+            {
+                Width = UiAxisSize.Fill(),
+                Height = UiAxisSize.Fixed(1.0f),
+            },
+        });
+        var AddAction = SettingsMapAction(Descriptor, FieldPath, Path, Array.Empty<string>(),
+            Fingerprint, "add", MapEditing.UniqueKey(Map ?? new JsonObject()));
+        Header.AddChild(CreateSettingsCompactButton(
+            Id + "-add",
+            "Add",
+            () => HandleSettingsMapAction(AddAction),
+            Enabled: true,
+            AddAction,
+            SettingsSmallAccentButtonStyle));
+        Stack.AddChild(Header);
+
+        if (Expanded)
+        {
+            if (Value is null)
+            {
+                Stack.AddChild(CreateSettingsMutedNoteText("Null map"));
+            }
+            else if (Order.Count == 0 || Map is null)
+            {
+                Stack.AddChild(CreateSettingsMutedNoteText("Empty map"));
+            }
+            else
+            {
+                var EntriesStack = new VerticalStackWidget
+                {
+                    Id = Id + "-entries",
+                    Gap = 4.0f,
+                    Padding = new UiThickness(SettingsGroupChildrenIndent, 2.0f, 0.0f, 0.0f),
+                    Slot = new UiLayoutSlot
+                    {
+                        Width = UiAxisSize.Fill(),
+                        Height = UiAxisSize.Auto,
+                    },
+                };
+                var EntriesLeftInset = InnerLeftInset + SettingsGroupChildrenIndent;
+                for (var Index = 0; Index < Order.Count; Index++)
+                {
+                    var Key = Order[Index];
+                    var EntryId = Id + "-entry-" + Convert.ToHexString(
+                        SHA256.HashData(Encoding.UTF8.GetBytes(Key)))[..10];
+                    var RenameAction = SettingsMapAction(Descriptor, FieldPath, Path,
+                        Array.Empty<string>(), Fingerprint, "rename", Key);
+                    var UpEnabled = Index > 0;
+                    var DownEnabled = Index + 1 < Order.Count;
+                    var UpAction = UpEnabled
+                        ? SettingsMapAction(Descriptor, FieldPath, Path, Array.Empty<string>(), Fingerprint, "view-up", Key)
+                        : string.Empty;
+                    var DownAction = DownEnabled
+                        ? SettingsMapAction(Descriptor, FieldPath, Path, Array.Empty<string>(), Fingerprint, "view-down", Key)
+                        : string.Empty;
+                    var RemoveAction = SettingsMapAction(Descriptor, FieldPath, Path,
+                        Array.Empty<string>(), Fingerprint, "remove", Key);
+
+                    var EntryPanel = new PanelWidget
+                    {
+                        Id = EntryId,
+                        Slot = new UiLayoutSlot
+                        {
+                            Width = UiAxisSize.Fill(),
+                            Height = UiAxisSize.Auto,
+                        },
+                        LocalStyle = new UiLocalStyleOverrides
+                        {
+                            BackgroundColor = SettingsItemBackgroundColor,
+                            BorderColor = SettingsItemBorderColor,
+                            BorderThickness = 1.0f,
+                            CornerRadius = 3.0f,
+                            Padding = new UiThickness(SettingsItemCardPaddingLeft, 5.0f, 6.0f, 5.0f),
+                        },
+                    };
+                    var EntryStack = new VerticalStackWidget
+                    {
+                        Gap = 4.0f,
+                        Slot = new UiLayoutSlot
+                        {
+                            Width = UiAxisSize.Fill(),
+                            Height = UiAxisSize.Auto,
+                        },
+                    };
+                    var KeyToolbar = new HorizontalStackWidget
+                    {
+                        Gap = 4.0f,
+                        Slot = new UiLayoutSlot
+                        {
+                            Width = UiAxisSize.Fill(),
+                            Height = UiAxisSize.Auto,
+                        },
+                    };
+                    var KeyInput = new TextInputWidget
+                    {
+                        Id = EntryId + "-key",
+                        Value = Key,
+                        ReadOnly = false,
+                        Enabled = true,
+                        Focusable = true,
+                        KeepFocusOnSubmit = true,
+                        ActionName = RenameAction,
+                        Style = SettingsFieldInputStyle,
+                        Slot = new UiLayoutSlot
+                        {
+                            Width = UiAxisSize.Fill(),
+                            Height = UiAxisSize.Fixed(SettingsRowHeight),
+                        },
+                    };
+                    var BoundRenameAction = RenameAction;
+                    KeyInput.TextCommitted += NextKey =>
+                    {
+                        HandleSettingsMapAction(BoundRenameAction + NextKey);
+                    };
+                    KeyToolbar.AddChild(KeyInput);
+                    KeyToolbar.AddChild(CreateSettingsCompactButton(
+                        EntryId + "-up",
+                        "Up",
+                        () => HandleSettingsMapAction(UpAction),
+                        UpEnabled,
+                        UpAction,
+                        SettingsSmallNeutralButtonStyle));
+                    KeyToolbar.AddChild(CreateSettingsCompactButton(
+                        EntryId + "-down",
+                        "Down",
+                        () => HandleSettingsMapAction(DownAction),
+                        DownEnabled,
+                        DownAction,
+                        SettingsSmallNeutralButtonStyle));
+                    KeyToolbar.AddChild(CreateSettingsCompactButton(
+                        EntryId + "-remove",
+                        "Remove",
+                        () => HandleSettingsMapAction(RemoveAction),
+                        Enabled: true,
+                        RemoveAction,
+                        SettingsSmallDangerButtonStyle));
+                    EntryStack.AddChild(KeyToolbar);
+
+                    var EntryInnerLeftInset = EntriesLeftInset + SettingsItemCardPaddingLeft;
+                    EntryStack.AddChild(BuildSettingsMapValueWidget(
+                        Descriptor,
+                        FieldPath,
+                        EntryType,
+                        Map[Key],
+                        Root,
+                        Path,
+                        Key,
+                        Array.Empty<string>(),
+                        EntryId + "-value",
+                        Fingerprint,
+                        EntryInnerLeftInset));
+                    EntryPanel.AddChild(EntryStack);
+                    EntriesStack.AddChild(EntryPanel);
+                }
+                Stack.AddChild(EntriesStack);
+            }
         }
-        return UiMapEditor.Render(Id, Label, Entries,
-            SettingsMapAction(Descriptor, FieldPath, Path, Array.Empty<string>(),
-                Fingerprint, "fold", string.Empty),
-            SettingsMapAction(Descriptor, FieldPath, Path, Array.Empty<string>(),
-                Fingerprint, "add", MapEditing.UniqueKey(Map ?? new JsonObject())),
-            Expanded, IsNull: Value is null);
+
+        Container.AddChild(Stack);
+        return Container;
     }
 
-    private string BuildSettingsMapValue(DevelopmentSettingsDescriptor Descriptor,
-        string FieldPath, Type Type, JsonNode? Value, JsonNode? Root, string[] MapPath,
-        string Key, string[] ValuePath, string Id, string Fingerprint, string Label = "Value")
+    private UiWidget BuildSettingsMapValueWidget(
+        DevelopmentSettingsDescriptor Descriptor,
+        string FieldPath,
+        Type Type,
+        JsonNode? Value,
+        JsonNode? Root,
+        string[] MapPath,
+        string Key,
+        string[] ValuePath,
+        string Id,
+        string Fingerprint,
+        float CumulativeLeftInset,
+        string Label = "Value")
     {
         Type = Nullable.GetUnderlyingType(Type) ?? Type;
         if (CollectionEditing.ElementType(Type) is not null)
         {
-            return BuildSettingsCollection(Descriptor, FieldPath, Label, Type, Value,
-                Root, MapPath.Append(Key).Concat(ValuePath).ToArray());
+            return BuildSettingsCollectionWidget(
+                Descriptor,
+                FieldPath,
+                Label,
+                Type,
+                Value,
+                Root,
+                MapPath.Append(Key).Concat(ValuePath).ToArray(),
+                CumulativeLeftInset);
         }
         var MapValueType = MapEditing.ValueType(Type);
         if (MapValueType is not null)
         {
             var NestedPath = MapPath.Append(Key).Concat(ValuePath).ToArray();
-            return BuildSettingsMap(Descriptor, FieldPath, Label, Type, Value,
-                Root, NestedPath);
+            return BuildSettingsMapWidget(
+                Descriptor,
+                FieldPath,
+                Label,
+                Type,
+                Value,
+                Root,
+                NestedPath,
+                CumulativeLeftInset);
         }
         var Object = Value as JsonObject;
         var Fields = IsSettingsObject(Type) ? GetSettingFields(Type) : [];
         if (Object is not null && Fields.Count != 0)
         {
-            return BuildSettingsStructure(Descriptor, FieldPath,
-                MapPath.Append(Key).Concat(ValuePath).ToArray(), Label, () =>
-            {
-                var Markup = new StringBuilder();
-                foreach (var Field in Fields)
+            return BuildSettingsStructureWidget(
+                Descriptor,
+                FieldPath,
+                MapPath.Append(Key).Concat(ValuePath).ToArray(),
+                Label,
+                CumulativeLeftInset,
+                (MembersStack, ChildLeftInset) =>
                 {
-                    var NestedValuePath = ValuePath.Append(Field.Attribute.Id).ToArray();
-                    Markup.Append(BuildSettingsMapValue(Descriptor, FieldPath,
-                        Field.Property.PropertyType, Object[Field.Attribute.Id], Root,
-                        MapPath, Key, NestedValuePath,
-                        Id + "-" + Field.Attribute.Id, Fingerprint,
-                        Field.Attribute.DisplayName ?? Field.Property.Name));
-                }
-                return Markup.ToString();
-            });
+                    foreach (var Field in Fields)
+                    {
+                        var NestedValuePath = ValuePath.Append(Field.Attribute.Id).ToArray();
+                        MembersStack.AddChild(BuildSettingsMapValueWidget(
+                            Descriptor,
+                            FieldPath,
+                            Field.Property.PropertyType,
+                            Object[Field.Attribute.Id],
+                            Root,
+                            MapPath,
+                            Key,
+                            NestedValuePath,
+                            Id + "-" + Field.Attribute.Id,
+                            Fingerprint,
+                            ChildLeftInset,
+                            Field.Attribute.DisplayName ?? Field.Property.Name));
+                    }
+                });
         }
 
         var Editable = IsSettingsMapValueEditable(Type);
-        var Operation = Type == typeof(Color) ? "color" : "value";
-        var Action = SettingsMapAction(Descriptor, FieldPath, MapPath, ValuePath,
-            Fingerprint, Editable ? Operation : string.Empty, Key);
         if (!Editable)
         {
-            return UiValueEditors.Multiline(Label, new UiValueInput(Id,
-                Value?.ToJsonString() ?? "null", string.Empty, true), 4,
-                "This settings Map value is read-only because its type is not editable");
+            return BuildSettingsJsonValueRowWidget(
+                Label,
+                Id,
+                Type,
+                Value,
+                CumulativeLeftInset,
+                string.Empty,
+                _ => string.Empty,
+                string.Empty,
+                _ =>
+                {
+                },
+                Description: "This settings Map value is read-only because its type is not editable",
+                ReadOnly: true);
         }
-        return MapEditing.ValueActionMarkup(Label, Id, Type, Value, Action,
+
+        var Operation = Type == typeof(Color) ? "color" : "value";
+        var Action = SettingsMapAction(Descriptor, FieldPath, MapPath, ValuePath,
+            Fingerprint, Operation, Key);
+        return BuildSettingsJsonValueRowWidget(
+            Label,
+            Id,
+            Type,
+            Value,
+            CumulativeLeftInset,
+            Action,
             Axis => SettingsMapAction(Descriptor, FieldPath, MapPath, ValuePath,
                 Fingerprint, "axis," + Axis.ToString(CultureInfo.InvariantCulture), Key),
-            false);
+            Action,
+            HandledAction => HandleSettingsMapAction(HandledAction));
     }
 
-    private string SettingsMapAction(DevelopmentSettingsDescriptor Descriptor,
-        string FieldPath, string[] Path, string[] ValuePath, string Fingerprint,
-        string Operation, string Key)
+    private string SettingsMapAction(
+        DevelopmentSettingsDescriptor Descriptor,
+        string FieldPath,
+        string[] Path,
+        string[] ValuePath,
+        string Fingerprint,
+        string Operation,
+        string Key)
     {
         var Payload = new JsonObject
         {
@@ -261,14 +526,18 @@ public sealed partial class EditorRuntime
         return "editor.settings-map:" + Uri.EscapeDataString(Payload.ToJsonString()) + ":";
     }
 
-    private static string SettingsMapViewId(SettingsScope Scope, string Id,
-        string FieldPath, string[] Path)
+    private static string SettingsMapViewId(
+        SettingsScope Scope,
+        string Id,
+        string FieldPath,
+        string[] Path)
     {
         return Scope + ":" + Id + ":" + FieldPath + ":" + JsonSerializer.Serialize(Path);
     }
 
     private (Type Type, object? Value) ResolveSettingsField(
-        DevelopmentSettingsDescriptor Descriptor, string FieldPath)
+        DevelopmentSettingsDescriptor Descriptor,
+        string FieldPath)
     {
         object? Value = Descriptor.Current;
         var Type = Descriptor.Type;
@@ -367,7 +636,9 @@ public sealed partial class EditorRuntime
             IsSettingsMapValueEditable(Field.Property.PropertyType));
     }
 
-    private static void MoveSettingsMapEntry(List<string> Order, string Key,
+    private static void MoveSettingsMapEntry(
+        List<string> Order,
+        string Key,
         string Operation)
     {
         var Index = Order.IndexOf(Key);
@@ -379,8 +650,13 @@ public sealed partial class EditorRuntime
         (Order[Index], Order[Target]) = (Order[Target], Order[Index]);
     }
 
-    private void UpdateSettingsMapOrder(string ViewId, List<string> Order,
-        JsonObject Map, string Key, string Operation, string Text,
+    private void UpdateSettingsMapOrder(
+        string ViewId,
+        List<string> Order,
+        JsonObject Map,
+        string Key,
+        string Operation,
+        string Text,
         IReadOnlySet<string> PreviousKeys)
     {
         if (Operation == "remove")
