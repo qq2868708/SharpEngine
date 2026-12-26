@@ -6,6 +6,7 @@ using System.Xml.Linq;
 using SharpEngine.Assets;
 using SharpEngine.Components;
 using SharpEngine.Editor;
+using SharpEngine.UI;
 
 internal static class CollectionEditorsValidation
 {
@@ -180,12 +181,11 @@ internal static class CollectionEditorsValidation
         var Context = new EditorAssetOpenContext(Runtime, Asset, PathValue, "data-asset-editor", "collection-validation");
         using var Editor = new DataAssetEditorInstance(Context);
         JsonObject State() { return Editor.Describe()["document"]!.AsObject(); }
-        XElement Markup() { return XElement.Parse(Editor.BuildPaneMarkup("details")); }
+        UiWidget Root() { return Editor.GetPaneUiHost("details")!.Root!; }
         string Id(string Field) { return "dataAsset-collection-" + Uri.EscapeDataString(new JsonArray(Field).ToJsonString()); }
-        string Action(string Control, string Attribute = "data-action")
+        string Action(string Control)
         {
-            return Markup().DescendantsAndSelf().Single(Element => Element.Attribute("id")?.Value == Control)
-                .Attribute(Attribute)!.Value;
+            return DescendantsAndSelf(Root()).Single(Widget => Widget.Id == Control).ActionName ?? string.Empty;
         }
         var NumberId = Id("numbers");
         var Cached = Editor.BuildPaneMarkup("details");
@@ -212,16 +212,16 @@ internal static class CollectionEditorsValidation
         Check(!Editor.IsDirty && State()["numbers"]!.AsArray().Count == 2, "One Undo restores collection and savepoint");
         Editor.ExecuteCommand("redo");
         Check(State()["numbers"]!.AsArray().Count == 3, "Redo restores the collection addition");
-        var StaleInput = Action(NumberId + "-item-0-value", "data-value-commit");
+        var StaleInput = Action(NumberId + "-item-0-value");
         Editor.TryHandleAction(Action(NumberId + "-item-0-down"));
         Check(State()["numbers"]![0]!.GetValue<int>() == 7, "Down preserves values and their authored order");
         Editor.TryHandleAction(StaleInput + "42");
         Check(State()["numbers"]![0]!.GetValue<int>() == 7, "A field rendered before reorder cannot write to the new index occupant");
-        Editor.TryHandleAction(Action(NumberId + "-item-0-value", "data-value-commit") + "11");
+        Editor.TryHandleAction(Action(NumberId + "-item-0-value") + "11");
         Check(State()["numbers"]![0]!.GetValue<int>() == 11 && State()["numbers"]![1]!.GetValue<int>() == 2,
             "A fresh primitive element commit preserves siblings");
         var BeforeInvalid = State().ToJsonString();
-        Editor.TryHandleAction(Action(NumberId + "-item-0-value", "data-value-commit") + "not-a-number");
+        Editor.TryHandleAction(Action(NumberId + "-item-0-value") + "not-a-number");
         Check(State().ToJsonString() == BeforeInvalid, "Invalid element input is rejected atomically");
         Editor.TryHandleAction(Action(NumberId + "-item-1-remove"));
         Check(State()["numbers"]!.AsArray().Count == 2 && State()["numbers"]![1]!.GetValue<int>() == 0,
@@ -229,7 +229,7 @@ internal static class CollectionEditorsValidation
         var BeforeFold = Editor.Describe()["documentRevision"]!.GetValue<ulong>();
         Editor.TryHandleAction(Action(NumberId + "-toggle"));
         Check(Editor.Describe()["documentRevision"]!.GetValue<ulong>() == BeforeFold &&
-            !Editor.BuildPaneMarkup("details").Contains(NumberId + "-item-0-value", StringComparison.Ordinal),
+            !DescendantsAndSelf(Root()).Any(Widget => Widget.Id == NumberId + "-item-0-value"),
             "Folding omits child editors without changing authoritative state");
         Editor.TryHandleAction(Action(NumberId + "-toggle"));
         var NullId = Id("optional");
@@ -237,10 +237,9 @@ internal static class CollectionEditorsValidation
         Check(State()["optional"]![0]!.GetValue<string>() == string.Empty, "Add initializes null collections with one typed default");
         Editor.ExecuteCommand("undo");
         Check(State()["optional"] is null, "Undo restores null distinctly from an empty array");
-        var ColorId = Id("colors") + "-item-0-value-0-picker-apply";
-        var Picker = Markup().Descendants().Single(Element => Element.Attribute("id")?.Value == ColorId).Ancestors()
-            .First(Element => Element.Attribute("data-color-picker") is not null);
-        Editor.TryHandleAction(Picker.Attribute("data-color-prefix")!.Value + "[0.1,0.3,0.5,0.7]");
+        var ColorId = Id("colors") + "-item-0-value-0-picker";
+        var Picker = DescendantsAndSelf(Root()).OfType<ColorPickerWidget>().Single(Widget => Widget.Id == ColorId);
+        Editor.TryHandleAction((Picker.ActionName ?? string.Empty) + "[0.1,0.3,0.5,0.7]");
         Check(State()["colors"]![0] is JsonObject && State()["colors"]![0]!["a"]!.GetValue<double>() == 0.7,
             "Color collection elements reuse the palette and preserve object storage");
         var NestedId = "dataAsset-collection-" + Uri.EscapeDataString(new JsonArray("nested", "0").ToJsonString());
@@ -248,9 +247,9 @@ internal static class CollectionEditorsValidation
         Check(State()["nested"]![0]!.AsArray().Count == 2 && State()["nested"]![1]![0]!.GetValue<int>() == 9,
             "Nested collections reuse the same editor without changing adjacent lists");
         var RefId = Id("references") + "-item-0-value";
-        Editor.TryHandleAction(Action(RefId, "data-change-action") + "project://missing/material");
+        Editor.TryHandleAction(Action(RefId) + "project://missing/material");
         Check(State()["references"]![0] is null, "Missing references inside a collection are rejected");
-        Editor.TryHandleAction(Action(RefId, "data-change-action") + "engine://meshes/cube");
+        Editor.TryHandleAction(Action(RefId) + "engine://meshes/cube");
         Check(State()["references"]![0] is null, "Wrong-type references inside a collection are rejected");
         Editor.Save();
         using var Reopened = new DataAssetEditorInstance(Context);
@@ -265,15 +264,35 @@ internal static class CollectionEditorsValidation
         };
         using var ReadOnly = new DataAssetEditorInstance(new EditorAssetOpenContext(Runtime,
             ReadOnlyAsset, PathValue, "data-asset-editor", "collection-readonly"));
-        var ReadOnlyMarkup = XElement.Parse(ReadOnly.BuildPaneMarkup("details"));
-        Check(ReadOnlyMarkup.Descendants().Where(Element => Element.Name.LocalName is "input" or "select" or "textarea")
-            .All(Element => Element.Attribute("disabled") is not null), "Read-only collection values use disabled primitive controls");
+        var ReadOnlyRoot = ReadOnly.GetPaneUiHost("details")!.Root!;
+        Check(DescendantsAndSelf(ReadOnlyRoot).Where(Widget =>
+                Widget is TextInputWidget or SelectWidget or CheckBoxWidget or SliderWidget or ColorPickerWidget)
+            .All(Widget => !Widget.Enabled), "Read-only collection values use disabled primitive controls");
         ReadOnly.TryHandleAction(Action(NumberId + "-add"));
         Check(!ReadOnly.IsDirty, "Read-only document rejects direct mutation actions");
         Check(Runtime.RegisteredDataAssetTypes.TryGet(Asset.Type, out var Descriptor) &&
             Descriptor!.Schema()["properties"]!["numbers"]!["type"]!.GetValue<string>() == "array",
             "DataAsset List schema agrees with its serialized array contract");
         ValidateComponent(Runtime, Check);
+    }
+
+    private static IEnumerable<UiWidget> DescendantsAndSelf(UiWidget? Root)
+    {
+        if (Root is null)
+        {
+            yield break;
+        }
+        var Stack = new Stack<UiWidget>();
+        Stack.Push(Root);
+        while (Stack.Count > 0)
+        {
+            var Current = Stack.Pop();
+            yield return Current;
+            for (var Index = Current.Children.Count - 1; Index >= 0; Index--)
+            {
+                Stack.Push(Current.Children[Index]);
+            }
+        }
     }
 
     private static void ValidateComponent(EditorRuntime Runtime, Action<bool, string> Check)

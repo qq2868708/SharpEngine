@@ -1541,9 +1541,14 @@ public sealed record UiSelectOption(string Value, string Label);
 public sealed class SelectWidget : UiWidget
 {
     private readonly List<UiSelectOption> OptionList = new();
+    private readonly List<ButtonWidget> PopupOptionButtons = new();
     private string SelectedValueString = string.Empty;
     private string PlaceholderValue = "Select...";
     private UiWidget? OpenPopupContent;
+    private ScrollViewWidget? PopupScrollView;
+    private UiInteractiveStyle? PopupOptionStyle;
+    private UiInteractiveStyle? PopupSelectedOptionStyle;
+    private int HighlightedOptionIndex = -1;
 
     public SelectWidget() : base("Select", "input")
     {
@@ -1678,12 +1683,143 @@ public sealed class SelectWidget : UiWidget
         {
             return false;
         }
+        if (DescribeExpanded())
+        {
+            if (KeyCode == 0x26)
+            {
+                if (OptionList.Count > 0)
+                {
+                    var BaseIndex = HighlightedOptionIndex >= 0
+                        ? HighlightedOptionIndex
+                        : FindSelectedOptionIndex();
+                    UpdateHighlightedOption(BaseIndex - 1);
+                }
+                return true;
+            }
+            if (KeyCode == 0x28)
+            {
+                if (OptionList.Count > 0)
+                {
+                    var BaseIndex = HighlightedOptionIndex >= 0
+                        ? HighlightedOptionIndex
+                        : FindSelectedOptionIndex();
+                    UpdateHighlightedOption(BaseIndex + 1);
+                }
+                return true;
+            }
+            if (KeyCode == 0x0D)
+            {
+                if (HighlightedOptionIndex >= 0 && HighlightedOptionIndex < OptionList.Count)
+                {
+                    CommitOption(OptionList[HighlightedOptionIndex].Value);
+                }
+                else
+                {
+                    Host?.ClosePopup();
+                    ClearPopupState();
+                }
+                return true;
+            }
+            if (KeyCode == 0x1B)
+            {
+                Host?.ClosePopup();
+                ClearPopupState();
+                InvalidatePaint();
+                return true;
+            }
+            if (KeyCode == 0x20)
+            {
+                TogglePopup();
+                return true;
+            }
+            return false;
+        }
         if (KeyCode is 0x0D or 0x20)
         {
             TogglePopup();
             return true;
         }
         return false;
+    }
+
+    private void ClearPopupState()
+    {
+        OpenPopupContent = null;
+        PopupScrollView = null;
+        PopupOptionButtons.Clear();
+        PopupOptionStyle = null;
+        PopupSelectedOptionStyle = null;
+        HighlightedOptionIndex = -1;
+    }
+
+    private int FindSelectedOptionIndex()
+    {
+        for (var Index = 0; Index < OptionList.Count; Index++)
+        {
+            if (string.Equals(OptionList[Index].Value, SelectedValueString, StringComparison.Ordinal))
+            {
+                return Index;
+            }
+        }
+        return OptionList.Count > 0 ? 0 : -1;
+    }
+
+    private void UpdateHighlightedOption(int NextIndex)
+    {
+        if (OptionList.Count == 0)
+        {
+            HighlightedOptionIndex = -1;
+            return;
+        }
+        var Clamped = Math.Clamp(NextIndex, 0, OptionList.Count - 1);
+        HighlightedOptionIndex = Clamped;
+        for (var Index = 0; Index < PopupOptionButtons.Count; Index++)
+        {
+            var IsCurrent = Index == HighlightedOptionIndex;
+            var OptionButton = PopupOptionButtons[Index];
+            OptionButton.IsSelected = IsCurrent;
+            if (PopupOptionStyle is not null && PopupSelectedOptionStyle is not null)
+            {
+                OptionButton.Style = IsCurrent ? PopupSelectedOptionStyle : PopupOptionStyle;
+            }
+        }
+        if (PopupScrollView is not null && HighlightedOptionIndex >= 0 && HighlightedOptionIndex < PopupOptionButtons.Count)
+        {
+            var TargetButton = PopupOptionButtons[HighlightedOptionIndex];
+            if (TargetButton.ArrangedBounds.Height > 0.0f && PopupScrollView.ArrangedBounds.Height > 0.0f)
+            {
+                PopupScrollView.RevealRect(TargetButton.ArrangedBounds);
+            }
+            else
+            {
+                var ItemTop = 4.0f + HighlightedOptionIndex * 28.0f;
+                var ItemBottom = ItemTop + 26.0f;
+                var ViewHeight = PopupScrollView.Slot.Height.Value;
+                if (ItemTop < PopupScrollView.ScrollY)
+                {
+                    PopupScrollView.ScrollY = ItemTop;
+                }
+                else if (ItemBottom > PopupScrollView.ScrollY + ViewHeight)
+                {
+                    PopupScrollView.ScrollY = MathF.Max(0.0f, ItemBottom - ViewHeight);
+                }
+            }
+        }
+        InvalidatePaint();
+    }
+
+    private void CommitOption(string OptionValue)
+    {
+        var HostRef = Host;
+        SelectedValueString = OptionValue ?? string.Empty;
+        HostRef?.ClosePopup();
+        ClearPopupState();
+        InvalidatePaint();
+        SelectionChanged?.Invoke(SelectedValueString);
+        if (!string.IsNullOrEmpty(ActionName))
+        {
+            HostRef?.RaiseAction(ActionName + SelectedValueString);
+        }
     }
 
     private string ResolveDisplayLabel()
@@ -1707,9 +1843,10 @@ public sealed class SelectWidget : UiWidget
         if (DescribeExpanded())
         {
             Host.ClosePopup();
-            OpenPopupContent = null;
+            ClearPopupState();
             return;
         }
+        ClearPopupState();
 
         var Theme = Host.Theme;
         var Fallback = UiThemeTokens.DefaultDark.Colors;
@@ -1792,10 +1929,13 @@ public sealed class SelectWidget : UiWidget
                 Shadow = new UiShadowSpec(0.0f, 4.0f, 8.0f, PopupShadow),
             },
         };
+        HighlightedOptionIndex = FindSelectedOptionIndex();
+        PopupOptionStyle = OptionStyle;
+        PopupSelectedOptionStyle = SelectedOptionStyle;
         for (var I = 0; I < OptionList.Count; I++)
         {
             var Option = OptionList[I];
-            var Selected = string.Equals(Option.Value, SelectedValueString, StringComparison.Ordinal);
+            var Selected = I == HighlightedOptionIndex;
             var ItemBtn = new ButtonWidget
             {
                 Id = (string.IsNullOrEmpty(Id) ? "select" : Id) + "-option-" + I,
@@ -1814,16 +1954,9 @@ public sealed class SelectWidget : UiWidget
             };
             ItemBtn.Clicked += () =>
             {
-                SelectedValueString = Option.Value;
-                Host?.ClosePopup();
-                OpenPopupContent = null;
-                InvalidatePaint();
-                SelectionChanged?.Invoke(SelectedValueString);
-                if (!string.IsNullOrEmpty(ActionName))
-                {
-                    Host?.RaiseAction(ActionName + SelectedValueString);
-                }
+                CommitOption(Option.Value);
             };
+            PopupOptionButtons.Add(ItemBtn);
             Stack.AddChild(ItemBtn);
         }
 
@@ -1838,6 +1971,7 @@ public sealed class SelectWidget : UiWidget
             },
         };
         Scroll.AddChild(Stack);
+        PopupScrollView = Scroll;
         OpenPopupContent = Scroll;
         Host.OpenPopup(Scroll, ArrangedBounds);
     }
@@ -1851,6 +1985,8 @@ public sealed class SliderWidget : UiWidget
     private double StepValue = 0.01;
     private double OriginalDragValue;
     private bool Dragging;
+    private double OriginalKeyValue;
+    private bool KeyPreviewing;
 
     public SliderWidget() : base("Slider", "slider")
     {
@@ -2016,6 +2152,10 @@ public sealed class SliderWidget : UiWidget
         {
             return false;
         }
+        if (KeyPreviewing)
+        {
+            CommitKeyPreview();
+        }
         OriginalDragValue = CurrentValue;
         Dragging = true;
         Host?.CapturePointer(this);
@@ -2041,11 +2181,12 @@ public sealed class SliderWidget : UiWidget
         }
         UpdateFromPointer(X);
         Dragging = false;
-        Host?.ReleasePointerCapture(this);
+        var HostRef = Host;
+        HostRef?.ReleasePointerCapture(this);
         ValueCommitted?.Invoke(CurrentValue);
         if (!string.IsNullOrEmpty(ActionName))
         {
-            Host?.RaiseAction(ActionName + DescribeValue());
+            HostRef?.RaiseAction(ActionName + DescribeValue());
         }
         InvalidatePaint();
         return true;
@@ -2071,24 +2212,108 @@ public sealed class SliderWidget : UiWidget
         {
             return false;
         }
-        if (Dragging && KeyCode == 0x1B)
+        if (KeyCode == 0x1B)
         {
-            OnPointerCancel();
-            Host?.ReleasePointerCapture(this);
-            return true;
+            if (Dragging)
+            {
+                OnPointerCancel();
+                Host?.ReleasePointerCapture(this);
+                return true;
+            }
+            if (KeyPreviewing)
+            {
+                CancelKeyPreview();
+                return true;
+            }
+            return false;
         }
         var StepDelta = StepValue > 0.0 ? StepValue : Math.Max(0.01, (MaxValue - MinValue) * 0.05);
         if (KeyCode is 0x25 or 0x28)
         {
-            SetAndCommit(CurrentValue - StepDelta);
+            if (!KeyPreviewing)
+            {
+                OriginalKeyValue = CurrentValue;
+                KeyPreviewing = true;
+            }
+            PreviewValue(CurrentValue - StepDelta);
             return true;
         }
         if (KeyCode is 0x27 or 0x26)
         {
-            SetAndCommit(CurrentValue + StepDelta);
+            if (!KeyPreviewing)
+            {
+                OriginalKeyValue = CurrentValue;
+                KeyPreviewing = true;
+            }
+            PreviewValue(CurrentValue + StepDelta);
             return true;
         }
         return false;
+    }
+
+    internal protected override bool OnKeyUp(uint KeyCode, uint Modifiers)
+    {
+        if (KeyPreviewing && KeyCode is 0x25 or 0x26 or 0x27 or 0x28)
+        {
+            CommitKeyPreview();
+            return true;
+        }
+        return false;
+    }
+
+    internal protected override void OnFocusLost()
+    {
+        if (KeyPreviewing)
+        {
+            CommitKeyPreview();
+        }
+    }
+
+    private void PreviewValue(double Candidate)
+    {
+        var Next = QuantizeAndClamp(Candidate);
+        if (Math.Abs(Next - CurrentValue) > 1e-6)
+        {
+            CurrentValue = Next;
+            InvalidatePaint();
+            ValueChanged?.Invoke(CurrentValue);
+        }
+    }
+
+    private void CommitKeyPreview()
+    {
+        if (!KeyPreviewing)
+        {
+            return;
+        }
+        var Changed = Math.Abs(CurrentValue - OriginalKeyValue) > 1e-6;
+        KeyPreviewing = false;
+        InvalidatePaint();
+        if (Changed)
+        {
+            var HostRef = Host;
+            ValueCommitted?.Invoke(CurrentValue);
+            if (!string.IsNullOrEmpty(ActionName))
+            {
+                HostRef?.RaiseAction(ActionName + DescribeValue());
+            }
+        }
+    }
+
+    private void CancelKeyPreview()
+    {
+        if (!KeyPreviewing)
+        {
+            return;
+        }
+        var Changed = Math.Abs(CurrentValue - OriginalKeyValue) > 1e-6;
+        KeyPreviewing = false;
+        CurrentValue = OriginalKeyValue;
+        InvalidatePaint();
+        if (Changed)
+        {
+            ValueChanged?.Invoke(CurrentValue);
+        }
     }
 
     private void UpdateFromPointer(float X)
@@ -2104,22 +2329,6 @@ public sealed class SliderWidget : UiWidget
             CurrentValue = Next;
             InvalidatePaint();
             ValueChanged?.Invoke(CurrentValue);
-        }
-    }
-
-    private void SetAndCommit(double Candidate)
-    {
-        var Next = QuantizeAndClamp(Candidate);
-        if (Math.Abs(Next - CurrentValue) > 1e-6)
-        {
-            CurrentValue = Next;
-            InvalidatePaint();
-            ValueChanged?.Invoke(CurrentValue);
-            ValueCommitted?.Invoke(CurrentValue);
-            if (!string.IsNullOrEmpty(ActionName))
-            {
-                Host?.RaiseAction(ActionName + DescribeValue());
-            }
         }
     }
 
@@ -2847,6 +3056,14 @@ public sealed class TreeViewWidget : UiWidget, IUiDragSource, IUiDropTarget
         }
         var SelectWidth = MathF.Max(0.0f, ArrangedBounds.X + RowAreaWidth - SelectLeft);
         return new UiRect(SelectLeft, Y, SelectWidth, RowHeight);
+    }
+
+    private UiRect ComputeRowCaptionRect(int Index, UiTreeRow Row, float RowAreaWidth)
+    {
+        var Y = ArrangedBounds.Y + Index * RowHeight - ScrollYValue;
+        var CaptionLeft = ArrangedBounds.X + BaseIndent + Math.Max(0, Row.Depth) * IndentStep + ToggleWidth + 2.0f;
+        var CaptionWidth = MathF.Max(0.0f, ArrangedBounds.X + RowAreaWidth - 6.0f - CaptionLeft);
+        return new UiRect(CaptionLeft, Y, CaptionWidth, RowHeight);
     }
 
     private UiTreeRow? HitTestRow(float LogicalY, out int RowIndex)
@@ -3615,6 +3832,31 @@ public sealed class TreeViewWidget : UiWidget, IUiDragSource, IUiDropTarget
                         Row.Selected,
                         Row.Expanded);
                 }
+
+                var CaptionRect = ComputeRowCaptionRect(Index, Row, RowAreaWidth);
+                var CaptionClip = CaptionRect.Intersect(ClipBounds);
+                if (CaptionClip.Width > 0.0f && CaptionClip.Height > 0.0f)
+                {
+                    AppendSemanticRowElement(
+                        Builder,
+                        ref NeedComma,
+                        HostId,
+                        ParentSnapshotId,
+                        SelectId + "-caption",
+                        string.Empty,
+                        Row.Name,
+                        CaptionRect,
+                        CaptionClip,
+                        Scale,
+                        Enabled && Row.Enabled,
+                        false,
+                        false,
+                        Row.Selected,
+                        Row.Expanded,
+                        Role: "text",
+                        RowFocusable: false,
+                        AllowHitTarget: false);
+                }
             }
         }
     }
@@ -3634,7 +3876,10 @@ public sealed class TreeViewWidget : UiWidget, IUiDragSource, IUiDropTarget
         bool RowFocused,
         bool RowHovered,
         bool RowSelected,
-        bool RowExpanded)
+        bool RowExpanded,
+        string Role = "button",
+        bool RowFocusable = true,
+        bool AllowHitTarget = true)
     {
         if (NeedComma)
         {
@@ -3653,11 +3898,11 @@ public sealed class TreeViewWidget : UiWidget, IUiDragSource, IUiDropTarget
             LogicalClip.Height * Scale);
         var VisibleNow = Visible && LogicalBounds.Width > 0.0f && LogicalBounds.Height > 0.0f &&
             LogicalClip.Width > 0.0f && LogicalClip.Height > 0.0f;
-        var HitOk = VisibleNow && RowEnabled;
+        var HitOk = AllowHitTarget && VisibleNow && RowEnabled;
 
         Builder.Append("{\"elementId\":").Append(JsonSerializer.Serialize(ElementIdValue));
         Builder.Append(",\"parentId\":").Append(ParentSnapshotId is null ? "null" : JsonSerializer.Serialize(ParentSnapshotId));
-        Builder.Append(",\"role\":\"button\"");
+        Builder.Append(",\"role\":").Append(JsonSerializer.Serialize(Role));
         Builder.Append(",\"semanticId\":").Append(JsonSerializer.Serialize(SemanticIdValue));
         Builder.Append(",\"bounds\":{\"x\":").Append(UiColorUtilities.FormatFloat(ScaledBounds.X))
                .Append(",\"y\":").Append(UiColorUtilities.FormatFloat(ScaledBounds.Y))
@@ -3669,7 +3914,7 @@ public sealed class TreeViewWidget : UiWidget, IUiDragSource, IUiDropTarget
                .Append(",\"height\":").Append(UiColorUtilities.FormatFloat(ScaledClip.Height)).Append('}');
         Builder.Append(",\"visible\":").Append(VisibleNow ? "true" : "false");
         Builder.Append(",\"enabled\":").Append(RowEnabled ? "true" : "false");
-        Builder.Append(",\"focusable\":true");
+        Builder.Append(",\"focusable\":").Append(RowFocusable ? "true" : "false");
         Builder.Append(",\"focused\":").Append(RowFocused ? "true" : "false");
         Builder.Append(",\"hovered\":").Append(RowHovered ? "true" : "false");
         Builder.Append(",\"selected\":").Append(RowSelected ? "true" : "false");

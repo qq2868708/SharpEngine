@@ -1,9 +1,9 @@
 using System.Globalization;
 using System.Numerics;
-using System.Text;
 using System.Text.Json.Nodes;
 using SharpEngine.Assets;
 using SharpEngine.Mathematics;
+using SharpEngine.UI;
 
 namespace SharpEngine.Editor;
 
@@ -86,15 +86,20 @@ internal sealed partial class MeshAssetEditorInstance
             if (Parts.Length != 5 || Uri.UnescapeDataString(Parts[1]) != SelectedSocketId || Parts[2] is not ("position" or "rotation" or "scale"))
             {
                 Diagnostic = "STATIC_MESH_SOCKET_SELECTION: invalid or stale axis input";
+                RetainedPanes.SyncPane("details", Force: true);
                 return;
             }
-            EditSockets("socket-axis", Root =>
+            var AxisChanged = EditSockets("socket-axis", Root =>
             {
                 var Node = Root["sockets"]!.AsArray().Single(Node => Node!["socketId"]!.GetValue<string>() == SelectedSocketId)!.AsObject();
                 var Axis = int.Parse(Parts[3], CultureInfo.InvariantCulture);
                 var Number = float.Parse(Parts[4], NumberStyles.Float, CultureInfo.InvariantCulture);
                 EditorValueControls.SetVectorAxis(Node, Parts[2], Axis, Number, Parts[2] == "rotation");
             });
+            if (!AxisChanged)
+            {
+                RetainedPanes.SyncPane("details", Force: true);
+            }
             return;
         }
         string? CreatedId = null;
@@ -175,6 +180,10 @@ internal sealed partial class MeshAssetEditorInstance
         {
             SelectedSocketId = CreatedId;
         }
+        else if (!Changed)
+        {
+            RetainedPanes.SyncPane("details", Force: true);
+        }
     }
 
     private string UniqueSocketName(string Prefix)
@@ -189,79 +198,247 @@ internal sealed partial class MeshAssetEditorInstance
         return Name;
     }
 
-    private readonly SharpEngine.UI.UiTreeView SocketTreeView = new([]);
-
     private readonly HashSet<string> CollapsedSocketNodes = new(StringComparer.Ordinal);
+    private ulong CollapsedRevision;
 
-    private string BuildSocketsMarkup()
+    private string BuildSocketsSignature()
     {
-        var RootKey = "mesh:" + Asset.Id;
-        var Nodes = new List<SharpEngine.UI.UiTreeNode>
-        {
-            new(RootKey, null),
-        };
-        Nodes.AddRange(StaticMesh!.Sockets.Select(Socket => new SharpEngine.UI.UiTreeNode("socket:" + Socket.SocketId, Socket.ParentSocketId is null ? RootKey : "socket:" + Socket.ParentSocketId)));
-        var ById = StaticMesh.Sockets.ToDictionary(Socket => Socket.SocketId, StringComparer.Ordinal);
-        var Rows = SharpEngine.UI.UiTreeProjection.Visible(Nodes, CollapsedSocketNodes).Select(Node =>
-        {
-            var Root = Node.Key == RootKey;
-            var SocketId = Root ? string.Empty : Node.Key["socket:".Length..];
-            var Selected = Root ? SelectedSocketId is null : SelectedSocketId == SocketId;
-            return new SharpEngine.UI.UiTreeRow(Node.Key, Root ? Asset.Name : ById[SocketId].Name,
-                Root ? "Mesh (read only)" : "Socket", EditorResourceUris.IconSource(Root ? "mesh" : "move"), Node.Depth,
-                Selected, Node.HasChildren, Node.Expanded,
-                Root ? "editor.mesh-socket:select-root" : "editor.mesh-socket:select:" + SocketId,
-                "editor.mesh-tree-toggle:" + Node.Key, Root ? "meshSocketRoot" : "meshSocketNode-" + SocketId,
-                "meshSocketToggle-" + Node.Key);
-        }).ToArray();
-        SocketTreeView.SetRows(Rows);
-        return "<div class=\"asset-tree\">" + SocketTreeView.BuildLayout(default) + "</div>";
+        return Document.Revision.ToString(CultureInfo.InvariantCulture) + "|" +
+            (SelectedSocketId ?? string.Empty) + "|" +
+            CollapsedRevision.ToString(CultureInfo.InvariantCulture);
     }
 
-    private string BuildSocketDetails()
+    private void RebuildSocketsPane(UiHost Host)
     {
-        var Markup = new StringBuilder("<h3>Socket</h3>");
+        var RootKey = "mesh:" + Asset.Id;
+        var Nodes = new List<UiTreeNode>(StaticMesh!.Sockets.Count + 1)
+        {
+            new UiTreeNode(RootKey, null),
+        };
+        var ById = new Dictionary<string, StaticMeshSocket>(StaticMesh.Sockets.Count, StringComparer.Ordinal);
+        for (var Index = 0; Index < StaticMesh.Sockets.Count; Index++)
+        {
+            var Socket = StaticMesh.Sockets[Index];
+            ById[Socket.SocketId] = Socket;
+            Nodes.Add(new UiTreeNode(
+                "socket:" + Socket.SocketId,
+                Socket.ParentSocketId is null ? RootKey : "socket:" + Socket.ParentSocketId));
+        }
+        var Projected = UiTreeProjection.Visible(Nodes, CollapsedSocketNodes);
+        var Rows = new UiTreeRow[Projected.Count];
+        for (var Index = 0; Index < Projected.Count; Index++)
+        {
+            var Node = Projected[Index];
+            var IsRoot = string.Equals(Node.Key, RootKey, StringComparison.Ordinal);
+            var SocketId = IsRoot ? string.Empty : Node.Key["socket:".Length..];
+            var IsSelected = IsRoot
+                ? SelectedSocketId is null
+                : string.Equals(SelectedSocketId, SocketId, StringComparison.Ordinal);
+            Rows[Index] = new UiTreeRow(
+                Key: Node.Key,
+                Name: IsRoot ? Asset.Name : ById[SocketId].Name,
+                Detail: IsRoot ? "Mesh (read only)" : "Socket",
+                Icon: EditorResourceUris.IconSource(IsRoot ? "mesh" : "move"),
+                Depth: Node.Depth,
+                Selected: IsSelected,
+                HasChildren: Node.HasChildren,
+                Expanded: Node.Expanded,
+                SelectAction: IsRoot ? "editor.mesh-socket:select-root" : "editor.mesh-socket:select:" + SocketId,
+                ToggleAction: Node.HasChildren ? "editor.mesh-tree-toggle:" + Node.Key : string.Empty,
+                ElementId: IsRoot ? "meshSocketRoot" : "meshSocketNode-" + SocketId,
+                ToggleId: Node.HasChildren ? "meshSocketToggle-" + Node.Key : string.Empty);
+        }
+        SocketTreeWidget!.SetRows(Rows);
+        if (!ReferenceEquals(Host.Root, SocketTreeWidget))
+        {
+            Host.Root = SocketTreeWidget;
+        }
+    }
+
+    private void AppendSocketDetails(VerticalStackWidget Content)
+    {
+        var (Card, Body) = AssetEditorRetainedUi.CreateSectionCard("Socket");
         if (Diagnostic.Length != 0)
         {
-            Markup.Append("<div class=\"ui-diagnostic ui-diagnostic-error\">")
-                .Append(AssetEditorInstanceUtilities.Escape(Diagnostic)).Append("</div>");
+            var Banner = new PanelWidget
+            {
+                Slot = new UiLayoutSlot
+                {
+                    Width = UiAxisSize.Fill(),
+                    Height = UiAxisSize.Auto,
+                },
+                LocalStyle = new UiLocalStyleOverrides
+                {
+                    BackgroundColor = new UiColor(50, 31, 35, 255),
+                    BorderColor = AssetEditorRetainedUi.DangerColor,
+                    BorderThickness = 1.0f,
+                    CornerRadius = 3.0f,
+                    Padding = UiThickness.Symmetric(8.0f, 6.0f),
+                },
+            };
+            Banner.AddChild(new TextWidget
+            {
+                Text = Diagnostic,
+                HitTestVisible = false,
+                Slot = new UiLayoutSlot
+                {
+                    Width = UiAxisSize.Fill(),
+                    Height = UiAxisSize.Auto,
+                },
+                LocalStyle = new UiLocalStyleOverrides
+                {
+                    FontSize = 11.0f,
+                    TextColor = new UiColor(255, 214, 216, 255),
+                    TextOverflow = UiTextOverflow.Wrap,
+                },
+            });
+            Body.AddChild(Banner);
         }
-        var Socket = StaticMesh!.Sockets.FirstOrDefault(Socket => Socket.SocketId == SelectedSocketId);
+
+        var Socket = StaticMesh!.Sockets.FirstOrDefault(Candidate => Candidate.SocketId == SelectedSocketId);
         if (Socket is null)
         {
-            return Markup.Append("<p>Mesh root: read only. Select it to add a root Socket; select a Socket to add its child.</p>").ToString();
+            Body.AddChild(new TextWidget
+            {
+                Text = "Mesh root: read only. Select it to add a root Socket; select a Socket to add its child.",
+                HitTestVisible = false,
+                Slot = new UiLayoutSlot
+                {
+                    Width = UiAxisSize.Fill(),
+                    Height = UiAxisSize.Auto,
+                },
+                LocalStyle = new UiLocalStyleOverrides
+                {
+                    FontSize = 11.0f,
+                    TextColor = AssetEditorRetainedUi.TextMutedColor,
+                    TextOverflow = UiTextOverflow.Wrap,
+                },
+            });
+            Content.AddChild(Card);
+            return;
         }
-        Markup.Append(AssetEditorInstanceUtilities.ReadOnlyField("Stable ID", Socket.SocketId));
-        Field("Name", "name", Socket.Name);
+
+        var EscapedSocketId = Uri.EscapeDataString(Socket.SocketId);
+        Body.AddChild(AssetEditorRetainedUi.CreateReadOnlyFieldRow("Stable ID", Socket.SocketId));
+
+        var NameActionPrefix = "editor.mesh-socket:field-for:" + EscapedSocketId + ":name:";
+        Body.AddChild(AssetEditorRetainedUi.CreateTextFieldRow(
+            "Name",
+            Socket.Name,
+            IsReadOnly,
+            Value =>
+            {
+                TryHandleAction(NameActionPrefix + Value);
+            },
+            "meshSocketField-name",
+            ActionName: NameActionPrefix));
+
         var Excluded = StaticMesh.SocketHierarchy.GetSubtreeIds(Socket.SocketId).ToHashSet(StringComparer.Ordinal);
         var ParentOptions = new List<(string Id, string Label)>
         {
             (string.Empty, Asset.Name + " (Mesh root)"),
         };
-        ParentOptions.AddRange(StaticMesh.Sockets.Where(Parent => !Excluded.Contains(Parent.SocketId)).Select(Parent => (Parent.SocketId, Parent.Name)));
-        Markup.Append(SharpEngine.UI.UiValueEditors.Choice("Parent", "meshSocketField-parentSocketId", Socket.ParentSocketId ?? string.Empty,
-            ParentOptions, "editor.mesh-socket:field:parentSocketId:", IsReadOnly));
+        for (var Index = 0; Index < StaticMesh.Sockets.Count; Index++)
+        {
+            var Parent = StaticMesh.Sockets[Index];
+            if (!Excluded.Contains(Parent.SocketId))
+            {
+                ParentOptions.Add((Parent.SocketId, Parent.Name));
+            }
+        }
+        Body.AddChild(AssetEditorRetainedUi.CreateSelectFieldRow(
+            "Parent",
+            "meshSocketField-parentSocketId",
+            Socket.ParentSocketId ?? string.Empty,
+            ParentOptions,
+            IsReadOnly,
+            Value =>
+            {
+                TryHandleAction("editor.mesh-socket:field:parentSocketId:" + Value);
+            },
+            "editor.mesh-socket:field:parentSocketId:"));
+
         if (Excluded.Count > 1)
         {
-            Markup.Append("<p>Move or remove child Sockets before deleting this node.</p>");
+            Body.AddChild(new TextWidget
+            {
+                Text = "Move or remove child Sockets before deleting this node.",
+                HitTestVisible = false,
+                Slot = new UiLayoutSlot
+                {
+                    Width = UiAxisSize.Fill(),
+                    Height = UiAxisSize.Auto,
+                },
+                LocalStyle = new UiLocalStyleOverrides
+                {
+                    FontSize = 11.0f,
+                    TextColor = AssetEditorRetainedUi.WarningColor,
+                    TextOverflow = UiTextOverflow.Wrap,
+                },
+            });
         }
-        Markup.Append(EditorValueControls.Transform("meshSocketField-", Socket.Position,
-            QuaternionMath.ToEuler(Socket.Rotation), Socket.Scale,
-            (Field, Axis) => "editor.mesh-socket:axis:" + Uri.EscapeDataString(Socket.SocketId) + ":" + Field + ":" + Axis + ":", IsReadOnly));
-        var PreviewMeshId = SocketPreviewMeshes.GetValueOrDefault(Socket.SocketId) ?? string.Empty;
-        var Options = AssetEditorInstanceUtilities.BuildStaticMeshPreviewOptions(Context.Runtime.Assets);
-        Markup.Append(SharpEngine.UI.UiValueEditors.Reference("Preview Mesh", "meshSocketField-previewMesh",
-            PreviewMeshId, Options, "editor.mesh-socket-preview:" + Uri.EscapeDataString(Socket.SocketId) + ":", false));
-        Markup.Append("<p>TRS is relative to Parent. Reparent keeps the Mesh-space frame. Esc cancels a Gizmo drag.</p>");
-        return Markup.ToString();
 
-        void Field(string Label, string Key, string Value)
+        Body.AddChild(CreateSocketVectorRow("Position", "position", Socket.Position, EscapedSocketId));
+        Body.AddChild(CreateSocketVectorRow("Rotation", "rotation", QuaternionMath.ToEuler(Socket.Rotation), EscapedSocketId));
+        Body.AddChild(CreateSocketVectorRow("Scale", "scale", Socket.Scale, EscapedSocketId));
+
+        var PreviewMeshId = SocketPreviewMeshes.GetValueOrDefault(Socket.SocketId) ?? string.Empty;
+        var PreviewOptions = AssetEditorInstanceUtilities.BuildStaticMeshPreviewOptions(Context.Runtime.Assets);
+        var PreviewActionPrefix = "editor.mesh-socket-preview:" + EscapedSocketId + ":";
+        Body.AddChild(AssetEditorRetainedUi.CreateSelectFieldRow(
+            "Preview Mesh",
+            "meshSocketField-previewMesh",
+            PreviewMeshId,
+            PreviewOptions,
+            ReadOnly: false,
+            Value =>
+            {
+                TryHandleAction(PreviewActionPrefix + Value);
+            },
+            PreviewActionPrefix));
+
+        Body.AddChild(new TextWidget
         {
-            var Id = "meshSocketField-" + Key;
-            Markup.Append(AssetEditorInstanceUtilities.Field(Label, Value,
-                "editor.mesh-socket:field-for:" + Uri.EscapeDataString(Socket.SocketId) + ":" + Key + ":",
-                IsReadOnly, Id: Id, FocusAction: "editor.mesh-input:begin:" + Id, EndEditAction: "editor.mesh-input:end:" + Id));
-        }
+            Text = "TRS is relative to Parent. Reparent keeps the Mesh-space frame. Esc cancels a Gizmo drag.",
+            HitTestVisible = false,
+            Slot = new UiLayoutSlot
+            {
+                Width = UiAxisSize.Fill(),
+                Height = UiAxisSize.Auto,
+            },
+            LocalStyle = new UiLocalStyleOverrides
+            {
+                FontSize = 10.5f,
+                TextColor = AssetEditorRetainedUi.TextMutedColor,
+                TextOverflow = UiTextOverflow.Wrap,
+            },
+        });
+
+        Content.AddChild(Card);
+    }
+
+    private UiWidget CreateSocketVectorRow(string Label, string Field, Vector3 Value, string EscapedSocketId)
+    {
+        var ActionX = "editor.mesh-socket:axis:" + EscapedSocketId + ":" + Field + ":0:";
+        var ActionY = "editor.mesh-socket:axis:" + EscapedSocketId + ":" + Field + ":1:";
+        var ActionZ = "editor.mesh-socket:axis:" + EscapedSocketId + ":" + Field + ":2:";
+        return AssetEditorRetainedUi.CreateVectorFieldRow(
+            Label,
+            [
+                ("X", "meshSocketField-" + Field + "-X", UiValueEditors.Format(Value.X), Next =>
+                {
+                    TryHandleAction(ActionX + Next);
+                }, ActionX),
+                ("Y", "meshSocketField-" + Field + "-Y", UiValueEditors.Format(Value.Y), Next =>
+                {
+                    TryHandleAction(ActionY + Next);
+                }, ActionY),
+                ("Z", "meshSocketField-" + Field + "-Z", UiValueEditors.Format(Value.Z), Next =>
+                {
+                    TryHandleAction(ActionZ + Next);
+                }, ActionZ),
+            ],
+            IsReadOnly);
     }
 
     private void ReparentSocket(JsonObject Node, string? ParentId)

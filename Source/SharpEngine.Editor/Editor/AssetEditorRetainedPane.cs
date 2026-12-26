@@ -25,6 +25,16 @@ internal sealed class AssetEditorRetainedPaneSet : IDisposable
             this.RebuildRoot = RebuildRoot;
             this.FallbackWidth = FallbackWidth;
             this.FallbackHeight = FallbackHeight;
+            ViewportMarkup = "<div class=\"viewport3d\"><viewport id=\"" +
+                AssetEditorInstanceUtilities.EscapeAttribute(ElementId) +
+                "\" data-native-ui-canvas=\"" +
+                AssetEditorInstanceUtilities.EscapeAttribute(SlotId) +
+                "\" tabindex=\"0\" /></div>";
+        }
+
+        public string ViewportMarkup
+        {
+            get;
         }
 
         public string PaneId
@@ -152,11 +162,7 @@ internal sealed class AssetEditorRetainedPaneSet : IDisposable
         {
             SyncEntry(Entry, Force: true);
         }
-        return "<div class=\"viewport3d\"><viewport id=\"" +
-            AssetEditorInstanceUtilities.EscapeAttribute(Entry.ElementId) +
-            "\" data-native-ui-canvas=\"" +
-            AssetEditorInstanceUtilities.EscapeAttribute(Entry.SlotId) +
-            "\" tabindex=\"0\" /></div>";
+        return Entry.ViewportMarkup;
     }
 
     public void SyncPane(string PaneId, bool Force = false)

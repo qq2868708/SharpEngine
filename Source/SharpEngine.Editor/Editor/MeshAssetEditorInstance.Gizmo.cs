@@ -23,7 +23,7 @@ internal sealed partial class MeshAssetEditorInstance
     {
         get
         {
-            return GizmoDrag is not null || ActiveInputId is not null;
+            return GizmoDrag is not null;
         }
     }
 
@@ -110,7 +110,11 @@ internal sealed partial class MeshAssetEditorInstance
                 var Socket = StaticMesh!.Sockets.Single(Socket => Socket.SocketId == SelectedSocketId);
                 var Parent = Socket.ParentSocketId is null ? Matrix4x4.Identity : StaticMesh.SocketHierarchy.ModelMatrices[Socket.ParentSocketId];
                 GizmoDrag = new MeshSocketGizmoDrag(Socket, Parent, Handle, Pointer, Document.Revision);
-                Diagnostic = string.Empty;
+                if (Diagnostic.Length != 0)
+                {
+                    Diagnostic = string.Empty;
+                    RetainedPanes.SyncAll();
+                }
                 InteractionRevision++;
             }
             return true;
@@ -146,6 +150,7 @@ internal sealed partial class MeshAssetEditorInstance
                 if (Changed)
                 {
                     EditSockets("socket-gizmo-" + GizmoTool, Root => WriteSocketTransform(Root, Id, Transform));
+                    RetainedPanes.SyncAll();
                 }
                 else
                 {
@@ -158,6 +163,7 @@ internal sealed partial class MeshAssetEditorInstance
             CancelGizmoDrag();
             Diagnostic = Error.Message;
             Context.SetStatus(Diagnostic);
+            RetainedPanes.SyncAll();
         }
         return true;
     }

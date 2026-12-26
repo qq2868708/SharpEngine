@@ -6,6 +6,7 @@ using System.Xml.Linq;
 using SharpEngine.Assets;
 using SharpEngine.Components;
 using SharpEngine.Editor;
+using SharpEngine.UI;
 
 internal static class StructEditorsValidation
 {
@@ -80,39 +81,44 @@ internal static class StructEditorsValidation
         var Context = new EditorAssetOpenContext(Runtime, Asset, FilePath,
             "data-asset-editor", "struct-validation");
         using var Editor = new DataAssetEditorInstance(Context);
-        XElement Markup() { return XElement.Parse(Editor.BuildPaneMarkup("details")); }
+        UiWidget Root() { return Editor.GetPaneUiHost("details")!.Root!; }
         JsonObject State() { return Editor.Describe()["document"]!.AsObject(); }
         string StructId(params string[] Path)
         {
             return "dataAsset-struct-" + Uri.EscapeDataString(
                 new JsonArray(Path.Select(Segment => (JsonNode?)JsonValue.Create(Segment)).ToArray()).ToJsonString());
         }
-        XElement Input(string Label, string[] Path)
+        UiWidget Input(string Label, string[] Path)
         {
-            var Group = Markup().DescendantsAndSelf().Single(Element =>
-                Element.Attribute("id")?.Value == StructId(Path));
-            return Group.Descendants().Single(Element =>
-                Element.Attribute("id")?.Value == StructId(Path) + "-" + Label);
+            var Group = DescendantsAndSelf(Root()).OfType<PanelWidget>().Single(Element =>
+                Element.Id == StructId(Path));
+            return DescendantsAndSelf(Group).Single(Element =>
+                Element.Id == StructId(Path) + "-" + Label);
+        }
+        string InputValue(string Label, string[] Path)
+        {
+            return ((TextInputWidget)Input(Label, Path)).Value;
         }
         string Commit(string Label, string[] Path)
         {
-            return Input(Label, Path).Attribute("data-value-commit")!.Value;
+            return Input(Label, Path).ActionName ?? string.Empty;
         }
         void Edit(string Label, string Text, params string[] Path)
         {
             Editor.TryHandleAction(Commit(Label, Path) + Text);
         }
         var GroupId = StructId("configuration");
-        Check(Markup().Descendants().Count(Element =>
-                Element.Attribute("class")?.Value.Split(' ').Contains("se-struct") == true) >= 6 &&
-            Input("power", new[] { "configuration" }).Attribute("value")!.Value == "5" &&
-            !Editor.BuildPaneMarkup("details").Contains("IgnoredValue", StringComparison.Ordinal),
+        Check(DescendantsAndSelf(Root()).OfType<PanelWidget>().Count(Panel =>
+                Panel.Id.StartsWith("dataAsset-struct-", StringComparison.Ordinal)) >= 6 &&
+            InputValue("power", new[] { "configuration" }) == "5" &&
+            !DescendantsAndSelf(Root()).OfType<TextWidget>().Any(Text =>
+                Text.Text.Contains("IgnoredValue", StringComparison.Ordinal)),
             "DataAsset expands custom structs at the root, in lists and Map values using serialized member names");
-        Check(Input("computed", new[] { "configuration" }).Attribute("disabled") is not null &&
-            Input("includedField", new[] { "configuration" }).Attribute("value")!.Value == "9",
+        Check(!Input("computed", new[] { "configuration" }).Enabled &&
+            InputValue("includedField", new[] { "configuration" }) == "9",
             "Serialized read-only struct members stay disabled and JsonInclude fields use their existing contract");
-        Check(Input("power", new[] { "optional" }).Attribute("value")!.Value == "3" &&
-            !Markup().Descendants().Any(Element => Element.Attribute("id")?.Value == StructId("empty")),
+        Check(InputValue("power", new[] { "optional" }) == "3" &&
+            !DescendantsAndSelf(Root()).Any(Element => Element.Id == StructId("empty")),
             "Non-null nullable structs expand while null structs retain their existing null representation");
         var Cached = Editor.BuildPaneMarkup("details");
         var BeforeAllocations = GC.GetAllocatedBytesForCurrentThread();
@@ -124,59 +130,58 @@ internal static class StructEditorsValidation
             GC.GetAllocatedBytesForCurrentThread() - BeforeAllocations < 4096,
             "Unchanged struct presentation reuses the document revision cache");
         var Revision = Editor.Describe()["documentRevision"]!.GetValue<ulong>();
-        var Toggle = Markup().Descendants().Single(Element =>
-            Element.Attribute("id")?.Value == GroupId + "-toggle").Attribute("data-action")!.Value;
+        var Toggle = DescendantsAndSelf(Root()).OfType<ButtonWidget>().Single(Element =>
+            Element.Id == GroupId + "-toggle").ActionName ?? string.Empty;
         Editor.TryHandleAction(Toggle);
-        Check(!Editor.BuildPaneMarkup("details").Contains(GroupId + "-power", StringComparison.Ordinal) &&
+        Check(!DescendantsAndSelf(Root()).Any(Element => Element.Id == GroupId + "-power") &&
             Editor.Describe()["documentRevision"]!.GetValue<ulong>() == Revision &&
             !Editor.IsDirty && !Editor.CanExecuteCommand("undo"),
             "Struct folding is view state and does not change document revision, savepoint or history");
         Editor.TryHandleAction(Toggle);
         var ChildId = StructId("configuration", "child");
-        var ChildToggle = Markup().Descendants().Single(Element =>
-            Element.Attribute("id")?.Value == ChildId + "-toggle").Attribute("data-action")!.Value;
+        var ChildToggle = DescendantsAndSelf(Root()).OfType<ButtonWidget>().Single(Element =>
+            Element.Id == ChildId + "-toggle").ActionName ?? string.Empty;
         Editor.TryHandleAction(ChildToggle);
-        Check(!Editor.BuildPaneMarkup("details").Contains(ChildId + "-title", StringComparison.Ordinal),
+        Check(!DescendantsAndSelf(Root()).Any(Element => Element.Id == ChildId + "-title"),
             "Folding a nested struct invalidates its cached ancestor presentation");
         Editor.TryHandleAction(Toggle);
         _ = Editor.BuildPaneMarkup("details");
         Editor.TryHandleAction(Toggle);
-        Check(!Editor.BuildPaneMarkup("details").Contains(ChildId + "-title", StringComparison.Ordinal),
+        Check(!DescendantsAndSelf(Root()).Any(Element => Element.Id == ChildId + "-title"),
             "Reopening a cached parent preserves its child's independent fold state");
         Editor.TryHandleAction(ChildToggle);
         var NestedSamplesId = "dataAsset-collection-" + Uri.EscapeDataString(
             new JsonArray("configuration", "samples").ToJsonString());
-        var SamplesToggle = Markup().Descendants().Single(Element =>
-            Element.Attribute("id")?.Value == NestedSamplesId + "-toggle").Attribute("data-action")!.Value;
+        var SamplesToggle = DescendantsAndSelf(Root()).OfType<ButtonWidget>().Single(Element =>
+            Element.Id == NestedSamplesId + "-toggle").ActionName ?? string.Empty;
         Editor.TryHandleAction(SamplesToggle);
-        Check(!Markup().Descendants().Any(Element => Element.Attribute("id")?.Value == NestedSamplesId + "-items"),
+        Check(!DescendantsAndSelf(Root()).Any(Element => Element.Id == NestedSamplesId + "-items"),
             "Collection folding invalidates a containing struct without a document edit");
         Editor.TryHandleAction(SamplesToggle);
         var NestedMapId = "dataAsset-map-" + Uri.EscapeDataString(
             MapEditing.ViewKey(Asset.Id, new[] { "configuration", "labels" }));
-        XElement NestedMap()
+        PanelWidget NestedMap()
         {
-            return Markup().Descendants().Single(Element => Element.Attribute("id")?.Value == NestedMapId);
+            return DescendantsAndSelf(Root()).OfType<PanelWidget>().Single(Element => Element.Id == NestedMapId);
         }
-        var Move = NestedMap().Descendants("button").First(Element =>
-            Element.Attribute("id")?.Value.EndsWith("-down", StringComparison.Ordinal) == true)
-            .Attribute("data-action")!.Value;
+        var Move = DescendantsAndSelf(NestedMap()).OfType<ButtonWidget>().First(Element =>
+            Element.Id.EndsWith("-down", StringComparison.Ordinal)).ActionName ?? string.Empty;
         Editor.TryHandleAction(Move);
-        Check(NestedMap().Descendants("input").Where(Element =>
-                Element.Attribute("id")?.Value.EndsWith("-key", StringComparison.Ordinal) == true)
-            .Select(Element => Element.Attribute("value")!.Value).SequenceEqual(new[] { "b", "a" }),
+        Check(DescendantsAndSelf(NestedMap()).OfType<TextInputWidget>().Where(Element =>
+                Element.Id.EndsWith("-key", StringComparison.Ordinal))
+            .Select(Element => Element.Value).SequenceEqual(new[] { "b", "a" }),
             "Map view sorting inside a cached struct refreshes the presentation immediately");
-        var MapToggle = NestedMap().Descendants().Single(Element =>
-            Element.Attribute("id")?.Value == NestedMapId + "-toggle").Attribute("data-action")!.Value;
+        var MapToggle = DescendantsAndSelf(NestedMap()).OfType<ButtonWidget>().Single(Element =>
+            Element.Id == NestedMapId + "-toggle").ActionName ?? string.Empty;
         Editor.TryHandleAction(MapToggle);
-        Check(!NestedMap().Descendants("input").Any() && !Editor.IsDirty && !Editor.CanExecuteCommand("undo"),
+        Check(!DescendantsAndSelf(NestedMap()).OfType<TextInputWidget>().Any() && !Editor.IsDirty && !Editor.CanExecuteCommand("undo"),
             "Nested Map folding and view sorting invalidate ancestors while preserving clean state and history");
         Editor.TryHandleAction(MapToggle);
         Edit("power", "7", "configuration");
         Check(State()["configuration"]!["power"]!.GetValue<int>() == 7 &&
             State()["configuration"]!["child"]!["title"]!.GetValue<string>() == "Nested" &&
             File.ReadAllText(FilePath) == Original &&
-            Input("computed", new[] { "configuration" }).Attribute("value")!.Value == "14",
+            InputValue("computed", new[] { "configuration" }) == "14",
             "A struct member edit preserves siblings and does not save implicitly");
         var ReadOnlyRevision = Editor.Describe()["documentRevision"]!.GetValue<ulong>();
         Editor.TryHandleAction("editor.data-asset-structure:" + Uri.EscapeDataString(new JsonObject
@@ -186,7 +191,7 @@ internal static class StructEditorsValidation
             ["operation"] = "value",
         }.ToJsonString()) + ":99");
         Check(Editor.Describe()["documentRevision"]!.GetValue<ulong>() == ReadOnlyRevision &&
-            Input("computed", new[] { "configuration" }).Attribute("value")!.Value == "14",
+            InputValue("computed", new[] { "configuration" }) == "14",
             "Semantic struct commands cannot bypass a member's read-only accessors");
         Editor.ExecuteCommand("undo");
         Check(!Editor.IsDirty && State()["configuration"]!["power"]!.GetValue<int>() == 5,
@@ -199,8 +204,8 @@ internal static class StructEditorsValidation
         Check(State()["configuration"]!["child"]!["title"]!.GetValue<string>() == "Updated",
             "Nested custom structs expand recursively and commit through the document transaction");
         var OffsetId = GroupId + "-offset-0";
-        var OffsetAction = Markup().Descendants().Single(Element =>
-            Element.Attribute("id")?.Value == OffsetId).Attribute("data-value-commit")!.Value;
+        var OffsetAction = DescendantsAndSelf(Root()).Single(Element =>
+            Element.Id == OffsetId).ActionName ?? string.Empty;
         Editor.TryHandleAction(OffsetAction + "17");
         Check(State()["configuration"]!["offset"]!.AsArray().Select(Node => Node!.Deserialize<float>())
             .SequenceEqual(new float[] { 17, 2, 3 }),
@@ -211,8 +216,8 @@ internal static class StructEditorsValidation
             State()["lookup"]!["first/key"]!["power"]!.GetValue<int>() == 9,
             "List and Map struct values edit the intended member including keys containing slashes");
         var MapId = "dataAsset-map-" + Uri.EscapeDataString(MapEditing.ViewKey(Asset.Id, new[] { "lookup" }));
-        var MapCommand = Markup().Descendants().Single(Element =>
-            Element.Attribute("id")?.Value == MapId + "-add").Attribute("data-action")!.Value;
+        var MapCommand = DescendantsAndSelf(Root()).OfType<ButtonWidget>().Single(Element =>
+            Element.Id == MapId + "-add").ActionName ?? string.Empty;
         var MapPayload = JsonNode.Parse(Uri.UnescapeDataString(MapCommand["editor.data-asset-map:".Length..].Split(':', 2)[0]))!.AsObject();
         MapPayload["operation"] = "value";
         MapPayload["key"] = "first/key";
@@ -223,19 +228,19 @@ internal static class StructEditorsValidation
             "Map value commands cannot bypass nested struct read-only members");
         var Stale = Commit("power", new[] { "entries", "0" });
         var ListId = "dataAsset-collection-" + Uri.EscapeDataString(new JsonArray("entries").ToJsonString());
-        Editor.TryHandleAction(Markup().Descendants().Single(Element =>
-            Element.Attribute("id")?.Value == ListId + "-item-0-down").Attribute("data-action")!.Value);
+        Editor.TryHandleAction(DescendantsAndSelf(Root()).OfType<ButtonWidget>().Single(Element =>
+            Element.Id == ListId + "-item-0-down").ActionName ?? string.Empty);
         Editor.TryHandleAction(Stale + "99");
         Check(State()["entries"]![0]!["power"]!.GetValue<int>() == 6,
             "A pre-reorder struct field action cannot write to the new list occupant");
         var SamplesId = "dataAsset-collection-" + Uri.EscapeDataString(
             new JsonArray("configuration", "samples").ToJsonString());
-        Editor.TryHandleAction(Markup().Descendants().Single(Element =>
-            Element.Attribute("id")?.Value == SamplesId + "-add").Attribute("data-action")!.Value);
+        Editor.TryHandleAction(DescendantsAndSelf(Root()).OfType<ButtonWidget>().Single(Element =>
+            Element.Id == SamplesId + "-add").ActionName ?? string.Empty);
         Check(State()["configuration"]!["samples"]!.AsArray().Count == 2,
             "Collections inside structs reuse the shared collection editor and typed defaults");
         var ReferenceInput = Input("mesh", new[] { "configuration" });
-        Editor.TryHandleAction(ReferenceInput.Attribute("data-change-action")!.Value + "project://missing");
+        Editor.TryHandleAction((ReferenceInput.ActionName ?? string.Empty) + "project://missing");
         Check(State()["configuration"]!["mesh"] is null,
             "Asset references inside structs are validated recursively");
         Editor.Save();
@@ -253,13 +258,13 @@ internal static class StructEditorsValidation
         };
         using var ReadOnly = new DataAssetEditorInstance(new EditorAssetOpenContext(Runtime,
             ReadOnlyAsset, FilePath, "data-asset-editor", "readonly-structs"));
-        var ReadOnlyMarkup = XElement.Parse(ReadOnly.BuildPaneMarkup("details"));
-        Check(ReadOnlyMarkup.Descendants().Where(Element =>
-                Element.Name.LocalName is "input" or "select" or "textarea")
-            .All(Element => Element.Attribute("disabled") is not null) &&
-            ReadOnlyMarkup.Descendants().Where(Element =>
-                Element.Attribute("data-value-view")?.Value == "true")
-            .All(Element => Element.Attribute("disabled") is null),
+        var ReadOnlyRoot = ReadOnly.GetPaneUiHost("details")!.Root!;
+        Check(DescendantsAndSelf(ReadOnlyRoot).Where(Widget =>
+                Widget is TextInputWidget or SelectWidget or CheckBoxWidget or SliderWidget or ColorPickerWidget)
+            .All(Widget => !Widget.Enabled) &&
+            DescendantsAndSelf(ReadOnlyRoot).OfType<ButtonWidget>().Where(Button =>
+                Button.Id.EndsWith("-toggle", StringComparison.Ordinal))
+            .All(Button => Button.Enabled && !string.IsNullOrEmpty(Button.ActionName)),
             "Read-only structs preserve nested layouts, disable values and retain expansion");
         var Schema = Runtime.RegisteredDataAssetTypes.Descriptors.Single(Descriptor =>
             Descriptor.TypeId == Asset.Type).Schema();
@@ -281,22 +286,41 @@ internal static class StructEditorsValidation
         File.WriteAllText(RefreshPath, DataAssetSerializer.Serialize(new ReferenceRefreshFixture(), RefreshAsset.Id, RefreshAsset.Name));
         using var RefreshEditor = new DataAssetEditorInstance(new EditorAssetOpenContext(Runtime,
             RefreshAsset, RefreshPath, "data-asset-editor", "reference-refresh"));
-        var InitialRefreshMarkup = RefreshEditor.BuildPaneMarkup("details");
+        var InitialRefreshRoot = RefreshEditor.GetPaneUiHost("details")!.Root!;
         var RefreshRevision = RefreshEditor.Describe()["documentRevision"]!.GetValue<ulong>();
         Directory.CreateDirectory(Path.Combine(Folder, "Content", "StructRefresh"));
         var CreationRevision = JsonNode.Parse(Runtime.DescribeContentJson())!["creation"]!["revision"]!.GetValue<string>();
         var CreatedMaterial = Runtime.CreateContentAsset(new CreateContentAssetRequest(1, "Material",
             "StructRefresh", "DynamicMaterial", CreationRevision));
-        var RefreshedDetailsMarkup = RefreshEditor.BuildPaneMarkup("details");
-        var UpdatedRefreshMarkup = XElement.Parse(RefreshedDetailsMarkup);
+        var UpdatedRefreshRoot = RefreshEditor.GetPaneUiHost("details")!.Root!;
+        var UpdatedSelects = DescendantsAndSelf(UpdatedRefreshRoot).OfType<SelectWidget>().ToArray();
         Check(CreatedMaterial.Success &&
-            !ReferenceEquals(InitialRefreshMarkup, RefreshedDetailsMarkup) &&
-            UpdatedRefreshMarkup.Descendants("select").Count() == 2 &&
-            UpdatedRefreshMarkup.Descendants("select").All(Select => Select.Elements("option").Any(Option =>
-                Option.Attribute("value")?.Value == CreatedMaterial.AssetId)) &&
+            !ReferenceEquals(InitialRefreshRoot, UpdatedRefreshRoot) &&
+            UpdatedSelects.Length == 2 &&
+            UpdatedSelects.All(Select => Select.Options.Any(Option =>
+                Option.Value == CreatedMaterial.AssetId)) &&
             RefreshEditor.Describe()["documentRevision"]!.GetValue<ulong>() == RefreshRevision &&
             !RefreshEditor.IsDirty,
             "Asset registry updates invalidate cached top-level and struct AssetRef options without dirtying open DataAssets");
+    }
+
+    private static IEnumerable<UiWidget> DescendantsAndSelf(UiWidget? Root)
+    {
+        if (Root is null)
+        {
+            yield break;
+        }
+        var Stack = new Stack<UiWidget>();
+        Stack.Push(Root);
+        while (Stack.Count > 0)
+        {
+            var Current = Stack.Pop();
+            yield return Current;
+            for (var Index = Current.Children.Count - 1; Index >= 0; Index--)
+            {
+                Stack.Push(Current.Children[Index]);
+            }
+        }
     }
 
     private static void ValidateInspector(EditorRuntime Runtime, Action<bool, string> Check)

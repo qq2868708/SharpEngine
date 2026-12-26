@@ -382,6 +382,7 @@ internal static class UiEditorToolsConsolidationValidation
             ValidateInspectorTool(Runtime, AssertCheck);
             ValidateMilestoneFAssetEditorsRetainedUi(EngineRootPath, ProjectRootPath, Runtime, AssertCheck);
             ValidateMilestoneGUiDocumentEditorRetainedUi(ProjectRootPath, Runtime, AssertCheck);
+            ValidateMilestoneHControlsAndAssetEditorsRetainedUi(ProjectRootPath, Runtime, AssertCheck);
         }
 
         void ValidateMilestoneFAssetEditorsRetainedUi(
@@ -932,6 +933,419 @@ internal static class UiEditorToolsConsolidationValidation
             }
         }
 
+        void ValidateMilestoneHControlsAndAssetEditorsRetainedUi(
+            string TempRootDir,
+            EditorRuntime LiveEditorRuntime,
+            Action<bool, string> AssertCheck)
+        {
+            // 1. TreeViewWidget -caption semantic child export (increasing bounds.x by depth)
+            var TreeHost = new UiHost("main", "val.slot.mh.tree");
+            var Tree = new TreeViewWidget
+            {
+                Id = "mhProbeTree",
+                Slot = new UiLayoutSlot
+                {
+                    Width = UiAxisSize.Fill(),
+                    Height = UiAxisSize.Fill(),
+                    ClipContent = true,
+                },
+            };
+            Tree.SetRows(
+            [
+                new UiTreeRow(
+                    Key: "root",
+                    Name: "Root Node",
+                    Detail: "root",
+                    Icon: string.Empty,
+                    Depth: 0,
+                    Selected: true,
+                    HasChildren: true,
+                    Expanded: true,
+                    SelectAction: "probe.select:root",
+                    ToggleAction: "probe.toggle:root",
+                    ElementId: "mhTreeNode-root",
+                    ToggleId: "mhTreeToggle-root"),
+                new UiTreeRow(
+                    Key: "child",
+                    Name: "Child Node",
+                    Detail: "child",
+                    Icon: string.Empty,
+                    Depth: 1,
+                    Selected: false,
+                    HasChildren: true,
+                    Expanded: true,
+                    SelectAction: "probe.select:child",
+                    ToggleAction: "probe.toggle:child",
+                    ElementId: "mhTreeNode-child",
+                    ToggleId: "mhTreeToggle-child"),
+                new UiTreeRow(
+                    Key: "leaf",
+                    Name: "Leaf Node",
+                    Detail: "leaf",
+                    Icon: string.Empty,
+                    Depth: 2,
+                    Selected: false,
+                    HasChildren: false,
+                    Expanded: false,
+                    SelectAction: "probe.select:leaf",
+                    ToggleAction: string.Empty,
+                    ElementId: "mhTreeNode-leaf",
+                    ToggleId: string.Empty),
+            ]);
+            TreeHost.Root = Tree;
+            TreeHost.Update(0.016f, 360.0f, 240.0f);
+
+            var TreeSnapshot = JsonNode.Parse(TreeHost.DescribeCanvasSnapshotJson())?.AsObject();
+            var RootCaption = FindSnapshotElement(TreeSnapshot, "mhTreeNode-root-caption");
+            var ChildCaption = FindSnapshotElement(TreeSnapshot, "mhTreeNode-child-caption");
+            var LeafCaption = FindSnapshotElement(TreeSnapshot, "mhTreeNode-leaf-caption");
+            var RootCaptionX = RootCaption?["bounds"]?["x"]?.GetValue<double>() ?? -1.0;
+            var ChildCaptionX = ChildCaption?["bounds"]?["x"]?.GetValue<double>() ?? -1.0;
+            var LeafCaptionX = LeafCaption?["bounds"]?["x"]?.GetValue<double>() ?? -1.0;
+            var CaptionsValid = RootCaption is not null &&
+                ChildCaption is not null &&
+                LeafCaption is not null &&
+                string.Equals(RootCaption["role"]?.GetValue<string>(), "text", StringComparison.Ordinal) &&
+                !(RootCaption["focusable"]?.GetValue<bool>() ?? true) &&
+                !(RootCaption["hitTarget"]?.GetValue<bool>() ?? true) &&
+                (RootCaption["actions"]?.AsArray()?.Count ?? -1) == 0 &&
+                string.Equals(RootCaption["text"]?.GetValue<string>(), "Root Node", StringComparison.Ordinal) &&
+                string.Equals(ChildCaption["text"]?.GetValue<string>(), "Child Node", StringComparison.Ordinal) &&
+                string.Equals(LeafCaption["text"]?.GetValue<string>(), "Leaf Node", StringComparison.Ordinal) &&
+                RootCaptionX >= 0.0 &&
+                ChildCaptionX > RootCaptionX + 4.0 &&
+                LeafCaptionX > ChildCaptionX + 4.0;
+            AssertCheck(CaptionsValid,
+                "MilestoneH: TreeViewWidget exports non-hit-target -caption semantic children with increasing bounds.x by depth");
+
+            // 2. SelectWidget Up/Down/Enter/Esc keyboard navigation
+            var SelectHost = new UiHost("main", "val.slot.mh.select");
+            var SelectRaisedActions = new List<string>();
+            SelectHost.ActionTriggered += Action =>
+            {
+                SelectRaisedActions.Add(Action);
+            };
+            var SelectChangedValues = new List<string>();
+            var Select = new SelectWidget
+            {
+                Id = "mhProbeSelect",
+                ActionName = "probe.select:",
+                SelectedValue = "opt-a",
+                Slot = new UiLayoutSlot
+                {
+                    Width = UiAxisSize.Fixed(180.0f),
+                    Height = UiAxisSize.Fixed(28.0f),
+                    OffsetX = 16.0f,
+                    OffsetY = 16.0f,
+                },
+            };
+            Select.SetOptions(
+            [
+                new UiSelectOption("opt-a", "Option A"),
+                new UiSelectOption("opt-b", "Option B"),
+                new UiSelectOption("opt-c", "Option C"),
+            ]);
+            Select.SelectionChanged += Value =>
+            {
+                SelectChangedValues.Add(Value);
+            };
+            var SelectCanvas = new CanvasWidget
+            {
+                Slot = new UiLayoutSlot
+                {
+                    Width = UiAxisSize.Fill(),
+                    Height = UiAxisSize.Fill(),
+                },
+            };
+            SelectCanvas.AddChild(Select);
+            SelectHost.Root = SelectCanvas;
+            SelectHost.Update(0.016f, 400.0f, 300.0f);
+
+            SelectHost.Focus(Select);
+            bool Handled;
+            string Fragment;
+            SelectHost.DispatchKey(0, 0x0D, 0, string.Empty, out Handled, out Fragment);
+            var PopupOpened = Handled && SelectHost.ActivePopup is not null;
+            SelectHost.DispatchKey(0, 0x28, 0, string.Empty, out Handled, out Fragment);
+            SelectHost.DispatchKey(0, 0x28, 0, string.Empty, out Handled, out Fragment);
+            SelectHost.DispatchKey(0, 0x26, 0, string.Empty, out Handled, out Fragment);
+            var NoCommitBeforeEnter = SelectChangedValues.Count == 0 &&
+                SelectRaisedActions.Count == 0 &&
+                string.Equals(Select.SelectedValue, "opt-a", StringComparison.Ordinal);
+            SelectHost.DispatchKey(0, 0x1B, 0, string.Empty, out Handled, out Fragment);
+            var EscCancelled = Handled &&
+                SelectHost.ActivePopup is null &&
+                SelectChangedValues.Count == 0 &&
+                string.Equals(Select.SelectedValue, "opt-a", StringComparison.Ordinal);
+
+            SelectHost.DispatchKey(0, 0x0D, 0, string.Empty, out Handled, out Fragment);
+            SelectHost.DispatchKey(0, 0x28, 0, string.Empty, out Handled, out Fragment);
+            SelectHost.DispatchKey(0, 0x0D, 0, string.Empty, out Handled, out Fragment);
+            var EnterCommitted = Handled &&
+                SelectHost.ActivePopup is null &&
+                string.Equals(Select.SelectedValue, "opt-b", StringComparison.Ordinal) &&
+                SelectChangedValues.Count == 1 &&
+                string.Equals(SelectChangedValues[0], "opt-b", StringComparison.Ordinal) &&
+                SelectRaisedActions.Count == 1 &&
+                string.Equals(SelectRaisedActions[0], "probe.select:opt-b", StringComparison.Ordinal);
+            AssertCheck(PopupOpened && NoCommitBeforeEnter && EscCancelled && EnterCommitted,
+                "MilestoneH: SelectWidget supports Up/Down highlight, Esc cancel without commit, and Enter single commit");
+
+            // 3. SliderWidget arrow-key KeyDown preview (no commit) -> KeyUp single commit & Esc cancel
+            var SliderHost = new UiHost("main", "val.slot.mh.slider");
+            var SliderRaisedActions = new List<string>();
+            SliderHost.ActionTriggered += Action =>
+            {
+                SliderRaisedActions.Add(Action);
+            };
+            var SliderPreviews = new List<double>();
+            var SliderCommits = new List<double>();
+            var Slider = new SliderWidget
+            {
+                Id = "mhProbeSlider",
+                ActionName = "probe.slider:",
+                Min = 0.0,
+                Max = 10.0,
+                Step = 1.0,
+                Value = 5.0,
+                Slot = new UiLayoutSlot
+                {
+                    Width = UiAxisSize.Fixed(220.0f),
+                    Height = UiAxisSize.Fixed(26.0f),
+                    OffsetX = 16.0f,
+                    OffsetY = 16.0f,
+                },
+            };
+            Slider.ValueChanged += Value =>
+            {
+                SliderPreviews.Add(Value);
+            };
+            Slider.ValueCommitted += Value =>
+            {
+                SliderCommits.Add(Value);
+            };
+            var SliderCanvas = new CanvasWidget
+            {
+                Slot = new UiLayoutSlot
+                {
+                    Width = UiAxisSize.Fill(),
+                    Height = UiAxisSize.Fill(),
+                },
+            };
+            SliderCanvas.AddChild(Slider);
+            SliderHost.Root = SliderCanvas;
+            SliderHost.Update(0.016f, 400.0f, 120.0f);
+
+            SliderHost.Focus(Slider);
+            SliderHost.DispatchKey(0, 0x27, 0, string.Empty, out Handled, out Fragment);
+            SliderHost.DispatchKey(0, 0x27, 0, string.Empty, out Handled, out Fragment);
+            var ArrowPreviewNoCommit = Math.Abs(Slider.Value - 7.0) < 1e-6 &&
+                SliderPreviews.Count == 2 &&
+                SliderCommits.Count == 0 &&
+                SliderRaisedActions.Count == 0;
+            SliderHost.DispatchKey(1, 0x27, 0, string.Empty, out Handled, out Fragment);
+            var KeyUpSingleCommit = Math.Abs(Slider.Value - 7.0) < 1e-6 &&
+                SliderCommits.Count == 1 &&
+                Math.Abs(SliderCommits[0] - 7.0) < 1e-6 &&
+                SliderRaisedActions.Count == 1 &&
+                string.Equals(SliderRaisedActions[0], "probe.slider:7", StringComparison.Ordinal);
+            SliderHost.DispatchKey(0, 0x25, 0, string.Empty, out Handled, out Fragment);
+            SliderHost.DispatchKey(0, 0x25, 0, string.Empty, out Handled, out Fragment);
+            var SecondPreviewPending = Math.Abs(Slider.Value - 5.0) < 1e-6 && SliderCommits.Count == 1;
+            SliderHost.DispatchKey(0, 0x1B, 0, string.Empty, out Handled, out Fragment);
+            var EscReverted = Handled &&
+                Math.Abs(Slider.Value - 7.0) < 1e-6 &&
+                SliderCommits.Count == 1 &&
+                SliderRaisedActions.Count == 1;
+            AssertCheck(ArrowPreviewNoCommit && KeyUpSingleCommit && SecondPreviewPending && EscReverted,
+                "MilestoneH: SliderWidget previews on arrow KeyDown without commit, commits once on KeyUp, and reverts on Esc");
+
+            // 4. Mesh (Static & Skeletal), Skeleton, and DataAsset Retained UI pane host exposure & sync
+            var MilestoneHDir = Path.Combine(TempRootDir, "MilestoneHRetainedEditors");
+            Directory.CreateDirectory(MilestoneHDir);
+            var Registry = LiveEditorRuntime.Assets;
+            AssertCheck(Registry is not null,
+                "MilestoneH: EditorRuntime exposes AssetRegistry for Mesh/Skeleton/DataAsset verification");
+            if (Registry is null)
+            {
+                return;
+            }
+
+            // 4a. StaticMesh Retained UI panes & sync
+            var SourceStaticMesh = Registry.Assets.FirstOrDefault(Asset =>
+                Asset.Exists && Asset.Source == AssetSource.Project &&
+                string.Equals(Asset.Type, "StaticMesh", StringComparison.OrdinalIgnoreCase)) ??
+                Registry.Assets.FirstOrDefault(Asset =>
+                Asset.Exists && string.Equals(Asset.Type, "StaticMesh", StringComparison.OrdinalIgnoreCase));
+            var SourceStaticMeshPath = SourceStaticMesh is null ? null : Registry.ResolvePath(SourceStaticMesh);
+            AssertCheck(SourceStaticMesh is not null && !string.IsNullOrEmpty(SourceStaticMeshPath),
+                "MilestoneH: AssetRegistry resolves a StaticMesh asset for MeshAssetEditorInstance verification");
+            if (SourceStaticMesh is not null && !string.IsNullOrEmpty(SourceStaticMeshPath))
+            {
+                var StaticMeshPath = Path.Combine(MilestoneHDir, "ProbeStatic.sstaticmesh");
+                File.Copy(SourceStaticMeshPath, StaticMeshPath, true);
+                var StaticMeshDescriptor = new AssetDescriptor
+                {
+                    Id = SourceStaticMesh.Id,
+                    Type = SourceStaticMesh.Type,
+                    Name = SourceStaticMesh.Name,
+                    RelativePath = SourceStaticMesh.RelativePath,
+                    Source = AssetSource.Project,
+                };
+                using var StaticMeshEditor = new MeshAssetEditorInstance(
+                    new EditorAssetOpenContext(LiveEditorRuntime, StaticMeshDescriptor, StaticMeshPath, "mesh-editor", "val-mh-static-mesh"));
+                StaticMeshEditor.Update(0.016f);
+
+                var SocketsHost = StaticMeshEditor.GetPaneUiHost("sockets");
+                var DetailsHost = StaticMeshEditor.GetPaneUiHost("details");
+                var DiagnosticsHost = StaticMeshEditor.GetPaneUiHost("diagnostics");
+                var SourceHost = StaticMeshEditor.GetPaneUiHost("source");
+                var SocketsMarkup = StaticMeshEditor.BuildPaneMarkup("sockets");
+                StaticMeshEditor.ExecuteCommand("add-socket");
+                StaticMeshEditor.TryHandleAction("editor.mesh-socket:field:name:MilestoneHSocket");
+                StaticMeshEditor.Update(0.016f);
+
+                var SocketTree = SocketsHost?.FindById("meshSocketTree") as TreeViewWidget;
+                var SocketNameInput = DetailsHost?.FindById("meshSocketField-name") as TextInputWidget;
+                var HasNamedSocketRow = SocketTree is not null &&
+                    SocketTree.Rows.Any(Row => string.Equals(Row.Name, "MilestoneHSocket", StringComparison.Ordinal));
+                AssertCheck(
+                    SocketsHost is not null && SocketsHost.Root is not null &&
+                    DetailsHost is not null && DetailsHost.Root is not null &&
+                    DiagnosticsHost is not null && DiagnosticsHost.Root is not null &&
+                    SourceHost is null &&
+                    SocketsMarkup.Contains("data-native-ui-canvas=\"mesh-editor:val-mh-static-mesh:sockets\"", StringComparison.Ordinal) &&
+                    StaticMeshEditor.IsDirty &&
+                    HasNamedSocketRow &&
+                    SocketNameInput is not null && string.Equals(SocketNameInput.Value, "MilestoneHSocket", StringComparison.Ordinal),
+                    "MilestoneH: StaticMesh MeshAssetEditorInstance exposes sockets/details/diagnostics Retained UI hosts and syncs socket edits");
+            }
+
+            // 4b. SkeletalMesh Retained UI panes
+            var SourceSkeletalMesh = Registry.Assets.FirstOrDefault(Asset =>
+                Asset.Exists && string.Equals(Asset.Type, "SkeletalMesh", StringComparison.OrdinalIgnoreCase));
+            var SourceSkeletalMeshPath = SourceSkeletalMesh is null ? null : Registry.ResolvePath(SourceSkeletalMesh);
+            AssertCheck(SourceSkeletalMesh is not null && !string.IsNullOrEmpty(SourceSkeletalMeshPath),
+                "MilestoneH: AssetRegistry resolves a SkeletalMesh asset for MeshAssetEditorInstance verification");
+            if (SourceSkeletalMesh is not null && !string.IsNullOrEmpty(SourceSkeletalMeshPath))
+            {
+                using var SkeletalMeshEditor = new MeshAssetEditorInstance(
+                    new EditorAssetOpenContext(LiveEditorRuntime, SourceSkeletalMesh, SourceSkeletalMeshPath, "mesh-editor", "val-mh-skeletal-mesh"));
+                SkeletalMeshEditor.Update(0.016f);
+
+                var SkeletonHost = SkeletalMeshEditor.GetPaneUiHost("skeleton");
+                var DetailsHost = SkeletalMeshEditor.GetPaneUiHost("details");
+                var DiagnosticsHost = SkeletalMeshEditor.GetPaneUiHost("diagnostics");
+                var SocketsHost = SkeletalMeshEditor.GetPaneUiHost("sockets");
+                var SkeletonMarkup = SkeletalMeshEditor.BuildPaneMarkup("skeleton");
+                var BoneTree = SkeletonHost?.FindById("meshBoneTree") as TreeViewWidget;
+                AssertCheck(
+                    SkeletonHost is not null && SkeletonHost.Root is not null &&
+                    DetailsHost is not null && DetailsHost.Root is not null &&
+                    DiagnosticsHost is not null && DiagnosticsHost.Root is not null &&
+                    SocketsHost is null &&
+                    SkeletonMarkup.Contains("data-native-ui-canvas=\"mesh-editor:val-mh-skeletal-mesh:skeleton\"", StringComparison.Ordinal) &&
+                    BoneTree is not null && BoneTree.Rows.Count > 0,
+                    "MilestoneH: SkeletalMesh MeshAssetEditorInstance exposes skeleton/details/diagnostics Retained UI hosts and populates meshBoneTree");
+            }
+
+            // 4c. Skeleton Retained UI panes & sync
+            var SourceSkeleton = Registry.Assets.FirstOrDefault(Asset =>
+                Asset.Exists && Asset.Source == AssetSource.Project &&
+                string.Equals(Asset.Type, "Skeleton", StringComparison.OrdinalIgnoreCase)) ??
+                Registry.Assets.FirstOrDefault(Asset =>
+                Asset.Exists && string.Equals(Asset.Type, "Skeleton", StringComparison.OrdinalIgnoreCase));
+            var SourceSkeletonPath = SourceSkeleton is null ? null : Registry.ResolvePath(SourceSkeleton);
+            AssertCheck(SourceSkeleton is not null && !string.IsNullOrEmpty(SourceSkeletonPath),
+                "MilestoneH: AssetRegistry resolves a Skeleton asset for SkeletonAssetEditorInstance verification");
+            if (SourceSkeleton is not null && !string.IsNullOrEmpty(SourceSkeletonPath))
+            {
+                var SkeletonPath = Path.Combine(MilestoneHDir, "ProbeSkeleton.sskeleton");
+                File.Copy(SourceSkeletonPath, SkeletonPath, true);
+                var SkeletonDescriptor = new AssetDescriptor
+                {
+                    Id = SourceSkeleton.Id,
+                    Type = SourceSkeleton.Type,
+                    Name = SourceSkeleton.Name,
+                    RelativePath = SourceSkeleton.RelativePath,
+                    Source = AssetSource.Project,
+                };
+                using var SkeletonEditor = new SkeletonAssetEditorInstance(
+                    new EditorAssetOpenContext(LiveEditorRuntime, SkeletonDescriptor, SkeletonPath, "skeleton-editor", "val-mh-skeleton"));
+                SkeletonEditor.Update(0.016f);
+
+                var TreePaneHost = SkeletonEditor.GetPaneUiHost("tree");
+                var DetailsHost = SkeletonEditor.GetPaneUiHost("details");
+                var SourceHost = SkeletonEditor.GetPaneUiHost("source");
+                var DiagnosticsHost = SkeletonEditor.GetPaneUiHost("diagnostics");
+                var TreeMarkup = SkeletonEditor.BuildPaneMarkup("tree");
+                SkeletonEditor.ExecuteCommand("add-socket");
+                SkeletonEditor.TryHandleAction("editor.skeleton:field:name:MilestoneHRigSocket");
+                SkeletonEditor.Update(0.016f);
+
+                var SkeletonTree = TreePaneHost?.FindById("skeletonTree") as TreeViewWidget;
+                var SocketNameInput = DetailsHost?.FindById("skeletonField-name") as TextInputWidget;
+                var HasRigSocketRow = SkeletonTree is not null &&
+                    SkeletonTree.Rows.Any(Row => string.Equals(Row.Name, "MilestoneHRigSocket", StringComparison.Ordinal));
+                AssertCheck(
+                    TreePaneHost is not null && TreePaneHost.Root is not null &&
+                    DetailsHost is not null && DetailsHost.Root is not null &&
+                    SourceHost is not null && SourceHost.Root is not null &&
+                    DiagnosticsHost is not null && DiagnosticsHost.Root is not null &&
+                    TreeMarkup.Contains("data-native-ui-canvas=\"skeleton-editor:val-mh-skeleton:tree\"", StringComparison.Ordinal) &&
+                    SkeletonEditor.IsDirty &&
+                    HasRigSocketRow &&
+                    SocketNameInput is not null && string.Equals(SocketNameInput.Value, "MilestoneHRigSocket", StringComparison.Ordinal),
+                    "MilestoneH: SkeletonAssetEditorInstance exposes tree/details/source/diagnostics Retained UI hosts and syncs socket edits");
+            }
+
+            // 4d. DataAsset Retained UI panes & sync
+            LiveEditorRuntime.RegisteredDataAssetTypes.Register<MilestoneHProbeDataAsset>();
+            var DataAssetId = "project://data/mh-probe-asset";
+            var DataAssetPath = Path.Combine(MilestoneHDir, "ProbeData.sdataasset");
+            File.WriteAllText(
+                DataAssetPath,
+                DataAssetSerializer.Serialize(new MilestoneHProbeDataAsset(), DataAssetId, "ProbeData"));
+            var DataAssetDescriptor = new AssetDescriptor
+            {
+                Id = DataAssetId,
+                Type = "Validation.MilestoneHProbe",
+                Name = "ProbeData",
+                RelativePath = "Data/ProbeData.sdataasset",
+                Source = AssetSource.Project,
+            };
+            using (var DataAssetEditor = new DataAssetEditorInstance(
+                new EditorAssetOpenContext(LiveEditorRuntime, DataAssetDescriptor, DataAssetPath, "data-asset-editor", "val-mh-data-asset")))
+            {
+                DataAssetEditor.Update(0.016f);
+
+                var DetailsHost = DataAssetEditor.GetPaneUiHost("details");
+                var SummaryHost = DataAssetEditor.GetPaneUiHost("summary");
+                var SourceHost = DataAssetEditor.GetPaneUiHost("source");
+                var SchemaHost = DataAssetEditor.GetPaneUiHost("schema");
+                var DiagnosticsHost = DataAssetEditor.GetPaneUiHost("diagnostics");
+                var DetailsMarkup = DataAssetEditor.BuildPaneMarkup("details");
+
+                var ScoreInput = DetailsHost?.FindById("dataAsset-score") as TextInputWidget;
+                var ScoreSlider = DetailsHost?.FindById("dataAsset-score-range") as SliderWidget;
+
+                DataAssetEditor.TryHandleAction("editor.data-asset-field:title:Milestone H Synced");
+                DataAssetEditor.Update(0.016f);
+                var TitleInputAfter = DetailsHost?.FindById("dataAsset-title") as TextInputWidget;
+                AssertCheck(
+                    DetailsHost is not null && DetailsHost.Root is not null &&
+                    SummaryHost is not null && SummaryHost.Root is not null &&
+                    SourceHost is not null && SourceHost.Root is not null &&
+                    SchemaHost is not null && SchemaHost.Root is not null &&
+                    DiagnosticsHost is not null && DiagnosticsHost.Root is not null &&
+                    DetailsMarkup.Contains("data-native-ui-canvas=\"data-asset-editor:val-mh-data-asset:details\"", StringComparison.Ordinal) &&
+                    ScoreInput is not null && ScoreSlider is not null &&
+                    DataAssetEditor.IsDirty &&
+                    TitleInputAfter is not null && string.Equals(TitleInputAfter.Value, "Milestone H Synced", StringComparison.Ordinal),
+                    "MilestoneH: DataAssetEditorInstance exposes all 5 Retained UI hosts, pairs constrained SliderWidget, and syncs field edits");
+            }
+        }
+
         static void WriteProbeWavFile(string OutputPath)
         {
             const int SampleRate = 8000;
@@ -1429,5 +1843,23 @@ internal static class UiEditorToolsConsolidationValidation
             }
             return false;
         }
+    }
+
+    [DataAssetType("Validation.MilestoneHProbe")]
+    private sealed class MilestoneHProbeDataAsset : DataAsset
+    {
+        [DataProperty(Required = true)]
+        public string Title
+        {
+            get;
+            set;
+        } = "Initial Title";
+
+        [DataProperty(Minimum = 0, Maximum = 100)]
+        public float Score
+        {
+            get;
+            set;
+        } = 50.0f;
     }
 }

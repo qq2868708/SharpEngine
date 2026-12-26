@@ -1,9 +1,9 @@
 using System.Globalization;
 using System.Numerics;
-using System.Text;
 using System.Text.Json.Nodes;
 using SharpEngine.Animation;
 using SharpEngine.Mathematics;
+using SharpEngine.UI;
 
 namespace SharpEngine.Editor;
 
@@ -28,7 +28,7 @@ internal sealed partial class SkeletonAssetEditorInstance
         }
     }
 
-    private void EditRig(string Kind, Action<JsonObject> Mutation)
+    private bool EditRig(string Kind, Action<JsonObject> Mutation, bool DeferSync = false)
     {
         InteractionRevision++;
         var Changed = Document.Edit(Kind, Root =>
@@ -48,6 +48,19 @@ internal sealed partial class SkeletonAssetEditorInstance
         {
             Context.SetStatus(Diagnostic);
         }
+        if (!DeferSync)
+        {
+            if (Changed)
+            {
+                RetainedPanes.SyncAll();
+            }
+            else
+            {
+                RetainedPanes.SyncPane("details", Force: true);
+                RetainedPanes.SyncPane("diagnostics");
+            }
+        }
+        return Changed;
     }
 
     private void HandleRigAction(string Operation)
@@ -58,11 +71,14 @@ internal sealed partial class SkeletonAssetEditorInstance
             if (Parts[1] is not ("bone" or "socket" or "virtual"))
             {
                 Diagnostic = "Unsupported skeleton selection kind";
+                RetainedPanes.SyncPane("details", Force: true);
+                RetainedPanes.SyncPane("diagnostics");
                 return;
             }
             SelectedKind = Parts[1];
             SelectedId = Parts[2];
             EnsureSelection();
+            RetainedPanes.SyncAll();
             return;
         }
         if (Operation.StartsWith("axis:", StringComparison.Ordinal))
@@ -72,6 +88,8 @@ internal sealed partial class SkeletonAssetEditorInstance
                 AxisParts[2] is not ("position" or "rotation" or "scale"))
             {
                 Diagnostic = "SKELETON_SELECTION: invalid or stale axis input";
+                RetainedPanes.SyncPane("details", Force: true);
+                RetainedPanes.SyncPane("diagnostics");
                 return;
             }
             EditRig("socket-axis", Root =>
@@ -86,7 +104,7 @@ internal sealed partial class SkeletonAssetEditorInstance
         var Id = SelectedId;
         string? CreatedId = null;
         string? CreatedKind = null;
-        EditRig(Operation, Root =>
+        var Changed = EditRig(Operation, Root =>
         {
             var Sockets = Root["sockets"]!.AsArray();
             var VirtualBones = Root["virtualBones"]!.AsArray();
@@ -177,11 +195,20 @@ internal sealed partial class SkeletonAssetEditorInstance
             {
                 throw new InvalidDataException("Unsupported skeleton operation: " + Operation);
             }
-        });
+        }, DeferSync: true);
         if (CreatedId is not null && Diagnostic.Length == 0)
         {
             SelectedKind = CreatedKind!;
             SelectedId = CreatedId;
+        }
+        if (Changed)
+        {
+            RetainedPanes.SyncAll();
+        }
+        else
+        {
+            RetainedPanes.SyncPane("details", Force: true);
+            RetainedPanes.SyncPane("diagnostics");
         }
     }
 
@@ -198,58 +225,192 @@ internal sealed partial class SkeletonAssetEditorInstance
         return Name;
     }
 
-    private string BuildRigDetails()
+    private void BuildRigDetails(VerticalStackWidget Content)
     {
-        var Markup = new StringBuilder("<h3>Selected " + AssetEditorInstanceUtilities.Escape(SelectedKind) + "</h3>");
-        Markup.Append(AssetEditorInstanceUtilities.ReadOnlyField("Stable ID", SelectedId));
+        var SectionTitle = SelectedKind switch
+        {
+            "socket" => "Selected Socket",
+            "virtual" => "Selected Virtual Bone",
+            _ => "Selected Bone",
+        };
+        var (SelectionCard, SelectionBody) = AssetEditorRetainedUi.CreateSectionCard(
+            SectionTitle,
+            SelectedKind);
+        SelectionBody.AddChild(AssetEditorRetainedUi.CreateReadOnlyFieldRow(
+            "Stable ID",
+            SelectedId));
+
         if (Diagnostic.Length != 0)
         {
-            Markup.Append("<div class=\"ui-diagnostic ui-diagnostic-error\">")
-                .Append(AssetEditorInstanceUtilities.Escape(Diagnostic)).Append("</div>");
+            var DiagnosticCard = new PanelWidget
+            {
+                Slot = new UiLayoutSlot
+                {
+                    Width = UiAxisSize.Fill(),
+                    Height = UiAxisSize.Auto,
+                },
+                LocalStyle = new UiLocalStyleOverrides
+                {
+                    BackgroundColor = new UiColor(50, 31, 35, 255),
+                    BorderColor = AssetEditorRetainedUi.DangerColor,
+                    BorderThickness = 1.0f,
+                    CornerRadius = 4.0f,
+                    Padding = UiThickness.Symmetric(8.0f, 6.0f),
+                },
+            };
+            DiagnosticCard.AddChild(new TextWidget
+            {
+                Text = Diagnostic,
+                HitTestVisible = false,
+                Slot = new UiLayoutSlot
+                {
+                    Width = UiAxisSize.Fill(),
+                    Height = UiAxisSize.Auto,
+                },
+                LocalStyle = new UiLocalStyleOverrides
+                {
+                    FontSize = 11.0f,
+                    TextColor = AssetEditorRetainedUi.TextPrimaryColor,
+                    TextOverflow = UiTextOverflow.Wrap,
+                },
+            });
+            SelectionBody.AddChild(DiagnosticCard);
         }
+
         if (SelectedKind == "bone")
         {
-            Markup.Append("<p>Imported bone: read only. Add a Socket or Virtual Bone using the toolbar.</p>");
-            return Markup.ToString();
+            SelectionBody.AddChild(new TextWidget
+            {
+                Text = "Imported bone: read only. Add a Socket or Virtual Bone using the toolbar.",
+                HitTestVisible = false,
+                Slot = new UiLayoutSlot
+                {
+                    Width = UiAxisSize.Fill(),
+                    Height = UiAxisSize.Auto,
+                },
+                LocalStyle = new UiLocalStyleOverrides
+                {
+                    FontSize = 11.5f,
+                    TextColor = AssetEditorRetainedUi.TextMutedColor,
+                    TextOverflow = UiTextOverflow.Wrap,
+                },
+            });
+            Content.AddChild(SelectionCard);
+            return;
         }
+
+        var BoneOptions = BuildBoneOptions();
         if (SelectedKind == "socket")
         {
-            var Socket = Skeleton.Sockets.Single(Socket => Socket.SocketId == SelectedId);
-            Field("Name", "name", Socket.Name);
-            BoneField("Parent Bone", "parentBoneId", Socket.ParentBoneId);
-            Markup.Append(EditorValueControls.Transform("skeletonField-", Socket.LocalTransform.Position,
-                QuaternionMath.ToEuler(Socket.LocalTransform.Rotation), Socket.LocalTransform.Scale,
-                (Field, Axis) => "editor.skeleton:axis:" + Uri.EscapeDataString(Socket.SocketId) + ":" + Field + ":" + Axis + ":", IsReadOnly));
+            var Socket = Skeleton.Sockets.Single(Candidate => Candidate.SocketId == SelectedId);
+            var EscapedSocketId = Uri.EscapeDataString(Socket.SocketId);
+            var Euler = QuaternionMath.ToEuler(Socket.LocalTransform.Rotation);
+
+            SelectionBody.AddChild(CreateRigTextField("Name", "name", Socket.Name));
+            SelectionBody.AddChild(CreateBoneSelectField("Parent Bone", "parentBoneId", Socket.ParentBoneId, BoneOptions));
+            SelectionBody.AddChild(CreateSocketVectorRow("Position", EscapedSocketId, "position", Socket.LocalTransform.Position));
+            SelectionBody.AddChild(CreateSocketVectorRow("Rotation", EscapedSocketId, "rotation", Euler));
+            SelectionBody.AddChild(CreateSocketVectorRow("Scale", EscapedSocketId, "scale", Socket.LocalTransform.Scale));
         }
         else
         {
-            var Bone = Skeleton.VirtualBones.Single(Bone => Bone.BoneId == SelectedId);
-            Field("Name", "name", Bone.Name);
-            BoneField("Source / Parent", "sourceBoneId", Bone.SourceBoneId);
-            BoneField("Target", "targetBoneId", Bone.TargetBoneId);
+            var Bone = Skeleton.VirtualBones.Single(Candidate => Candidate.BoneId == SelectedId);
+            SelectionBody.AddChild(CreateRigTextField("Name", "name", Bone.Name));
+            SelectionBody.AddChild(CreateBoneSelectField("Source / Parent", "sourceBoneId", Bone.SourceBoneId, BoneOptions));
+            SelectionBody.AddChild(CreateBoneSelectField("Target", "targetBoneId", Bone.TargetBoneId, BoneOptions));
         }
-        Markup.Append("<button id=\"skeletonRemove\" class=\"asset-inline-button\" data-action=\"editor.skeleton:remove\"")
-            .Append(IsReadOnly ? " disabled=\"disabled\"" : string.Empty).Append(">Remove Selected</button>");
+
+        SelectionBody.AddChild(AssetEditorRetainedUi.CreateButton(
+            "skeletonRemove",
+            "Remove Selected",
+            () => InvokeRigAction("remove"),
+            Enabled: !IsReadOnly,
+            Danger: true,
+            ActionName: "editor.skeleton:remove"));
+
         if (SelectedKind == "socket")
         {
-            var PreviewMeshId = SocketPreviewMeshes.GetValueOrDefault(SelectedId) ?? string.Empty;
+            var TargetSocketId = SelectedId;
+            var PreviewMeshId = SocketPreviewMeshes.GetValueOrDefault(TargetSocketId) ?? string.Empty;
             var Options = AssetEditorInstanceUtilities.BuildStaticMeshPreviewOptions(Context.Runtime.Assets);
-            Markup.Append(SharpEngine.UI.UiValueEditors.Reference("Preview Mesh", "skeletonField-socketPreviewMesh",
-                PreviewMeshId, Options, "editor.skeleton-socket-preview:" + Uri.EscapeDataString(SelectedId) + ":", false));
+            SelectionBody.AddChild(AssetEditorRetainedUi.CreateSelectFieldRow(
+                "Preview Mesh",
+                "skeletonField-socketPreviewMesh",
+                PreviewMeshId,
+                Options,
+                ReadOnly: false,
+                Value => ApplySocketPreviewMesh(TargetSocketId, Value),
+                "editor.skeleton-socket-preview:" + Uri.EscapeDataString(TargetSocketId) + ":"));
         }
-        return Markup.ToString();
 
-        void Field(string Label, string Key, string Value)
+        Content.AddChild(SelectionCard);
+    }
+
+    private IReadOnlyList<(string Id, string Label)> BuildBoneOptions()
+    {
+        var Options = new List<(string Id, string Label)>(Skeleton.Bones.Count + Skeleton.VirtualBones.Count);
+        for (var Index = 0; Index < Skeleton.Bones.Count; Index++)
         {
-            Markup.Append(AssetEditorInstanceUtilities.Field(Label, Value, "editor.skeleton:field:" + Key + ":",
-                IsReadOnly, Id: "skeletonField-" + Key));
+            var Bone = Skeleton.Bones[Index];
+            Options.Add((Bone.BoneId, Bone.Name));
         }
-        void BoneField(string Label, string Key, string Value)
+        for (var Index = 0; Index < Skeleton.VirtualBones.Count; Index++)
         {
-            var Options = Skeleton.Bones.Select(Bone => (Bone.BoneId, Bone.Name))
-                .Concat(Skeleton.VirtualBones.Where(Bone => Bone.BoneId != SelectedId).Select(Bone => (Bone.BoneId, Bone.Name)));
-            Markup.Append(SharpEngine.UI.UiValueEditors.Choice(Label, "skeletonField-" + Key, Value, Options,
-                "editor.skeleton:field:" + Key + ":", IsReadOnly));
+            var Bone = Skeleton.VirtualBones[Index];
+            if (!string.Equals(Bone.BoneId, SelectedId, StringComparison.Ordinal))
+            {
+                Options.Add((Bone.BoneId, Bone.Name));
+            }
         }
+        return Options;
+    }
+
+    private UiWidget CreateRigTextField(string Label, string Key, string Value)
+    {
+        return AssetEditorRetainedUi.CreateTextFieldRow(
+            Label,
+            Value,
+            IsReadOnly,
+            Next => InvokeRigAction("field:" + Key + ":" + Next),
+            "skeletonField-" + Key,
+            ActionName: "editor.skeleton:field:" + Key + ":");
+    }
+
+    private UiWidget CreateBoneSelectField(
+        string Label,
+        string Key,
+        string Value,
+        IReadOnlyList<(string Id, string Label)> Options)
+    {
+        return AssetEditorRetainedUi.CreateSelectFieldRow(
+            Label,
+            "skeletonField-" + Key,
+            Value,
+            Options,
+            IsReadOnly,
+            Next => InvokeRigAction("field:" + Key + ":" + Next),
+            "editor.skeleton:field:" + Key + ":");
+    }
+
+    private UiWidget CreateSocketVectorRow(
+        string Label,
+        string EscapedSocketId,
+        string Field,
+        Vector3 Value)
+    {
+        var ActionPrefix = "editor.skeleton:axis:" + EscapedSocketId + ":" + Field + ":";
+        return AssetEditorRetainedUi.CreateVectorFieldRow(
+            Label,
+            [
+                ("X", "skeletonField-" + Field + "-X", UiValueEditors.Format(Value.X), Next => ApplySocketAxis(EscapedSocketId, Field, 0, Next), ActionPrefix + "0:"),
+                ("Y", "skeletonField-" + Field + "-Y", UiValueEditors.Format(Value.Y), Next => ApplySocketAxis(EscapedSocketId, Field, 1, Next), ActionPrefix + "1:"),
+                ("Z", "skeletonField-" + Field + "-Z", UiValueEditors.Format(Value.Z), Next => ApplySocketAxis(EscapedSocketId, Field, 2, Next), ActionPrefix + "2:"),
+            ],
+            IsReadOnly);
+    }
+
+    private void ApplySocketAxis(string EscapedSocketId, string Field, int Axis, string Value)
+    {
+        InvokeRigAction("axis:" + EscapedSocketId + ":" + Field + ":" + Axis.ToString(CultureInfo.InvariantCulture) + ":" + Value);
     }
 }

@@ -1,8 +1,10 @@
+using System.Globalization;
 using System.Numerics;
 using System.Text;
 using System.Text.Json.Nodes;
 using SharpEngine.Animation;
 using SharpEngine.Editor.Layout;
+using SharpEngine.UI;
 
 namespace SharpEngine.Editor;
 
@@ -12,6 +14,9 @@ internal sealed partial class SkeletonAssetEditorInstance : IAssetEditorInstance
     private readonly JsonAssetAuthoringDocument Document;
     private readonly AssetPreviewWorld PreviewWorld;
     private readonly WorldPreview Preview;
+    private readonly AssetEditorRetainedPaneSet RetainedPanes;
+    private readonly TreeViewWidget SkeletonTree;
+    private readonly HashSet<string> CollapsedTreeNodes = new(StringComparer.Ordinal);
     private readonly Dictionary<string, string> SocketPreviewMeshes = new(StringComparer.Ordinal);
     private SkeletonAsset Skeleton = null!;
     private SkeletalMeshAsset? PreviewMesh;
@@ -30,6 +35,33 @@ internal sealed partial class SkeletonAssetEditorInstance : IAssetEditorInstance
         Document = new JsonAssetAuthoringDocument(Context.Asset, Context.Path,
             Validate);
         RefreshAsset();
+
+        SkeletonTree = new TreeViewWidget
+        {
+            Id = "skeletonTree",
+            Style = AssetEditorRetainedUi.TreeViewStyle,
+            EmptyText = "No skeleton nodes",
+            Slot = new UiLayoutSlot
+            {
+                Width = UiAxisSize.Fill(),
+                Height = UiAxisSize.Fill(),
+                ClipContent = true,
+            },
+        };
+        SkeletonTree.RowSelected += HandleTreeRowSelected;
+        SkeletonTree.RowToggled += HandleTreeRowToggled;
+
+        RetainedPanes = new AssetEditorRetainedPaneSet(Context, "skeleton-editor", HandleAfterRetainedInput);
+        RetainedPanes.RegisterPane("tree", BuildTreeSignature, RebuildTreePane, 640.0f, 220.0f);
+        RetainedPanes.RegisterPane("details", BuildDetailsSignature, RebuildDetailsPane, 340.0f, 540.0f);
+        RetainedPanes.RegisterPane("source", BuildSourceSignature, RebuildSourcePane, 640.0f, 240.0f);
+        RetainedPanes.RegisterPane("diagnostics", BuildDiagnosticsSignature, RebuildDiagnosticsPane, 640.0f, 220.0f);
+        RetainedPanes.SyncAll(Force: true);
+    }
+
+    internal UiHost? GetPaneUiHost(string PaneId)
+    {
+        return RetainedPanes.GetHost(PaneId);
     }
 
     public SharpEngine.Assets.AssetDescriptor Asset => Context.Asset;
@@ -96,6 +128,7 @@ internal sealed partial class SkeletonAssetEditorInstance : IAssetEditorInstance
         {
             Diagnostic = string.Empty;
             RefreshAsset();
+            RetainedPanes.SyncAll();
         }
     }
 
@@ -119,20 +152,13 @@ internal sealed partial class SkeletonAssetEditorInstance : IAssetEditorInstance
         const string TreePrefix = "editor.skeleton-tree-toggle:";
         if (Action.StartsWith(TreePrefix, StringComparison.Ordinal))
         {
-            var Key = Action[TreePrefix.Length..];
-            if (!CollapsedTreeNodes.Remove(Key))
-            {
-                CollapsedTreeNodes.Add(Key);
-            }
-            InteractionRevision++;
+            ToggleTreeNode(Action[TreePrefix.Length..]);
             return true;
         }
         const string RigPrefix = "editor.skeleton:";
         if (Action.StartsWith(RigPrefix, StringComparison.Ordinal))
         {
-            CancelGizmoDrag();
-            InteractionRevision++;
-            HandleRigAction(Action[RigPrefix.Length..]);
+            InvokeRigAction(Action[RigPrefix.Length..]);
             return true;
         }
         const string SocketPreviewPrefix = "editor.skeleton-socket-preview:";
@@ -146,21 +172,7 @@ internal sealed partial class SkeletonAssetEditorInstance : IAssetEditorInstance
             }
             var SocketId = Uri.UnescapeDataString(Payload[..Separator]);
             var MeshAssetId = Payload[(Separator + 1)..];
-            CancelGizmoDrag();
-            InteractionRevision++;
-            var SocketExists = Skeleton.Sockets.Any(Socket => Socket.SocketId == SocketId);
-            var Updated = AssetEditorInstanceUtilities.TryUpdateSocketPreviewMesh(
-                SocketPreviewMeshes, SocketId, MeshAssetId, SocketExists, Context.Runtime.Assets,
-                "SKELETON_SOCKET_PREVIEW", out var PreviewDiagnostic);
-            Diagnostic = PreviewDiagnostic;
-            if (Updated)
-            {
-                SyncSocketPreviewAttachments();
-            }
-            else if (Diagnostic.Length != 0)
-            {
-                Context.SetStatus(Diagnostic);
-            }
+            ApplySocketPreviewMesh(SocketId, MeshAssetId);
             return true;
         }
         const string Prefix = "editor.skeleton-preview-mesh:";
@@ -169,12 +181,7 @@ internal sealed partial class SkeletonAssetEditorInstance : IAssetEditorInstance
             return false;
         }
 
-        var Value = Action[Prefix.Length..].Trim();
-        CancelGizmoDrag();
-        EditRig("preview-mesh", Root =>
-        {
-            Root["previewMeshId"] = Value.Length == 0 ? null : Value;
-        });
+        ApplyPreviewMesh(Action[Prefix.Length..]);
         return true;
     }
 
@@ -183,11 +190,10 @@ internal sealed partial class SkeletonAssetEditorInstance : IAssetEditorInstance
         return PaneId switch
         {
             "preview" => Preview.Viewport.BuildMarkup(Skeleton.Name + " · Socket " + GizmoTool + " · Esc cancels drag"),
-            "tree" => BuildTreeMarkup(),
-            "details" => BuildDetailsMarkup(),
-            "source" => AssetEditorInstanceUtilities.Source(Document.Source),
-            "diagnostics" => AssetEditorInstanceUtilities.Diagnostics(Diagnostic.Length == 0 ? [] :
-                [new("error", "SKELETON_AUTHORING_INVALID", Diagnostic)]),
+            "tree" => RetainedPanes.BuildViewportMarkup("tree"),
+            "details" => RetainedPanes.BuildViewportMarkup("details"),
+            "source" => RetainedPanes.BuildViewportMarkup("source"),
+            "diagnostics" => RetainedPanes.BuildViewportMarkup("diagnostics"),
             _ => string.Empty,
         };
     }
@@ -197,17 +203,19 @@ internal sealed partial class SkeletonAssetEditorInstance : IAssetEditorInstance
         CancelGizmoDrag();
         EditRig("schema-upgrade", _ =>
         {
-        });
+        }, DeferSync: true);
         Document.Save();
         InteractionRevision++;
         SharpEngine.World.SceneRenderer.InvalidateAssets(Context.Runtime.Assets ??
             throw new InvalidOperationException("Asset registry is unavailable"));
         RefreshAsset();
+        RetainedPanes.SyncAll();
     }
 
     public void Update(float DeltaSeconds)
     {
         Preview.Viewport.Render(Context);
+        RetainedPanes.UpdateAll(DeltaSeconds);
     }
 
     public JsonObject Describe()
@@ -242,6 +250,7 @@ internal sealed partial class SkeletonAssetEditorInstance : IAssetEditorInstance
     public void Dispose()
     {
         CancelGizmoDrag();
+        RetainedPanes.Dispose();
     }
 
     private void Validate(JsonObject Root)
@@ -310,39 +319,221 @@ internal sealed partial class SkeletonAssetEditorInstance : IAssetEditorInstance
         return ValidateOnly ? null : Mesh;
     }
 
-    private string BuildDetailsMarkup()
+    private void HandleAfterRetainedInput()
     {
-        return "<div class=\"asset-inspector\">" +
-            AssetEditorInstanceUtilities.ReadOnlyField("Asset ID", Asset.Id) +
-            AssetEditorInstanceUtilities.ReadOnlyField("Bones",
-                Skeleton.Bones.Count.ToString()) +
-            AssetEditorInstanceUtilities.Field("Preview Mesh",
-                Skeleton.PreviewMeshId ?? string.Empty,
-                "editor.skeleton-preview-mesh:", IsReadOnly,
-                "Compatible SkeletalMesh asset URI", "skeletonField-previewMesh") + BuildRigDetails() + "</div>";
+        EnsureSelection();
+        RetainedPanes.SyncAll();
     }
 
-    private readonly SharpEngine.UI.UiTreeView SkeletonTreeView = new([]);
+    private void HandleTreeRowSelected(UiTreeRow Row)
+    {
+        const string RigPrefix = "editor.skeleton:";
+        if (Row.SelectAction.StartsWith(RigPrefix, StringComparison.Ordinal))
+        {
+            InvokeRigAction(Row.SelectAction[RigPrefix.Length..]);
+        }
+    }
 
-    private readonly HashSet<string> CollapsedTreeNodes = new(StringComparer.Ordinal);
+    private void HandleTreeRowToggled(UiTreeRow Row)
+    {
+        ToggleTreeNode(Row.Key);
+    }
 
-    private string BuildTreeMarkup()
+    private void ToggleTreeNode(string Key)
+    {
+        if (!CollapsedTreeNodes.Remove(Key))
+        {
+            CollapsedTreeNodes.Add(Key);
+        }
+        InteractionRevision++;
+        RetainedPanes.SyncPane("tree");
+    }
+
+    private void InvokeRigAction(string Operation)
+    {
+        CancelGizmoDrag();
+        InteractionRevision++;
+        HandleRigAction(Operation);
+    }
+
+    private void ApplyPreviewMesh(string RawValue)
+    {
+        var Value = (RawValue ?? string.Empty).Trim();
+        CancelGizmoDrag();
+        EditRig("preview-mesh", Root =>
+        {
+            Root["previewMeshId"] = Value.Length == 0 ? null : Value;
+        });
+    }
+
+    private void ApplySocketPreviewMesh(string SocketId, string MeshAssetId)
+    {
+        CancelGizmoDrag();
+        InteractionRevision++;
+        var SocketExists = Skeleton.Sockets.Any(Socket => Socket.SocketId == SocketId);
+        var Updated = AssetEditorInstanceUtilities.TryUpdateSocketPreviewMesh(
+            SocketPreviewMeshes, SocketId, MeshAssetId, SocketExists, Context.Runtime.Assets,
+            "SKELETON_SOCKET_PREVIEW", out var PreviewDiagnostic);
+        Diagnostic = PreviewDiagnostic;
+        if (Updated)
+        {
+            SyncSocketPreviewAttachments();
+            RetainedPanes.SyncAll();
+        }
+        else
+        {
+            if (Diagnostic.Length != 0)
+            {
+                Context.SetStatus(Diagnostic);
+            }
+            RetainedPanes.SyncPane("details", Force: true);
+            RetainedPanes.SyncPane("diagnostics");
+        }
+    }
+
+    private string BuildTreeSignature()
+    {
+        var Builder = new StringBuilder(128);
+        Builder.Append(Document.Revision.ToString(CultureInfo.InvariantCulture))
+            .Append('|')
+            .Append(SelectedKind)
+            .Append('|')
+            .Append(SelectedId);
+        foreach (var Key in CollapsedTreeNodes.Order(StringComparer.Ordinal))
+        {
+            Builder.Append('|').Append(Key);
+        }
+        return Builder.ToString();
+    }
+
+    private string BuildDetailsSignature()
+    {
+        var PreviewMeshOptionCount = CountStaticMeshPreviewAssets();
+        var SocketPreviewId = SelectedKind == "socket"
+            ? (SocketPreviewMeshes.GetValueOrDefault(SelectedId) ?? string.Empty)
+            : string.Empty;
+        return string.Concat(
+            Document.Revision.ToString(CultureInfo.InvariantCulture), "|",
+            IsReadOnly ? "1" : "0", "|",
+            SelectedKind, "|",
+            SelectedId, "|",
+            Diagnostic, "|",
+            SocketPreviewId, "|",
+            PreviewMeshOptionCount.ToString(CultureInfo.InvariantCulture));
+    }
+
+    private string BuildSourceSignature()
+    {
+        return Document.Revision.ToString(CultureInfo.InvariantCulture);
+    }
+
+    private string BuildDiagnosticsSignature()
+    {
+        return Diagnostic;
+    }
+
+    private int CountStaticMeshPreviewAssets()
+    {
+        var Assets = Context.Runtime.Assets?.Assets;
+        if (Assets is null)
+        {
+            return 0;
+        }
+        var Count = 0;
+        foreach (var Descriptor in Assets)
+        {
+            if (Descriptor.Exists &&
+                (Descriptor.Type.Equals("StaticMesh", StringComparison.OrdinalIgnoreCase) ||
+                    Descriptor.Type.Equals("Mesh", StringComparison.OrdinalIgnoreCase)))
+            {
+                Count++;
+            }
+        }
+        return Count;
+    }
+
+    private void RebuildTreePane(UiHost Host)
     {
         var Entries = Skeleton.Bones.Select(Bone => (Id: Bone.BoneId, Parent: Bone.ParentBoneId, Bone.Name, Kind: "bone"))
             .Concat(Skeleton.VirtualBones.Select(Bone => (Id: Bone.BoneId, Parent: (string?)Bone.SourceBoneId, Bone.Name, Kind: "virtual")))
-            .Concat(Skeleton.Sockets.Select(Socket => (Id: Socket.SocketId, Parent: (string?)Socket.ParentBoneId, Socket.Name, Kind: "socket"))).ToArray();
-        var Nodes = Entries.Select(Entry => new SharpEngine.UI.UiTreeNode(Entry.Id, Entry.Parent)).ToArray();
+            .Concat(Skeleton.Sockets.Select(Socket => (Id: Socket.SocketId, Parent: (string?)Socket.ParentBoneId, Socket.Name, Kind: "socket")))
+            .ToArray();
+        var Nodes = Entries.Select(Entry => new UiTreeNode(Entry.Id, Entry.Parent)).ToArray();
         var ById = Entries.ToDictionary(Entry => Entry.Id, StringComparer.Ordinal);
-        var Rows = SharpEngine.UI.UiTreeProjection.Visible(Nodes, CollapsedTreeNodes).Select(Node =>
+        var Projected = UiTreeProjection.Visible(Nodes, CollapsedTreeNodes);
+        var Rows = new UiTreeRow[Projected.Count];
+        for (var Index = 0; Index < Projected.Count; Index++)
         {
+            var Node = Projected[Index];
             var Entry = ById[Node.Key];
-            return new SharpEngine.UI.UiTreeRow(Node.Key, Entry.Name, Entry.Kind + " / " + Entry.Id,
-                EditorResourceUris.IconSource(Entry.Kind == "socket" ? "move" : "mesh"), Node.Depth,
-                SelectedId == Entry.Id, Node.HasChildren, Node.Expanded,
-                "editor.skeleton:select:" + Entry.Kind + ":" + Entry.Id,
-                "editor.skeleton-tree-toggle:" + Entry.Id, "skeletonNode-" + Entry.Id, "skeletonToggle-" + Entry.Id);
-        }).ToArray();
-        SkeletonTreeView.SetRows(Rows);
-        return "<div class=\"asset-tree\">" + SkeletonTreeView.BuildLayout(default) + "</div>";
+            Rows[Index] = new UiTreeRow(
+                Key: Node.Key,
+                Name: Entry.Name,
+                Detail: Entry.Kind + " / " + Entry.Id,
+                Icon: EditorResourceUris.IconSource(Entry.Kind == "socket" ? "move" : "mesh"),
+                Depth: Node.Depth,
+                Selected: string.Equals(SelectedKind, Entry.Kind, StringComparison.Ordinal) &&
+                    string.Equals(SelectedId, Entry.Id, StringComparison.Ordinal),
+                HasChildren: Node.HasChildren,
+                Expanded: Node.Expanded,
+                SelectAction: "editor.skeleton:select:" + Entry.Kind + ":" + Entry.Id,
+                ToggleAction: "editor.skeleton-tree-toggle:" + Entry.Id,
+                ElementId: "skeletonNode-" + Entry.Id,
+                ToggleId: "skeletonToggle-" + Entry.Id);
+        }
+        SkeletonTree.SetRows(Rows);
+        if (!ReferenceEquals(Host.Root, SkeletonTree))
+        {
+            Host.Root = SkeletonTree;
+        }
+    }
+
+    private void RebuildDetailsPane(UiHost Host)
+    {
+        var (Scroll, Content) = AssetEditorRetainedUi.CreateScrollRoot("skeletonDetails");
+
+        var (AssetCard, AssetBody) = AssetEditorRetainedUi.CreateSectionCard(
+            "Skeleton",
+            IsReadOnly ? "Read-Only" : null);
+        AssetBody.AddChild(AssetEditorRetainedUi.CreateReadOnlyFieldRow(
+            "Asset ID",
+            Asset.Id));
+        AssetBody.AddChild(AssetEditorRetainedUi.CreateReadOnlyFieldRow(
+            "Bones",
+            Skeleton.Bones.Count.ToString(CultureInfo.InvariantCulture)));
+        AssetBody.AddChild(AssetEditorRetainedUi.CreateTextFieldRow(
+            "Preview Mesh",
+            Skeleton.PreviewMeshId ?? string.Empty,
+            IsReadOnly,
+            ApplyPreviewMesh,
+            "skeletonField-previewMesh",
+            "Compatible SkeletalMesh asset URI",
+            "editor.skeleton-preview-mesh:"));
+        Content.AddChild(AssetCard);
+
+        BuildRigDetails(Content);
+        Host.Root = Scroll;
+    }
+
+    private void RebuildSourcePane(UiHost Host)
+    {
+        Host.Root = AssetEditorRetainedUi.BuildSourceViewRoot(Document.Source);
+    }
+
+    private void RebuildDiagnosticsPane(UiHost Host)
+    {
+        IReadOnlyList<AssetDocumentDiagnostic> Items;
+        if (Diagnostic.Length == 0)
+        {
+            Items = Array.Empty<AssetDocumentDiagnostic>();
+        }
+        else
+        {
+            Items =
+            [
+                new AssetDocumentDiagnostic("error", "SKELETON_AUTHORING_INVALID", Diagnostic),
+            ];
+        }
+        Host.Root = AssetEditorRetainedUi.BuildDiagnosticsViewRoot(Items);
     }
 }

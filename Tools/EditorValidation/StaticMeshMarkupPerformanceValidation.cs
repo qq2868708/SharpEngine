@@ -1,6 +1,7 @@
 using System.Diagnostics;
 using System.Text.Json.Nodes;
 using SharpEngine.Editor;
+using SharpEngine.UI;
 
 internal static class StaticMeshMarkupPerformanceValidation
 {
@@ -30,8 +31,8 @@ internal static class StaticMeshMarkupPerformanceValidation
         var Stable = true;
         for (var Index = 0; Index < 3000; Index++)
         {
-            Stable &= Instance.BuildPaneMarkup("sockets") == Tree;
-            Stable &= Instance.BuildPaneMarkup("details") == Details;
+            Stable &= ReferenceEquals(Instance.BuildPaneMarkup("sockets"), Tree);
+            Stable &= ReferenceEquals(Instance.BuildPaneMarkup("details"), Details);
             Stable &= !Instance.IsDirty;
         }
         var Allocated = GC.GetAllocatedBytesForCurrentThread() - Before;
@@ -40,11 +41,26 @@ internal static class StaticMeshMarkupPerformanceValidation
         Check(Stable && Allocated < 64 * 1024,
             "Unchanged large Socket trees and Parent selectors reuse derived presentation within a 64 KiB allocation budget");
         Instance.TryHandleAction("editor.mesh-socket:field:name:Updated Cached Socket");
-        Check(Instance.IsDirty && Instance.BuildPaneMarkup("sockets").Contains("Updated Cached Socket", StringComparison.Ordinal) &&
-            Instance.BuildPaneMarkup("details").Contains("Updated Cached Socket", StringComparison.Ordinal),
+        var UpdatedTree = Instance.GetPaneUiHost("sockets")?.Root as TreeViewWidget;
+        var UpdatedRow = UpdatedTree?.Rows.FirstOrDefault(Row => Row.Key == "socket:cache-2048");
+        var UpdatedNameInput = Instance.GetPaneUiHost("details")?.FindById("meshSocketField-name") as TextInputWidget;
+        Check(Instance.IsDirty &&
+            UpdatedRow is not null &&
+            UpdatedRow.Name == "Updated Cached Socket" &&
+            UpdatedNameInput is not null &&
+            UpdatedNameInput.Value == "Updated Cached Socket",
             "Socket pane caches immediately observe a committed authoring change");
         Instance.ExecuteCommand("undo");
-        Check(!Instance.IsDirty && Instance.BuildPaneMarkup("sockets") == Tree && Instance.BuildPaneMarkup("details") == Details,
+        var RevertedTree = Instance.GetPaneUiHost("sockets")?.Root as TreeViewWidget;
+        var RevertedRow = RevertedTree?.Rows.FirstOrDefault(Row => Row.Key == "socket:cache-2048");
+        var RevertedNameInput = Instance.GetPaneUiHost("details")?.FindById("meshSocketField-name") as TextInputWidget;
+        Check(!Instance.IsDirty &&
+            ReferenceEquals(Instance.BuildPaneMarkup("sockets"), Tree) &&
+            ReferenceEquals(Instance.BuildPaneMarkup("details"), Details) &&
+            RevertedRow is not null &&
+            RevertedRow.Name == "Cache Node 2048" &&
+            RevertedNameInput is not null &&
+            RevertedNameInput.Value == "Cache Node 2048",
             "Undo invalidates Socket presentation and returns to the clean large-document savepoint");
     }
 }

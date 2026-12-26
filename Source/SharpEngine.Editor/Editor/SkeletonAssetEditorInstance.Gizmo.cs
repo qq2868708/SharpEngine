@@ -136,6 +136,7 @@ internal sealed partial class SkeletonAssetEditorInstance
             CancelGizmoDrag();
             Diagnostic = Error.Message;
             Context.SetStatus(Diagnostic);
+            RetainedPanes.SyncAll();
         }
         return true;
     }

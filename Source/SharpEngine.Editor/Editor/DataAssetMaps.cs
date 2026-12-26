@@ -1,4 +1,6 @@
 using System.Globalization;
+using System.Security.Cryptography;
+using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using SharpEngine.Assets;
@@ -9,17 +11,83 @@ namespace SharpEngine.Editor;
 
 internal sealed partial class DataAssetEditorInstance
 {
+    private sealed class MountedMapCard
+    {
+        public MountedMapCard(
+            string Id,
+            PanelWidget Container,
+            VerticalStackWidget Stack,
+            ButtonWidget ToggleButton,
+            UiWidget? Body,
+            Type EntryType,
+            string[] Path,
+            float InnerLeftInset,
+            bool ReadOnly)
+        {
+            this.Id = Id;
+            this.Container = Container;
+            this.Stack = Stack;
+            this.ToggleButton = ToggleButton;
+            this.Body = Body;
+            this.EntryType = EntryType;
+            this.Path = Path;
+            this.InnerLeftInset = InnerLeftInset;
+            this.ReadOnly = ReadOnly;
+        }
+
+        public string Id
+        {
+            get;
+        }
+
+        public PanelWidget Container
+        {
+            get;
+        }
+
+        public VerticalStackWidget Stack
+        {
+            get;
+        }
+
+        public ButtonWidget ToggleButton
+        {
+            get;
+        }
+
+        public UiWidget? Body;
+
+        public Type EntryType
+        {
+            get;
+        }
+
+        public string[] Path
+        {
+            get;
+        }
+
+        public float InnerLeftInset
+        {
+            get;
+        }
+
+        public bool ReadOnly
+        {
+            get;
+        }
+    }
+
     private readonly Dictionary<string, MapEditing.ViewState> MapViews = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, MountedMapCard> MountedMaps = new(StringComparer.Ordinal);
 
     private string MapAction(MapEditing.ViewState View, string[] MapPath,
         string[] ValuePath, string Operation, string Key)
     {
         var Payload = new JsonObject
         {
-            ["path"] = new JsonArray(MapPath.Select(Segment =>
-                (JsonNode?)JsonValue.Create(Segment)).ToArray()),
-            ["valuePath"] = new JsonArray(ValuePath.Select(Segment =>
-                (JsonNode?)JsonValue.Create(Segment)).ToArray()),
+            ["path"] = PathJson(MapPath),
+            ["valuePath"] = PathJson(ValuePath),
             ["key"] = Key,
             ["operation"] = Operation,
             ["expected"] = View.Fingerprint,
@@ -47,12 +115,16 @@ internal sealed partial class DataAssetEditorInstance
             var Operation = Payload["operation"]!.GetValue<string>();
             var Expected = Payload["expected"]!.GetValue<string>();
             var ViewKey = MapEditing.ViewKey(Asset.Id, Path);
-            if (!MapViews.TryGetValue(ViewKey, out var View))
+            var HasView = MapViews.TryGetValue(ViewKey, out var View);
+            if (!HasView || View is null)
             {
                 throw new InvalidOperationException(
                     "MAP_VIEW_MISSING: reopen the editor to refresh Map order");
             }
-            var Snapshot = Document.Snapshot;
+            var Snapshot = CachedDetailsSnapshot is not null &&
+                CachedDetailsSnapshotRevision == Document.Revision
+                ? CachedDetailsSnapshot
+                : Document.Snapshot;
             if (Path.Length == 0 || MapEditing.Fingerprint(Snapshot[Path[0]]) !=
                 Payload["containerExpected"]!.GetValue<string>())
             {
@@ -74,13 +146,19 @@ internal sealed partial class DataAssetEditorInstance
             {
                 View.Order = MapEditing.ReconcileOrder(CurrentMapNode as JsonObject, View.Order);
                 View.Expanded = !View.Expanded;
-                InvalidateStructureMarkup(Path);
+                if (!TryRefreshMapInPlace(ViewKey, View))
+                {
+                    BumpViewRevision();
+                }
                 return true;
             }
             if (Operation is "view-up" or "view-down")
             {
                 MoveMapViewEntry(View, Key, Operation);
-                InvalidateStructureMarkup(Path);
+                if (!TryRefreshMapInPlace(ViewKey, View))
+                {
+                    BumpViewRevision();
+                }
                 return true;
             }
 
@@ -152,6 +230,7 @@ internal sealed partial class DataAssetEditorInstance
                 {
                     Context.SetStatus(Message);
                 }
+                BumpViewRevision();
                 return true;
             }
 
@@ -188,6 +267,7 @@ internal sealed partial class DataAssetEditorInstance
             InvalidDataException or JsonException or FormatException or OverflowException)
         {
             Context.SetStatus(Error.Message);
+            BumpViewRevision();
         }
         return true;
     }
@@ -326,15 +406,22 @@ internal sealed partial class DataAssetEditorInstance
         return null;
     }
 
-    private string BuildMap(string Label, Type Type, JsonNode? Value, string[] Path,
-        JsonObject Root, bool ReadOnly = false)
+    private PanelWidget BuildMapWidget(
+        string Label,
+        Type Type,
+        JsonNode? Value,
+        string[] Path,
+        JsonObject Root,
+        float CumulativeLeftInset,
+        bool ReadOnly = false)
     {
         ReadOnly |= IsReadOnly;
         var Map = Value as JsonObject;
         var EntryType = MapEditing.ValueType(Type) ??
             throw new InvalidDataException("MAP_TYPE: unsupported map type");
         var ViewKey = MapEditing.ViewKey(Asset.Id, Path);
-        if (!MapViews.TryGetValue(ViewKey, out var View))
+        var HasView = MapViews.TryGetValue(ViewKey, out var View);
+        if (!HasView || View is null)
         {
             View = new MapEditing.ViewState();
             MapViews.Add(ViewKey, View);
@@ -346,54 +433,328 @@ internal sealed partial class DataAssetEditorInstance
             View.Order = MapEditing.ReconcileOrder(Map, View.Order);
             View.Fingerprint = Fingerprint;
         }
+
         var Id = "dataAsset-map-" + Uri.EscapeDataString(ViewKey);
-        var Entries = new List<UiMapEntry>();
+        var InnerLeftInset = CumulativeLeftInset + GroupCardPaddingLeft;
+
+        var Container = new PanelWidget
+        {
+            Id = Id,
+            Slot = new UiLayoutSlot
+            {
+                Width = UiAxisSize.Fill(),
+                Height = UiAxisSize.Auto,
+            },
+            LocalStyle = new UiLocalStyleOverrides
+            {
+                BackgroundColor = GroupBackgroundColor,
+                BorderColor = GroupBorderColor,
+                BorderThickness = 1.0f,
+                CornerRadius = 4.0f,
+                Padding = new UiThickness(GroupCardPaddingLeft, 6.0f, 8.0f, 6.0f),
+            },
+        };
+
+        var Stack = new VerticalStackWidget
+        {
+            Gap = 5.0f,
+            Slot = new UiLayoutSlot
+            {
+                Width = UiAxisSize.Fill(),
+                Height = UiAxisSize.Auto,
+            },
+        };
+
+        var Header = new HorizontalStackWidget
+        {
+            Gap = 6.0f,
+            Slot = new UiLayoutSlot
+            {
+                Width = UiAxisSize.Fill(),
+                Height = UiAxisSize.Auto,
+            },
+        };
+        var FoldAction = MapAction(View, Path, Array.Empty<string>(), "fold", string.Empty);
+        var ToggleButton = CreateSectionToggleButton(Id + "-toggle", Label, View.Expanded, FoldAction, InnerLeftInset);
+        Header.AddChild(ToggleButton);
+        Header.AddChild(CreateBadgeText(Value is null ? "null" : View.Order.Count.ToString(CultureInfo.InvariantCulture)));
+        Header.AddChild(new HorizontalStackWidget
+        {
+            HitTestVisible = false,
+            Slot = new UiLayoutSlot
+            {
+                Width = UiAxisSize.Fill(),
+                Height = UiAxisSize.Fixed(1.0f),
+            },
+        });
+        var AddAction = ReadOnly
+            ? string.Empty
+            : MapAction(View, Path, Array.Empty<string>(), "add", MapEditing.UniqueKey(Map ?? new JsonObject()));
+        Header.AddChild(CreateCompactButton(
+            Id + "-add",
+            "Add",
+            () => TryHandleAction(AddAction),
+            !ReadOnly,
+            AddAction,
+            SmallAccentButtonStyle));
+        Stack.AddChild(Header);
+
+        UiWidget? Body = null;
+        if (View.Expanded)
+        {
+            Body = BuildMapBodyWidget(View, EntryType, Value, Path, Root, Id, InnerLeftInset, ReadOnly);
+            Stack.AddChild(Body);
+        }
+
+        Container.AddChild(Stack);
+        MountedMaps[ViewKey] = new MountedMapCard(
+            Id,
+            Container,
+            Stack,
+            ToggleButton,
+            Body,
+            EntryType,
+            Path,
+            InnerLeftInset,
+            ReadOnly);
+        return Container;
+    }
+
+    private UiWidget BuildMapBodyWidget(
+        MapEditing.ViewState View,
+        Type EntryType,
+        JsonNode? Value,
+        string[] Path,
+        JsonObject Root,
+        string Id,
+        float InnerLeftInset,
+        bool ReadOnly)
+    {
+        if (Value is null)
+        {
+            return CreateMutedNoteText("Null map");
+        }
+        var Map = Value as JsonObject;
+        if (View.Order.Count == 0 || Map is null)
+        {
+            return CreateMutedNoteText("Empty map");
+        }
+
+        var EntriesStack = new VerticalStackWidget
+        {
+            Id = Id + "-entries",
+            Gap = 4.0f,
+            Padding = new UiThickness(GroupChildrenIndent, 2.0f, 0.0f, 0.0f),
+            Slot = new UiLayoutSlot
+            {
+                Width = UiAxisSize.Fill(),
+                Height = UiAxisSize.Auto,
+            },
+        };
+        var EntriesLeftInset = InnerLeftInset + GroupChildrenIndent;
         for (var Index = 0; Index < View.Order.Count; Index++)
         {
             var Key = View.Order[Index];
             var EntryId = Id + "-entry-" + Convert.ToHexString(
-                System.Security.Cryptography.SHA256.HashData(
-                    System.Text.Encoding.UTF8.GetBytes(Key)))[..10];
-            var KeyInput = "<div class=\"se-map-key\">" + MapEditing.KeyInput(
-                EntryId + "-key", Key,
-                ReadOnly ? string.Empty : MapAction(View, Path, Array.Empty<string>(), "rename", Key),
-                ReadOnly) + "</div>";
-            var HasStructure = TryBuildDataStructure("Value", EntryType, Map![Key],
-                Path.Append(Key).ToArray(), Root, out var Structure, ReadOnly);
-            var ValueMarkup = HasStructure ? Structure : MapEditing.ValueType(EntryType) is not null
-                ? BuildMap("Value", EntryType, Map![Key], Path.Append(Key).ToArray(), Root, ReadOnly)
-                : MapEditing.ValueActionMarkup("Value", EntryId + "-value", EntryType,
-                    Map![Key], MapAction(View, Path, Array.Empty<string>(),
-                        EntryType == typeof(Color) ? "color" : "value", Key),
-                    Axis => MapAction(View, Path, Array.Empty<string>(), "axis," +
-                        Axis.ToString(CultureInfo.InvariantCulture), Key),
-                    ReadOnly, BuildMapReferenceOptions(EntryType));
-            Entries.Add(new UiMapEntry(EntryId, KeyInput, ValueMarkup,
-                ReadOnly ? string.Empty : MapAction(View, Path, Array.Empty<string>(), "remove", Key),
-                Index == 0 ? string.Empty : MapAction(View, Path, Array.Empty<string>(), "view-up", Key),
-                Index + 1 == View.Order.Count ? string.Empty :
-                    MapAction(View, Path, Array.Empty<string>(), "view-down", Key)));
+                SHA256.HashData(Encoding.UTF8.GetBytes(Key)))[..10];
+            var RenameAction = ReadOnly
+                ? string.Empty
+                : MapAction(View, Path, Array.Empty<string>(), "rename", Key);
+            var UpEnabled = Index > 0;
+            var DownEnabled = Index + 1 < View.Order.Count;
+            var UpAction = UpEnabled
+                ? MapAction(View, Path, Array.Empty<string>(), "view-up", Key)
+                : string.Empty;
+            var DownAction = DownEnabled
+                ? MapAction(View, Path, Array.Empty<string>(), "view-down", Key)
+                : string.Empty;
+            var RemoveAction = ReadOnly
+                ? string.Empty
+                : MapAction(View, Path, Array.Empty<string>(), "remove", Key);
+
+            var EntryPanel = new PanelWidget
+            {
+                Id = EntryId,
+                Slot = new UiLayoutSlot
+                {
+                    Width = UiAxisSize.Fill(),
+                    Height = UiAxisSize.Auto,
+                },
+                LocalStyle = new UiLocalStyleOverrides
+                {
+                    BackgroundColor = ItemBackgroundColor,
+                    BorderColor = ItemBorderColor,
+                    BorderThickness = 1.0f,
+                    CornerRadius = 3.0f,
+                    Padding = new UiThickness(ItemCardPaddingLeft, 5.0f, 6.0f, 5.0f),
+                },
+            };
+            var EntryStack = new VerticalStackWidget
+            {
+                Gap = 4.0f,
+                Slot = new UiLayoutSlot
+                {
+                    Width = UiAxisSize.Fill(),
+                    Height = UiAxisSize.Auto,
+                },
+            };
+
+            var KeyToolbar = new HorizontalStackWidget
+            {
+                Gap = 4.0f,
+                Slot = new UiLayoutSlot
+                {
+                    Width = UiAxisSize.Fill(),
+                    Height = UiAxisSize.Auto,
+                },
+            };
+            var KeyInput = new TextInputWidget
+            {
+                Id = EntryId + "-key",
+                Value = Key,
+                ReadOnly = ReadOnly,
+                Enabled = !ReadOnly,
+                Focusable = !ReadOnly,
+                KeepFocusOnSubmit = true,
+                ActionName = RenameAction,
+                Style = FieldInputStyle,
+                Slot = new UiLayoutSlot
+                {
+                    Width = UiAxisSize.Fill(),
+                    Height = UiAxisSize.Fixed(RowHeight),
+                },
+            };
+            if (!ReadOnly && RenameAction.Length != 0)
+            {
+                var BoundRenameAction = RenameAction;
+                KeyInput.TextCommitted += NextKey =>
+                {
+                    TryHandleAction(BoundRenameAction + NextKey);
+                };
+            }
+            KeyToolbar.AddChild(KeyInput);
+            KeyToolbar.AddChild(CreateCompactButton(
+                EntryId + "-up",
+                "Up",
+                () => TryHandleAction(UpAction),
+                UpEnabled,
+                UpAction,
+                SmallNeutralButtonStyle));
+            KeyToolbar.AddChild(CreateCompactButton(
+                EntryId + "-down",
+                "Down",
+                () => TryHandleAction(DownAction),
+                DownEnabled,
+                DownAction,
+                SmallNeutralButtonStyle));
+            KeyToolbar.AddChild(CreateCompactButton(
+                EntryId + "-remove",
+                "Remove",
+                () => TryHandleAction(RemoveAction),
+                !ReadOnly,
+                RemoveAction,
+                SmallDangerButtonStyle));
+            EntryStack.AddChild(KeyToolbar);
+
+            var EntryInnerLeftInset = EntriesLeftInset + ItemCardPaddingLeft;
+            var EntryPath = AppendPath(Path, Key);
+            var EntryValue = Map[Key];
+            var HasStructure = TryBuildDataStructureWidget(
+                "Value",
+                EntryType,
+                EntryValue,
+                EntryPath,
+                Root,
+                EntryInnerLeftInset,
+                out var StructureWidget,
+                ReadOnly);
+            if (HasStructure && StructureWidget is not null)
+            {
+                EntryStack.AddChild(StructureWidget);
+            }
+            else if (MapEditing.ValueType(EntryType) is not null)
+            {
+                EntryStack.AddChild(BuildMapWidget(
+                    "Value",
+                    EntryType,
+                    EntryValue,
+                    EntryPath,
+                    Root,
+                    EntryInnerLeftInset,
+                    ReadOnly));
+            }
+            else if (CollectionEditing.ElementType(EntryType) is not null)
+            {
+                EntryStack.AddChild(BuildValueEditorRow(
+                    "Value",
+                    EntryId + "-value",
+                    EntryType,
+                    EntryValue,
+                    true,
+                    EntryInnerLeftInset,
+                    string.Empty,
+                    _ => string.Empty,
+                    string.Empty,
+                    Hint: "Nested collection Map values are read-only"));
+            }
+            else
+            {
+                var Operation = EntryType == typeof(Color) ? "color" : "value";
+                var ValueAction = MapAction(View, Path, Array.Empty<string>(), Operation, Key);
+                var BoundKey = Key;
+                var BoundView = View;
+                EntryStack.AddChild(BuildValueEditorRow(
+                    "Value",
+                    EntryId + "-value",
+                    EntryType,
+                    EntryValue,
+                    ReadOnly,
+                    EntryInnerLeftInset,
+                    ValueAction,
+                    Axis => MapAction(BoundView, Path, Array.Empty<string>(),
+                        "axis," + Axis.ToString(CultureInfo.InvariantCulture), BoundKey),
+                    ValueAction));
+            }
+
+            EntryPanel.AddChild(EntryStack);
+            EntriesStack.AddChild(EntryPanel);
         }
-        return UiMapEditor.Render(Id, Label, Entries,
-            MapAction(View, Path, Array.Empty<string>(), "fold", string.Empty),
-            ReadOnly ? string.Empty : MapAction(View, Path, Array.Empty<string>(),
-                "add", MapEditing.UniqueKey(Map ?? new JsonObject())),
-            View.Expanded, ReadOnly, Value is null);
+        return EntriesStack;
     }
 
-    private IEnumerable<(string Id, string Label)> BuildMapReferenceOptions(Type Type)
+    private bool TryRefreshMapInPlace(string ViewKey, MapEditing.ViewState View)
     {
-        Type = Nullable.GetUnderlyingType(Type) ?? Type;
-        if (!Type.IsGenericType || Type.GetGenericTypeDefinition() != typeof(AssetRef<>))
+        if (!IsDetailsFresh() || CachedDetailsSnapshot is null ||
+            CachedDetailsSnapshotRevision != Document.Revision)
         {
-            return Array.Empty<(string Id, string Label)>();
+            return false;
         }
-        var ReferenceType = Type.GetGenericArguments()[0];
-        return new[]
+        var Found = MountedMaps.TryGetValue(ViewKey, out var Card);
+        if (!Found || Card is null || Card.Container.Host is null)
         {
-            (string.Empty, "None"),
-        }.Concat(Context.Runtime.Assets!.Assets.Where(Asset => Asset.Exists &&
-            EditorAssetReferenceTypes.Matches(Asset.Type, ReferenceType))
-            .Select(Asset => (Asset.Id, Asset.Name))).ToArray();
+            return false;
+        }
+        Card.ToggleButton.IsExpanded = View.Expanded;
+        Card.ToggleButton.ImageAsset = EditorResourceUris.IconSource(View.Expanded ? "chevron-down" : "chevron-right");
+        if (Card.Body is not null)
+        {
+            DetachBodySafely(Card.Stack, Card.Body, Card.ToggleButton);
+            Card.Body = null;
+        }
+        if (View.Expanded)
+        {
+            var Value = MapAt(CachedDetailsSnapshot, Card.Path);
+            Card.Body = BuildMapBodyWidget(
+                View,
+                Card.EntryType,
+                Value,
+                Card.Path,
+                CachedDetailsSnapshot,
+                Card.Id,
+                Card.InnerLeftInset,
+                Card.ReadOnly);
+            Card.Stack.AddChild(Card.Body);
+        }
+        return true;
     }
 }

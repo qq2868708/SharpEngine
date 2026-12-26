@@ -1,9 +1,9 @@
 using System.Diagnostics;
 using System.Numerics;
 using System.Text.Json.Nodes;
-using System.Xml.Linq;
 using SharpEngine.Assets;
 using SharpEngine.Editor;
+using SharpEngine.UI;
 
 internal static class StructPresentationPerformanceValidation
 {
@@ -26,14 +26,16 @@ internal static class StructPresentationPerformanceValidation
         var Markup = Editor.BuildPaneMarkup("details");
         var ColdMilliseconds = Stopwatch.GetElapsedTime(Started).TotalMilliseconds;
         var ColdAllocated = GC.GetAllocatedBytesForCurrentThread() - Before;
-        var Xml = XElement.Parse(Markup);
-        Check(Xml.Descendants("input").Count() == 128 * 6,
+        var Root = Editor.GetPaneUiHost("details")!.Root!;
+        var InputCount = DescendantsAndSelf(Root).Count(Widget =>
+            Widget is TextInputWidget or CheckBoxWidget);
+        Check(InputCount == 128 * 6,
             "The large-list workload actually expands all 128 nested structs and their 768 inputs");
         Check(ColdAllocated < 180L * 1024 * 1024,
             $"First expanded-list rendering allocates less than 180 MiB, observed {ColdAllocated} bytes");
-        var Toggle = Xml.Descendants("button").First(Element =>
-            Element.Attribute("class")?.Value.Split(' ').Contains("se-struct-toggle") == true)
-            .Attribute("data-action")!.Value;
+        var Toggle = DescendantsAndSelf(Root).OfType<ButtonWidget>().First(Button =>
+            Button.Id.StartsWith("dataAsset-struct-", StringComparison.Ordinal) &&
+            Button.Id.EndsWith("-toggle", StringComparison.Ordinal)).ActionName ?? string.Empty;
         var Samples = new List<double>();
         var Allocations = new List<long>();
         for (var Index = 0; Index < 6; Index++)
@@ -68,14 +70,15 @@ internal static class StructPresentationPerformanceValidation
             $"10,000 unchanged large-list reads reuse the same markup with zero allocations: stable={Stable}, bytes={CachedAllocated}");
         Check(!Editor.IsDirty && !Editor.CanExecuteCommand("undo"),
             "Repeated large-list folding leaves authoritative state, dirty state and history untouched");
-        var Input = XElement.Parse(Markup).Descendants("input").First(Element =>
-            Element.Attribute("id")?.Value.EndsWith("-power", StringComparison.Ordinal) == true);
-        var Action = Input.Attribute("data-value-commit")!.Value;
+        var PowerInput = DescendantsAndSelf(Editor.GetPaneUiHost("details")!.Root!).OfType<TextInputWidget>()
+            .First(Widget => Widget.Id.EndsWith("-power", StringComparison.Ordinal));
+        var PowerId = PowerInput.Id;
+        var Action = PowerInput.ActionName ?? string.Empty;
         Editor.TryHandleAction(Action + "999");
         string DisplayedPower()
         {
-            return XElement.Parse(Editor.BuildPaneMarkup("details")).Descendants("input").Single(Element =>
-                Element.Attribute("id")?.Value == Input.Attribute("id")!.Value).Attribute("value")!.Value;
+            return DescendantsAndSelf(Editor.GetPaneUiHost("details")!.Root!).OfType<TextInputWidget>()
+                .Single(Widget => Widget.Id == PowerId).Value;
         }
         Check(DisplayedPower() == "999", "An edit invalidates cached rows and publishes the latest committed value");
         Editor.TryHandleAction(Action + "888");
@@ -90,6 +93,25 @@ internal static class StructPresentationPerformanceValidation
             "Saving retains the current presentation and writes the committed value");
         Console.WriteLine($"Struct presentation (128 items/768 inputs): cold {ColdMilliseconds:0.###} ms/{ColdAllocated} bytes; " +
             $"expand median {Median:0.###} ms, max {Samples.Max():0.###} ms/{Allocations.Max()} bytes; cached reads {CachedAllocated} bytes");
+    }
+
+    private static IEnumerable<UiWidget> DescendantsAndSelf(UiWidget? Root)
+    {
+        if (Root is null)
+        {
+            yield break;
+        }
+        var Stack = new Stack<UiWidget>();
+        Stack.Push(Root);
+        while (Stack.Count > 0)
+        {
+            var Current = Stack.Pop();
+            yield return Current;
+            for (var Index = Current.Children.Count - 1; Index >= 0; Index--)
+            {
+                Stack.Push(Current.Children[Index]);
+            }
+        }
     }
 }
 

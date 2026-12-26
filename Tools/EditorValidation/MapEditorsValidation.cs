@@ -1,10 +1,10 @@
 using System.Numerics;
 using System.Text.Json;
 using System.Text.Json.Nodes;
-using System.Xml.Linq;
 using SharpEngine.Assets;
 using SharpEngine.Components;
 using SharpEngine.Editor;
+using SharpEngine.UI;
 
 internal static class MapEditorsValidation
 {
@@ -35,27 +35,27 @@ internal static class MapEditorsValidation
         var Context = new EditorAssetOpenContext(Runtime, Asset, PathValue,
             "data-asset-editor", "map-validation");
         using var Editor = new DataAssetEditorInstance(Context);
-        XElement Markup()
+        UiWidget Root()
         {
-            return XElement.Parse(Editor.BuildPaneMarkup("details"));
+            return Editor.GetPaneUiHost("details")!.Root!;
         }
         JsonObject State()
         {
             return Editor.Describe()["document"]!.AsObject();
         }
-        var VectorMap = FindMap(Markup(), "Vectors");
+        var VectorMap = FindMap(Root(), "Vectors");
         Check(MapKeys(VectorMap).SequenceEqual(new[] { "a", "z" }),
             "A newly opened Map view starts in ordinal key order");
         var Revision = Editor.Describe()["documentRevision"]!.GetValue<ulong>();
         var ViewSource = File.ReadAllText(PathValue);
         Editor.TryHandleAction(RowButtonAction(VectorMap, "z", "up"));
-        Check(MapKeys(FindMap(Markup(), "Vectors")).SequenceEqual(new[] { "z", "a" }) &&
+        Check(MapKeys(FindMap(Root(), "Vectors")).SequenceEqual(new[] { "z", "a" }) &&
             Editor.Describe()["documentRevision"]!.GetValue<ulong>() == Revision &&
             !Editor.IsDirty && !Editor.CanExecuteCommand("undo") &&
             File.ReadAllText(PathValue) == ViewSource,
             "DataAsset Map view reordering is transient and never enters document history");
 
-        var AddAction = ButtonAction(FindMap(Markup(), "Vectors"), "add");
+        var AddAction = ButtonAction(FindMap(Root(), "Vectors"), "add");
         Editor.TryHandleAction(AddAction);
         Check(Editor.IsDirty && State()["vectors"]!["New Key"]!.AsArray()
                 .All(Value => Value!.Deserialize<float>() == 0),
@@ -65,41 +65,39 @@ internal static class MapEditorsValidation
         Check(Editor.Describe()["documentRevision"]!.GetValue<ulong>() == AddedRevision,
             "A stale Map Add action cannot modify a changed dictionary");
 
-        var ARow = FindRow(FindMap(Markup(), "Vectors"), "a");
-        var Axis = ARow.Descendants("input").Single(Input =>
-            Input.Attribute("id")?.Value.EndsWith("-0", StringComparison.Ordinal) == true);
-        Editor.TryHandleAction(Axis.Attribute("data-value-commit")!.Value + "17");
+        var ARow = FindRow(FindMap(Root(), "Vectors"), "a");
+        var Axis = DescendantsAndSelf(ARow).OfType<TextInputWidget>().Single(Input =>
+            Input.Id.EndsWith("-0", StringComparison.Ordinal));
+        Editor.TryHandleAction((Axis.ActionName ?? string.Empty) + "17");
         Check(State()["vectors"]!["a"]!.AsArray()[0]!.GetValue<float>() == 17 &&
             State()["vectors"]!["a"]!.AsArray()[1]!.GetValue<float>() == 2 &&
             State()["vectors"]!["a"]!.AsArray()[2]!.GetValue<float>() == 3,
             "Map vector axis editing preserves the other components");
 
-        var Rename = FindRow(FindMap(Markup(), "Vectors"), "a")
-            .Descendants("input").Single(Input =>
-                Input.Attribute("id")?.Value.EndsWith("-key", StringComparison.Ordinal) == true)
-            .Attribute("data-value-commit")!.Value;
+        var Rename = DescendantsAndSelf(FindRow(FindMap(Root(), "Vectors"), "a"))
+            .OfType<TextInputWidget>().Single(Input =>
+                Input.Id.EndsWith("-key", StringComparison.Ordinal))
+            .ActionName ?? string.Empty;
         Editor.TryHandleAction(Rename + "front/back");
         Check(State()["vectors"]!["front/back"] is not null &&
-            MapKeys(FindMap(Markup(), "Vectors")).Contains("front/back"),
+            MapKeys(FindMap(Root(), "Vectors")).Contains("front/back"),
             "Map keys remain arbitrary JSON object keys and support slash characters");
 
-        var ColorMap = FindMap(Markup(), "Colors");
-        var Picker = ColorMap.Descendants().Single(Element =>
-            Element.Attribute("data-color-picker") is not null);
-        Editor.TryHandleAction(Picker.Attribute("data-color-prefix")!.Value +
-            "[0.2,0.4,0.6,0.8]");
+        var ColorMap = FindMap(Root(), "Colors");
+        var Picker = DescendantsAndSelf(ColorMap).OfType<ColorPickerWidget>().Single();
+        Editor.TryHandleAction((Picker.ActionName ?? string.Empty) + "[0.2,0.4,0.6,0.8]");
         Check(State()["colors"]!["accent"] is JsonObject &&
             State()["colors"]!["accent"]!["a"]!.GetValue<float>() == 0.8f,
             "DataAsset Map colors commit one RGBA update without changing their serialized object shape");
 
-        var NestedMap = FindMap(Markup(), "Value");
+        var NestedMap = FindMap(Root(), "Value");
         Check(MapKeys(NestedMap).SequenceEqual(new[] { "inner" }),
             "Nested dictionary values render as a child Map editor");
         Editor.TryHandleAction(ButtonAction(NestedMap, "add"));
         Check(State()["nested"]!["outer"]!["New Key"]!.GetValue<float>() == 0,
             "Nested Map Add updates only the nested dictionary");
-        var OptionalMap = FindMap(Markup(), "Optional");
-        Check(OptionalMap.Descendants().Any(Element => Element.Value == "Null map"),
+        var OptionalMap = FindMap(Root(), "Optional");
+        Check(DescendantsAndSelf(OptionalMap).OfType<TextWidget>().Any(Text => Text.Text == "Null map"),
             "A null DataAsset Map is distinguished from an empty Map");
         Editor.TryHandleAction(ButtonAction(OptionalMap, "add"));
         Check(State()["optional"]!["New Key"]!.GetValue<int>() == 0,
@@ -115,7 +113,7 @@ internal static class MapEditorsValidation
             "Saving normalizes Map storage by key without adopting editor view order");
         using var Reopened = new DataAssetEditorInstance(Context);
         Check(Reopened.Describe()["document"]!["vectors"]!["front/back"] is not null &&
-            MapKeys(FindMap(XElement.Parse(Reopened.BuildPaneMarkup("details")), "Vectors"))
+            MapKeys(FindMap(Reopened.GetPaneUiHost("details")!.Root!, "Vectors"))
                 .SequenceEqual(new[] { "New Key", "front/back", "z" }),
             "Save and reopen preserve authoritative Map content and deterministic initial view order");
 
@@ -128,79 +126,107 @@ internal static class MapEditorsValidation
         };
         using var ReadOnly = new DataAssetEditorInstance(new EditorAssetOpenContext(Runtime,
             ReadOnlyAsset, PathValue, "data-asset-editor", "map-readonly-validation"));
-        var ReadOnlyMarkup = XElement.Parse(ReadOnly.BuildPaneMarkup("details"));
-        var ReadOnlyMap = FindMap(ReadOnlyMarkup, "Vectors");
+        var ReadOnlyRoot = ReadOnly.GetPaneUiHost("details")!.Root!;
+        var ReadOnlyMap = FindMap(ReadOnlyRoot, "Vectors");
         var ReadOnlyFirstRow = FindRow(ReadOnlyMap, "New Key");
-        Check(ReadOnlyFirstRow.Descendants("input").All(Input =>
-                Input.Attribute("disabled") is not null) &&
-            ReadOnlyFirstRow.Descendants("button").Single(Button =>
-                Button.Attribute("id")?.Value.EndsWith("-down", StringComparison.Ordinal) == true)
-                .Attribute("data-action")!.Value.Length != 0,
+        var ReadOnlyDownButton = DescendantsAndSelf(ReadOnlyFirstRow).OfType<ButtonWidget>()
+            .Single(Button => Button.Id == ReadOnlyFirstRow.Id + "-down");
+        Check(DescendantsAndSelf(ReadOnlyFirstRow).OfType<TextInputWidget>().All(Input => !Input.Enabled) &&
+            ReadOnlyDownButton.Enabled &&
+            !string.IsNullOrEmpty(ReadOnlyDownButton.ActionName),
             "Read-only Maps disable data entry but retain visual ordering controls");
         ReadOnly.TryHandleAction(RowButtonAction(ReadOnlyMap, "New Key", "down"));
-        Check(MapKeys(FindMap(XElement.Parse(ReadOnly.BuildPaneMarkup("details")), "Vectors"))
+        Check(MapKeys(FindMap(ReadOnly.GetPaneUiHost("details")!.Root!, "Vectors"))
                 .SequenceEqual(new[] { "front/back", "New Key", "z" }) &&
             !ReadOnly.IsDirty,
             "Read-only Map visual ordering remains transient and usable");
 
-        Check(Runtime.RegisteredDataAssetTypes.TryGet(Asset.Type, out var Descriptor) &&
+        var HasDescriptor = Runtime.RegisteredDataAssetTypes.TryGet(Asset.Type, out var Descriptor);
+        Check(HasDescriptor &&
             Descriptor!.Schema()["properties"]!["vectors"]!["type"]!.GetValue<string>() == "object" &&
             Descriptor.Schema()["properties"]!["vectors"]!["additionalProperties"]!["type"]!
                 .GetValue<string>() == "array",
             "DataAsset Map schema publishes additionalProperties with typed vector values");
     }
 
-    private static XElement FindMap(XElement Markup, string Label)
+    private static IEnumerable<UiWidget> DescendantsAndSelf(UiWidget? Root)
     {
-        return Markup.DescendantsAndSelf().Single(Element =>
-            Element.Attribute("class")?.Value.Split(' ').Contains("se-map") == true &&
-            Element.Elements().Any(Header =>
-                Header.Attribute("class")?.Value == "se-map-header" &&
-                Header.Elements("button").Any(Button =>
-                    Button.Elements("span").FirstOrDefault()?.Value == Label)));
+        if (Root is null)
+        {
+            yield break;
+        }
+        var Stack = new Stack<UiWidget>();
+        Stack.Push(Root);
+        while (Stack.Count > 0)
+        {
+            var Current = Stack.Pop();
+            yield return Current;
+            for (var Index = Current.Children.Count - 1; Index >= 0; Index--)
+            {
+                Stack.Push(Current.Children[Index]);
+            }
+        }
     }
 
-    private static string[] MapKeys(XElement Map)
+    private static PanelWidget FindMap(UiWidget Root, string Label)
     {
-        return Map.Descendants("input").Where(Input =>
-                Input.Attribute("id")?.Value.EndsWith("-key", StringComparison.Ordinal) == true)
-            .Select(Input => Input.Attribute("value")?.Value ?? string.Empty).ToArray();
+        return DescendantsAndSelf(Root).OfType<PanelWidget>().Single(Panel =>
+            Panel.Id.StartsWith("dataAsset-map-", StringComparison.Ordinal) &&
+            DescendantsAndSelf(Panel).OfType<ButtonWidget>().Any(Button =>
+                Button.Id == Panel.Id + "-toggle" && Button.Text == Label));
     }
 
-    private static XElement FindRow(XElement Map, string Key)
+    private static string[] MapKeys(UiWidget Map)
     {
-        var KeyInput = Map.Descendants("input").Single(Input =>
-            Input.Attribute("id")?.Value.EndsWith("-key", StringComparison.Ordinal) == true &&
-            Input.Attribute("value")?.Value == Key);
-        return KeyInput.Ancestors().First(Element =>
-            Element.Attribute("class")?.Value == "se-map-entry");
+        var EntryPrefix = Map.Id + "-entry-";
+        return DescendantsAndSelf(Map).OfType<TextInputWidget>()
+            .Where(Input => Input.Id.StartsWith(EntryPrefix, StringComparison.Ordinal) &&
+                Input.Id.EndsWith("-key", StringComparison.Ordinal))
+            .Select(Input => Input.Value)
+            .ToArray();
     }
 
-    private static string ButtonAction(XElement Map, string Operation)
+    private static PanelWidget FindRow(UiWidget Map, string Key)
     {
-        return Map.Descendants("button").Single(Button =>
-            Button.Attribute("id")?.Value.EndsWith("-" + Operation,
-                StringComparison.Ordinal) == true).Attribute("data-action")!.Value;
+        var EntryPrefix = Map.Id + "-entry-";
+        return DescendantsAndSelf(Map).OfType<PanelWidget>().Single(Panel =>
+            Panel.Id.StartsWith(EntryPrefix, StringComparison.Ordinal) &&
+            DescendantsAndSelf(Panel).OfType<TextInputWidget>().Any(Input =>
+                Input.Id == Panel.Id + "-key" && Input.Value == Key));
     }
 
-    private static string RowButtonAction(XElement Map, string Key, string Operation)
+    private static string ButtonAction(UiWidget Map, string Operation)
     {
-        return FindRow(Map, Key).Descendants("button").Single(Button =>
-            Button.Attribute("id")?.Value.EndsWith("-" + Operation,
-                StringComparison.Ordinal) == true).Attribute("data-action")!.Value;
+        return DescendantsAndSelf(Map).OfType<ButtonWidget>().Single(Button =>
+            Button.Id == Map.Id + "-" + Operation).ActionName ?? string.Empty;
+    }
+
+    private static string RowButtonAction(UiWidget Map, string Key, string Operation)
+    {
+        var Row = FindRow(Map, Key);
+        return DescendantsAndSelf(Row).OfType<ButtonWidget>().Single(Button =>
+            Button.Id == Row.Id + "-" + Operation).ActionName ?? string.Empty;
     }
 }
 
 [DataAssetType("Validation.Maps")]
 public sealed class MapFixture : DataAsset
 {
-    public Dictionary<string, Vector3> Vectors { get; set; } = new()
+    public Dictionary<string, Vector3> Vectors
+    {
+        get;
+        set;
+    } = new()
     {
         ["z"] = new Vector3(9, 8, 7),
         ["a"] = new Vector3(1, 2, 3),
     };
 
-    public Dictionary<string, Dictionary<string, float>> Nested { get; set; } = new()
+    public Dictionary<string, Dictionary<string, float>> Nested
+    {
+        get;
+        set;
+    } = new()
     {
         ["outer"] = new Dictionary<string, float>
         {
@@ -208,10 +234,18 @@ public sealed class MapFixture : DataAsset
         },
     };
 
-    public Dictionary<string, Color> Colors { get; set; } = new()
+    public Dictionary<string, Color> Colors
+    {
+        get;
+        set;
+    } = new()
     {
         ["accent"] = new Color(0.1f, 0.2f, 0.3f, 1),
     };
 
-    public Dictionary<string, int>? Optional { get; set; }
+    public Dictionary<string, int>? Optional
+    {
+        get;
+        set;
+    }
 }
