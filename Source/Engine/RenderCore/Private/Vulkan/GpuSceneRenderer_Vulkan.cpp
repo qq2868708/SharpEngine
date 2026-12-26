@@ -1,7 +1,7 @@
 #include "GpuSceneRenderer_Vulkan.h"
+#include "SharpVulkanContext.h"
 #include "../../../Logging/EngineLog.h"
 #include "../../Public/GpuScene.h"
-#include <RmlUi_Renderer_VK.h>
 #include <SceneShaders.generated.h>
 #include <algorithm>
 #include <array>
@@ -461,7 +461,7 @@ namespace
         Target = {};
     }
 
-    bool CreateBuffer(const RmlUiVulkanFrameContext& Context,
+    bool CreateBuffer(const SharpVulkanFrameContext& Context,
         VkDeviceSize Capacity, VkBufferUsageFlags Usage, Buffer& Result)
     {
         VkBufferCreateInfo BufferInfo{};
@@ -469,22 +469,22 @@ namespace
         BufferInfo.size = Capacity;
         BufferInfo.usage = Usage;
         BufferInfo.sharingMode = VK_SHARING_MODE_EXCLUSIVE;
-        if (!ResultSucceeded(vkCreateBuffer(Context.device, &BufferInfo, nullptr,
+        if (!ResultSucceeded(vkCreateBuffer(Context.Device, &BufferInfo, nullptr,
             &Result.Handle), "scene buffer creation"))
         {
             return false;
         }
 
         VkMemoryRequirements Requirements{};
-        vkGetBufferMemoryRequirements(Context.device, Result.Handle, &Requirements);
+        vkGetBufferMemoryRequirements(Context.Device, Result.Handle, &Requirements);
         const VkMemoryPropertyFlags Properties =
             VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT |
             VK_MEMORY_PROPERTY_HOST_COHERENT_BIT;
-        const uint32_t MemoryType = FindMemoryType(Context.physical_device,
+        const uint32_t MemoryType = FindMemoryType(Context.PhysicalDevice,
             Requirements.memoryTypeBits, Properties);
         if (MemoryType == UINT32_MAX)
         {
-            DestroyBuffer(Context.device, Result);
+            DestroyBuffer(Context.Device, Result);
             return false;
         }
 
@@ -492,31 +492,31 @@ namespace
         AllocateInfo.sType = VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO;
         AllocateInfo.allocationSize = Requirements.size;
         AllocateInfo.memoryTypeIndex = MemoryType;
-        const bool Allocated = ResultSucceeded(vkAllocateMemory(Context.device,
+        const bool Allocated = ResultSucceeded(vkAllocateMemory(Context.Device,
             &AllocateInfo, nullptr, &Result.Memory), "scene memory allocation");
         const bool Bound = Allocated && ResultSucceeded(vkBindBufferMemory(
-            Context.device, Result.Handle, Result.Memory, 0),
+            Context.Device, Result.Handle, Result.Memory, 0),
             "scene buffer binding");
-        const bool Mapped = Bound && ResultSucceeded(vkMapMemory(Context.device,
+        const bool Mapped = Bound && ResultSucceeded(vkMapMemory(Context.Device,
             Result.Memory, 0, Capacity, 0, &Result.Mapped),
             "scene buffer mapping");
         if (!Mapped)
         {
-            DestroyBuffer(Context.device, Result);
+            DestroyBuffer(Context.Device, Result);
             return false;
         }
         Result.Capacity = Capacity;
         return true;
     }
 
-    bool EnsureBuffer(const RmlUiVulkanFrameContext& Context,
+    bool EnsureBuffer(const SharpVulkanFrameContext& Context,
         VkDeviceSize Required, VkBufferUsageFlags Usage, Buffer& Value)
     {
         if (Value.Capacity >= Required)
         {
             return true;
         }
-        DestroyBuffer(Context.device, Value);
+        DestroyBuffer(Context.Device, Value);
         VkDeviceSize Capacity = 256;
         while (Capacity < Required)
         {
@@ -951,7 +951,7 @@ struct GpuSceneRenderer_Vulkan::Impl
                 false, SsaoRenderPass, "ssao render pass creation") &&
             CreateSingleColorPass(VK_FORMAT_R16G16B16A16_SFLOAT,
                 VK_ATTACHMENT_LOAD_OP_DONT_CARE, VK_IMAGE_LAYOUT_UNDEFINED,
-                false, BloomWriteRenderPass, "bloom write render pass creation") &&
+                true, BloomWriteRenderPass, "bloom write render pass creation") &&
             CreateSingleColorPass(VK_FORMAT_R16G16B16A16_SFLOAT,
                 VK_ATTACHMENT_LOAD_OP_LOAD, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
                 true, BloomAdditiveRenderPass, "bloom additive render pass creation");
@@ -1198,7 +1198,7 @@ struct GpuSceneRenderer_Vulkan::Impl
         return Cleared;
     }
 
-    bool UploadTextureResource(const RmlUiVulkanFrameContext& Context,
+    bool UploadTextureResource(const SharpVulkanFrameContext& Context,
         const uint8_t* Pixels, uint32_t Width, uint32_t Height,
         GpuTextureFormat FormatKind, uint32_t WrapU, uint32_t WrapV,
         uint32_t FilterKind, bool GenerateMipmaps, TextureResource& Result)
@@ -1426,7 +1426,7 @@ struct GpuSceneRenderer_Vulkan::Impl
         return true;
     }
 
-    bool CreateDefaultTextures(const RmlUiVulkanFrameContext& Context)
+    bool CreateDefaultTextures(const SharpVulkanFrameContext& Context)
     {
         const uint8_t WhitePixel[4] = {255, 255, 255, 255};
         const uint8_t BlackPixel[4] = {0, 0, 0, 255};
@@ -1442,9 +1442,9 @@ struct GpuSceneRenderer_Vulkan::Impl
                 GpuTextureFormat::Rgba8Unorm, 0, 0, 1, false, DefaultMetallicRoughnessTexture);
     }
 
-    bool EnsureDevice(const RmlUiVulkanFrameContext& Context)
+    bool EnsureDevice(const SharpVulkanFrameContext& Context)
     {
-        if (Device == Context.device && PhysicalDevice == Context.physical_device)
+        if (Device == Context.Device && PhysicalDevice == Context.PhysicalDevice)
         {
             return DescriptorSetLayout && MaterialDescriptorSetLayout &&
                 ShadowDescriptorSetLayout && PostTextureSetLayout &&
@@ -1458,8 +1458,8 @@ struct GpuSceneRenderer_Vulkan::Impl
         {
             return false;
         }
-        Device = Context.device;
-        PhysicalDevice = Context.physical_device;
+        Device = Context.Device;
+        PhysicalDevice = Context.PhysicalDevice;
         return CreateUploadTools() &&
             CreateDescriptorResources() &&
             CreateShadowRenderPass() &&
@@ -2077,9 +2077,9 @@ struct GpuSceneRenderer_Vulkan::Impl
         return true;
     }
 
-    PassResources* AcquirePassResources(const RmlUiVulkanFrameContext& Context)
+    PassResources* AcquirePassResources(const SharpVulkanFrameContext& Context)
     {
-        FrameSlot& Slot = Frames[Context.frame_slot % FrameSlotCount];
+        FrameSlot& Slot = Frames[Context.FrameSlot % FrameSlotCount];
         if (CurrentPass == 0)
         {
             Slot.UsedMaterialSets = 0;
@@ -2624,7 +2624,7 @@ struct GpuSceneRenderer_Vulkan::Impl
             "shadow graphics pipeline creation");
     }
 
-    bool EnsurePipelines(const RmlUiVulkanFrameContext& Context)
+    bool EnsurePipelines(const SharpVulkanFrameContext& Context)
     {
         const auto DestroyShader = [&](VkShaderModule& Module)
         {
@@ -2729,7 +2729,7 @@ struct GpuSceneRenderer_Vulkan::Impl
         }
 
         const bool Current =
-            PipelineGeneration == Context.render_pass_generation &&
+            PipelineGeneration == Context.RenderPassGeneration &&
             CompositePipeline && StaticSelectionPipeline && SkinnedSelectionPipeline;
         if (Current)
         {
@@ -2750,11 +2750,11 @@ struct GpuSceneRenderer_Vulkan::Impl
         const bool ShadersReady = StaticShader && SkinnedShader && FragmentShader &&
             PostVertShader && CompositeFragShader;
         const bool PipelinesReady = ShadersReady &&
-            CreatePostPipeline(Context.render_pass, PostVertShader, CompositeFragShader,
+            CreatePostPipeline(Context.RenderPass, PostVertShader, CompositeFragShader,
                 true, false, CompositePipeline, "composite pipeline creation") &&
-            CreatePipeline(Context.render_pass, StaticShader, FragmentShader, true,
+            CreatePipeline(Context.RenderPass, StaticShader, FragmentShader, true,
                 PipelineBlendKind::Opaque, StaticSelectionPipeline) &&
-            CreatePipeline(Context.render_pass, SkinnedShader, FragmentShader, true,
+            CreatePipeline(Context.RenderPass, SkinnedShader, FragmentShader, true,
                 PipelineBlendKind::Opaque, SkinnedSelectionPipeline);
 
         DestroyShader(StaticShader);
@@ -2769,7 +2769,7 @@ struct GpuSceneRenderer_Vulkan::Impl
             EngineLog::Error("RenderCore", "Vulkan final composite/selection pipeline creation failed");
             return false;
         }
-        PipelineGeneration = Context.render_pass_generation;
+        PipelineGeneration = Context.RenderPassGeneration;
         return true;
     }
 
@@ -2817,7 +2817,7 @@ struct GpuSceneRenderer_Vulkan::Impl
     }
 
     bool UpdatePassBuffersAndShadowDescriptor(
-        const RmlUiVulkanFrameContext& Context,
+        const SharpVulkanFrameContext& Context,
         PassResources& Resources,
         const GpuSceneFrame& Frame,
         const FrameData& Data,
@@ -3288,14 +3288,14 @@ GpuSceneRenderer_Vulkan::~GpuSceneRenderer_Vulkan()
 }
 
 void GpuSceneRenderer_Vulkan::SetDeviceContext(
-    const RmlUiVulkanDeviceContext* DeviceContext)
+    const SharpVulkanDeviceContext* DeviceContext)
 {
     if (!State || !DeviceContext)
     {
         return;
     }
-    State->GraphicsQueue = DeviceContext->queue_graphics;
-    State->GraphicsQueueFamily = DeviceContext->queue_index_graphics;
+    State->GraphicsQueue = DeviceContext->GraphicsQueue;
+    State->GraphicsQueueFamily = DeviceContext->GraphicsQueueFamily;
     State->HasGraphicsQueue = State->GraphicsQueue != VK_NULL_HANDLE;
 }
 
@@ -3338,7 +3338,7 @@ void GpuSceneRenderer_Vulkan::BeginFrame()
 }
 
 bool GpuSceneRenderer_Vulkan::EnsureMesh(
-    const RmlUiVulkanFrameContext& Context, const GpuMeshUpload* Upload)
+    const SharpVulkanFrameContext& Context, const GpuMeshUpload* Upload)
 {
     if (!Upload || !Upload->Vertices || Upload->VertexCount == 0 ||
         !State->EnsureDevice(Context))
@@ -3369,7 +3369,7 @@ bool GpuSceneRenderer_Vulkan::EnsureMesh(
 }
 
 bool GpuSceneRenderer_Vulkan::EnsureTexture(
-    const RmlUiVulkanFrameContext& Context, const GpuTextureUpload* Upload)
+    const SharpVulkanFrameContext& Context, const GpuTextureUpload* Upload)
 {
     if (!Upload || Upload->Resource.IsZero() || !Upload->Pixels ||
         Upload->Width == 0 || Upload->Height == 0 ||
@@ -3399,9 +3399,9 @@ bool GpuSceneRenderer_Vulkan::EnsureTexture(
 }
 
 bool GpuSceneRenderer_Vulkan::Render(
-    const RmlUiVulkanFrameContext& Context, const GpuSceneFrame* Frame)
+    const SharpVulkanFrameContext& Context, const GpuSceneFrame* Frame)
 {
-    if (!Frame || !Context.command_buffer || !State->EnsureDevice(Context) ||
+    if (!Frame || !Context.CommandBuffer || !State->EnsureDevice(Context) ||
         !State->EnsurePipelines(Context))
     {
         return false;
@@ -3422,8 +3422,8 @@ bool GpuSceneRenderer_Vulkan::Render(
     const uint32_t ViewportHeight = static_cast<uint32_t>(Frame->ViewportHeight);
     const bool ViewportValid = ViewportX >= 0 && ViewportY >= 0 &&
         ViewportWidth > 0 && ViewportHeight > 0 &&
-        static_cast<uint32_t>(ViewportX) + ViewportWidth <= Context.extent.width &&
-        static_cast<uint32_t>(ViewportY) + ViewportHeight <= Context.extent.height;
+        static_cast<uint32_t>(ViewportX) + ViewportWidth <= Context.Extent.width &&
+        static_cast<uint32_t>(ViewportY) + ViewportHeight <= Context.Extent.height;
     if (!ViewportValid)
     {
         return false;
@@ -3664,7 +3664,7 @@ bool GpuSceneRenderer_Vulkan::Render(
     State->UpdateMainDescriptorSet(*Pass, BoneBytes, InstanceBytes,
         ShadowActive ? Pass->ShadowView : State->DefaultShadowView);
 
-    Impl::FrameSlot& Slot = State->Frames[Context.frame_slot % FrameSlotCount];
+    Impl::FrameSlot& Slot = State->Frames[Context.FrameSlot % FrameSlotCount];
     std::unordered_map<MaterialKey, VkDescriptorSet, MaterialKeyHash> PassMaterialSets;
     const auto GetMaterialSet = [&](const MaterialKey& Key) -> VkDescriptorSet
     {
@@ -3744,30 +3744,30 @@ bool GpuSceneRenderer_Vulkan::Render(
     Viewport.maxDepth = 1.0f;
     const VkRect2D Scissor{{ViewportX, ViewportY},
         {ViewportWidth, ViewportHeight}};
-    vkCmdSetViewport(Context.command_buffer, 0, 1, &Viewport);
-    vkCmdSetScissor(Context.command_buffer, 0, 1, &Scissor);
+    vkCmdSetViewport(Context.CommandBuffer, 0, 1, &Viewport);
+    vkCmdSetScissor(Context.CommandBuffer, 0, 1, &Scissor);
 
-    // 5. Composite & ToneMapping into active Context.render_pass (writes gl_FragDepth)
-    vkCmdBindPipeline(Context.command_buffer, VK_PIPELINE_BIND_POINT_GRAPHICS,
+    // 5. Composite & ToneMapping into active Context.RenderPass (writes gl_FragDepth)
+    vkCmdBindPipeline(Context.CommandBuffer, VK_PIPELINE_BIND_POINT_GRAPHICS,
         State->CompositePipeline);
     const std::array<VkDescriptorSet, 2> CompositeSets
     {{
         Pass->DescriptorSet,
         Pass->CompositeSet,
     }};
-    vkCmdBindDescriptorSets(Context.command_buffer, VK_PIPELINE_BIND_POINT_GRAPHICS,
+    vkCmdBindDescriptorSets(Context.CommandBuffer, VK_PIPELINE_BIND_POINT_GRAPHICS,
         State->PostProcessPipelineLayout, 0,
         static_cast<uint32_t>(CompositeSets.size()), CompositeSets.data(), 0, nullptr);
-    vkCmdDraw(Context.command_buffer, 3, 1, 0, 0);
+    vkCmdDraw(Context.CommandBuffer, 3, 1, 0, 0);
 
     // 6. Selection Wireframe directly on final target (un-bloomed, un-tonemapped)
-    vkCmdBindDescriptorSets(Context.command_buffer,
+    vkCmdBindDescriptorSets(Context.CommandBuffer,
         VK_PIPELINE_BIND_POINT_GRAPHICS, State->PipelineLayout, 0, 1,
         &Pass->DescriptorSet, 0, nullptr);
     const uint32_t SelectionPass = 1;
-    vkCmdPushConstants(Context.command_buffer, State->PipelineLayout,
+    vkCmdPushConstants(Context.CommandBuffer, State->PipelineLayout,
         VK_SHADER_STAGE_FRAGMENT_BIT, 0, sizeof(SelectionPass), &SelectionPass);
-    vkCmdBindDescriptorSets(Context.command_buffer,
+    vkCmdBindDescriptorSets(Context.CommandBuffer,
         VK_PIPELINE_BIND_POINT_GRAPHICS, State->PipelineLayout, 1, 1,
         &DefaultMaterialSet, 0, nullptr);
     for (const DrawRecord& Record : DrawRecords)
@@ -3780,17 +3780,17 @@ bool GpuSceneRenderer_Vulkan::Render(
         const VkPipeline Pipeline = Record.Skinned
             ? State->SkinnedSelectionPipeline
             : State->StaticSelectionPipeline;
-        vkCmdBindPipeline(Context.command_buffer, VK_PIPELINE_BIND_POINT_GRAPHICS,
+        vkCmdBindPipeline(Context.CommandBuffer, VK_PIPELINE_BIND_POINT_GRAPHICS,
             Pipeline);
         const VkDeviceSize Offset = 0;
-        vkCmdBindVertexBuffers(Context.command_buffer, 0, 1,
+        vkCmdBindVertexBuffers(Context.CommandBuffer, 0, 1,
             &Mesh.VertexBuffer.Handle, &Offset);
-        vkCmdDraw(Context.command_buffer, Mesh.VertexCount, 1, 0,
+        vkCmdDraw(Context.CommandBuffer, Mesh.VertexCount, 1, 0,
             Record.InstanceIndex);
     }
 
-    vkCmdSetViewport(Context.command_buffer, 0, 1, &Context.viewport);
-    vkCmdSetScissor(Context.command_buffer, 0, 1, &Context.scissor);
+    vkCmdSetViewport(Context.CommandBuffer, 0, 1, &Context.Viewport);
+    vkCmdSetScissor(Context.CommandBuffer, 0, 1, &Context.Scissor);
     return true;
 }
 

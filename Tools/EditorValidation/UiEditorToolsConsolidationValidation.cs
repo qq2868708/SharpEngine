@@ -388,6 +388,7 @@ internal static class UiEditorToolsConsolidationValidation
             ValidateMilestoneHControlsAndAssetEditorsRetainedUi(ProjectRootPath, Runtime, AssertCheck);
             ValidateMilestoneIExtensionAssetEditorsRetainedUi(ProjectRootPath, Runtime, AssertCheck);
             ValidateMilestoneJStandaloneWindowsRetainedUi(ProjectRootPath, Runtime, AssertCheck);
+            ValidateMilestoneKDialogsAndShellKit(Runtime, AssertCheck);
         }
 
         void ValidateMilestoneFAssetEditorsRetainedUi(
@@ -2136,6 +2137,311 @@ internal static class UiEditorToolsConsolidationValidation
                 MoveSpeedInput.ArrangedBounds.Right <= 720.5f &&
                 StructPowerInput.ArrangedBounds.Right <= 720.5f,
                 "MilestoneJ: Project Settings aligns primitive, nested class, and nested struct value columns (<1px) and renders collections and maps within bounds");
+        }
+
+        void ValidateMilestoneKDialogsAndShellKit(
+            EditorRuntime LiveEditorRuntime,
+            Action<bool, string> AssertCheck)
+        {
+            // 1. Final 3 standalone dialogs: GetContentCreationUiHost, GetMcpSettingsUiHost, GetPluginsUiHost
+            var ContentHost = LiveEditorRuntime.GetContentCreationUiHost();
+            var ContentNameInput = ContentHost.FindById("content-create-name") as TextInputWidget;
+            var ContentConfirmBtn = ContentHost.FindById("content-create-confirm") as ButtonWidget;
+            var ContentCancelBtn = ContentHost.FindById("content-create-cancel") as ButtonWidget;
+            var ContentFeedback = ContentHost.FindById("content-create-feedback") as TextWidget;
+            AssertCheck(
+                ContentNameInput is not null && ContentNameInput.KeepFocusOnSubmit &&
+                ContentConfirmBtn is not null && string.Equals(ContentConfirmBtn.ActionName, "editor.content-create-confirm", StringComparison.Ordinal) &&
+                ContentCancelBtn is not null && string.Equals(ContentCancelBtn.ActionName, "editor.content-create-cancel", StringComparison.Ordinal) &&
+                ContentFeedback is not null &&
+                ContentNameInput.ArrangedBounds.Width > 80.0f && ContentNameInput.ArrangedBounds.Right <= 460.5f,
+                "MilestoneK: ContentCreation standalone Retained dialog exposes content-create-name/confirm/cancel/feedback within 460px bounds");
+
+            if (ContentNameInput is not null && ContentCancelBtn is not null)
+            {
+                bool Handled;
+                string Fragment;
+                ContentHost.Focus(ContentNameInput);
+                ContentHost.DispatchKey(2, 0, 0, "MkAssetProbe", out Handled, out Fragment);
+                var SameInput = ContentHost.FindById("content-create-name") as TextInputWidget;
+                AssertCheck(
+                    Handled &&
+                    ReferenceEquals(ContentNameInput, SameInput) &&
+                    ReferenceEquals(ContentHost.Focused, ContentNameInput) &&
+                    string.Equals(ContentNameInput.DraftText, "MkAssetProbe", StringComparison.Ordinal),
+                    "MilestoneK: ContentCreation content-create-name updates live on TextChanged without rebuilding or losing focus");
+                ContentCancelBtn.PerformClick();
+            }
+
+            var McpHost = LiveEditorRuntime.GetMcpSettingsUiHost();
+            var McpPortInput = McpHost.FindById("mcp-port") as TextInputWidget;
+            var McpEndpoint = McpHost.FindById("mcp-endpoint") as TextInputWidget;
+            var McpConfigFile = McpHost.FindById("mcp-configuration-file") as TextInputWidget;
+            var McpConfirmBtn = McpHost.FindById("mcp-confirm") as ButtonWidget;
+            var McpCancelBtn = McpHost.FindById("mcp-cancel") as ButtonWidget;
+            var McpFeedback = McpHost.FindById("mcp-feedback") as TextWidget;
+            AssertCheck(
+                McpPortInput is not null && McpPortInput.KeepFocusOnSubmit &&
+                McpEndpoint is not null && !McpEndpoint.Enabled &&
+                McpConfigFile is not null && !McpConfigFile.Enabled &&
+                McpConfirmBtn is not null && string.Equals(McpConfirmBtn.ActionName, "editor.mcp-confirm", StringComparison.Ordinal) &&
+                McpCancelBtn is not null && string.Equals(McpCancelBtn.ActionName, "editor.mcp-cancel", StringComparison.Ordinal) &&
+                McpFeedback is not null &&
+                McpPortInput.ArrangedBounds.Right <= 560.5f,
+                "MilestoneK: MCP Settings standalone Retained dialog exposes mcp-port, read-only endpoint/config-file, confirm/cancel, and feedback");
+
+            if (McpPortInput is not null && McpCancelBtn is not null)
+            {
+                bool Handled;
+                string Fragment;
+                McpHost.Focus(McpPortInput);
+                McpPortInput.SetText(string.Empty);
+                McpHost.DispatchKey(2, 0, 0, "18099", out Handled, out Fragment);
+                var SamePortInput = McpHost.FindById("mcp-port") as TextInputWidget;
+                AssertCheck(
+                    Handled &&
+                    ReferenceEquals(McpPortInput, SamePortInput) &&
+                    ReferenceEquals(McpHost.Focused, McpPortInput) &&
+                    string.Equals(McpPortInput.DraftText, "18099", StringComparison.Ordinal),
+                    "MilestoneK: MCP Settings mcp-port updates live on TextChanged without rebuilding or losing focus");
+                McpCancelBtn.PerformClick();
+            }
+
+            var PluginsHost = LiveEditorRuntime.GetPluginsUiHost();
+            var AnalyzeBtn = PluginsHost.FindById("plugins-analyze") as ButtonWidget;
+            var PluginsScroll = PluginsHost.FindById("plugins-scroll") as ScrollViewWidget;
+            AssertCheck(
+                AnalyzeBtn is not null &&
+                string.Equals(AnalyzeBtn.ActionName, "editor.plugins:analyze", StringComparison.Ordinal) &&
+                AnalyzeBtn.ArrangedBounds.Width > 40.0f && AnalyzeBtn.ArrangedBounds.Right <= 680.5f &&
+                PluginsScroll is not null && PluginsScroll.Slot.ClipContent,
+                "MilestoneK: Project Plugins standalone Retained dialog exposes plugins-analyze and clipped plugins-scroll within 680px bounds");
+
+            // 2. Retained Shell Kit: UiWindowTitleBarWidget + UiMenuBarWidget
+            var ShellHost = new UiHost("main", "val.mk.shell-kit");
+            var ShellRoot = new CanvasWidget
+            {
+                Slot = new UiLayoutSlot
+                {
+                    Width = UiAxisSize.Fill(),
+                    Height = UiAxisSize.Fill(),
+                },
+            };
+
+            var MenuActionInvoked = false;
+            var LastActiveMenu = string.Empty;
+            var MenuBar = new UiMenuBarWidget();
+            MenuBar.ActiveMenuChanged += MenuId => LastActiveMenu = MenuId ?? string.Empty;
+            MenuBar.SetEntries(
+            [
+                new UiMenuBarEntry(
+                    "file",
+                    "File",
+                    [
+                        new UiPopupMenuItem("Save Scene", () => MenuActionInvoked = true, Shortcut: "Ctrl+S", Id: "file-save"),
+                    ]),
+                new UiMenuBarEntry(
+                    "edit",
+                    "Edit",
+                    [
+                        new UiPopupMenuItem("Undo", null, Shortcut: "Ctrl+Z", Id: "edit-undo"),
+                    ]),
+            ]);
+
+            var TrailingBtn = new ButtonWidget
+            {
+                Id = "shell-trailing-btn",
+                Text = "MCP",
+                Tooltip = "MCP Status",
+                Slot = new UiLayoutSlot
+                {
+                    Width = UiAxisSize.Fixed(54.0f),
+                    Height = UiAxisSize.Fixed(22.0f),
+                    VerticalAlignment = UiAlignment.Center,
+                },
+            };
+
+            var MinimizeFired = false;
+            var MaximizeFired = false;
+            var CloseFired = false;
+            var TitleBar = new UiWindowTitleBarWidget
+            {
+                Title = "SharpEngine Editor",
+                Subtitle = "ArenaSlice",
+                MenuBarSlot = MenuBar,
+                TrailingSlot = TrailingBtn,
+                Slot = new UiLayoutSlot
+                {
+                    Width = UiAxisSize.Fixed(800.0f),
+                    Height = UiAxisSize.Fixed(UiWindowTitleBarWidget.DefaultHeight),
+                    OffsetX = 0.0f,
+                    OffsetY = 0.0f,
+                },
+            };
+            TitleBar.MinimizeRequested += () => MinimizeFired = true;
+            TitleBar.MaximizeRequested += () => MaximizeFired = true;
+            TitleBar.CloseRequested += () => CloseFired = true;
+
+            var TooltipOverlay = new UiTooltipOverlayWidget
+            {
+                HoverDelaySeconds = 0.25f,
+                AutoTrackHostHover = true,
+            };
+
+            ShellRoot.AddChild(TitleBar);
+            ShellRoot.AddChild(TooltipOverlay);
+            ShellHost.Root = ShellRoot;
+            ShellHost.Update(0.016f, 800.0f, 480.0f);
+
+            var FileMenuRoot = ShellHost.FindById("menu-root-file");
+            var EditMenuRoot = ShellHost.FindById("menu-root-edit");
+            var SpacerX = (MenuBar.ArrangedBounds.Right + TrailingBtn.ArrangedBounds.X) * 0.5f;
+            var SpacerY = TitleBar.ArrangedBounds.Y + TitleBar.ArrangedBounds.Height * 0.5f;
+            var MinCenterX = TitleBar.MinimizeButton.ArrangedBounds.X + TitleBar.MinimizeButton.ArrangedBounds.Width * 0.5f;
+            var MaxCenterX = TitleBar.MaximizeButton.ArrangedBounds.X + TitleBar.MaximizeButton.ArrangedBounds.Width * 0.5f;
+            var CloseCenterX = TitleBar.CloseButton.ArrangedBounds.X + TitleBar.CloseButton.ArrangedBounds.Width * 0.5f;
+            var MenuCenterX = FileMenuRoot is null ? 0.0f : FileMenuRoot.ArrangedBounds.X + FileMenuRoot.ArrangedBounds.Width * 0.5f;
+            var TrailingCenterX = TrailingBtn.ArrangedBounds.X + TrailingBtn.ArrangedBounds.Width * 0.5f;
+
+            TitleBar.MinimizeButton.PerformClick();
+            TitleBar.MaximizeButton.PerformClick();
+            TitleBar.CloseButton.PerformClick();
+            TitleBar.IsMaximized = true;
+            var NonCaptionRects = TitleBar.GetNonCaptionRects();
+            AssertCheck(
+                TitleBar.IsPointInDraggableCaption(SpacerX, SpacerY) &&
+                !TitleBar.IsPointInDraggableCaption(MenuCenterX, SpacerY) &&
+                !TitleBar.IsPointInDraggableCaption(TrailingCenterX, SpacerY) &&
+                !TitleBar.IsPointInDraggableCaption(MinCenterX, SpacerY) &&
+                !TitleBar.IsPointInDraggableCaption(MaxCenterX, SpacerY) &&
+                !TitleBar.IsPointInDraggableCaption(CloseCenterX, SpacerY) &&
+                !TitleBar.IsPointInDraggableCaption(SpacerX, TitleBar.ArrangedBounds.Bottom + 10.0f) &&
+                NonCaptionRects.Count == 5 &&
+                MinimizeFired && MaximizeFired && CloseFired && TitleBar.IsMaximized,
+                "MilestoneK: UiWindowTitleBarWidget draggable caption hit-test excludes menu bar, trailing slot, and Min/Max/Close controls while firing window events");
+
+            AssertCheck(
+                FileMenuRoot is not null && string.Equals(FileMenuRoot.SemanticId, "menu-root-file", StringComparison.Ordinal) &&
+                EditMenuRoot is not null && string.Equals(EditMenuRoot.SemanticId, "menu-root-edit", StringComparison.Ordinal),
+                "MilestoneK: UiMenuBarWidget registers menu-root-* semantic IDs for entries");
+
+            if (FileMenuRoot is not null && EditMenuRoot is not null)
+            {
+                bool Handled;
+                string Fragment;
+                var FileX = (int)(FileMenuRoot.ArrangedBounds.X + FileMenuRoot.ArrangedBounds.Width * 0.5f);
+                var FileY = (int)(FileMenuRoot.ArrangedBounds.Y + FileMenuRoot.ArrangedBounds.Height * 0.5f);
+                var EditX = (int)(EditMenuRoot.ArrangedBounds.X + EditMenuRoot.ArrangedBounds.Width * 0.5f);
+                var EditY = (int)(EditMenuRoot.ArrangedBounds.Y + EditMenuRoot.ArrangedBounds.Height * 0.5f);
+
+                // Click File -> opens popup
+                ShellHost.DispatchPointer(1, FileX, FileY, 1, 1, 0, 0.0f, 0.0f, string.Empty, out Handled, out Fragment);
+                ShellHost.DispatchPointer(2, FileX, FileY, 1, 0, 0, 0.0f, 0.0f, string.Empty, out Handled, out Fragment);
+                var FileOpened = MenuBar.IsMenuOpen && MenuBar.OpenMenuIndex == 0 &&
+                    ShellHost.ActivePopup is UiPopupMenuWidget &&
+                    string.Equals(LastActiveMenu, "file", StringComparison.Ordinal);
+
+                // Hover Edit while open -> switches to Edit
+                ShellHost.DispatchPointer(0, EditX, EditY, 0, 0, 0, 0.0f, 0.0f, string.Empty, out Handled, out Fragment);
+                var SwitchedToEdit = MenuBar.IsMenuOpen && MenuBar.OpenMenuIndex == 1 &&
+                    ShellHost.ActivePopup is UiPopupMenuWidget &&
+                    string.Equals(LastActiveMenu, "edit", StringComparison.Ordinal);
+
+                // Esc closes active menu
+                ShellHost.DispatchKey(0, 0x1B, 0, string.Empty, out Handled, out Fragment);
+                var ClosedOnEsc = !MenuBar.IsMenuOpen && MenuBar.OpenMenuIndex == -1 && ShellHost.ActivePopup is null;
+
+                // Re-open File and click Save Scene
+                ShellHost.DispatchPointer(1, FileX, FileY, 1, 1, 0, 0.0f, 0.0f, string.Empty, out Handled, out Fragment);
+                ShellHost.DispatchPointer(2, FileX, FileY, 1, 0, 0, 0.0f, 0.0f, string.Empty, out Handled, out Fragment);
+                ShellHost.Update(0.016f, 800.0f, 480.0f);
+                var FilePopup = ShellHost.ActivePopup as UiPopupMenuWidget;
+                if (FilePopup is not null)
+                {
+                    var ItemX = (int)(FilePopup.ArrangedBounds.X + 24.0f);
+                    var ItemY = (int)(FilePopup.ArrangedBounds.Y + 14.0f);
+                    ShellHost.DispatchPointer(1, ItemX, ItemY, 1, 1, 0, 0.0f, 0.0f, string.Empty, out Handled, out Fragment);
+                    ShellHost.DispatchPointer(2, ItemX, ItemY, 1, 0, 0, 0.0f, 0.0f, string.Empty, out Handled, out Fragment);
+                }
+
+                AssertCheck(
+                    FileOpened && SwitchedToEdit && ClosedOnEsc && MenuActionInvoked && !MenuBar.IsMenuOpen,
+                    "MilestoneK: UiMenuBarWidget opens dropdown on click, switches on hover, dismisses on Esc, and invokes menu item actions");
+            }
+
+            // 3. Upgraded UiPopupMenuWidget: section headers, checked items, nested submenus, left-flip & clamping
+            var SubItemInvoked = false;
+            var SubMenuItems = new[]
+            {
+                new UiPopupMenuItem("Sub Option", () => SubItemInvoked = true, Checked: true, Id: "sub-opt"),
+            };
+            var UpgradedPopup = new UiPopupMenuWidget(
+            [
+                new UiPopupMenuItem("VIEW OPTIONS", IsSectionHeader: true, Id: "hdr-view"),
+                new UiPopupMenuItem("Show Grid", null, Checked: true, Id: "item-grid"),
+                new UiPopupMenuItem("Create", Children: SubMenuItems, Id: "item-create"),
+            ]);
+            ShellHost.OpenPopup(UpgradedPopup, new UiRect(680.0f, 40.0f, 20.0f, 20.0f));
+            ShellHost.Update(0.016f, 800.0f, 480.0f);
+            UpgradedPopup.OpenSubmenuAt(2);
+            ShellHost.Update(0.016f, 800.0f, 480.0f);
+            var OpenedSub = UpgradedPopup.OpenSubmenu;
+            var ClampedRect = UiPopupMenuWidget.ClampPopupBounds(
+                new UiRect(750.0f, 460.0f, 200.0f, 120.0f),
+                new UiRect(0.0f, 0.0f, 800.0f, 480.0f),
+                4.0f);
+            var SubFlippedLeft = OpenedSub is not null &&
+                OpenedSub.ArrangedBounds.X < UpgradedPopup.ArrangedBounds.X &&
+                OpenedSub.ArrangedBounds.Right <= 800.5f &&
+                UpgradedPopup.ClipBounds.Contains(OpenedSub.ArrangedBounds.X + 8.0f, OpenedSub.ArrangedBounds.Y + 8.0f);
+
+            if (OpenedSub is not null)
+            {
+                bool Handled;
+                string Fragment;
+                var SubClickX = (int)(OpenedSub.ArrangedBounds.X + 24.0f);
+                var SubClickY = (int)(OpenedSub.ArrangedBounds.Y + 14.0f);
+                ShellHost.DispatchPointer(1, SubClickX, SubClickY, 1, 1, 0, 0.0f, 0.0f, string.Empty, out Handled, out Fragment);
+                ShellHost.DispatchPointer(2, SubClickX, SubClickY, 1, 0, 0, 0.0f, 0.0f, string.Empty, out Handled, out Fragment);
+            }
+            AssertCheck(
+                OpenedSub is not null &&
+                SubFlippedLeft &&
+                SubItemInvoked &&
+                ShellHost.ActivePopup is null &&
+                ClampedRect.Right <= 796.5f && ClampedRect.Bottom <= 476.5f,
+                "MilestoneK: UiPopupMenuWidget supports section headers, checked items, left-flipping nested submenus, ClipBounds union, and viewport clamping");
+
+            // 4. UiTooltipOverlayWidget: click-through, hover delay, auto-tracking, and edge clamping
+            var ClampedBottomRight = UiTooltipOverlayWidget.ComputeClampedBounds(
+                new UiRect(760.0f, 455.0f, 30.0f, 20.0f),
+                new UiSize(180.0f, 30.0f),
+                new UiRect(0.0f, 0.0f, 800.0f, 480.0f),
+                OffsetX: 0.0f,
+                OffsetY: 6.0f,
+                EdgeMargin: 6.0f);
+            var TooltipClickThrough = TooltipOverlay.HitTest(10.0f, 10.0f) is null;
+            TooltipOverlay.AutoTrackHostHover = false;
+            TooltipOverlay.TrackHover(TrailingBtn, "MCP Status", TrailingBtn.ArrangedBounds);
+            TooltipOverlay.Tick(0.10f);
+            var HiddenBeforeDelay = !TooltipOverlay.IsTooltipVisible;
+            TooltipOverlay.Tick(0.20f);
+            var VisibleAfterDelay = TooltipOverlay.IsTooltipVisible &&
+                string.Equals(TooltipOverlay.ActiveText, "MCP Status", StringComparison.Ordinal) &&
+                TooltipOverlay.TooltipBounds.Right <= 794.5f;
+            TooltipOverlay.Hide();
+            var HiddenAfterHide = !TooltipOverlay.IsTooltipVisible && string.IsNullOrEmpty(TooltipOverlay.ActiveText);
+            AssertCheck(
+                TooltipClickThrough &&
+                HiddenBeforeDelay &&
+                VisibleAfterDelay &&
+                HiddenAfterHide &&
+                ClampedBottomRight.Right <= 794.5f &&
+                ClampedBottomRight.Bottom <= 455.5f &&
+                ClampedBottomRight.X >= 5.5f &&
+                ClampedBottomRight.Y >= 5.5f,
+                "MilestoneK: UiTooltipOverlayWidget is click-through, honors hover delay, flips above bottom-edge anchors, and clamps inside viewport");
+            ShellHost.ClearNativeSubmission();
         }
 
         static void WriteProbeWavFile(string OutputPath)

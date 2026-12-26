@@ -110,7 +110,7 @@ var McpValidationPath = args.Contains("--mcp-only", StringComparer.Ordinal)
 // runs before the editor launch below.
 if (args.Contains("--game-ui-only", StringComparer.Ordinal))
 {
-    GameUiValidation.Run(root, configuration, Require, RenderBackend, DecodePng);
+    GameUiValidation.Run(root, configuration, Require, RenderBackend, RenderValidation, DecodePng);
     Console.WriteLine($"PASS: {assertions} Game UI runtime screen assertions");
     return;
 }

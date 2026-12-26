@@ -572,6 +572,19 @@ public sealed partial class EditorRuntime
     {
         UpdateSettingsWindows(DeltaSeconds);
         UpdateSourceWizardWindow(DeltaSeconds);
+        UpdateContentCreationWindow(DeltaSeconds);
+        UpdateMcpSettingsWindow(DeltaSeconds);
+        UpdatePluginsWindow(DeltaSeconds);
+    }
+
+    private bool HasUncommittedStandaloneTextEdit()
+    {
+        return (EngineSettingsWindowHost?.HasUncommittedTextEdit == true) ||
+            (ProjectSettingsWindowHost?.HasUncommittedTextEdit == true) ||
+            (SourceWizardWindow?.HasUncommittedTextEdit == true) ||
+            (ContentCreationWindow?.HasUncommittedTextEdit == true) ||
+            (McpSettingsWindow?.HasUncommittedTextEdit == true) ||
+            (ProjectPluginsWindow?.HasUncommittedTextEdit == true);
     }
 
     public void Initialize() { Initialize(null); }
@@ -1462,10 +1475,7 @@ public sealed partial class EditorRuntime
 
     public void Shutdown()
     {
-        if (PendingCreation is not null)
-        {
-            CloseContentCreation();
-        }
+        ShutdownContentCreation();
         PopupMenus.Clear();
         StopRuntimeInstance();
         ShutdownMcp();
@@ -1475,6 +1485,7 @@ public sealed partial class EditorRuntime
         PropertyInspector.Clear();
         ShutdownDevelopmentSettings();
         ShutdownSourceWizard();
+        ShutdownProjectPlugins();
         SubsystemLifetime.Dispose();
         AudioRuntimeService.Dispose();
         _contentManagers?.Dispose();

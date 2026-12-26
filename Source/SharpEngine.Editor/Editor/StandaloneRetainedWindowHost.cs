@@ -92,6 +92,19 @@ internal sealed class StandaloneRetainedWindowHost : IDisposable
         private set;
     }
 
+    public bool HasUncommittedTextEdit
+    {
+        get
+        {
+            if (!IsOpen)
+            {
+                return false;
+            }
+            var Input = Host.Focused as TextInputWidget;
+            return Input is not null && Input.HasUncommittedDraft;
+        }
+    }
+
     public bool Open(string Title)
     {
         if (Disposed)

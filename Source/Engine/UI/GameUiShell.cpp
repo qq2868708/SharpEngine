@@ -129,7 +129,7 @@ struct GameUiShell::Impl
 
     HWND Window = nullptr;
     std::filesystem::path Root;
-    Rml::RenderInterface* Renderer = nullptr;
+    INativeUiRenderer* Renderer = nullptr;
     uint32_t Width = 1280;
     uint32_t Height = 720;
     NativeUiCanvasSurface Canvas;
@@ -328,7 +328,7 @@ GameUiShell::~GameUiShell()
 bool GameUiShell::Initialize(
     HWND Window,
     const std::filesystem::path& Root,
-    Rml::RenderInterface* Renderer,
+    INativeUiRenderer* Renderer,
     uint32_t Width,
     uint32_t Height)
 {

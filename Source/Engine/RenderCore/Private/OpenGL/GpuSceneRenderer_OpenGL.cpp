@@ -1,6 +1,6 @@
 #include "GpuSceneRenderer_OpenGL.h"
+#include "SharpGl3.h"
 #include "../../../Logging/EngineLog.h"
-#include <RmlUi_Include_GL3.h>
 #include <SceneShaders.generated.h>
 #include <algorithm>
 #include <array>

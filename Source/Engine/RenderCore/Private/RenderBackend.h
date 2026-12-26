@@ -2,13 +2,16 @@
 #include <stdint.h>
 #include <memory>
 #include <vector>
+#include "NativeUiRenderer.h"
 #include "RenderBackend_Stats.h"
 #include "../Public/GpuScene.h"
 
+#ifndef SHARPENGINE_GAME
 namespace Rml
 {
     class RenderInterface;
 }
+#endif
 
 struct RenderInitDesc;
 struct RenderFrame;
@@ -32,9 +35,11 @@ public:
     virtual void Resize(uint32_t width, uint32_t height) = 0;
     virtual void RequestScreenshot(const wchar_t* path) = 0;
     virtual RenderBackendStats GetStats() const { return {}; }
-    // A window surface owns its GPU context and UI renderer. Hosts own the
-    // RmlUi contexts/documents and render them between BeginFrame/EndFrame.
+    virtual INativeUiRenderer* GetNativeUiRenderer() { return nullptr; }
+#ifndef SHARPENGINE_GAME
+    // Editor RmlUi shell compatibility adapter backed by GetNativeUiRenderer().
     virtual Rml::RenderInterface* GetUiRenderer() { return nullptr; }
+#endif
     virtual bool MakeCurrent() { return true; }
     virtual uint32_t GetUiDrawCalls() const { return 0; }
     virtual bool WasPresented() const { return true; }

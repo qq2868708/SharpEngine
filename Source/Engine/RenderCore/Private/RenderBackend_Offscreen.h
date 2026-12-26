@@ -3,6 +3,10 @@
 #include "RenderBackend.h"
 #include <vector>
 
+#ifndef SHARPENGINE_GAME
+class RmlUiRenderAdapter;
+#endif
+
 // A deterministic CPU framebuffer for RenderOffscreen validation. It consumes
 // the renderer-neutral scene vertices and does not create a window, GL context,
 // Vulkan instance, swapchain, or other native graphics resource.
@@ -21,7 +25,10 @@ public:
     void Resize(uint32_t width, uint32_t height) override;
     void RequestScreenshot(const wchar_t* path) override;
     RenderBackendStats GetStats() const override { return Stats; }
+    INativeUiRenderer* GetNativeUiRenderer() override;
+#ifndef SHARPENGINE_GAME
     Rml::RenderInterface* GetUiRenderer() override;
+#endif
     uint32_t GetUiDrawCalls() const override;
     bool ReadPixels(std::vector<unsigned char>& Pixels, uint32_t& Width, uint32_t& Height) override;
 
@@ -42,4 +49,7 @@ private:
     bool Initialized = false;
     class UiRenderer;
     std::unique_ptr<UiRenderer> Ui;
+#ifndef SHARPENGINE_GAME
+    std::unique_ptr<RmlUiRenderAdapter> RmlAdapter;
+#endif
 };

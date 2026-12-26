@@ -1,9 +1,7 @@
 #include "NativeUiCanvas.h"
-#include "RmlUiResourcePath.h"
+#include "EngineResourcePath.h"
 #include "UiFontAtlas.h"
 #include "../Logging/EngineLog.h"
-
-#include <RmlUi/Core/RenderInterface.h>
 
 #ifndef WIN32_LEAN_AND_MEAN
 #define WIN32_LEAN_AND_MEAN
@@ -219,9 +217,9 @@ int32_t NativeUiTextureRegistry::RegisterFromPathOrUri(
         }
     }
 
-    auto FilePath = RmlUiResourcePath::Resolve(
+    auto FilePath = EngineResourcePath::Resolve(
         EngineRoot,
-        ProjectRoot.empty() ? RmlUiResourcePath::ProjectRootFromEnvironment() : ProjectRoot,
+        ProjectRoot.empty() ? EngineResourcePath::ProjectRootFromEnvironment() : ProjectRoot,
         KeyOrPath);
     if (FilePath.empty())
     {
@@ -366,28 +364,28 @@ struct NativeUiCanvasSurface::Impl
     struct CompiledCommand
     {
         NativeUiDrawCommand Command{};
-        Rml::CompiledGeometryHandle Geometry = 0;
+        NativeUiGeometryHandle Geometry = 0;
     };
 
     struct SurfaceTexture
     {
-        Rml::TextureHandle Handle = 0;
+        NativeUiTextureHandle Handle = 0;
         uint64_t UploadedRevision = 0;
     };
 
-    std::vector<Rml::Vertex> Vertices;
-    std::vector<int> Indices;
+    std::vector<NativeUiVertex> Vertices;
+    std::vector<int32_t> Indices;
     std::vector<NativeUiDrawCommand> Commands;
     std::vector<CompiledCommand> Compiled;
     std::unordered_map<int32_t, SurfaceTexture> Textures;
-    Rml::TextureHandle FontAtlasTexture = 0;
+    NativeUiTextureHandle FontAtlasTexture = 0;
     uint64_t UploadedAtlasRevision = 0;
-    Rml::RenderInterface* BoundRenderer = nullptr;
+    INativeUiRenderer* BoundRenderer = nullptr;
     bool GeometryDirty = false;
     float Width = 0.0f;
     float Height = 0.0f;
 
-    void ReleaseCompiledGeometry(Rml::RenderInterface* Renderer)
+    void ReleaseCompiledGeometry(INativeUiRenderer* Renderer)
     {
         if (Renderer)
         {
@@ -403,7 +401,7 @@ struct NativeUiCanvasSurface::Impl
         Compiled.clear();
     }
 
-    void ReleaseAll(Rml::RenderInterface* Renderer)
+    void ReleaseAll(INativeUiRenderer* Renderer)
     {
         ReleaseCompiledGeometry(Renderer);
         if (Renderer)
@@ -426,7 +424,7 @@ struct NativeUiCanvasSurface::Impl
         BoundRenderer = nullptr;
     }
 
-    Rml::TextureHandle ResolveTexture(Rml::RenderInterface* Renderer, int32_t TextureId)
+    NativeUiTextureHandle ResolveTexture(INativeUiRenderer* Renderer, int32_t TextureId)
     {
         if (TextureId == 0)
         {
@@ -446,9 +444,10 @@ struct NativeUiCanvasSurface::Impl
                 const auto& Pixels = Atlas.Pixels();
                 if (!Pixels.empty())
                 {
-                    FontAtlasTexture = Renderer->GenerateTexture(
-                        Rml::Span<const Rml::byte>(Pixels.data(), Pixels.size()),
-                        Rml::Vector2i(Atlas.AtlasWidth(), Atlas.AtlasHeight()));
+                    FontAtlasTexture = Renderer->CreateTexture(
+                        Pixels.data(),
+                        Atlas.AtlasWidth(),
+                        Atlas.AtlasHeight());
                     UploadedAtlasRevision = Rev;
                 }
             }
@@ -468,15 +467,16 @@ struct NativeUiCanvasSurface::Impl
                 Renderer->ReleaseTexture(Entry.Handle);
                 Entry.Handle = 0;
             }
-            Entry.Handle = Renderer->GenerateTexture(
-                Rml::Span<const Rml::byte>(Record->PremultipliedRgba.data(), Record->PremultipliedRgba.size()),
-                Rml::Vector2i(Record->Width, Record->Height));
+            Entry.Handle = Renderer->CreateTexture(
+                Record->PremultipliedRgba.data(),
+                Record->Width,
+                Record->Height);
             Entry.UploadedRevision = Record->Revision;
         }
         return Entry.Handle;
     }
 
-    void RebuildGeometry(Rml::RenderInterface* Renderer)
+    void RebuildGeometry(INativeUiRenderer* Renderer)
     {
         ReleaseCompiledGeometry(Renderer);
         GeometryDirty = false;
@@ -485,11 +485,11 @@ struct NativeUiCanvasSurface::Impl
             return;
         }
 
-        std::vector<int> Remapped(Vertices.size(), -1);
+        std::vector<int32_t> Remapped(Vertices.size(), -1);
         std::vector<uint32_t> RemapStamp(Vertices.size(), 0);
         uint32_t CurrentStamp = 0;
-        std::vector<Rml::Vertex> SliceVertices;
-        std::vector<int> SliceIndices;
+        std::vector<NativeUiVertex> SliceVertices;
+        std::vector<int32_t> SliceIndices;
         Compiled.reserve(Commands.size());
 
         for (const auto& Cmd : Commands)
@@ -510,20 +510,20 @@ struct NativeUiCanvasSurface::Impl
                 const size_t End = static_cast<size_t>(Cmd.IndexOffset) + static_cast<size_t>(Cmd.IndexCount);
                 for (size_t Pos = static_cast<size_t>(Cmd.IndexOffset); Pos < End; ++Pos)
                 {
-                    const int SrcIndex = Indices[Pos];
+                    const int32_t SrcIndex = Indices[Pos];
                     if (SrcIndex < 0 || static_cast<size_t>(SrcIndex) >= Vertices.size())
                     {
                         continue;
                     }
                     const size_t SrcPos = static_cast<size_t>(SrcIndex);
-                    int Mapped = -1;
+                    int32_t Mapped = -1;
                     if (RemapStamp[SrcPos] == CurrentStamp)
                     {
                         Mapped = Remapped[SrcPos];
                     }
                     else
                     {
-                        Mapped = static_cast<int>(SliceVertices.size());
+                        Mapped = static_cast<int32_t>(SliceVertices.size());
                         RemapStamp[SrcPos] = CurrentStamp;
                         Remapped[SrcPos] = Mapped;
                         SliceVertices.push_back(Vertices[SrcPos]);
@@ -533,8 +533,10 @@ struct NativeUiCanvasSurface::Impl
                 if (!SliceVertices.empty() && SliceIndices.size() >= 3)
                 {
                     Entry.Geometry = Renderer->CompileGeometry(
-                        Rml::Span<const Rml::Vertex>(SliceVertices.data(), SliceVertices.size()),
-                        Rml::Span<const int>(SliceIndices.data(), SliceIndices.size()));
+                        SliceVertices.data(),
+                        static_cast<uint32_t>(SliceVertices.size()),
+                        SliceIndices.data(),
+                        static_cast<uint32_t>(SliceIndices.size()));
                 }
             }
             Compiled.push_back(Entry);
@@ -571,15 +573,7 @@ void NativeUiCanvasSurface::SetBatch(const NativeUiCanvasBatch* Batch)
     S.Height = Batch->Height;
     if (Batch->Vertices && Batch->VertexCount > 0)
     {
-        S.Vertices.resize(static_cast<size_t>(Batch->VertexCount));
-        for (int32_t Index = 0; Index < Batch->VertexCount; ++Index)
-        {
-            const auto& Src = Batch->Vertices[Index];
-            auto& Dst = S.Vertices[Index];
-            Dst.position = Rml::Vector2f(Src.X, Src.Y);
-            Dst.tex_coord = Rml::Vector2f(Src.U, Src.V);
-            Dst.colour = Rml::ColourbPremultiplied(Src.R, Src.G, Src.B, Src.A);
-        }
+        S.Vertices.assign(Batch->Vertices, Batch->Vertices + Batch->VertexCount);
     }
     if (Batch->Indices && Batch->IndexCount > 0)
     {
@@ -610,7 +604,7 @@ bool NativeUiCanvasSurface::HasBatch() const
     return State && !State->Commands.empty();
 }
 
-void NativeUiCanvasSurface::ReleaseResources(Rml::RenderInterface* Renderer)
+void NativeUiCanvasSurface::ReleaseResources(INativeUiRenderer* Renderer)
 {
     if (!State)
     {
@@ -620,7 +614,7 @@ void NativeUiCanvasSurface::ReleaseResources(Rml::RenderInterface* Renderer)
 }
 
 void NativeUiCanvasSurface::Render(
-    Rml::RenderInterface* Renderer,
+    INativeUiRenderer* Renderer,
     float OriginX,
     float OriginY,
     const ViewportCallback& OnViewportSlot,
@@ -650,17 +644,16 @@ void NativeUiCanvasSurface::Render(
     }
 
     Renderer->SetTransform(nullptr);
-    Renderer->EnableScissorRegion(false);
-    const int OriginXi = static_cast<int>(std::lround(OriginX));
-    const int OriginYi = static_cast<int>(std::lround(OriginY));
-    const Rml::Vector2f Translation(OriginX, OriginY);
+    Renderer->SetScissor(false, {});
+    const int32_t OriginXi = static_cast<int32_t>(std::lround(OriginX));
+    const int32_t OriginYi = static_cast<int32_t>(std::lround(OriginY));
 
     for (const auto& Entry : S.Compiled)
     {
         const auto& Cmd = Entry.Command;
         if (Cmd.ViewportSlotIndex >= 0)
         {
-            Renderer->EnableScissorRegion(false);
+            Renderer->SetScissor(false, {});
             if (OnViewportSlot)
             {
                 OnViewportSlot(Cmd.ViewportSlotIndex, OriginX, OriginY, Cmd);
@@ -674,10 +667,10 @@ void NativeUiCanvasSurface::Render(
         }
         if (Cmd.ScissorEnabled != 0 || ClipBounds != nullptr)
         {
-            int RawLeft = Cmd.ScissorEnabled != 0 ? (OriginXi + Cmd.ScissorX) : 0;
-            int RawTop = Cmd.ScissorEnabled != 0 ? (OriginYi + Cmd.ScissorY) : 0;
-            int RawRight = Cmd.ScissorEnabled != 0 ? (RawLeft + Cmd.ScissorWidth) : 1000000;
-            int RawBottom = Cmd.ScissorEnabled != 0 ? (RawTop + Cmd.ScissorHeight) : 1000000;
+            int32_t RawLeft = Cmd.ScissorEnabled != 0 ? (OriginXi + Cmd.ScissorX) : 0;
+            int32_t RawTop = Cmd.ScissorEnabled != 0 ? (OriginYi + Cmd.ScissorY) : 0;
+            int32_t RawRight = Cmd.ScissorEnabled != 0 ? (RawLeft + Cmd.ScissorWidth) : 1000000;
+            int32_t RawBottom = Cmd.ScissorEnabled != 0 ? (RawTop + Cmd.ScissorHeight) : 1000000;
             if (ClipBounds != nullptr)
             {
                 RawLeft = (std::max)(RawLeft, ClipBounds->X);
@@ -685,27 +678,31 @@ void NativeUiCanvasSurface::Render(
                 RawRight = (std::min)(RawRight, ClipBounds->X + ClipBounds->Width);
                 RawBottom = (std::min)(RawBottom, ClipBounds->Y + ClipBounds->Height);
             }
-            const int ClampedLeft = (std::max)(0, RawLeft);
-            const int ClampedTop = (std::max)(0, RawTop);
-            const int ScissorW = (std::max)(0, RawRight - ClampedLeft);
-            const int ScissorH = (std::max)(0, RawBottom - ClampedTop);
+            const int32_t ClampedLeft = (std::max)(0, RawLeft);
+            const int32_t ClampedTop = (std::max)(0, RawTop);
+            const int32_t ScissorW = (std::max)(0, RawRight - ClampedLeft);
+            const int32_t ScissorH = (std::max)(0, RawBottom - ClampedTop);
             if (ScissorW <= 0 || ScissorH <= 0)
             {
                 continue;
             }
-            Renderer->EnableScissorRegion(true);
-            Renderer->SetScissorRegion(Rml::Rectanglei::FromPositionSize(
-                Rml::Vector2i(ClampedLeft, ClampedTop),
-                Rml::Vector2i(ScissorW, ScissorH)));
+            const NativeUiScissorRect ScissorRect
+            {
+                ClampedLeft,
+                ClampedTop,
+                ScissorW,
+                ScissorH
+            };
+            Renderer->SetScissor(true, ScissorRect);
         }
         else
         {
-            Renderer->EnableScissorRegion(false);
+            Renderer->SetScissor(false, {});
         }
-        const Rml::TextureHandle Tex = S.ResolveTexture(Renderer, Cmd.TextureId);
-        Renderer->RenderGeometry(Entry.Geometry, Translation, Tex);
+        const NativeUiTextureHandle Tex = S.ResolveTexture(Renderer, Cmd.TextureId);
+        Renderer->DrawGeometry(Entry.Geometry, OriginX, OriginY, Tex);
     }
-    Renderer->EnableScissorRegion(false);
+    Renderer->SetScissor(false, {});
 }
 
 namespace

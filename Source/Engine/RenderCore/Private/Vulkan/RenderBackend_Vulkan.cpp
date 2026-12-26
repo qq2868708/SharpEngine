@@ -1,162 +1,142 @@
 #include "RenderBackend_Vulkan.h"
 #include "GpuSceneRenderer_Vulkan.h"
+#include "NativeVulkanSurface.h"
 #include "../../../Logging/EngineLog.h"
 #include "../RenderCapture.h"
-#include <RmlUi_Renderer_VK.h>
+#ifndef SHARPENGINE_GAME
+#include "../../../UI/RmlUiRenderAdapter.h"
+#endif
 #include <algorithm>
 #include <cmath>
-#include <filesystem>
-#include <fstream>
+#include <string>
+#include <vector>
 
 namespace
 {
-    // The renderer invokes this synchronously during surface initialization.
-    thread_local HWND GSurfaceWindow = nullptr;
-    bool CreateSurface(VkInstance instance, VkSurfaceKHR* surface)
+    unsigned char ToByte(float Value)
     {
-        VkWin32SurfaceCreateInfoKHR info{};
-        info.sType = VK_STRUCTURE_TYPE_WIN32_SURFACE_CREATE_INFO_KHR;
-        info.hinstance = GetModuleHandleW(nullptr);
-        info.hwnd = GSurfaceWindow;
-        return vkCreateWin32SurfaceKHR(instance, &info, nullptr, surface) == VK_SUCCESS;
-    }
-    static unsigned char ToByte(float value)
-    {
-        const float clamped = (std::max)(0.0f, (std::min)(1.0f, value));
-        return static_cast<unsigned char>(std::lround(clamped * 255.0f));
+        const float Clamped = (std::max)(0.0f, (std::min)(1.0f, Value));
+        return static_cast<unsigned char>(std::lround(Clamped * 255.0f));
     }
 
-    static Rml::Vertex MakeVertex(const RenderVertex& source, float x, float y)
+    NativeUiVertex MakeVertex(const RenderVertex& Source, float X, float Y)
     {
-        const unsigned char alpha = ToByte(source.A);
-        const float alphaScale = static_cast<float>(alpha) / 255.0f;
-        Rml::Vertex vertex{};
-        vertex.position = Rml::Vector2f(x, y);
-        vertex.colour =
-        {
-            static_cast<unsigned char>(std::lround(ToByte(source.R) * alphaScale)),
-            static_cast<unsigned char>(std::lround(ToByte(source.G) * alphaScale)),
-            static_cast<unsigned char>(std::lround(ToByte(source.B) * alphaScale)),
-            alpha
-        };
-        vertex.tex_coord = Rml::Vector2f(source.Z, 0.0f);
-        return vertex;
+        const unsigned char Alpha = ToByte(Source.A);
+        const float AlphaScale = static_cast<float>(Alpha) / 255.0f;
+        NativeUiVertex Vertex{};
+        Vertex.X = X;
+        Vertex.Y = Y;
+        Vertex.U = Source.Z;
+        Vertex.V = 0.0f;
+        Vertex.R = static_cast<uint8_t>(std::lround(ToByte(Source.R) * AlphaScale));
+        Vertex.G = static_cast<uint8_t>(std::lround(ToByte(Source.G) * AlphaScale));
+        Vertex.B = static_cast<uint8_t>(std::lround(ToByte(Source.B) * AlphaScale));
+        Vertex.A = Alpha;
+        return Vertex;
     }
 
-    static void AppendSceneGeometry(const RenderDrawList& list, std::vector<Rml::Vertex>& vertices, std::vector<int>& indices)
+    void AppendSceneGeometry(const RenderDrawList& List,
+        std::vector<NativeUiVertex>& Vertices, std::vector<int32_t>& Indices)
     {
-        if (!list.Vertices || list.VertexCount < 3)
+        if (!List.Vertices || List.VertexCount < 3)
         {
             return;
         }
-        const int base = static_cast<int>(vertices.size());
-        vertices.reserve(vertices.size() + list.VertexCount);
-        for (uint32_t i = 0; i < list.VertexCount; ++i)
+        const int32_t Base = static_cast<int32_t>(Vertices.size());
+        Vertices.reserve(Vertices.size() + List.VertexCount);
+        for (uint32_t Index = 0; Index < List.VertexCount; ++Index)
         {
-            const auto& source = list.Vertices[i];
-            vertices.push_back(MakeVertex(source, source.X, source.Y));
+            const auto& Source = List.Vertices[Index];
+            Vertices.push_back(MakeVertex(Source, Source.X, Source.Y));
         }
-        indices.reserve(indices.size() + (list.VertexCount / 3) * 3);
-        for (uint32_t i = 0; i + 2 < list.VertexCount; i += 3)
+        Indices.reserve(Indices.size() + (List.VertexCount / 3u) * 3u);
+        for (uint32_t Index = 0; Index + 2u < List.VertexCount; Index += 3u)
         {
-            indices.push_back(base + static_cast<int>(i));
-            indices.push_back(base + static_cast<int>(i + 1));
-            indices.push_back(base + static_cast<int>(i + 2));
+            Indices.push_back(Base + static_cast<int32_t>(Index));
+            Indices.push_back(Base + static_cast<int32_t>(Index + 1u));
+            Indices.push_back(Base + static_cast<int32_t>(Index + 2u));
         }
     }
 
-    static void AppendLineGeometry(const RenderDrawList& list, std::vector<Rml::Vertex>& vertices, std::vector<int>& indices)
+    void AppendLineGeometry(const RenderDrawList& List,
+        std::vector<NativeUiVertex>& Vertices, std::vector<int32_t>& Indices)
     {
-        if (!list.Vertices || list.VertexCount < 2)
+        if (!List.Vertices || List.VertexCount < 2)
         {
             return;
         }
-        constexpr float lineWidth = 1.5f;
-        for (uint32_t i = 0; i + 1 < list.VertexCount; i += 2)
+        constexpr float LineWidth = 1.5f;
+        for (uint32_t Index = 0; Index + 1u < List.VertexCount; Index += 2u)
         {
-            const auto& a = list.Vertices[i];
-            const auto& b = list.Vertices[i + 1];
-            const float dx = b.X - a.X;
-            const float dy = b.Y - a.Y;
-            const float length = std::sqrt(dx * dx + dy * dy);
-            if (length < 0.001f)
+            const auto& Start = List.Vertices[Index];
+            const auto& End = List.Vertices[Index + 1u];
+            const float Dx = End.X - Start.X;
+            const float Dy = End.Y - Start.Y;
+            const float Length = std::sqrt(Dx * Dx + Dy * Dy);
+            if (Length < 0.001f)
             {
                 continue;
             }
-            const float nx = -dy / length * lineWidth * 0.5f;
-            const float ny = dx / length * lineWidth * 0.5f;
-            const int base = static_cast<int>(vertices.size());
-            vertices.push_back(MakeVertex(a, a.X + nx, a.Y + ny));
-            vertices.push_back(MakeVertex(a, a.X - nx, a.Y - ny));
-            vertices.push_back(MakeVertex(b, b.X - nx, b.Y - ny));
-            vertices.push_back(MakeVertex(b, b.X + nx, b.Y + ny));
-            indices.insert(indices.end(),
+            const float Nx = -Dy / Length * LineWidth * 0.5f;
+            const float Ny = Dx / Length * LineWidth * 0.5f;
+            const int32_t Base = static_cast<int32_t>(Vertices.size());
+            Vertices.push_back(MakeVertex(Start, Start.X + Nx, Start.Y + Ny));
+            Vertices.push_back(MakeVertex(Start, Start.X - Nx, Start.Y - Ny));
+            Vertices.push_back(MakeVertex(End, End.X - Nx, End.Y - Ny));
+            Vertices.push_back(MakeVertex(End, End.X + Nx, End.Y + Ny));
+            Indices.insert(Indices.end(),
             {
-                base, base + 1, base + 2, base, base + 2, base + 3
+                Base, Base + 1, Base + 2, Base, Base + 2, Base + 3
             });
         }
     }
 
-} // namespace
+    VkRect2D ClampViewportScissor(const RenderFrame& Frame, VkExtent2D Extent)
+    {
+        const int32_t MaxW = static_cast<int32_t>(Extent.width);
+        const int32_t MaxH = static_cast<int32_t>(Extent.height);
+        const int32_t RawX = static_cast<int32_t>(Frame.ViewportX);
+        const int32_t RawY = static_cast<int32_t>(Frame.ViewportY);
+        const int32_t X0 = (std::clamp)(RawX, 0, MaxW);
+        const int32_t Y0 = (std::clamp)(RawY, 0, MaxH);
+        const int64_t RawX1 = static_cast<int64_t>(RawX) + static_cast<int64_t>(Frame.ViewportWidth);
+        const int64_t RawY1 = static_cast<int64_t>(RawY) + static_cast<int64_t>(Frame.ViewportHeight);
+        const int32_t X1 = static_cast<int32_t>(
+            (std::clamp)(RawX1, static_cast<int64_t>(X0), static_cast<int64_t>(MaxW)));
+        const int32_t Y1 = static_cast<int32_t>(
+            (std::clamp)(RawY1, static_cast<int64_t>(Y0), static_cast<int64_t>(MaxH)));
+        VkRect2D Scissor{};
+        Scissor.offset = { X0, Y0 };
+        Scissor.extent = { static_cast<uint32_t>(X1 - X0), static_cast<uint32_t>(Y1 - Y0) };
+        return Scissor;
+    }
+}
 
 struct RenderBackend_Vulkan::Surface
 {
-    struct UiRenderer : RenderInterface_VK
-    {
-        explicit UiRenderer(RmlUiVulkanDeviceContext& DeviceContext) :
-            RenderInterface_VK(DeviceContext)
-        {
-        }
-        uint32_t DrawCalls = 0;
-        Rml::Matrix4f TransformMatrix = Rml::Matrix4f::Identity();
-        bool HasTransform = false;
-
-        void SetTransform(const Rml::Matrix4f* Transform) override
-        {
-            HasTransform = Transform != nullptr;
-            if (HasTransform)
-            {
-                TransformMatrix = *Transform;
-            }
-            RenderInterface_VK::SetTransform(Transform);
-        }
-
-        void EnableScissorRegion(bool Enable) override
-        {
-            // The current RmlUi API supplies window coordinates. The legacy
-            // Vulkan backend otherwise applies the active element transform again.
-            RenderInterface_VK::SetTransform(nullptr);
-            RenderInterface_VK::EnableScissorRegion(Enable);
-            RenderInterface_VK::SetTransform(HasTransform ? &TransformMatrix : nullptr);
-        }
-
-        void SetScissorRegion(Rml::Rectanglei Region) override
-        {
-            RenderInterface_VK::SetTransform(nullptr);
-            RenderInterface_VK::SetScissorRegion(Region);
-            RenderInterface_VK::SetTransform(HasTransform ? &TransformMatrix : nullptr);
-        }
-
-        void RenderGeometry(Rml::CompiledGeometryHandle handle, Rml::Vector2f translation, Rml::TextureHandle texture) override
-        {
-            ++DrawCalls;
-            RenderInterface_VK::RenderGeometry(handle, translation, texture);
-        }
-    };
-    RmlUiVulkanDeviceContext DeviceContext;
-    UiRenderer Renderer;
+    NativeVulkanSurface VulkanSurface;
+#ifndef SHARPENGINE_GAME
+    RmlUiRenderAdapter UiAdapter;
+#endif
     GpuSceneRenderer_Vulkan SceneRenderer;
+    SharpVulkanDeviceContext DeviceContext{};
     bool Ready = false;
     bool Presented = false;
     bool GpuSceneRendered = false;
-    Surface() : Renderer(DeviceContext) {}
+
+    Surface()
+#ifndef SHARPENGINE_GAME
+        : UiAdapter(&VulkanSurface)
+#endif
+    {
+    }
+
     ~Surface()
     {
         if (Ready)
         {
-            Renderer.Activate();
             SceneRenderer.Shutdown();
-            Renderer.Shutdown();
+            VulkanSurface.Shutdown();
         }
     }
 };
@@ -164,14 +144,14 @@ struct RenderBackend_Vulkan::Surface
 RenderBackend_Vulkan::RenderBackend_Vulkan() = default;
 RenderBackend_Vulkan::~RenderBackend_Vulkan() { Shutdown(); }
 
-bool RenderBackend_Vulkan::Initialize(const RenderInitDesc* desc)
+bool RenderBackend_Vulkan::Initialize(const RenderInitDesc* Desc)
 {
-    if (!desc || !desc->WindowHandle || !desc->Width || !desc->Height)
+    if (!Desc || !Desc->WindowHandle || !Desc->Width || !Desc->Height)
     {
         return false;
     }
-#ifndef RMLUI_VK_DEBUG
-    if (desc->EnableValidation)
+#ifndef _DEBUG
+    if (Desc->EnableValidation)
     {
         EngineLog::Error("RenderCore",
             "Vulkan validation is only available in Debug builds");
@@ -179,58 +159,64 @@ bool RenderBackend_Vulkan::Initialize(const RenderInitDesc* desc)
     }
 #endif
     State = std::make_unique<Surface>();
-    GSurfaceWindow = static_cast<HWND>(desc->WindowHandle);
-    const Rml::Vector<const char*> extensions
+    const bool Ready = State->VulkanSurface.Initialize(
+        Desc->WindowHandle, Desc->Width, Desc->Height,
+        Desc->EnableVSync, Desc->EnableValidation);
+    if (!Ready)
     {
-        VK_KHR_SURFACE_EXTENSION_NAME, VK_KHR_WIN32_SURFACE_EXTENSION_NAME
-    };
-    const bool ready = State->Renderer.Initialize(extensions, CreateSurface,
-        desc->EnableVSync, desc->EnableValidation);
-    GSurfaceWindow = nullptr;
-    if (!ready)
-    {
+        State.reset();
         return false;
     }
-    State->SceneRenderer.SetDeviceContext(&State->DeviceContext);
-    State->Ready = true;
-    Resize(desc->Width, desc->Height);
-    Stats.HasFramebuffer = true;
-    Stats.VSyncEnabled = State->Renderer.IsVSyncEnabled();
-    Stats.ValidationEnabled = State->Renderer.IsValidationEnabled();
-    if (!desc->EnableVSync && Stats.VSyncEnabled)
+    if (State->VulkanSurface.GetDeviceContext(State->DeviceContext))
     {
-        if (desc->VSyncExplicit)
+        State->SceneRenderer.SetDeviceContext(&State->DeviceContext);
+    }
+    State->Ready = true;
+    Stats.Width = Desc->Width;
+    Stats.Height = Desc->Height;
+    Stats.HasFramebuffer = true;
+    Stats.VSyncEnabled = State->VulkanSurface.IsVSyncEnabled();
+    Stats.ValidationEnabled = State->VulkanSurface.IsValidationEnabled();
+    if (!Desc->EnableVSync && Stats.VSyncEnabled)
+    {
+        if (Desc->VSyncExplicit)
         {
             EngineLog::Error("RenderCore",
                 "Vulkan cannot disable VSync: immediate/mailbox present is unavailable");
+            State.reset();
             return false;
         }
         EngineLog::Warning("RenderCore",
             "Vulkan immediate/mailbox present is unavailable; continuing with FIFO VSync");
     }
-    if (desc->EnableValidation && !Stats.ValidationEnabled)
+    if (Desc->EnableValidation && !Stats.ValidationEnabled)
     {
         EngineLog::Error("RenderCore",
             "Vulkan validation layer is unavailable");
+        State.reset();
         return false;
     }
     EngineLog::Info("RenderCore", std::string(
         "Graphics backend initialized: vulkan; vsync=") +
         (Stats.VSyncEnabled ? "on" : "off") + "; validation=" +
         (Stats.ValidationEnabled ? "on" : "off"));
-    return State->Renderer.IsSwapchainValid();
+    return State->VulkanSurface.IsSwapchainValid();
 }
 
 void RenderBackend_Vulkan::Shutdown() { State.reset(); }
-bool RenderBackend_Vulkan::MakeCurrent() { return State && State->Ready && State->Renderer.Activate(); }
-Rml::RenderInterface* RenderBackend_Vulkan::GetUiRenderer() { return State ? &State->Renderer : nullptr; }
-uint32_t RenderBackend_Vulkan::GetUiDrawCalls() const { return State ? State->Renderer.DrawCalls : 0; }
+bool RenderBackend_Vulkan::MakeCurrent() { return State && State->Ready; }
+INativeUiRenderer* RenderBackend_Vulkan::GetNativeUiRenderer() { return State ? &State->VulkanSurface : nullptr; }
+#ifndef SHARPENGINE_GAME
+Rml::RenderInterface* RenderBackend_Vulkan::GetUiRenderer() { return State ? &State->UiAdapter : nullptr; }
+#endif
+uint32_t RenderBackend_Vulkan::GetUiDrawCalls() const { return State ? State->VulkanSurface.GetUiDrawCalls() : 0; }
 bool RenderBackend_Vulkan::WasPresented() const { return State && State->Presented; }
+
 void RenderBackend_Vulkan::RequestReadback()
 {
-    if (State && State->Ready && MakeCurrent())
+    if (State && State->Ready)
     {
-        State->Renderer.RequestReadback();
+        State->VulkanSurface.RequestReadback();
     }
 }
 
@@ -243,94 +229,72 @@ void RenderBackend_Vulkan::BeginFrame()
     ++Stats.FramesBegun;
     State->Presented = false;
     State->GpuSceneRendered = false;
-    State->Renderer.DrawCalls = 0;
-    State->Renderer.BeginFrame();
+#ifndef SHARPENGINE_GAME
+    State->UiAdapter.ResetState();
+#endif
+    State->VulkanSurface.BeginFrame();
     State->SceneRenderer.BeginFrame();
 }
 
-void RenderBackend_Vulkan::SubmitFrame(const RenderFrame* frame)
+void RenderBackend_Vulkan::SubmitFrame(const RenderFrame* Frame)
 {
-    if (!State || !State->Ready || !frame || frame->ViewportWidth <= 0 || frame->ViewportHeight <= 0)
+    if (!State || !State->Ready || !Frame || Frame->ViewportWidth <= 0 || Frame->ViewportHeight <= 0)
     {
         return;
     }
     ++Stats.FramesSubmitted;
-    Stats.TriangleVertices += frame->Triangles.VertexCount;
-    Stats.LineVertices += frame->Lines.VertexCount;
-    std::vector<Rml::Vertex> vertices;
-    std::vector<int> indices;
-    const RenderVertex background[] =
+    Stats.TriangleVertices += Frame->Triangles.VertexCount;
+    Stats.LineVertices += Frame->Lines.VertexCount;
+    std::vector<NativeUiVertex> Vertices;
+    std::vector<int32_t> Indices;
+    const RenderVertex Background[] =
     {
-        {
-            0, 0, 1, .055f, .065f, .08f, 1
-        },
-        {
-            frame->ViewportWidth, 0, 1, .055f, .065f, .08f, 1
-        },
-        {
-            frame->ViewportWidth, frame->ViewportHeight, 1, .055f, .065f, .08f, 1
-        },
-        {
-            0, 0, 1, .055f, .065f, .08f, 1
-        },
-        {
-            frame->ViewportWidth, frame->ViewportHeight, 1, .055f, .065f, .08f, 1
-        },
-        {
-            0, frame->ViewportHeight, 1, .055f, .065f, .08f, 1
-        },
+        { 0, 0, 1, 0.055f, 0.065f, 0.08f, 1 },
+        { Frame->ViewportWidth, 0, 1, 0.055f, 0.065f, 0.08f, 1 },
+        { Frame->ViewportWidth, Frame->ViewportHeight, 1, 0.055f, 0.065f, 0.08f, 1 },
+        { 0, 0, 1, 0.055f, 0.065f, 0.08f, 1 },
+        { Frame->ViewportWidth, Frame->ViewportHeight, 1, 0.055f, 0.065f, 0.08f, 1 },
+        { 0, Frame->ViewportHeight, 1, 0.055f, 0.065f, 0.08f, 1 }
     };
-    const RenderDrawList backgroundList
+    const RenderDrawList BackgroundList
     {
-        background, 6
+        Background, 6
     };
     const bool GpuSceneRendered = State->GpuSceneRendered;
     State->GpuSceneRendered = false;
-    if (!GpuSceneRendered || frame->Triangles.VertexCount > 0)
+    if (!GpuSceneRendered || Frame->Triangles.VertexCount > 0)
     {
-        AppendSceneGeometry(backgroundList, vertices, indices);
+        AppendSceneGeometry(BackgroundList, Vertices, Indices);
     }
-    // The preview vertices are local to the scene viewport. UI and viewport
-    // share this surface without owning each other's frame boundaries.
-    AppendSceneGeometry(frame->Triangles, vertices, indices);
-    AppendLineGeometry(frame->Lines, vertices, indices);
-    if (vertices.empty() || indices.empty())
+    AppendSceneGeometry(Frame->Triangles, Vertices, Indices);
+    AppendLineGeometry(Frame->Lines, Vertices, Indices);
+    if (Vertices.empty() || Indices.empty())
     {
         return;
     }
-    auto& renderer = State->Renderer;
-    const auto geometry = renderer.CompileGeometry(Rml::Span<const Rml::Vertex>(vertices.data(), vertices.size()),
-        Rml::Span<const int>(indices.data(), indices.size()));
-    if (!geometry)
+    auto& Surface = State->VulkanSurface;
+    const NativeUiGeometryHandle Geometry = Surface.CompileGeometry(
+        Vertices.data(), static_cast<uint32_t>(Vertices.size()),
+        Indices.data(), static_cast<uint32_t>(Indices.size()));
+    if (!Geometry)
     {
         return;
     }
-    RmlUiVulkanFrameContext context{};
-    const bool hasContext = renderer.GetFrameContext(context) &&
-        context.command_buffer;
-    if (hasContext)
+    SharpVulkanFrameContext Context{};
+    const bool HasContext = Surface.GetFrameContext(Context) && Context.CommandBuffer != VK_NULL_HANDLE;
+    if (HasContext)
     {
-        const VkRect2D sceneScissor
-        {
-            {
-                static_cast<int32_t>(frame->ViewportX),
-                static_cast<int32_t>(frame->ViewportY)
-            },
-            {
-                static_cast<uint32_t>(frame->ViewportWidth),
-                static_cast<uint32_t>(frame->ViewportHeight)
-            }
-        };
-        vkCmdSetViewport(context.command_buffer, 0, 1, &context.viewport);
-        vkCmdSetScissor(context.command_buffer, 0, 1, &sceneScissor);
+        const VkRect2D SceneScissor = ClampViewportScissor(*Frame, Context.Extent);
+        vkCmdSetViewport(Context.CommandBuffer, 0, 1, &Context.Viewport);
+        vkCmdSetScissor(Context.CommandBuffer, 0, 1, &SceneScissor);
     }
-    renderer.RenderGeometryWithDepth(geometry, Rml::Vector2f(frame->ViewportX, frame->ViewportY));
-    if (hasContext)
+    Surface.RenderGeometryWithDepth(Geometry, Frame->ViewportX, Frame->ViewportY);
+    if (HasContext)
     {
-        vkCmdSetViewport(context.command_buffer, 0, 1, &context.viewport);
-        vkCmdSetScissor(context.command_buffer, 0, 1, &context.scissor);
+        vkCmdSetViewport(Context.CommandBuffer, 0, 1, &Context.Viewport);
+        vkCmdSetScissor(Context.CommandBuffer, 0, 1, &Context.Scissor);
     }
-    renderer.ReleaseGeometry(geometry);
+    Surface.ReleaseGeometry(Geometry);
 }
 
 bool RenderBackend_Vulkan::EnsureGpuMesh(const GpuMeshUpload* Upload)
@@ -339,8 +303,8 @@ bool RenderBackend_Vulkan::EnsureGpuMesh(const GpuMeshUpload* Upload)
     {
         return false;
     }
-    RmlUiVulkanFrameContext Context{};
-    return State->Renderer.GetFrameContext(Context) &&
+    SharpVulkanFrameContext Context{};
+    return State->VulkanSurface.GetFrameContext(Context) &&
         State->SceneRenderer.EnsureMesh(Context, Upload);
 }
 
@@ -350,8 +314,8 @@ bool RenderBackend_Vulkan::EnsureGpuTexture(const GpuTextureUpload* Upload)
     {
         return false;
     }
-    RmlUiVulkanFrameContext Context{};
-    return State->Renderer.GetFrameContext(Context) &&
+    SharpVulkanFrameContext Context{};
+    return State->VulkanSurface.GetFrameContext(Context) &&
         State->SceneRenderer.EnsureTexture(Context, Upload);
 }
 
@@ -361,8 +325,8 @@ bool RenderBackend_Vulkan::SubmitGpuScene(const GpuSceneFrame* Frame)
     {
         return false;
     }
-    RmlUiVulkanFrameContext Context{};
-    State->GpuSceneRendered = State->Renderer.GetFrameContext(Context) &&
+    SharpVulkanFrameContext Context{};
+    State->GpuSceneRendered = State->VulkanSurface.GetFrameContext(Context) &&
         State->SceneRenderer.Render(Context, Frame);
     return State->GpuSceneRendered;
 }
@@ -378,50 +342,41 @@ void RenderBackend_Vulkan::EndFrame()
     {
         return;
     }
-    State->Renderer.EndFrame();
-    State->Presented = State->Renderer.IsSwapchainValid();
+    State->VulkanSurface.EndFrame();
+    State->Presented = State->VulkanSurface.WasPresented();
 }
 
-void RenderBackend_Vulkan::Resize(uint32_t width, uint32_t height)
+void RenderBackend_Vulkan::Resize(uint32_t Width, uint32_t Height)
 {
-    if (!width || !height || !MakeCurrent())
+    if (!Width || !Height || !MakeCurrent())
     {
         return;
     }
-    if (Stats.Width == width && Stats.Height == height)
+    if (Stats.Width == Width && Stats.Height == Height)
     {
         return;
     }
-    State->Renderer.SetViewport(static_cast<int>(width), static_cast<int>(height));
-    Stats.Width = width;
-    Stats.Height = height;
+    State->VulkanSurface.Resize(Width, Height);
+    Stats.Width = Width;
+    Stats.Height = Height;
 }
 
-bool RenderBackend_Vulkan::ReadPixels(std::vector<unsigned char>& pixels, uint32_t& width, uint32_t& height)
+bool RenderBackend_Vulkan::ReadPixels(std::vector<unsigned char>& Pixels,
+    uint32_t& Width, uint32_t& Height)
 {
     if (!MakeCurrent() || !State->Presented)
     {
         return false;
     }
-    int w{}, h{};
-    if (!State->Renderer.ReadPixels(pixels, w, h))
-    {
-        return false;
-    }
-    for (size_t Offset = 3; Offset < pixels.size(); Offset += 4)
-    {
-        pixels[Offset] = 0xFF;
-    }
-    width = static_cast<uint32_t>(w);
-    height = static_cast<uint32_t>(h);
-    return true;
+    return State->VulkanSurface.ReadPixels(Pixels, Width, Height);
 }
 
-void RenderBackend_Vulkan::RequestScreenshot(const wchar_t* path)
+void RenderBackend_Vulkan::RequestScreenshot(const wchar_t* Path)
 {
-    std::vector<unsigned char> pixels;
-    uint32_t width{}, height{};
-    if (path && ReadPixels(pixels, width, height) && WriteRenderCapture(path, pixels, width, height))
+    std::vector<unsigned char> Pixels;
+    uint32_t Width = 0;
+    uint32_t Height = 0;
+    if (Path && ReadPixels(Pixels, Width, Height) && WriteRenderCapture(Path, Pixels, Width, Height))
     {
         return;
     }

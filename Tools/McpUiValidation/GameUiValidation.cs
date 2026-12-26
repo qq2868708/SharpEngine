@@ -827,6 +827,7 @@ internal static class GameUiValidation
         string Configuration,
         Action<bool, string> Check,
         string? RenderBackend,
+        string? RenderValidation,
         Func<byte[], DecodedPng> DecodeFrame)
     {
         var Manifest = Environment.GetEnvironmentVariable("SHARPENGINE_VALIDATION_PROJECT");
@@ -862,6 +863,10 @@ internal static class GameUiValidation
                 Start.ArgumentList.Add("--frames");
                 Start.ArgumentList.Add("1000000");
             }
+        }
+        if (RenderValidation is not null)
+        {
+            Start.ArgumentList.Add(RenderValidation);
         }
         Start.ArgumentList.Add("--hidden");
         using var Game = Process.Start(Start) ?? throw new IOException("Could not start the Game executable");

@@ -478,7 +478,7 @@ struct RmlUiShell::Impl
 
         void ReleaseNativeCanvases()
         {
-            Rml::RenderInterface* Renderer = Surface ? Surface->GetUiRenderer() : nullptr;
+            INativeUiRenderer* Renderer = Surface ? Surface->GetNativeUiRenderer() : nullptr;
             for (auto& Pair : NativeCanvases)
             {
                 Pair.second.Surface.ReleaseResources(Renderer);
@@ -1369,11 +1369,12 @@ struct RmlUiShell::Impl
         {
             return;
         }
+        const std::string TargetHostId = TargetHost.Id;
         uint8_t Accepted = 0;
         uint8_t Handled = 0;
         std::string Unused;
         CallCanvasPointer(
-            TargetHost.Id,
+            TargetHostId,
             PreviousSlot,
             5u,
             0,
@@ -4007,12 +4008,13 @@ LRESULT CALLBACK RmlUiShell::WindowProcedure(HWND window, UINT message,
             }
             if (!Wide.empty())
             {
+                const std::string TargetHostId = host->Id;
                 const auto Utf8 = WideToUtf8(Wide);
                 uint8_t Accepted = 0;
                 uint8_t Handled = 0;
                 std::string Unused;
                 state.CallCanvasKey(
-                    host->Id,
+                    TargetHostId,
                     focusedCanvasSlot,
                     2,
                     0,
@@ -4021,7 +4023,8 @@ LRESULT CALLBACK RmlUiShell::WindowProcedure(HWND window, UINT message,
                     Accepted,
                     Handled,
                     Unused);
-                if (Handled != 0)
+                host = state.FindHost(TargetHostId);
+                if (!host || Handled != 0)
                 {
                     return 0;
                 }
@@ -4032,6 +4035,7 @@ LRESULT CALLBACK RmlUiShell::WindowProcedure(HWND window, UINT message,
             const HIMC Imc = ImmGetContext(window);
             if (Imc)
             {
+                const std::string TargetHostId = host->Id;
                 const LONG ByteLen = ImmGetCompositionStringW(Imc, GCS_RESULTSTR, nullptr, 0);
                 if (ByteLen > 0)
                 {
@@ -4044,7 +4048,7 @@ LRESULT CALLBACK RmlUiShell::WindowProcedure(HWND window, UINT message,
                         uint8_t Handled = 0;
                         std::string Unused;
                         state.CallCanvasKey(
-                            host->Id,
+                            TargetHostId,
                             focusedCanvasSlot,
                             2,
                             0,
@@ -4053,9 +4057,13 @@ LRESULT CALLBACK RmlUiShell::WindowProcedure(HWND window, UINT message,
                             Accepted,
                             Handled,
                             Unused);
+                        host = state.FindHost(TargetHostId);
                     }
                 }
-                ImmReleaseContext(window, Imc);
+                if (IsWindow(window))
+                {
+                    ImmReleaseContext(window, Imc);
+                }
                 return 0;
             }
         }
@@ -4133,8 +4141,14 @@ LRESULT CALLBACK RmlUiShell::WindowProcedure(HWND window, UINT message,
             !host->ActiveCanvasFocusSlot.empty() &&
             (ActiveCanvasSlot.empty() || host->ActiveCanvasFocusSlot != ActiveCanvasSlot))
         {
+            const std::string TargetHostId = host->Id;
             state.NotifyCanvasFocusLost(*host);
             focusedCanvasSlot.clear();
+            host = state.FindHost(TargetHostId);
+            if (!host)
+            {
+                return 0;
+            }
         }
 
         if (!ActiveCanvasSlot.empty())
@@ -4175,6 +4189,7 @@ LRESULT CALLBACK RmlUiShell::WindowProcedure(HWND window, UINT message,
                     CanvasWheelX = message == WM_MOUSEHWHEEL ? Delta : 0.0f;
                     CanvasWheelY = message == WM_MOUSEWHEEL ? -Delta : 0.0f;
                 }
+                const std::string TargetHostId = host->Id;
                 const int32_t LocalX = x - static_cast<int32_t>(std::lround(SlotIt->second.Bounds.X));
                 const int32_t LocalY = y - static_cast<int32_t>(std::lround(SlotIt->second.Bounds.Y));
                 const uint32_t Mask = static_cast<uint32_t>(LOWORD(wParam)) & (MK_LBUTTON | MK_RBUTTON | MK_MBUTTON);
@@ -4182,7 +4197,7 @@ LRESULT CALLBACK RmlUiShell::WindowProcedure(HWND window, UINT message,
                 uint8_t Handled = 0;
                 std::string Unused;
                 state.CallCanvasPointer(
-                    host->Id,
+                    TargetHostId,
                     ActiveCanvasSlot,
                     CanvasEventKind,
                     LocalX,
@@ -4196,6 +4211,11 @@ LRESULT CALLBACK RmlUiShell::WindowProcedure(HWND window, UINT message,
                     Accepted,
                     Handled,
                     Unused);
+                host = state.FindHost(TargetHostId);
+                if (!host)
+                {
+                    return 0;
+                }
                 if (CanvasBtnUp && (Mask & (MK_LBUTTON | MK_RBUTTON | MK_MBUTTON)) == 0)
                 {
                     host->Win32CanvasCaptureSlot.clear();
@@ -4315,12 +4335,14 @@ LRESULT CALLBACK RmlUiShell::WindowProcedure(HWND window, UINT message,
     {
         if (!host->Win32CanvasCaptureSlot.empty() && state.CanvasPointer)
         {
+            const std::string TargetHostId = host->Id;
+            const std::string CaptureSlot = host->Win32CanvasCaptureSlot;
             uint8_t Accepted = 0;
             uint8_t Handled = 0;
             std::string Unused;
             state.CallCanvasPointer(
-                host->Id,
-                host->Win32CanvasCaptureSlot,
+                TargetHostId,
+                CaptureSlot,
                 3,
                 0,
                 0,
@@ -4333,6 +4355,11 @@ LRESULT CALLBACK RmlUiShell::WindowProcedure(HWND window, UINT message,
                 Accepted,
                 Handled,
                 Unused);
+            host = state.FindHost(TargetHostId);
+            if (!host)
+            {
+                return 0;
+            }
         }
         host->Win32CanvasCaptureSlot.clear();
         host->TimelineScrubbing = false;
@@ -4362,12 +4389,13 @@ LRESULT CALLBACK RmlUiShell::WindowProcedure(HWND window, UINT message,
         (message == WM_KEYDOWN || message == WM_SYSKEYDOWN ||
          message == WM_KEYUP || message == WM_SYSKEYUP))
     {
+        const std::string TargetHostId = host->Id;
         const uint32_t KeyEventKind = (message == WM_KEYDOWN || message == WM_SYSKEYDOWN) ? 0u : 1u;
         uint8_t Accepted = 0;
         uint8_t Handled = 0;
         std::string Unused;
         state.CallCanvasKey(
-            host->Id,
+            TargetHostId,
             focusedCanvasSlot,
             KeyEventKind,
             static_cast<uint32_t>(wParam),
@@ -4376,6 +4404,11 @@ LRESULT CALLBACK RmlUiShell::WindowProcedure(HWND window, UINT message,
             Accepted,
             Handled,
             Unused);
+        host = state.FindHost(TargetHostId);
+        if (!host)
+        {
+            return 0;
+        }
         if (Handled != 0)
         {
             canvasKeyHandled = true;
@@ -5230,7 +5263,7 @@ void RmlUiShell::RenderNativeCanvas(std::string_view slotId, const UiViewportRec
         static_cast<int32_t>(std::ceil(viewport.Width)),
         static_cast<int32_t>(std::ceil(viewport.Height))
     };
-    Slot.Surface.Render(host->Surface->GetUiRenderer(), viewport.X, viewport.Y, {}, &Clip);
+    Slot.Surface.Render(host->Surface->GetNativeUiRenderer(), viewport.X, viewport.Y, {}, &Clip);
 }
 
 bool RmlUiShell::SetHostUiCanvas(std::string_view hostId, std::string_view slotId, const NativeUiCanvasBatch* batch)
@@ -5247,7 +5280,7 @@ bool RmlUiShell::SetHostUiCanvas(std::string_view hostId, std::string_view slotI
         const auto Found = host->NativeCanvases.find(SlotKey);
         if (Found != host->NativeCanvases.end())
         {
-            Found->second.Surface.ReleaseResources(host->Surface ? host->Surface->GetUiRenderer() : nullptr);
+            Found->second.Surface.ReleaseResources(host->Surface ? host->Surface->GetNativeUiRenderer() : nullptr);
             Found->second.Surface.Clear();
             Found->second.SnapshotJson.clear();
             host->NativeCanvases.erase(Found);
@@ -5464,6 +5497,7 @@ std::string RmlUiShell::PointerInput(std::string_view hostId, uint32_t event,
             {
                 NextButtons = 0;
             }
+            const std::string TargetHostId = host->Id;
             const int32_t LocalX = x - static_cast<int32_t>(std::lround(CanvasIt->second.Bounds.X));
             const int32_t LocalY = y - static_cast<int32_t>(std::lround(CanvasIt->second.Bounds.Y));
             const auto BeforeRevision = state.StateRevision;
@@ -5475,7 +5509,7 @@ std::string RmlUiShell::PointerInput(std::string_view hostId, uint32_t event,
             uint8_t Handled = 0;
             std::string Fragment;
             state.CallCanvasPointer(
-                host->Id,
+                TargetHostId,
                 NativeCanvasSlot,
                 event,
                 LocalX,
@@ -5489,6 +5523,7 @@ std::string RmlUiShell::PointerInput(std::string_view hostId, uint32_t event,
                 Accepted,
                 Handled,
                 Fragment);
+            host = state.FindHost(TargetHostId);
             state.InjectedModifiers = -1;
             state.InjectedWheelX = 0;
             state.InjectedWheelY = 0;
@@ -5510,17 +5545,21 @@ std::string RmlUiShell::PointerInput(std::string_view hostId, uint32_t event,
             if (event == 1)
             {
                 state.McpButtons |= ButtonBit;
-                host->McpCanvasCaptureSlot = NativeCanvasSlot;
-                if (NativeCanvasViewport != nullptr)
+                if (host != nullptr)
                 {
-                    NativeCanvasViewport->Focus();
-                    host->ActiveCanvasFocusSlot = NativeCanvasSlot;
+                    host->McpCanvasCaptureSlot = NativeCanvasSlot;
+                    Rml::Element* FocusViewport = Impl::FindNativeCanvasElementBySlot(host->Document, NativeCanvasSlot);
+                    if (FocusViewport != nullptr)
+                    {
+                        FocusViewport->Focus();
+                        host->ActiveCanvasFocusSlot = NativeCanvasSlot;
+                    }
                 }
             }
             else if (event == 2)
             {
                 state.McpButtons &= ~ButtonBit;
-                if (state.McpButtons == 0)
+                if (state.McpButtons == 0 && host != nullptr)
                 {
                     host->McpCanvasCaptureSlot.clear();
                 }
@@ -5528,10 +5567,13 @@ std::string RmlUiShell::PointerInput(std::string_view hostId, uint32_t event,
             else if (event == 3)
             {
                 state.McpButtons = 0;
-                host->McpCanvasCaptureSlot.clear();
-                if (GetCapture() == host->Window && !state.GameplayCapture.IsActive())
+                if (host != nullptr)
                 {
-                    ReleaseCapture();
+                    host->McpCanvasCaptureSlot.clear();
+                    if (GetCapture() == host->Window && !state.GameplayCapture.IsActive())
+                    {
+                        ReleaseCapture();
+                    }
                 }
             }
             if (!Render(true))
@@ -5745,6 +5787,7 @@ std::string RmlUiShell::KeyInput(std::string_view hostId, uint32_t event,
     const auto focusBefore = Impl::StableAncestorId(*host, focusBeforeElement);
     if (!focusBeforeElement)
         return failure("UI_TARGET_NOT_INTERACTIVE", "The host has no focused element", false);
+    const std::string TargetHostId = host->Id;
     std::string FocusedCanvasSlot;
     const bool EscapeForOpenPopup = event <= 1 && key == VK_ESCAPE && state.HasOpenPopup(*host);
     if (state.CanvasKey && !EscapeForOpenPopup)
@@ -5758,7 +5801,7 @@ std::string RmlUiShell::KeyInput(std::string_view hostId, uint32_t event,
             uint8_t Handled = 0;
             std::string Fragment;
             state.CallCanvasKey(
-                host->Id,
+                TargetHostId,
                 FocusedCanvasSlot,
                 event,
                 key,
@@ -5767,10 +5810,11 @@ std::string RmlUiShell::KeyInput(std::string_view hostId, uint32_t event,
                 Accepted,
                 Handled,
                 Fragment);
+            host = state.FindHost(TargetHostId);
             const bool FallThroughEscape = event <= 1 && key == VK_ESCAPE && (Accepted == 0 || Handled == 0);
-            if (!FallThroughEscape)
+            if (!FallThroughEscape || !host)
             {
-                if (!Accepted)
+                if (!Accepted && host != nullptr)
                 {
                     NativeUiRejection Rejection;
                     if (TryParseNativeUiRejection(Fragment, Rejection))
@@ -5803,12 +5847,13 @@ std::string RmlUiShell::KeyInput(std::string_view hostId, uint32_t event,
         state.InjectedModifiers = -1;
     }
     else host->Context->ProcessTextInput(Rml::String(text));
+    host = state.FindHost(TargetHostId);
     if (!Render(true))
         return failure("UI_RENDER_UNAVAILABLE", "The input was accepted but no frame was presented", true);
     state.PinCurrentFrame();
-    auto* focusAfterElement = host->Context->GetFocusElement();
-    const auto focusAfter = Impl::StableAncestorId(*host, focusAfterElement);
-    const auto path = state.EventPath(*host, focusAfterElement);
+    auto* focusAfterElement = (host && host->Context) ? host->Context->GetFocusElement() : nullptr;
+    const auto focusAfter = host ? Impl::StableAncestorId(*host, focusAfterElement) : std::string{};
+    const auto path = host ? state.EventPath(*host, focusAfterElement) : std::vector<std::string>{};
     std::ostringstream result;
     result << "{\"accepted\":true,\"beforeStateRevision\":" << beforeRevision
            << ",\"afterStateRevision\":" << state.StateRevision

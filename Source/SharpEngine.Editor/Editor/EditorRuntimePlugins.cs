@@ -1,24 +1,29 @@
 using System.Diagnostics;
-using System.Net;
+using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json.Nodes;
-using System.Security.Cryptography;
+using SharpEngine.UI;
 
 namespace SharpEngine.Editor;
 
 public sealed partial class EditorRuntime
 {
     private const string ProjectPluginsHost = "settings.plugins";
+    private const string ProjectPluginsSlotId = "standalone.settings.plugins";
+    private const string ProjectPluginsElementId = "standaloneCanvas-settings-plugins";
+
     private Task<JsonObject>? ProjectPluginsWork;
     private string ProjectPluginsOperation = "";
     private JsonArray ProjectPluginsList = new();
     private JsonObject? ProjectPluginsPlan;
     private string? ProjectPluginsDiagnostic;
     private ulong ProjectPluginsRevision;
+    private int ProjectPluginsViewVersion = 1;
     private bool ProjectPluginsOpen;
     private bool ProjectPluginsRestartRequired;
     private bool ProjectPluginsPreviousRestart;
     private string? ProjectPluginsManifestBeforeApply;
+    private StandaloneRetainedWindowHost? ProjectPluginsWindow;
 
     public string DescribeProjectPluginsJson()
     {
@@ -211,22 +216,68 @@ public sealed partial class EditorRuntime
         RefreshProjectPlugins();
     }
 
+    internal UiHost GetPluginsUiHost()
+    {
+        var Window = EnsureProjectPluginsWindow();
+        Window.EnsureHeadlessLayout();
+        return Window.Host;
+    }
+
+    private void UpdatePluginsWindow(float DeltaSeconds)
+    {
+        ProjectPluginsWindow?.Update(DeltaSeconds);
+    }
+
+    private void ShutdownProjectPlugins()
+    {
+        ProjectPluginsOpen = false;
+        ProjectPluginsWindow?.Dispose();
+        ProjectPluginsWindow = null;
+    }
+
+    private StandaloneRetainedWindowHost EnsureProjectPluginsWindow()
+    {
+        if (ProjectPluginsWindow is null)
+        {
+            ProjectPluginsWindow = new StandaloneRetainedWindowHost(
+                this,
+                ProjectPluginsHost,
+                ProjectPluginsSlotId,
+                ProjectPluginsElementId,
+                BuildProjectPluginsSignature,
+                RebuildProjectPluginsRoot,
+                OnAfterInput: null,
+                FallbackWidth: 680.0f,
+                FallbackHeight: 500.0f);
+        }
+        return ProjectPluginsWindow;
+    }
+
+    private void CloseProjectPlugins()
+    {
+        ProjectPluginsOpen = false;
+        ProjectPluginsWindow?.Close(DestroyNativeWindow: true);
+    }
+
     private bool HandleProjectPluginsAction(string HostId, string Action)
     {
         if (HostId == ProjectPluginsHost && Action is "window.closed" or "window.close-requested")
         {
-            ProjectPluginsOpen = false;
-            _nativeApi.DestroyDockWindow(ProjectPluginsHost);
+            CloseProjectPlugins();
             return true;
         }
         if (Action == "editor.project-plugins")
         {
-            if (_projectManifest is null || _nativeApi.CreateDockWindow(ProjectPluginsHost, "Project Plugins") == 0)
+            if (_projectManifest is null)
+            {
+                return true;
+            }
+            var Window = EnsureProjectPluginsWindow();
+            if (!Window.Open("Project Plugins"))
             {
                 return true;
             }
             ProjectPluginsOpen = true;
-            _nativeApi.SetHostMarkup(ProjectPluginsHost, "dockWindowTitle", "Project Plugins");
             RefreshProjectPlugins();
             return true;
         }
@@ -235,79 +286,489 @@ public sealed partial class EditorRuntime
         {
             return false;
         }
-        var Parts = Action[Prefix.Length..].Split(':', 2);
+        InvokeProjectPluginsAction(Action[Prefix.Length..]);
+        return true;
+    }
+
+    private void InvokeProjectPluginsAction(string CommandPayload)
+    {
+        var Parts = CommandPayload.Split(':', 2);
         try
         {
-            RequestProjectPlugins(Parts[0], ProjectPluginsRevision,
-                Parts.Length > 1 ? Parts[1] : null, ProjectPluginsPlan?["planId"]?.GetValue<string>());
+            RequestProjectPlugins(
+                Parts[0],
+                ProjectPluginsRevision,
+                Parts.Length > 1 ? Parts[1] : null,
+                ProjectPluginsPlan?["planId"]?.GetValue<string>());
         }
         catch (Exception Error)
         {
             ProjectPluginsDiagnostic = Error.Message;
             RefreshProjectPlugins();
         }
-        return true;
     }
 
     private void RefreshProjectPlugins()
     {
-        if (!ProjectPluginsOpen)
+        ProjectPluginsViewVersion++;
+        if (!ProjectPluginsOpen || ProjectPluginsWindow is null)
         {
             return;
         }
-        static string Text(string Value) { return WebUtility.HtmlEncode(Value); }
+        ProjectPluginsWindow.Sync(Force: true);
+        ProjectPluginsWindow.Update(0.0f);
+    }
+
+    private string BuildProjectPluginsSignature()
+    {
+        var Builder = new StringBuilder();
+        Builder.Append(ProjectPluginsViewVersion).Append('|')
+            .Append(ProjectPluginsRevision).Append('|')
+            .Append(PlayState).Append('|')
+            .Append(ProjectPluginsWork is not null ? '1' : '0').Append('|')
+            .Append(ProjectPluginsRestartRequired ? '1' : '0').Append('|')
+            .Append(ProjectPluginsPlan is not null ? '1' : '0').Append('|')
+            .Append(ProjectPluginsList.Count).Append('|')
+            .Append(ProjectPluginsDiagnostic ?? string.Empty);
+        return Builder.ToString();
+    }
+
+    private void RebuildProjectPluginsRoot(UiHost Host)
+    {
         var Disabled = ProjectPluginsWork is not null || PlayState != EditorPlayState.Stopped;
-        string Button(string Id, string Label, string Action, bool Available = true)
+
+        var Root = new VerticalStackWidget
         {
-            return $"<button id='{Id}' class='plugins-button{(Disabled || !Available ? " disabled" : "")}' action='{Text(Action)}' {(Disabled || !Available ? "disabled='disabled'" : "")}>{Text(Label)}</button>";
-        }
-        var Result = new StringBuilder("<div class='settings-window'><div class='settings-main plugins-main'><div class='settings-title'>项目插件</div>");
-        Result.Append("<div class='plugins-note'>配置在重建并重新启动 Editor 后生效。依赖来自各模块的工程引用。</div>");
-        Result.Append(Button("plugins-analyze", "分析项目插件", "editor.plugins:analyze"));
+            Gap = 0.0f,
+            Slot = new UiLayoutSlot
+            {
+                Width = UiAxisSize.Fill(),
+                Height = UiAxisSize.Fill(),
+            },
+            LocalStyle = new UiLocalStyleOverrides
+            {
+                BackgroundColor = AssetEditorRetainedUi.RecessedWellColor,
+            },
+        };
+
+        var HeaderPanel = new PanelWidget
+        {
+            Slot = new UiLayoutSlot
+            {
+                Width = UiAxisSize.Fill(),
+                Height = UiAxisSize.Auto,
+            },
+            LocalStyle = new UiLocalStyleOverrides
+            {
+                BackgroundColor = AssetEditorRetainedUi.SurfaceElevatedColor,
+                Padding = UiThickness.Symmetric(14.0f, 10.0f),
+            },
+        };
+
+        var HeaderRow = new HorizontalStackWidget
+        {
+            Gap = 10.0f,
+            Slot = new UiLayoutSlot
+            {
+                Width = UiAxisSize.Fill(),
+                Height = UiAxisSize.Auto,
+            },
+        };
+
+        var TitleColumn = new VerticalStackWidget
+        {
+            Gap = 2.0f,
+            Slot = new UiLayoutSlot
+            {
+                Width = UiAxisSize.Fill(),
+                Height = UiAxisSize.Auto,
+            },
+        };
+        TitleColumn.AddChild(new TextWidget
+        {
+            Text = "项目插件",
+            HitTestVisible = false,
+            Slot = new UiLayoutSlot
+            {
+                Width = UiAxisSize.Fill(),
+                Height = UiAxisSize.Fixed(20.0f),
+            },
+            LocalStyle = new UiLocalStyleOverrides
+            {
+                FontRole = UiFontRole.Bold,
+                FontSize = 13.5f,
+                TextColor = AssetEditorRetainedUi.TextPrimaryColor,
+                VerticalAlignment = UiVerticalAlignment.Center,
+            },
+        });
+        TitleColumn.AddChild(new TextWidget
+        {
+            Text = "配置在重建并重新启动 Editor 后生效。依赖来自各模块的工程引用。",
+            HitTestVisible = false,
+            Slot = new UiLayoutSlot
+            {
+                Width = UiAxisSize.Fill(),
+                Height = UiAxisSize.Auto,
+            },
+            LocalStyle = new UiLocalStyleOverrides
+            {
+                FontSize = 11.0f,
+                TextColor = AssetEditorRetainedUi.TextMutedColor,
+                TextOverflow = UiTextOverflow.Wrap,
+            },
+        });
+        HeaderRow.AddChild(TitleColumn);
+
+        HeaderRow.AddChild(AssetEditorRetainedUi.CreateButton(
+            "plugins-analyze",
+            "分析项目插件",
+            () => InvokeProjectPluginsAction("analyze"),
+            Enabled: !Disabled,
+            Accent: true,
+            Danger: false,
+            Selected: false,
+            ActionName: "editor.plugins:analyze",
+            Height: 28.0f));
+        HeaderPanel.AddChild(HeaderRow);
+        Root.AddChild(HeaderPanel);
+        Root.AddChild(CreateProjectPluginsDivider());
+
+        var BodyScroll = new ScrollViewWidget
+        {
+            Id = "plugins-scroll",
+            AllowVertical = true,
+            AllowHorizontal = false,
+            WheelStep = 36.0f,
+            Slot = new UiLayoutSlot
+            {
+                Width = UiAxisSize.Fill(),
+                Height = UiAxisSize.Fill(),
+                ClipContent = true,
+            },
+            LocalStyle = new UiLocalStyleOverrides
+            {
+                BackgroundColor = AssetEditorRetainedUi.RecessedWellColor,
+            },
+        };
+
+        var Body = new VerticalStackWidget
+        {
+            Gap = 10.0f,
+            Padding = UiThickness.All(14.0f),
+            Slot = new UiLayoutSlot
+            {
+                Width = UiAxisSize.Fill(),
+                Height = UiAxisSize.Auto,
+            },
+        };
+
         if (ProjectPluginsWork is not null)
         {
-            Result.Append("<div class='plugins-note'>正在分析与校验模块依赖…</div>");
+            Body.AddChild(CreateProjectPluginsBanner(
+                null,
+                "正在分析与校验模块依赖…",
+                AssetEditorRetainedUi.SurfaceColor,
+                AssetEditorRetainedUi.AccentColor,
+                AssetEditorRetainedUi.TextPrimaryColor));
         }
+
         if (ProjectPluginsRestartRequired)
         {
-            Result.Append("<div id='plugins-restart-required' class='plugins-note'>配置已变更：请重建项目并重新启动 Editor。</div>");
+            Body.AddChild(CreateProjectPluginsBanner(
+                "plugins-restart-required",
+                "配置已变更：请重建项目并重新启动 Editor。",
+                new UiColor(58, 46, 24, 255),
+                AssetEditorRetainedUi.WarningColor,
+                AssetEditorRetainedUi.TextPrimaryColor));
         }
+
         if (ProjectPluginsPlan is not null)
         {
-            Result.Append("<div class='plugins-plan'><div class='settings-title'>完整变更清单</div>");
+            var Changes = ProjectPluginsPlan["changes"]!.AsArray();
+            var Blockers = ProjectPluginsPlan["blockers"]!.AsArray();
+            var PlanSection = AssetEditorRetainedUi.CreateSectionCard("完整变更清单", Changes.Count + " 项");
+
             var ChangeIndex = 0;
-            foreach (var Change in ProjectPluginsPlan["changes"]!.AsArray())
+            foreach (var Change in Changes)
             {
-                Result.Append($"<div class='plugins-row'><span id='plugins-change-{ChangeIndex}'>{(Change!["enabled"]!.GetValue<bool>() ? "启用" : "禁用")} {Text(Change["id"]!.GetValue<string>())}{(Change["clearsExplicitDisable"]!.GetValue<bool>() ? " — 撤销项目显式禁用" : "")}</span></div>");
+                var Enabled = Change!["enabled"]!.GetValue<bool>();
+                var PluginId = Change["id"]!.GetValue<string>();
+                var ClearsExplicitDisable = Change["clearsExplicitDisable"]!.GetValue<bool>();
+                var Summary = (Enabled ? "启用 " : "禁用 ") + PluginId +
+                    (ClearsExplicitDisable ? " — 撤销项目显式禁用" : string.Empty);
+
+                var RowPanel = new PanelWidget
+                {
+                    Slot = new UiLayoutSlot
+                    {
+                        Width = UiAxisSize.Fill(),
+                        Height = UiAxisSize.Auto,
+                    },
+                    LocalStyle = new UiLocalStyleOverrides
+                    {
+                        BackgroundColor = AssetEditorRetainedUi.RecessedWellColor,
+                        BorderColor = AssetEditorRetainedUi.BorderColor,
+                        BorderThickness = 1.0f,
+                        CornerRadius = 3.0f,
+                        Padding = UiThickness.Symmetric(10.0f, 7.0f),
+                    },
+                };
+                RowPanel.AddChild(new TextWidget
+                {
+                    Id = "plugins-change-" + ChangeIndex,
+                    Text = Summary,
+                    HitTestVisible = false,
+                    Slot = new UiLayoutSlot
+                    {
+                        Width = UiAxisSize.Fill(),
+                        Height = UiAxisSize.Auto,
+                    },
+                    LocalStyle = new UiLocalStyleOverrides
+                    {
+                        FontSize = 11.5f,
+                        TextColor = AssetEditorRetainedUi.TextPrimaryColor,
+                        TextOverflow = UiTextOverflow.Wrap,
+                    },
+                });
+                PlanSection.Body.AddChild(RowPanel);
                 ChangeIndex++;
             }
-            foreach (var Blocker in ProjectPluginsPlan["blockers"]!.AsArray())
+
+            foreach (var Blocker in Blockers)
             {
-                Result.Append($"<div class='plugins-error'>{Text(Blocker!.GetValue<string>())}</div>");
+                PlanSection.Body.AddChild(new TextWidget
+                {
+                    Text = Blocker!.GetValue<string>(),
+                    HitTestVisible = false,
+                    Slot = new UiLayoutSlot
+                    {
+                        Width = UiAxisSize.Fill(),
+                        Height = UiAxisSize.Auto,
+                    },
+                    LocalStyle = new UiLocalStyleOverrides
+                    {
+                        FontSize = 11.5f,
+                        TextColor = AssetEditorRetainedUi.DangerColor,
+                        TextOverflow = UiTextOverflow.Wrap,
+                    },
+                });
             }
-            Result.Append(Button("plugins-confirm", "确认保存", "editor.plugins:apply",
-                ProjectPluginsPlan["blockers"]!.AsArray().Count == 0 && ProjectPluginsPlan["changes"]!.AsArray().Count > 0));
-            Result.Append(Button("plugins-cancel", "取消", "editor.plugins:cancel"));
-            Result.Append("</div>");
+
+            var PlanActions = new HorizontalStackWidget
+            {
+                Gap = 8.0f,
+                Slot = new UiLayoutSlot
+                {
+                    Width = UiAxisSize.Fill(),
+                    Height = UiAxisSize.Auto,
+                    Margin = new UiThickness(0.0f, 4.0f, 0.0f, 0.0f),
+                },
+            };
+            var CanConfirm = !Disabled && Blockers.Count == 0 && Changes.Count > 0;
+            PlanActions.AddChild(AssetEditorRetainedUi.CreateButton(
+                "plugins-confirm",
+                "确认保存",
+                () => InvokeProjectPluginsAction("apply"),
+                Enabled: CanConfirm,
+                Accent: true,
+                Danger: false,
+                Selected: false,
+                ActionName: "editor.plugins:apply",
+                Height: 28.0f));
+            PlanActions.AddChild(AssetEditorRetainedUi.CreateButton(
+                "plugins-cancel",
+                "取消",
+                () => InvokeProjectPluginsAction("cancel"),
+                Enabled: !Disabled,
+                Accent: false,
+                Danger: false,
+                Selected: false,
+                ActionName: "editor.plugins:cancel",
+                Height: 28.0f));
+            PlanSection.Body.AddChild(PlanActions);
+            Body.AddChild(PlanSection.Card);
         }
         else
         {
             var Index = 0;
             foreach (var Plugin in ProjectPluginsList)
             {
-                var Id = Plugin!["id"]!.GetValue<string>();
-                Result.Append($"<div class='plugins-row'><div class='grow'>{Text(Id)}<div class='plugins-note'>{(Plugin["enabled"]!.GetValue<bool>() ? "配置已启用" : "配置已禁用")}</div></div>");
-                Result.Append(Button($"plugins-enable-{Index}", "预览启用", "editor.plugins:plan-enable:" + Id));
-                Result.Append(Button($"plugins-disable-{Index}", "预览禁用", "editor.plugins:plan-disable:" + Id));
-                Result.Append("</div>");
+                var PluginId = Plugin!["id"]!.GetValue<string>();
+                var IsEnabled = Plugin["enabled"]!.GetValue<bool>();
+                var PluginIndex = Index;
+
+                var RowCard = new PanelWidget
+                {
+                    Slot = new UiLayoutSlot
+                    {
+                        Width = UiAxisSize.Fill(),
+                        Height = UiAxisSize.Auto,
+                    },
+                    LocalStyle = new UiLocalStyleOverrides
+                    {
+                        BackgroundColor = AssetEditorRetainedUi.SurfaceColor,
+                        BorderColor = AssetEditorRetainedUi.BorderColor,
+                        BorderThickness = 1.0f,
+                        CornerRadius = 4.0f,
+                        Padding = UiThickness.Symmetric(10.0f, 8.0f),
+                    },
+                };
+
+                var Row = new HorizontalStackWidget
+                {
+                    Gap = 8.0f,
+                    Slot = new UiLayoutSlot
+                    {
+                        Width = UiAxisSize.Fill(),
+                        Height = UiAxisSize.Auto,
+                    },
+                };
+
+                var InfoColumn = new VerticalStackWidget
+                {
+                    Gap = 2.0f,
+                    Slot = new UiLayoutSlot
+                    {
+                        Width = UiAxisSize.Fill(),
+                        Height = UiAxisSize.Auto,
+                        VerticalAlignment = UiAlignment.Center,
+                    },
+                };
+                InfoColumn.AddChild(new TextWidget
+                {
+                    Text = PluginId,
+                    HitTestVisible = false,
+                    Slot = new UiLayoutSlot
+                    {
+                        Width = UiAxisSize.Fill(),
+                        Height = UiAxisSize.Fixed(18.0f),
+                    },
+                    LocalStyle = new UiLocalStyleOverrides
+                    {
+                        FontRole = UiFontRole.Bold,
+                        FontSize = 12.0f,
+                        TextColor = AssetEditorRetainedUi.TextPrimaryColor,
+                        VerticalAlignment = UiVerticalAlignment.Center,
+                        TextOverflow = UiTextOverflow.Ellipsis,
+                    },
+                });
+                InfoColumn.AddChild(new TextWidget
+                {
+                    Text = IsEnabled ? "配置已启用" : "配置已禁用",
+                    HitTestVisible = false,
+                    Slot = new UiLayoutSlot
+                    {
+                        Width = UiAxisSize.Fill(),
+                        Height = UiAxisSize.Fixed(16.0f),
+                    },
+                    LocalStyle = new UiLocalStyleOverrides
+                    {
+                        FontSize = 11.0f,
+                        TextColor = IsEnabled ? AssetEditorRetainedUi.SuccessColor : AssetEditorRetainedUi.TextMutedColor,
+                        VerticalAlignment = UiVerticalAlignment.Center,
+                    },
+                });
+
+                Row.AddChild(InfoColumn);
+                Row.AddChild(AssetEditorRetainedUi.CreateButton(
+                    "plugins-enable-" + PluginIndex,
+                    "预览启用",
+                    () => InvokeProjectPluginsAction("plan-enable:" + PluginId),
+                    Enabled: !Disabled,
+                    Accent: false,
+                    Danger: false,
+                    Selected: false,
+                    ActionName: "editor.plugins:plan-enable:" + PluginId,
+                    Height: 26.0f));
+                Row.AddChild(AssetEditorRetainedUi.CreateButton(
+                    "plugins-disable-" + PluginIndex,
+                    "预览禁用",
+                    () => InvokeProjectPluginsAction("plan-disable:" + PluginId),
+                    Enabled: !Disabled,
+                    Accent: false,
+                    Danger: false,
+                    Selected: false,
+                    ActionName: "editor.plugins:plan-disable:" + PluginId,
+                    Height: 26.0f));
+
+                RowCard.AddChild(Row);
+                Body.AddChild(RowCard);
                 Index++;
             }
         }
+
         if (ProjectPluginsDiagnostic is not null)
         {
-            Result.Append($"<div class='plugins-error'>{Text(ProjectPluginsDiagnostic)}</div>");
+            Body.AddChild(CreateProjectPluginsBanner(
+                null,
+                ProjectPluginsDiagnostic,
+                new UiColor(64, 30, 34, 255),
+                AssetEditorRetainedUi.DangerColor,
+                new UiColor(255, 224, 226, 255)));
         }
-        Result.Append("</div></div>");
-        _nativeApi.SetHostMarkup(ProjectPluginsHost, "workspace", Result.ToString());
+
+        BodyScroll.AddChild(Body);
+        Root.AddChild(BodyScroll);
+        Host.Root = Root;
+    }
+
+    private static PanelWidget CreateProjectPluginsBanner(
+        string? TextId,
+        string Message,
+        UiColor Background,
+        UiColor Border,
+        UiColor Foreground)
+    {
+        var Panel = new PanelWidget
+        {
+            Slot = new UiLayoutSlot
+            {
+                Width = UiAxisSize.Fill(),
+                Height = UiAxisSize.Auto,
+            },
+            LocalStyle = new UiLocalStyleOverrides
+            {
+                BackgroundColor = Background,
+                BorderColor = Border,
+                BorderThickness = 1.0f,
+                CornerRadius = 4.0f,
+                Padding = UiThickness.Symmetric(10.0f, 8.0f),
+            },
+        };
+        Panel.AddChild(new TextWidget
+        {
+            Id = TextId ?? string.Empty,
+            Text = Message,
+            HitTestVisible = false,
+            Slot = new UiLayoutSlot
+            {
+                Width = UiAxisSize.Fill(),
+                Height = UiAxisSize.Auto,
+            },
+            LocalStyle = new UiLocalStyleOverrides
+            {
+                FontSize = 11.5f,
+                TextColor = Foreground,
+                TextOverflow = UiTextOverflow.Wrap,
+            },
+        });
+        return Panel;
+    }
+
+    private static PanelWidget CreateProjectPluginsDivider()
+    {
+        return new PanelWidget
+        {
+            HitTestVisible = false,
+            Slot = new UiLayoutSlot
+            {
+                Width = UiAxisSize.Fill(),
+                Height = UiAxisSize.Fixed(1.0f),
+            },
+            LocalStyle = new UiLocalStyleOverrides
+            {
+                BackgroundColor = AssetEditorRetainedUi.BorderColor,
+            },
+        };
     }
 }

@@ -1,6 +1,6 @@
 #pragma once
 
-#include <RmlUi/Core/Types.h>
+#include "../RenderCore/Private/NativeUiRenderer.h"
 #include <cstdint>
 #include <filesystem>
 #include <functional>
@@ -8,23 +8,6 @@
 #include <string>
 #include <string_view>
 #include <vector>
-
-namespace Rml
-{
-    class RenderInterface;
-}
-
-struct NativeUiVertex
-{
-    float X;
-    float Y;
-    float U;
-    float V;
-    uint8_t R;
-    uint8_t G;
-    uint8_t B;
-    uint8_t A;
-};
 
 struct NativeUiDrawCommand
 {
@@ -135,12 +118,12 @@ public:
     void SetBatch(const NativeUiCanvasBatch* Batch);
     void Clear();
     bool HasBatch() const;
-    void ReleaseResources(Rml::RenderInterface* Renderer);
+    void ReleaseResources(INativeUiRenderer* Renderer);
 
     using ViewportCallback = std::function<void(int32_t SlotIndex, float OriginX, float OriginY, const NativeUiDrawCommand& Command)>;
 
     void Render(
-        Rml::RenderInterface* Renderer,
+        INativeUiRenderer* Renderer,
         float OriginX,
         float OriginY,
         const ViewportCallback& OnViewportSlot = {},

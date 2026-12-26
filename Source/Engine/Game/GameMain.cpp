@@ -684,7 +684,7 @@ int wmain(int argc, wchar_t** argv)
         return 3;
     }
     GameUiShell ui;
-    if (!nullRhi && !ui.Initialize(Window, selection.EngineRoot, GetActiveRenderBackend()->GetUiRenderer(),
+    if (!nullRhi && !ui.Initialize(Window, selection.EngineRoot, GetActiveRenderBackend()->GetNativeUiRenderer(),
         RenderWidth, RenderHeight))
     {
         ui.Shutdown();

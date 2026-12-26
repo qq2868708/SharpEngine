@@ -9,8 +9,15 @@ namespace SharpEngine.Editor;
 public sealed partial class EditorRuntime
 {
     public bool ProjectCodeAvailable { get; private set; } = true;
-    internal bool CanApplyProjectCode => !ProjectPluginsRestartRequired && PlayState == EditorPlayState.Stopped &&
-        !_inspectorEditing && _inspectorGesture is null && !_gizmoDragging;
+    internal bool CanApplyProjectCode
+    {
+        get
+        {
+            return !ProjectPluginsRestartRequired && PlayState == EditorPlayState.Stopped &&
+                !_inspectorEditing && _inspectorGesture is null && !_gizmoDragging &&
+                !HasUncommittedStandaloneTextEdit();
+        }
+    }
     internal Action? RequestProjectBuild { get; set; }
     private string _projectBuildState = "Idle", _projectBuildMessage = "";
     private ulong _projectCodeRevision;

@@ -13,11 +13,7 @@
 #include <string>
 #include <string_view>
 
-namespace Rml
-{
-    class RenderInterface;
-}
-
+class INativeUiRenderer;
 struct NativeUiCanvasBatch;
 
 // Pure-C# retained UI renders into this ultra-thin native canvas + FreeType backend.
@@ -60,7 +56,7 @@ public:
     bool Initialize(
         HWND Window,
         const std::filesystem::path& Root,
-        Rml::RenderInterface* Renderer,
+        INativeUiRenderer* Renderer,
         uint32_t Width,
         uint32_t Height);
     void Shutdown();

@@ -69,10 +69,22 @@
     <ClInclude Include="RenderCore\Public\RenderCore.h">
       <Filter>RenderCore\Public</Filter>
     </ClInclude>
+    <ClInclude Include="RenderCore\Private\NativeUiRenderer.h">
+      <Filter>RenderCore\Private</Filter>
+    </ClInclude>
     <ClInclude Include="RenderCore\Private\RenderBackend.h">
       <Filter>RenderCore\Private</Filter>
     </ClInclude>
+    <ClInclude Include="RenderCore\Private\Vulkan\SharpVulkanContext.h">
+      <Filter>RenderCore\Private\Vulkan</Filter>
+    </ClInclude>
+    <ClInclude Include="RenderCore\Private\Vulkan\NativeVulkanSurface.h">
+      <Filter>RenderCore\Private\Vulkan</Filter>
+    </ClInclude>
     <ClInclude Include="RenderCore\Private\Vulkan\RenderBackend_Vulkan.h">
+      <Filter>RenderCore\Private\Vulkan</Filter>
+    </ClInclude>
+    <ClInclude Include="RenderCore\Private\Vulkan\GpuSceneRenderer_Vulkan.h">
       <Filter>RenderCore\Private\Vulkan</Filter>
     </ClInclude>
     <ClInclude Include="RenderCore\Private\Vulkan\VkContext.h">
@@ -89,6 +101,9 @@
     </ClInclude>
     <ClInclude Include="RenderCore\Private\Vulkan\VkSwapchain.h">
       <Filter>RenderCore\Private\Vulkan</Filter>
+    </ClInclude>
+    <ClInclude Include="RenderCore\Private\OpenGL\SharpGl3.h">
+      <Filter>RenderCore\Private\OpenGL</Filter>
     </ClInclude>
     <ClInclude Include="RenderCore\Private\OpenGL\RenderBackend_OpenGL.h">
       <Filter>RenderCore\Private\OpenGL</Filter>
@@ -123,6 +138,12 @@
     <ClInclude Include="Platform\Windows\Window\Win32Window.h">
       <Filter>Platform\Windows\Window</Filter>
     </ClInclude>
+    <ClInclude Include="UI\EngineResourcePath.h">
+      <Filter>UI</Filter>
+    </ClInclude>
+    <ClInclude Include="UI\RmlUiRenderAdapter.h">
+      <Filter>UI</Filter>
+    </ClInclude>
     <ClInclude Include="UI\RmlUiShell.h">
       <Filter>UI</Filter>
     </ClInclude>
@@ -148,7 +169,13 @@
     <ClCompile Include="RenderCore\Private\RenderCore.cpp">
       <Filter>RenderCore\Private</Filter>
     </ClCompile>
+    <ClCompile Include="RenderCore\Private\Vulkan\NativeVulkanSurface.cpp">
+      <Filter>RenderCore\Private\Vulkan</Filter>
+    </ClCompile>
     <ClCompile Include="RenderCore\Private\Vulkan\RenderBackend_Vulkan.cpp">
+      <Filter>RenderCore\Private\Vulkan</Filter>
+    </ClCompile>
+    <ClCompile Include="RenderCore\Private\Vulkan\GpuSceneRenderer_Vulkan.cpp">
       <Filter>RenderCore\Private\Vulkan</Filter>
     </ClCompile>
     <ClCompile Include="RenderCore\Private\Vulkan\VkContext.cpp">
@@ -165,6 +192,9 @@
     </ClCompile>
     <ClCompile Include="RenderCore\Private\Vulkan\VkSwapchain.cpp">
       <Filter>RenderCore\Private\Vulkan</Filter>
+    </ClCompile>
+    <ClCompile Include="RenderCore\Private\OpenGL\SharpGl3.cpp">
+      <Filter>RenderCore\Private\OpenGL</Filter>
     </ClCompile>
     <ClCompile Include="RenderCore\Private\OpenGL\RenderBackend_OpenGL.cpp">
       <Filter>RenderCore\Private\OpenGL</Filter>
