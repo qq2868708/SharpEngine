@@ -463,7 +463,7 @@ public sealed partial class ProjectBrowserController : UiControllerBase
 
         if (CreateTitleText is not null)
         {
-            CreateTitleText.Text = Narrow ? "创建项目" : "创建项目 · 选择模板或示例";
+            CreateTitleText.Text = Narrow ? "创建项目" : "选择项目模板";
             CreateTitleText.LocalStyle = CreateTitleText.LocalStyle with
             {
                 FontSize = Narrow ? 14.0f : CompactHeight ? 15.0f : 16.0f,
@@ -488,7 +488,7 @@ public sealed partial class ProjectBrowserController : UiControllerBase
         {
             TemplateFilterTemplateButton.Slot = TemplateFilterTemplateButton.Slot with
             {
-                Width = UiAxisSize.Fixed(Narrow ? 60.0f : 68.0f),
+                Width = UiAxisSize.Fixed(Narrow ? 44.0f : 52.0f),
                 Height = UiAxisSize.Fixed(24.0f),
             };
         }
@@ -497,7 +497,7 @@ public sealed partial class ProjectBrowserController : UiControllerBase
         {
             TemplateFilterSampleButton.Slot = TemplateFilterSampleButton.Slot with
             {
-                Width = UiAxisSize.Fixed(Narrow ? 60.0f : 68.0f),
+                Width = UiAxisSize.Fixed(Narrow ? 44.0f : 52.0f),
                 Height = UiAxisSize.Fixed(24.0f),
             };
         }
@@ -640,9 +640,22 @@ public sealed partial class ProjectBrowserController : UiControllerBase
         if (PreviewMetaText is not null)
         {
             PreviewMetaText.Visible = HasPreview;
-            PreviewMetaText.Text = HasPreview
-                ? $"引擎版本：{Preview!.EngineVersion}\n引擎关联：{Preview.EngineAssociation}\n{Preview.ManifestPath}\n{Preview.Diagnostic}"
-                : string.Empty;
+            if (HasPreview)
+            {
+                var FolderPath = Path.GetDirectoryName(Preview!.ManifestPath) ?? Preview.ManifestPath;
+                var VersionLine = string.IsNullOrWhiteSpace(Preview.EngineVersion)
+                    ? "版本：未知"
+                    : Preview.Compatible
+                        ? $"版本：{Preview.EngineVersion}"
+                        : $"版本：{Preview.EngineVersion}（当前引擎不兼容）";
+                PreviewMetaText.Text = Preview.Compatible
+                    ? $"{VersionLine}\n位置：{FolderPath}"
+                    : $"{VersionLine}\n位置：{FolderPath}\n说明：{Preview.Diagnostic}";
+            }
+            else
+            {
+                PreviewMetaText.Text = string.Empty;
+            }
         }
         if (PreviewActionsRow is not null)
         {
@@ -697,8 +710,8 @@ public sealed partial class ProjectBrowserController : UiControllerBase
         {
             TemplateCoverBadge.Visible = Creating && !HasTemplateCover;
             TemplateCoverBadge.Text = SelectedTemplate is not null && SelectedTemplate.Kind == ProjectTemplateKind.Sample
-                ? "内置示例"
-                : "空白模板";
+                ? "示例"
+                : "空白";
         }
         if (TemplateCoverImage is not null)
         {
@@ -710,15 +723,14 @@ public sealed partial class ProjectBrowserController : UiControllerBase
             TemplateSelectedTitleText.Visible = Creating;
             if (SelectedTemplate is not null)
             {
-                var KindLabel = SelectedTemplate.Kind == ProjectTemplateKind.BlankTemplate ? "空白模板" : "内置示例";
                 var TagsSuffix = SelectedTemplate.Tags.Count > 0
-                    ? "  ·  " + string.Join(" / ", SelectedTemplate.Tags)
+                    ? "  ·  " + string.Join(" · ", SelectedTemplate.Tags)
                     : string.Empty;
-                TemplateSelectedTitleText.Text = $"{SelectedTemplate.DisplayName}  ·  {KindLabel}{TagsSuffix}";
+                TemplateSelectedTitleText.Text = $"{SelectedTemplate.DisplayName}{TagsSuffix}";
             }
             else
             {
-                TemplateSelectedTitleText.Text = "默认空白项目";
+                TemplateSelectedTitleText.Text = "空白项目";
             }
         }
         if (TemplateSelectedDescText is not null)
@@ -726,7 +738,7 @@ public sealed partial class ProjectBrowserController : UiControllerBase
             TemplateSelectedDescText.Visible = Creating;
             TemplateSelectedDescText.Text = SelectedTemplate is not null
                 ? SelectedTemplate.Description
-                : "创建一个新的 SharpEngine 空白项目。";
+                : "创建一个干净的空白项目，从零开始搭建游戏。";
         }
 
         if (NameLabelText is not null)
@@ -1163,7 +1175,7 @@ public sealed partial class ProjectBrowserController : UiControllerBase
         }
 
         var CardWidth = CurrentNarrow ? 152.0f : 162.0f;
-        var CardHeight = CompactCard ? 74.0f : 102.0f;
+        var CardHeight = CompactCard ? 66.0f : 94.0f;
         for (var Index = 0; Index < Templates.Count; Index++)
         {
             var Template = Templates[Index];
@@ -1203,7 +1215,7 @@ public sealed partial class ProjectBrowserController : UiControllerBase
             var CardContent = new VerticalStackWidget
             {
                 HitTestVisible = false,
-                Gap = 3.0f,
+                Gap = 4.0f,
                 Slot = new UiLayoutSlot
                 {
                     Width = UiAxisSize.Fill(),
@@ -1237,14 +1249,14 @@ public sealed partial class ProjectBrowserController : UiControllerBase
                         : new UiColor(42, 71, 110, 255),
                     BorderThickness = 0.0f,
                     CornerRadius = 3.0f,
-                    Padding = new UiThickness(5.0f, 1.0f, 5.0f, 1.0f),
+                    Padding = new UiThickness(6.0f, 1.0f, 6.0f, 1.0f),
                 },
             };
 
             var BadgeLabel = new TextWidget
             {
                 HitTestVisible = false,
-                Text = IsBlank ? "空白模板" : "内置示例",
+                Text = IsBlank ? "空白" : "示例",
                 Slot = new UiLayoutSlot
                 {
                     Width = UiAxisSize.Auto,
@@ -1270,32 +1282,8 @@ public sealed partial class ProjectBrowserController : UiControllerBase
                 LocalStyle = new UiLocalStyleOverrides
                 {
                     FontRole = UiFontRole.Bold,
-                    FontSize = 12.0f,
+                    FontSize = 12.5f,
                     TextColor = new UiColor(237, 241, 247, 255),
-                    TextAlignment = UiTextAlignment.Left,
-                    VerticalAlignment = UiVerticalAlignment.Center,
-                    TextOverflow = UiTextOverflow.Ellipsis,
-                },
-            };
-
-            var TagsText = Template.Tags.Count > 0
-                ? string.Join(" · ", Template.Tags)
-                : Template.Category;
-            var TagsLabel = new TextWidget
-            {
-                HitTestVisible = false,
-                Text = TagsText,
-                Slot = new UiLayoutSlot
-                {
-                    Width = UiAxisSize.Fill(),
-                    Height = UiAxisSize.Fixed(14.0f),
-                },
-                LocalStyle = new UiLocalStyleOverrides
-                {
-                    FontSize = 10.0f,
-                    TextColor = Selected
-                        ? new UiColor(168, 206, 245, 255)
-                        : new UiColor(126, 152, 184, 255),
                     TextAlignment = UiTextAlignment.Left,
                     VerticalAlignment = UiVerticalAlignment.Center,
                     TextOverflow = UiTextOverflow.Ellipsis,
@@ -1306,7 +1294,6 @@ public sealed partial class ProjectBrowserController : UiControllerBase
             BadgeRow.AddChild(BadgePanel);
             CardContent.AddChild(BadgeRow);
             CardContent.AddChild(TitleLabel);
-            CardContent.AddChild(TagsLabel);
 
             if (!CompactCard)
             {
@@ -1343,15 +1330,7 @@ public sealed partial class ProjectBrowserController : UiControllerBase
         {
             return string.Empty;
         }
-        if (Pack.AssetCount > 0)
-        {
-            return $"含基础 PBR 材质、预制体、UI 样式、音效与演示关卡 ({Pack.AssetCount} 个资产)";
-        }
-        if (!string.IsNullOrWhiteSpace(Pack.Description))
-        {
-            return Pack.Description;
-        }
-        return Pack.DisplayName;
+        return "自带常用材质、预制体、界面样式、音效与演示场景";
     }
 
     private static string BuildCardSummary(string Description, int MaxVisualUnits)

@@ -1,14 +1,14 @@
 {
   "schemaVersion": 1,
   "id": "ui-showcase",
-  "displayName": "Retained UI Showcase",
-  "category": "内置示例",
+  "displayName": "界面交互示例",
+  "category": "示例",
   "kind": "sample",
-  "description": "纯 C# Retained UI 综合示例，展示自定义自绘控件、交互行为、拖拽装备、虚拟列表、多主题热切换与弹窗栈。",
+  "description": "演示常见游戏界面的制作方式，包含按钮与列表、拖拽交互、主题换肤和弹窗管理。",
   "tags": [
-    "Retained UI",
-    "Controls",
-    "Theme"
+    "界面控件",
+    "拖拽交互",
+    "主题换肤"
   ],
   "defaultProjectName": "MyUiShowcase",
   "sortOrder": 20

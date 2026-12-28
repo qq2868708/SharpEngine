@@ -22,7 +22,7 @@ internal sealed class BrowserUiApplication
     private ProjectPreview? Preview;
     private string? CoverTexture;
     private string? TemplateCoverTexture;
-    private string Status = "选择一个项目以开始";
+    private string Status = "选择一个项目，或点击“创建项目”开始";
     private string Diagnostic = "";
     private string ManifestInput = "";
     private string ProjectName = "MyGame";
@@ -459,11 +459,11 @@ internal sealed class BrowserUiApplication
                 var ShouldIncludeStarterContent = IncludeStarterContent && HasStarterContentPack;
                 if (!string.IsNullOrWhiteSpace(TemplateId) && Templates.Count > 0)
                 {
-                    Begin("正在创建项目", () => new WorkResult("created", Browser.CreateFromTemplate(TemplateId, Name, Parent, ShouldIncludeStarterContent)));
+                    Begin("正在创建项目，请稍候…", () => new WorkResult("created", Browser.CreateFromTemplate(TemplateId, Name, Parent, ShouldIncludeStarterContent)));
                 }
                 else
                 {
-                    Begin("正在创建项目", () =>
+                    Begin("正在创建项目，请稍候…", () =>
                     {
                         var ManifestPath = Browser.Create(Name, Parent);
                         if (ShouldIncludeStarterContent)
@@ -478,7 +478,7 @@ internal sealed class BrowserUiApplication
             case "browser.open":
             {
                 var Manifest = RequiredProject();
-                Begin("正在打开项目", () =>
+                Begin("正在打开项目…", () =>
                 {
                     OpenProject(Manifest);
                     return new WorkResult("opened", Manifest);
@@ -501,7 +501,7 @@ internal sealed class BrowserUiApplication
     {
         if (Preview is null || !Preview.Compatible)
         {
-            throw new InvalidOperationException("请先选择有效且兼容的项目");
+            throw new InvalidOperationException("请先选择一个可打开的项目");
         }
         return Preview.ManifestPath;
     }
@@ -523,7 +523,9 @@ internal sealed class BrowserUiApplication
         ManifestInput = Manifest;
         Creating = false;
         CoverTexture = null;
-        Status = Preview.Diagnostic;
+        Status = Preview.Compatible
+            ? "准备就绪，点击“打开项目”开始编辑"
+            : Preview.Diagnostic;
         if (Preview.Compatible && Preview.ImagePath is not null)
         {
             CoverTexture = Browser.CreateCoverTexture(Preview.ImagePath, CoverCache);
@@ -656,19 +658,19 @@ internal sealed class BrowserUiApplication
             if (Result.Kind == "created")
             {
                 AddProject(Result.Manifest!);
-                Status = "项目已创建，点击打开项目进入 Editor";
+                Status = "项目已创建，点击“打开项目”即可开始编辑";
             }
             else if (Result.Kind == "opened")
             {
                 Browser.Remember(Result.Manifest!);
-                Status = "项目已在 Editor 中打开";
+                Status = "已打开项目";
                 CloseRequested = true;
             }
         }
         catch (Exception Error)
         {
             Diagnostic = Error.Message;
-            Status = "操作未完成，请检查错误后重试";
+            Status = "未能完成操作，请查看下方提示";
         }
         StateRevision++;
         return true;

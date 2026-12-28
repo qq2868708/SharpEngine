@@ -1,14 +1,14 @@
 {
   "schemaVersion": 1,
   "id": "arena-slice",
-  "displayName": "Arena Vertical Slice",
-  "category": "内置示例",
+  "displayName": "3D 竞技场示例",
+  "category": "示例",
   "kind": "sample",
-  "description": "端到端 3D 垂直切片示例，综合演示 PBR 渲染阴影、刚体物理碰撞、空间音频、AI 寻路导航、Retained UI HUD 与 Server 目标。",
+  "description": "完整的 3D 玩法演示，包含光影场景、物理碰撞、音效、自动寻路、界面显示与联机对战。",
   "tags": [
-    "3D",
-    "Gameplay",
-    "Server"
+    "3D 动作",
+    "物理光影",
+    "多人联机"
   ],
   "defaultProjectName": "MyArenaSlice",
   "sortOrder": 10

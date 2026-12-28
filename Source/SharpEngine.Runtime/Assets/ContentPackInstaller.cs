@@ -727,17 +727,22 @@ public static class ContentPackInstaller
         int AssetsUpdated,
         int AssetsSkipped)
     {
+        if (AssetsUpdated > 0 && AssetsAdded > 0)
+        {
+            return $"已更新“{DisplayName}”（新增 {AssetsAdded} 项，更新 {AssetsUpdated} 项）";
+        }
+
         if (AssetsUpdated > 0)
         {
-            return $"已导入 {DisplayName}：新增 {AssetsAdded} 个资产，更新 {AssetsUpdated} 个资产，复制 {FilesCopied} 个文件";
+            return $"已重新添加“{DisplayName}”（更新 {AssetsUpdated} 项内容）";
         }
 
         if (AssetsAdded == 0 && FilesCopied == 0 && (AssetsSkipped > 0 || FilesSkipped > 0))
         {
-            return $"内容包 {DisplayName} 已安装：跳过 {AssetsSkipped} 个已有资产，跳过 {FilesSkipped} 个已有文件";
+            return $"“{DisplayName}”已在项目中，已保留原有修改";
         }
 
-        return $"已导入 {DisplayName}：新增 {AssetsAdded} 个资产，复制 {FilesCopied} 个文件";
+        return $"已添加“{DisplayName}”（共 {AssetsAdded} 项内容）";
     }
 
     private sealed record AssetMergeOutcome(

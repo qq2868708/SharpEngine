@@ -57,7 +57,7 @@ internal static class ProjectSampleImporter
         if (string.IsNullOrWhiteSpace(Name) || !ProjectNamePattern.IsMatch(Name) || Name.EndsWith('.'))
         {
             throw new ArgumentException(
-                $"Invalid project name '{Name}'. Use letters, digits, '.', '_' or '-', starting with a letter.",
+                "项目名称请以英文字母开头，仅使用字母、数字、点、下划线或连字符。",
                 nameof(Name));
         }
     }
@@ -139,7 +139,7 @@ internal static class ProjectSampleImporter
         var TargetRoot = Path.Combine(FullParent, ProjectName);
         if (Directory.Exists(TargetRoot) || File.Exists(TargetRoot))
         {
-            throw new IOException($"Project directory already exists: {TargetRoot}");
+            throw new IOException($"保存位置已存在同名文件夹，请换一个项目名称：{TargetRoot}");
         }
 
         var FullTargetRoot = NormalizeDirectoryPath(TargetRoot);

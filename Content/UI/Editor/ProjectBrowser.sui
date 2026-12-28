@@ -182,7 +182,7 @@
                   "height": 1
                 },
                 "props": {
-                  "placeholder": "输入 .sharpproject 路径…"
+                  "placeholder": "输入项目文件路径，或点击右上角“浏览项目…”"
                 },
                 "localStyle": {
                   "backgroundColor": "#191D24",
@@ -323,7 +323,7 @@
                                   "heightMode": "Auto"
                                 },
                                 "props": {
-                                  "text": "暂无最近项目\n浏览已有项目或创建一个新项目。"
+                                  "text": "还没有打开过项目\n点击右上角“创建项目”或“浏览项目…”"
                                 },
                                 "localStyle": {
                                   "fontSize": "12",
@@ -426,7 +426,7 @@
                                       "height": 1
                                     },
                                     "props": {
-                                      "text": "暂无已保存的项目封面"
+                                      "text": "暂无封面预览"
                                     },
                                     "localStyle": {
                                       "fontSize": "12",
@@ -462,7 +462,7 @@
                                   "heightMode": "Auto"
                                 },
                                 "props": {
-                                  "text": "选择项目以查看名称、路径和引擎版本。"
+                                  "text": "在左侧选择一个项目，或点击右上角“创建项目”开始。"
                                 },
                                 "localStyle": {
                                   "fontSize": "13",
@@ -590,7 +590,7 @@
                                       "height": 1
                                     },
                                     "props": {
-                                      "text": "创建项目 · 选择模板或示例"
+                                      "text": "选择项目模板"
                                     },
                                     "localStyle": {
                                       "fontRole": "Heading",
@@ -661,13 +661,13 @@
                                         "visible": false,
                                         "slot": {
                                           "widthMode": "Fixed",
-                                          "width": 68,
+                                          "width": 52,
                                           "heightMode": "Fixed",
                                           "height": 24,
                                           "verticalAlignment": "Center"
                                         },
                                         "props": {
-                                          "text": "空白模板"
+                                          "text": "空白"
                                         },
                                         "localStyle": {
                                           "backgroundColor": "#232934",
@@ -686,13 +686,13 @@
                                         "visible": false,
                                         "slot": {
                                           "widthMode": "Fixed",
-                                          "width": 68,
+                                          "width": 52,
                                           "heightMode": "Fixed",
                                           "height": 24,
                                           "verticalAlignment": "Center"
                                         },
                                         "props": {
-                                          "text": "内置示例"
+                                          "text": "示例"
                                         },
                                         "localStyle": {
                                           "backgroundColor": "#232934",
@@ -785,7 +785,7 @@
                                               "height": 1
                                             },
                                             "props": {
-                                              "text": "空白模板"
+                                              "text": "空白"
                                             },
                                             "localStyle": {
                                               "fontSize": "11",
@@ -923,7 +923,7 @@
                                   "height": 18
                                 },
                                 "props": {
-                                  "text": "保存目录"
+                                  "text": "保存位置"
                                 },
                                 "localStyle": {
                                   "fontSize": "12",
@@ -943,7 +943,7 @@
                                   "height": 30
                                 },
                                 "props": {
-                                  "placeholder": "选择保存目录…"
+                                  "placeholder": "选择项目保存位置…"
                                 },
                                 "localStyle": {
                                   "backgroundColor": "#191D24",
@@ -982,7 +982,7 @@
                                       "verticalAlignment": "Center"
                                     },
                                     "props": {
-                                      "text": "包含初学者内容包 (Starter Content)",
+                                      "text": "附带初学者资源包",
                                       "checked": true
                                     },
                                     "localStyle": {
@@ -1008,7 +1008,7 @@
                                       "height": 24
                                     },
                                     "props": {
-                                      "text": "含基础 PBR 材质、预制体、UI 样式、音效与演示关卡 (17 个资产)"
+                                      "text": "自带常用材质、预制体、界面样式、音效与演示场景"
                                     },
                                     "localStyle": {
                                       "fontSize": "11",
@@ -1045,7 +1045,7 @@
                                       "height": 32
                                     },
                                     "props": {
-                                      "text": "选择目录…"
+                                      "text": "更改位置…"
                                     },
                                     "localStyle": {
                                       "backgroundColor": "#30353E",
@@ -1143,7 +1143,7 @@
               "height": 22
             },
             "props": {
-              "text": "选择一个项目以开始"
+              "text": "选择一个项目，或点击“创建项目”开始"
             },
             "localStyle": {
               "fontSize": "12",

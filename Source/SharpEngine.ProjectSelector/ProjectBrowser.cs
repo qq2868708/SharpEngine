@@ -200,7 +200,7 @@ internal sealed class ProjectBrowser
             var Compatible = Engine.GetProperty("id").GetString() == ResolvedEngine.Id &&
                 Version == ResolvedEngine.Version;
             return new ProjectPreview(1, PathValue, Name, Version, Association, Image, Compatible,
-                Compatible ? "可打开" : "引擎版本不兼容，请选择匹配的引擎安装");
+                Compatible ? "可打开" : "当前引擎版本与该项目不匹配，请使用对应版本的引擎打开");
         }
         catch (Exception Error) when (Error is IOException or JsonException or InvalidDataException or
             KeyNotFoundException or InvalidOperationException or ArgumentException or UnauthorizedAccessException)

@@ -172,7 +172,7 @@ public sealed partial class EditorRuntime
                 0,
                 0,
                 0,
-                "Open a project and stop Play before adding content packs");
+                "请先打开项目并停止运行，再添加内容包");
         }
 
         var Target = (PackIdOrArchivePath ?? string.Empty).Trim();
@@ -188,7 +188,7 @@ public sealed partial class EditorRuntime
                 0,
                 0,
                 0,
-                "请选择内置内容包或输入有效的 .spack 路径");
+                "请先选择一个内容包文件");
             SetStatus(EmptyResult.Message);
             UpdateContentPacksFeedback(EmptyResult.Message, IsError: true);
             return EmptyResult;
@@ -217,7 +217,7 @@ public sealed partial class EditorRuntime
                         0,
                         0,
                         0,
-                        $"未找到内容包或文件：{Target}");
+                        $"未找到该内容包，请检查路径是否正确：{Target}");
                     SetStatus(MissingResult.Message);
                     UpdateContentPacksFeedback(MissingResult.Message, IsError: true);
                     return MissingResult;
@@ -281,7 +281,7 @@ public sealed partial class EditorRuntime
     {
         if (_projectManifest is null || PlayState != EditorPlayState.Stopped)
         {
-            SetStatus("Open a project and stop Play before adding content packs");
+            SetStatus("请先打开项目并停止运行，再添加内容包");
             return;
         }
 
@@ -291,9 +291,9 @@ public sealed partial class EditorRuntime
         ContentPacksStructureVersion++;
 
         var Window = EnsureContentPacksWindow();
-        if (!Window.Open("Add Content Pack"))
+        if (!Window.Open("添加内容包"))
         {
-            SetStatus("Content packs dialog requires the document UI host");
+            SetStatus("暂时无法打开内容包窗口");
             return;
         }
     }
@@ -396,7 +396,7 @@ public sealed partial class EditorRuntime
     {
         if (!OperatingSystem.IsWindows())
         {
-            UpdateContentPacksFeedback("当前平台不支持原生文件浏览对话框，请直接输入 .spack 路径", IsError: true);
+            UpdateContentPacksFeedback("当前平台暂不支持文件选择框，请直接粘贴 .spack 文件路径", IsError: true);
             return;
         }
 
@@ -573,7 +573,7 @@ public sealed partial class EditorRuntime
         };
         TitleColumn.AddChild(new TextWidget
         {
-            Text = "Add Content Pack",
+            Text = "添加内容包",
             HitTestVisible = false,
             Slot = new UiLayoutSlot
             {
@@ -590,7 +590,7 @@ public sealed partial class EditorRuntime
         });
         TitleColumn.AddChild(new TextWidget
         {
-            Text = "将引擎内置内容包或外部 .spack 内容包导入当前项目 Content/ 目录",
+            Text = "把常用素材直接添加到当前项目中，导入后可在资源浏览器里立即使用",
             HitTestVisible = false,
             Slot = new UiLayoutSlot
             {
@@ -608,7 +608,7 @@ public sealed partial class EditorRuntime
 
         HeaderRow.AddChild(AssetEditorRetainedUi.CreateButton(
             "content-packs-refresh",
-            "Refresh",
+            "刷新",
             RefreshContentPacksCatalog,
             Enabled: true,
             Accent: false,
@@ -685,7 +685,7 @@ public sealed partial class EditorRuntime
             };
             EmptyCard.AddChild(new TextWidget
             {
-                Text = "未在引擎 ContentPacks/ 目录中发现内置内容包。您仍可在下方导入外部 .spack 内容包。",
+                Text = "当前没有可用的内置内容包，可以在下方选择本地 .spack 文件导入。",
                 HitTestVisible = false,
                 Slot = new UiLayoutSlot
                 {
@@ -725,7 +725,7 @@ public sealed partial class EditorRuntime
         var OverwriteCheckBox = new CheckBoxWidget
         {
             Id = "content-packs-overwrite",
-            Label = "覆盖已存在的同名文件 (Overwrite existing)",
+            Label = "替换项目中已有的同名文件",
             Checked = ContentPacksOverwriteExisting,
             Enabled = CanInstall,
             Focusable = CanInstall,
@@ -774,7 +774,7 @@ public sealed partial class EditorRuntime
         };
         ArchiveStack.AddChild(new TextWidget
         {
-            Text = "导入外部内容包 (.spack)",
+            Text = "从本地文件导入",
             HitTestVisible = false,
             Slot = new UiLayoutSlot
             {
@@ -803,7 +803,7 @@ public sealed partial class EditorRuntime
         {
             Id = "content-packs-archive-input",
             Value = ContentPacksArchivePath,
-            Placeholder = "输入 .spack 内容包路径…",
+            Placeholder = "选择或输入内容包文件 (.spack)…",
             Enabled = CanInstall,
             Focusable = CanInstall,
             ActionName = "editor.content-packs-archive-path:",
@@ -828,7 +828,7 @@ public sealed partial class EditorRuntime
 
         ArchiveRow.AddChild(AssetEditorRetainedUi.CreateButton(
             "content-packs-browse-archive",
-            "浏览…",
+            "选择文件…",
             BrowseContentPackArchive,
             Enabled: CanInstall,
             Accent: false,
@@ -839,7 +839,7 @@ public sealed partial class EditorRuntime
 
         ArchiveRow.AddChild(CreateContentPacksTealButton(
             "content-packs-install-archive",
-            "导入包",
+            "导入",
             InstallContentPackArchiveFromInput,
             CanInstall,
             "editor.content-packs-install-archive"));
@@ -910,7 +910,7 @@ public sealed partial class EditorRuntime
 
         FooterRow.AddChild(AssetEditorRetainedUi.CreateButton(
             "content-packs-close",
-            "Close",
+            "关闭",
             CloseContentPacksDialog,
             Enabled: true,
             Accent: false,
@@ -928,8 +928,8 @@ public sealed partial class EditorRuntime
     private PanelWidget BuildContentPackCard(ContentPackDescriptor Pack, bool CanInstall)
     {
         var IsInstalled = ProjectRoot is not null && ContentPackInstaller.IsInstalled(Pack, ProjectRoot);
-        var CategoryLabel = Pack.Kind == ContentPackKind.Feature ? "Feature" : "Content";
-        var ActionLabel = IsInstalled ? "Re-import" : "Add to Project";
+        var CategoryLabel = Pack.Kind == ContentPackKind.Feature ? "功能包" : "素材包";
+        var ActionLabel = IsInstalled ? "重新添加" : "添加到项目";
         var PackId = Pack.Id;
 
         var Card = new PanelWidget
@@ -1003,14 +1003,17 @@ public sealed partial class EditorRuntime
             AssetEditorRetainedUi.SurfaceElevatedColor,
             AssetEditorRetainedUi.InputBorderColor,
             AssetEditorRetainedUi.TextSecondaryColor));
-        TopRow.AddChild(CreateContentPackPill(
-            IsInstalled ? "已安装" : "未安装",
-            IsInstalled ? ContentPacksTealPillBgColor : ContentPacksSlatePillBgColor,
-            IsInstalled ? ContentPacksTealColor : ContentPacksSlatePillBorderColor,
-            IsInstalled ? ContentPacksTealPillTextColor : AssetEditorRetainedUi.TextMutedColor));
+        if (IsInstalled)
+        {
+            TopRow.AddChild(CreateContentPackPill(
+                "已添加",
+                ContentPacksTealPillBgColor,
+                ContentPacksTealColor,
+                ContentPacksTealPillTextColor));
+        }
         TopRow.AddChild(new TextWidget
         {
-            Text = $"{Pack.AssetCount} 项资产",
+            Text = $"共 {Pack.AssetCount} 项",
             HitTestVisible = false,
             Slot = new UiLayoutSlot
             {
@@ -1244,7 +1247,7 @@ public sealed partial class EditorRuntime
         const int OfnFileMustExist = 0x00001000;
         const int OfnExplorer = 0x00080000;
 
-        const string FilterString = "SharpEngine Content Packs (*.spack)\0*.spack\0All Files (*.*)\0*.*\0\0";
+        const string FilterString = "SharpEngine 内容包 (*.spack)\0*.spack\0所有文件 (*.*)\0*.*\0\0";
         var FilterChars = FilterString.ToCharArray();
         var FilterBuffer = Marshal.AllocHGlobal(FilterChars.Length * sizeof(char));
         var FileBuffer = Marshal.AllocHGlobal(MaxPathLength * sizeof(char));
@@ -1267,7 +1270,7 @@ public sealed partial class EditorRuntime
                 FileTitleBuffer = 0,
                 MaxFileTitle = 0,
                 InitialDirectory = InitialDirectory,
-                Title = "Select Content Pack Archive (.spack)",
+                Title = "选择内容包文件 (.spack)",
                 Flags = OfnExplorer | OfnFileMustExist | OfnPathMustExist | OfnNoChangeDir | OfnHideReadOnly,
                 FileOffset = 0,
                 FileExtension = 0,
