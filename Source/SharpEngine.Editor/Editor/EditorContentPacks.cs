@@ -143,7 +143,7 @@ public sealed partial class EditorRuntime
     private CheckBoxWidget? ContentPacksOverwriteCheckBox;
     private TextWidget? ContentPacksFeedbackWidget;
 
-    /// <summary>Installs a built-in content pack by ID or an external .spack/.zip archive into the active project.</summary>
+    /// <summary>Installs a built-in content pack by ID or an external .spack archive into the active project.</summary>
     public ContentPackInstallResult InstallContentPack(string PackIdOrArchivePath, bool OverwriteExisting = false)
     {
         if (Environment.CurrentManagedThreadId != _sourceOwnerThread)
@@ -188,7 +188,7 @@ public sealed partial class EditorRuntime
                 0,
                 0,
                 0,
-                "请选择内置内容包或输入有效的 .spack/.zip 路径");
+                "请选择内置内容包或输入有效的 .spack 路径");
             SetStatus(EmptyResult.Message);
             UpdateContentPacksFeedback(EmptyResult.Message, IsError: true);
             return EmptyResult;
@@ -396,7 +396,7 @@ public sealed partial class EditorRuntime
     {
         if (!OperatingSystem.IsWindows())
         {
-            UpdateContentPacksFeedback("当前平台不支持原生文件浏览对话框，请直接输入 .spack/.zip 路径", IsError: true);
+            UpdateContentPacksFeedback("当前平台不支持原生文件浏览对话框，请直接输入 .spack 路径", IsError: true);
             return;
         }
 
@@ -590,7 +590,7 @@ public sealed partial class EditorRuntime
         });
         TitleColumn.AddChild(new TextWidget
         {
-            Text = "将引擎内置内容包或外部 .spack/.zip 内容包导入当前项目 Content/ 目录",
+            Text = "将引擎内置内容包或外部 .spack 内容包导入当前项目 Content/ 目录",
             HitTestVisible = false,
             Slot = new UiLayoutSlot
             {
@@ -685,7 +685,7 @@ public sealed partial class EditorRuntime
             };
             EmptyCard.AddChild(new TextWidget
             {
-                Text = "未在引擎 ContentPacks/ 目录中发现内置内容包。您仍可在下方导入外部 .spack 或 .zip 内容包。",
+                Text = "未在引擎 ContentPacks/ 目录中发现内置内容包。您仍可在下方导入外部 .spack 内容包。",
                 HitTestVisible = false,
                 Slot = new UiLayoutSlot
                 {
@@ -774,7 +774,7 @@ public sealed partial class EditorRuntime
         };
         ArchiveStack.AddChild(new TextWidget
         {
-            Text = "导入外部内容包 (.spack / .zip)",
+            Text = "导入外部内容包 (.spack)",
             HitTestVisible = false,
             Slot = new UiLayoutSlot
             {
@@ -803,7 +803,7 @@ public sealed partial class EditorRuntime
         {
             Id = "content-packs-archive-input",
             Value = ContentPacksArchivePath,
-            Placeholder = "输入 .spack 或 .zip 内容包路径…",
+            Placeholder = "输入 .spack 内容包路径…",
             Enabled = CanInstall,
             Focusable = CanInstall,
             ActionName = "editor.content-packs-archive-path:",
@@ -1244,7 +1244,7 @@ public sealed partial class EditorRuntime
         const int OfnFileMustExist = 0x00001000;
         const int OfnExplorer = 0x00080000;
 
-        const string FilterString = "SharpEngine Content Packs (*.spack;*.zip)\0*.spack;*.zip\0All Files (*.*)\0*.*\0\0";
+        const string FilterString = "SharpEngine Content Packs (*.spack)\0*.spack\0All Files (*.*)\0*.*\0\0";
         var FilterChars = FilterString.ToCharArray();
         var FilterBuffer = Marshal.AllocHGlobal(FilterChars.Length * sizeof(char));
         var FileBuffer = Marshal.AllocHGlobal(MaxPathLength * sizeof(char));
@@ -1267,7 +1267,7 @@ public sealed partial class EditorRuntime
                 FileTitleBuffer = 0,
                 MaxFileTitle = 0,
                 InitialDirectory = InitialDirectory,
-                Title = "Select Content Pack Archive (.spack / .zip)",
+                Title = "Select Content Pack Archive (.spack)",
                 Flags = OfnExplorer | OfnFileMustExist | OfnPathMustExist | OfnNoChangeDir | OfnHideReadOnly,
                 FileOffset = 0,
                 FileExtension = 0,

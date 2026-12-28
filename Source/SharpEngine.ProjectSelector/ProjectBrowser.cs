@@ -114,16 +114,6 @@ internal sealed class ProjectBrowser
         }
     }
 
-    internal ZipSampleInspection InspectZipSample(string ZipPath)
-    {
-        return ProjectSampleImporter.InspectZipSample(ZipPath);
-    }
-
-    internal string ImportZipSample(string ZipPath, string Name, string Parent)
-    {
-        return ProjectSampleImporter.ImportFromZip(EngineRoot, ZipPath, Name, Parent);
-    }
-
     internal IReadOnlyList<string> Recent()
     {
         if (!File.Exists(RecentPath))

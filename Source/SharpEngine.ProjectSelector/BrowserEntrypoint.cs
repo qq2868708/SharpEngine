@@ -69,7 +69,7 @@ public static unsafe class BrowserEntrypoint
                     "open-editor", "--project", Manifest, "--engine-root", Resolved.Engine.Root,
                     "--configuration", Configuration,
                 ], null, true);
-            }, PickZip: PickZip);
+            });
 
             var Selected = Option("--browser-project");
             if (Selected is not null)
@@ -569,16 +569,6 @@ public static unsafe class BrowserEntrypoint
         return Dialog.ShowDialog(new WindowOwner(Window)) == DialogResult.OK ? Dialog.SelectedPath : null;
     }
 
-    private static string? PickZip()
-    {
-        using var Dialog = new OpenFileDialog
-        {
-            Title = "选择 SharpEngine 示例包 (.zip)",
-            Filter = "SharpEngine 示例包 (*.zip)|*.zip",
-        };
-        return Dialog.ShowDialog(new WindowOwner(Window)) == DialogResult.OK ? Dialog.FileName : null;
-    }
-
     private static JsonNode DescribeState()
     {
         return JsonSerializer.SerializeToNode(ApplicationState!.Snapshot(), new JsonSerializerOptions(JsonSerializerDefaults.Web))!;
@@ -589,13 +579,13 @@ public static unsafe class BrowserEntrypoint
         return new JsonObject
         {
             ["name"] = "browser.command",
-            ["description"] = "Preview, create from a template or sample, import a .zip sample, or open a project through the same semantic commands as the engine Project Browser. Disk writes and process launch are external effects.",
+            ["description"] = "Preview, create from a template or sample, or open a project through the same semantic commands as the engine Project Browser. Disk writes and process launch are external effects.",
             ["inputSchema"] = JsonNode.Parse("""
                 {"type":"object","additionalProperties":false,"required":["operation","expectedRevision"],
-                 "properties":{"operation":{"enum":["preview","show-create","select-template","create","show-import","import-zip","open","close"]},
+                 "properties":{"operation":{"enum":["preview","show-create","select-template","create","open","close"]},
                  "expectedRevision":{"type":"integer","minimum":1},"path":{"type":"string"},
                  "name":{"type":"string"},"parent":{"type":"string"},
-                 "templateId":{"type":"string"},"zipPath":{"type":"string"},
+                 "templateId":{"type":"string"},
                  "includeStarterContent":{"type":"boolean"}}}
                 """),
             ["_meta"] = new JsonObject
@@ -659,22 +649,6 @@ public static unsafe class BrowserEntrypoint
                 State.Handle("browser.input.name:" + Name);
                 State.Handle("browser.input.parent:" + Parent);
                 State.Handle("browser.create");
-                break;
-            }
-            case "show-import":
-            {
-                State.Handle("browser.show-import");
-                break;
-            }
-            case "import-zip":
-            {
-                var ZipPath = Required("zipPath");
-                var Parent = Required("parent");
-                var Name = Arguments["name"]?.GetValue<string>() ?? "";
-                State.Handle("browser.input.zip:" + ZipPath);
-                State.Handle("browser.input.import-name:" + Name);
-                State.Handle("browser.input.import-parent:" + Parent);
-                State.Handle("browser.import-zip");
                 break;
             }
             case "open":

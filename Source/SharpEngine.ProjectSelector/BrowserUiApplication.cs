@@ -13,7 +13,6 @@ internal sealed class BrowserUiApplication
     private readonly List<string> Projects = [];
     private readonly Func<string?> PickProject;
     private readonly Func<string?> PickDirectory;
-    private readonly Func<string?>? PickZip;
     private readonly Action<string> OpenProject;
     private readonly string CoverCache;
     private readonly List<ProjectTemplateDescriptor> Templates = [];
@@ -30,14 +29,9 @@ internal sealed class BrowserUiApplication
     private string ParentDirectory = Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments);
     private string SelectedTemplateId = "";
     private string TemplateCategoryFilter = "all";
-    private string ZipPath = "";
-    private string ImportProjectName = "";
-    private string LastSuggestedImportName = "";
-    private ZipSampleInspection? ZipInspection;
     private bool IncludeStarterContent;
     private bool StarterContentUserOverridden;
     private bool Creating;
-    private bool Importing;
     private bool CloseRequested;
     private ulong StateRevision = 1;
 
@@ -47,14 +41,12 @@ internal sealed class BrowserUiApplication
         Func<string?> PickProject,
         Func<string?> PickDirectory,
         Action<string> OpenProject,
-        string? CoverCache = null,
-        Func<string?>? PickZip = null)
+        string? CoverCache = null)
     {
         this.Browser = Browser;
         this.Configuration = Configuration;
         this.PickProject = PickProject;
         this.PickDirectory = PickDirectory;
-        this.PickZip = PickZip;
         this.OpenProject = OpenProject;
         this.CoverCache = CoverCache ?? Path.Combine(
             Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
@@ -188,14 +180,6 @@ internal sealed class BrowserUiApplication
         }
     }
 
-    internal bool IsImporting
-    {
-        get
-        {
-            return Importing;
-        }
-    }
-
     internal IReadOnlyList<ProjectTemplateDescriptor> AllTemplates
     {
         get
@@ -259,30 +243,6 @@ internal sealed class BrowserUiApplication
         }
     }
 
-    internal string CurrentZipPath
-    {
-        get
-        {
-            return ZipPath;
-        }
-    }
-
-    internal string CurrentImportProjectName
-    {
-        get
-        {
-            return ImportProjectName;
-        }
-    }
-
-    internal ZipSampleInspection? CurrentZipInspection
-    {
-        get
-        {
-            return ZipInspection;
-        }
-    }
-
     internal bool CurrentIncludeStarterContent
     {
         get
@@ -340,7 +300,6 @@ internal sealed class BrowserUiApplication
             selectedProject = Preview,
             projects = Projects.ToArray(),
             creating = Creating,
-            importing = Importing,
             selectedTemplateId = SelectedTemplateId,
             templateCategoryFilter = TemplateCategoryFilter,
             templates = Templates.Select(Item => new
@@ -355,8 +314,6 @@ internal sealed class BrowserUiApplication
                 hasCover = !string.IsNullOrWhiteSpace(Item.CoverImagePath),
                 isDefaultBlankTemplate = Item.IsDefaultBlankTemplate,
             }).ToArray(),
-            zipPath = ZipPath,
-            zipInspection = ZipInspection,
             includeStarterContent = IncludeStarterContent,
             availableContentPacks = ContentPacks.Select(Pack => new
             {
@@ -401,18 +358,6 @@ internal sealed class BrowserUiApplication
             else if (Action.StartsWith("browser.input.parent:", StringComparison.Ordinal))
             {
                 ParentDirectory = Action["browser.input.parent:".Length..];
-            }
-            else if (Action.StartsWith("browser.input.zip:", StringComparison.Ordinal))
-            {
-                ZipPath = Action["browser.input.zip:".Length..];
-            }
-            else if (Action.StartsWith("browser.input.import-name:", StringComparison.Ordinal))
-            {
-                ImportProjectName = Action["browser.input.import-name:".Length..];
-            }
-            else if (Action.StartsWith("browser.input.import-parent:", StringComparison.Ordinal))
-            {
-                ParentDirectory = Action["browser.input.import-parent:".Length..];
             }
             else
             {
@@ -478,17 +423,10 @@ internal sealed class BrowserUiApplication
             case "browser.show-create":
             {
                 Creating = true;
-                Importing = false;
                 if (string.IsNullOrWhiteSpace(SelectedTemplateId) && Templates.Count > 0)
                 {
                     SelectDefaultTemplate();
                 }
-                break;
-            }
-            case "browser.show-import":
-            {
-                Creating = false;
-                Importing = true;
                 break;
             }
             case "browser.pick-parent":
@@ -537,29 +475,6 @@ internal sealed class BrowserUiApplication
                 }
                 break;
             }
-            case "browser.pick-zip":
-            {
-                var Chosen = PickZip?.Invoke();
-                if (!string.IsNullOrWhiteSpace(Chosen))
-                {
-                    ZipPath = Chosen;
-                    InspectCurrentZip();
-                }
-                break;
-            }
-            case "browser.inspect-zip":
-            {
-                InspectCurrentZip();
-                break;
-            }
-            case "browser.import-zip":
-            {
-                var Zip = ZipPath.Trim().Trim('"');
-                var Name = ImportProjectName.Trim();
-                var Parent = ParentDirectory.Trim().Trim('"');
-                Begin("正在导入示例包", () => new WorkResult("imported", Browser.ImportZipSample(Zip, Name, Parent)));
-                break;
-            }
             case "browser.open":
             {
                 var Manifest = RequiredProject();
@@ -573,7 +488,6 @@ internal sealed class BrowserUiApplication
             case "browser.back":
             {
                 Creating = false;
-                Importing = false;
                 break;
             }
             default:
@@ -608,7 +522,6 @@ internal sealed class BrowserUiApplication
         Preview = Browser.Preview(Manifest);
         ManifestInput = Manifest;
         Creating = false;
-        Importing = false;
         CoverTexture = null;
         Status = Preview.Diagnostic;
         if (Preview.Compatible && Preview.ImagePath is not null)
@@ -723,38 +636,6 @@ internal sealed class BrowserUiApplication
         return null;
     }
 
-    private void InspectCurrentZip()
-    {
-        var NormalizedZip = ZipPath.Trim().Trim('"');
-        if (string.IsNullOrWhiteSpace(NormalizedZip))
-        {
-            ZipInspection = null;
-            Diagnostic = "请先选择或输入 .zip 示例包路径";
-            Status = "操作未完成";
-            return;
-        }
-        var Inspection = Browser.InspectZipSample(NormalizedZip);
-        ZipInspection = Inspection;
-        if (Inspection.Valid)
-        {
-            var ShouldFillName = string.IsNullOrWhiteSpace(ImportProjectName) ||
-                (!string.IsNullOrWhiteSpace(LastSuggestedImportName) &&
-                 string.Equals(ImportProjectName, LastSuggestedImportName, StringComparison.OrdinalIgnoreCase));
-            if (ShouldFillName && !string.IsNullOrWhiteSpace(Inspection.SuggestedProjectName))
-            {
-                ImportProjectName = Inspection.SuggestedProjectName;
-                LastSuggestedImportName = Inspection.SuggestedProjectName;
-            }
-            Diagnostic = "";
-            Status = $"示例包校验通过：{Inspection.DisplayName}";
-        }
-        else
-        {
-            Diagnostic = Inspection.Diagnostic;
-            Status = "示例包校验失败";
-        }
-    }
-
     private void Begin(string Message, Func<WorkResult> Operation)
     {
         Status = Message;
@@ -776,13 +657,6 @@ internal sealed class BrowserUiApplication
             {
                 AddProject(Result.Manifest!);
                 Status = "项目已创建，点击打开项目进入 Editor";
-            }
-            else if (Result.Kind == "imported")
-            {
-                AddProject(Result.Manifest!);
-                Importing = false;
-                Creating = false;
-                Status = "示例包已导入，点击打开项目进入 Editor";
             }
             else if (Result.Kind == "opened")
             {

@@ -36,7 +36,7 @@ internal sealed record ContentPackManifestData(
     string AssetsManifestRelative,
     string ArchiveRootPrefix);
 
-/// <summary>Discovers and inspects SharpEngine directory and archive (.spack/.zip) content packs.</summary>
+/// <summary>Discovers and inspects SharpEngine directory and .spack archive content packs.</summary>
 public static class ContentPackCatalog
 {
     public const string StarterContentPackId = "starter-content";
@@ -50,7 +50,6 @@ public static class ContentPackCatalog
     private static readonly string[] SupportedArchiveExtensions =
     [
         ".spack",
-        ".zip",
     ];
 
     private static readonly string[] DefaultCoverFileNames =

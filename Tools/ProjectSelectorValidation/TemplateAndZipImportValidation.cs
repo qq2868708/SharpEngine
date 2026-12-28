@@ -1,5 +1,3 @@
-using System.Drawing;
-using System.Drawing.Imaging;
 using System.IO.Compression;
 using System.Text;
 using System.Text.Json;
@@ -13,15 +11,14 @@ internal static class TemplateAndZipImportValidation
 
     internal static void Run(string EngineRoot, string TemporaryRoot, Action<bool, string> Check)
     {
-        var WorkRoot = Path.Combine(TemporaryRoot, "TemplateAndZipImport");
+        var WorkRoot = Path.Combine(TemporaryRoot, "TemplateAndContentPack");
         Directory.CreateDirectory(WorkRoot);
         var Browser = new ProjectBrowser(EngineRoot, Path.Combine(WorkRoot, "recent.json"));
 
         ValidateTemplateCatalog(EngineRoot, Check);
         ValidateArenaSliceClone(Browser, WorkRoot, Check);
-        var SyntheticZipPath = ValidateZipSecurityAndImport(EngineRoot, Browser, WorkRoot, Check);
         ValidateContentPacksAndStarterContent(EngineRoot, Browser, WorkRoot, Check);
-        ValidateHeadlessBrowserUi(Browser, WorkRoot, SyntheticZipPath, Check);
+        ValidateHeadlessBrowserUi(Browser, WorkRoot, Check);
     }
 
     private static void ValidateTemplateCatalog(string EngineRoot, Action<bool, string> Check)
@@ -101,161 +98,6 @@ internal static class TemplateAndZipImportValidation
         var Preview = Browser.Preview(ClonedManifest);
         Check(Preview.Compatible,
             "Cloned sample manifest must preview as compatible: " + Preview.Diagnostic);
-    }
-
-    private static string ValidateZipSecurityAndImport(
-        string EngineRoot,
-        ProjectBrowser Browser,
-        string WorkRoot,
-        Action<bool, string> Check)
-    {
-        var ZipsDirectory = Path.Combine(WorkRoot, "Zips");
-        var ImportsDirectory = Path.Combine(WorkRoot, "Imports");
-        Directory.CreateDirectory(ZipsDirectory);
-        Directory.CreateDirectory(ImportsDirectory);
-
-        var ZipSlipPath = Path.Combine(ZipsDirectory, "zip-slip.zip");
-        CreateArchive(ZipSlipPath, new[]
-        {
-            ("ValidSample.sharpproject", CreateSampleManifestJson("valid-sample", "Valid Sample")),
-            ("../escape.txt", "malicious"),
-        });
-        var ZipSlipInspection = Browser.InspectZipSample(ZipSlipPath);
-        Check(!ZipSlipInspection.Valid,
-            "InspectZipSample must reject Zip Slip entries containing '../'");
-
-        var ZipSlipImportParent = Path.Combine(ImportsDirectory, "ZipSlipParent");
-        Directory.CreateDirectory(ZipSlipImportParent);
-        var ZipSlipThrew = false;
-        try
-        {
-            _ = Browser.ImportZipSample(ZipSlipPath, "ZipSlipProject", ZipSlipImportParent);
-        }
-        catch (InvalidDataException)
-        {
-            ZipSlipThrew = true;
-        }
-        Check(ZipSlipThrew,
-            "ImportZipSample must throw InvalidDataException for Zip Slip archives");
-        Check(!File.Exists(Path.Combine(ZipSlipImportParent, "escape.txt")) &&
-              !File.Exists(Path.Combine(ImportsDirectory, "escape.txt")),
-            "Zip Slip rejection must not write any file outside the target directory");
-
-        var RootedDriveZipPath = Path.Combine(ZipsDirectory, "rooted-drive.zip");
-        CreateArchive(RootedDriveZipPath, new[]
-        {
-            ("RootedDrive.sharpproject", CreateSampleManifestJson("rooted-drive", "Rooted Drive")),
-            ("C:/escape.txt", "malicious"),
-        });
-        var RootedDriveInspection = Browser.InspectZipSample(RootedDriveZipPath);
-        Check(!RootedDriveInspection.Valid,
-            "InspectZipSample must reject drive-rooted paths such as C:/escape.txt");
-        var RootedDriveThrew = false;
-        try
-        {
-            _ = Browser.ImportZipSample(RootedDriveZipPath, "RootedDriveProject", ImportsDirectory);
-        }
-        catch (InvalidDataException)
-        {
-            RootedDriveThrew = true;
-        }
-        Check(RootedDriveThrew,
-            "ImportZipSample must throw InvalidDataException for drive-rooted zip entries");
-
-        var RootedSlashZipPath = Path.Combine(ZipsDirectory, "rooted-slash.zip");
-        CreateArchive(RootedSlashZipPath, new[]
-        {
-            ("RootedSlash.sharpproject", CreateSampleManifestJson("rooted-slash", "Rooted Slash")),
-            ("/escape.txt", "malicious"),
-        });
-        var RootedSlashInspection = Browser.InspectZipSample(RootedSlashZipPath);
-        Check(!RootedSlashInspection.Valid,
-            "InspectZipSample must reject leading-slash rooted paths such as /escape.txt");
-        var RootedSlashThrew = false;
-        try
-        {
-            _ = Browser.ImportZipSample(RootedSlashZipPath, "RootedSlashProject", ImportsDirectory);
-        }
-        catch (InvalidDataException)
-        {
-            RootedSlashThrew = true;
-        }
-        Check(RootedSlashThrew,
-            "ImportZipSample must throw InvalidDataException for leading-slash zip entries");
-
-        var SyntheticZipPath = Path.Combine(ZipsDirectory, "single-root-sample.zip");
-        var CoverPngBytes = CreatePngBytes(32, 16);
-        CreateArchiveWithBinary(SyntheticZipPath, new[]
-        {
-            ("SampleRoot-main/MyZipSample.sharpproject", Encoding.UTF8.GetBytes(CreateSampleManifestJson("my-zip-sample", "My Zip Sample"))),
-            ("SampleRoot-main/Source/MyZipSample/MyZipSample.csproj", Encoding.UTF8.GetBytes("<Project Sdk=\"Microsoft.NET.Sdk\"><PropertyGroup><TargetFramework>net8.0</TargetFramework></PropertyGroup></Project>")),
-            ("SampleRoot-main/Content/Assets/assets.json", Encoding.UTF8.GetBytes("{\"schemaVersion\":2,\"assets\":[]}\n")),
-            ("SampleRoot-main/cover.png", CoverPngBytes),
-            ("SampleRoot-main/Binaries/garbage.dll", Encoding.UTF8.GetBytes("garbage")),
-        });
-
-        var SyntheticInspection = Browser.InspectZipSample(SyntheticZipPath);
-        Check(SyntheticInspection.Valid,
-            "InspectZipSample must accept valid single-subfolder sample zip: " + SyntheticInspection.Diagnostic);
-        Check(SyntheticInspection.HasSingleRootFolder,
-            "InspectZipSample must detect single root folder wrapper");
-        Check(!string.IsNullOrWhiteSpace(SyntheticInspection.CoverEntryName),
-            "InspectZipSample must discover cover.png inside single root folder");
-
-        var ImportedManifest = Browser.ImportZipSample(SyntheticZipPath, "ImportedZipSample", ImportsDirectory);
-        var ImportedRoot = Path.GetDirectoryName(ImportedManifest)!;
-        Check(File.Exists(ImportedManifest) &&
-              string.Equals(Path.GetFileName(ImportedManifest), "ImportedZipSample.sharpproject", StringComparison.OrdinalIgnoreCase),
-            "ImportZipSample must create ImportedZipSample.sharpproject");
-        Check(!File.Exists(Path.Combine(ImportedRoot, "Binaries", "garbage.dll")) &&
-              !Directory.Exists(Path.Combine(ImportedRoot, "Binaries")),
-            "ImportZipSample must exclude Binaries/garbage.dll");
-
-        var ImportedJson = JsonNode.Parse(File.ReadAllText(ImportedManifest))!.AsObject();
-        var PreviewImageField = ImportedJson["previewImage"]?.GetValue<string>();
-        Check(string.Equals(PreviewImageField, "cover.png", StringComparison.OrdinalIgnoreCase),
-            "ImportZipSample must auto-populate previewImage to 'cover.png'");
-        Check(File.Exists(Path.Combine(ImportedRoot, "ImportedZipSample.sln")),
-            "ImportZipSample must generate ImportedZipSample.sln");
-
-        var ImportedPreview = Browser.Preview(ImportedManifest);
-        Check(ImportedPreview.Compatible &&
-              !string.IsNullOrWhiteSpace(ImportedPreview.ImagePath) &&
-              File.Exists(ImportedPreview.ImagePath),
-            "Imported single-root zip sample must preview as compatible with a valid ImagePath");
-
-        var BeaconZipPath = Path.Combine(EngineRoot, "Saved", "Samples", "BeaconRunner.zip");
-        if (File.Exists(BeaconZipPath))
-        {
-            var BeaconInspection = Browser.InspectZipSample(BeaconZipPath);
-            Check(BeaconInspection.Valid,
-                "BeaconRunner.zip must pass InspectZipSample: " + BeaconInspection.Diagnostic);
-            Check(string.Equals(BeaconInspection.DisplayName, "Beacon Runner", StringComparison.Ordinal),
-                "BeaconRunner.zip DisplayName must be 'Beacon Runner'");
-            Check(string.Equals(BeaconInspection.CoverEntryName, "cover.png", StringComparison.OrdinalIgnoreCase),
-                "BeaconRunner.zip CoverEntryName must be 'cover.png'");
-
-            var BeaconManifest = Browser.ImportZipSample(BeaconZipPath, "ImportedBeacon", ImportsDirectory);
-            Check(File.Exists(BeaconManifest) &&
-                  string.Equals(Path.GetFileName(BeaconManifest), "ImportedBeacon.sharpproject", StringComparison.OrdinalIgnoreCase),
-                "BeaconRunner.zip import must create ImportedBeacon.sharpproject");
-
-            var BeaconPreview = Browser.Preview(BeaconManifest);
-            Check(BeaconPreview.Compatible &&
-                  !string.IsNullOrWhiteSpace(BeaconPreview.ImagePath) &&
-                  File.Exists(BeaconPreview.ImagePath),
-                "Imported BeaconRunner must preview as compatible with real cover.png");
-
-            var CoverTgaPath = Browser.CreateCoverTexture(BeaconPreview.ImagePath!, Path.Combine(WorkRoot, "BeaconCoverCache"));
-            var CoverTgaBytes = File.ReadAllBytes(CoverTgaPath);
-            Check(File.Exists(CoverTgaPath) &&
-                  CoverTgaBytes.Length > 18 &&
-                  CoverTgaBytes[2] == 2 &&
-                  CoverTgaBytes[16] == 32,
-                "Imported BeaconRunner cover.png must convert to a valid 32-bit TGA cover texture");
-        }
-
-        return SyntheticZipPath;
     }
 
     private static void ValidateContentPacksAndStarterContent(
@@ -473,7 +315,6 @@ internal static class TemplateAndZipImportValidation
     private static void ValidateHeadlessBrowserUi(
         ProjectBrowser Browser,
         string WorkRoot,
-        string ZipSamplePath,
         Action<bool, string> Check)
     {
         var Ui = new BrowserUiApplication(
@@ -484,15 +325,12 @@ internal static class TemplateAndZipImportValidation
             _ =>
             {
             },
-            Path.Combine(WorkRoot, "UiCoverCache"),
-            () => ZipSamplePath);
+            Path.Combine(WorkRoot, "UiCoverCache"));
 
         Ui.Handle("browser.show-create");
         var CreateSnapshot = ToSnapshotObject(Ui);
         Check(Ui.IsCreating &&
-              !Ui.IsImporting &&
-              CreateSnapshot["creating"]!.GetValue<bool>() &&
-              !CreateSnapshot["importing"]!.GetValue<bool>(),
+              CreateSnapshot["creating"]!.GetValue<bool>(),
             "browser.show-create must enter create mode and update Snapshot()");
 
         var AvailablePacksNode = CreateSnapshot["availableContentPacks"]?.AsArray();
@@ -533,32 +371,13 @@ internal static class TemplateAndZipImportValidation
               ToSnapshotObject(Ui)["includeStarterContent"]!.GetValue<bool>(),
             "browser.set-starter-content:true must override CurrentIncludeStarterContent to true");
 
-        Ui.Handle("browser.show-import");
-        var ImportViewSnapshot = ToSnapshotObject(Ui);
-        Check(Ui.IsImporting &&
-              !Ui.IsCreating &&
-              ImportViewSnapshot["importing"]!.GetValue<bool>() &&
-              !ImportViewSnapshot["creating"]!.GetValue<bool>(),
-            "browser.show-import must enter import mode and update Snapshot()");
-
-        Ui.Handle("browser.input.zip:" + ZipSamplePath);
-        Ui.Handle("browser.inspect-zip");
-        var InspectedSnapshot = ToSnapshotObject(Ui);
-        var ZipInspectionNode = InspectedSnapshot["zipInspection"]?.AsObject();
-        Check(Ui.CurrentZipInspection is not null &&
-              Ui.CurrentZipInspection.Valid &&
-              string.Equals(InspectedSnapshot["zipPath"]!.GetValue<string>(), ZipSamplePath, StringComparison.Ordinal) &&
-              ZipInspectionNode is not null &&
-              ZipInspectionNode["valid"]!.GetValue<bool>(),
-            "browser.input.zip + browser.inspect-zip must populate zipInspection cleanly in state and Snapshot()");
-
         var RenderedSnapshot = Ui.Render();
-        Check(RenderedSnapshot.Contains("browser-import-zip", StringComparison.Ordinal) &&
-              RenderedSnapshot.Contains("browser-template-gallery", StringComparison.Ordinal) &&
-              RenderedSnapshot.Contains("browser-import-view", StringComparison.Ordinal) &&
+        Check(RenderedSnapshot.Contains("browser-template-gallery", StringComparison.Ordinal) &&
               RenderedSnapshot.Contains("browser-include-starter-content", StringComparison.Ordinal) &&
+              !RenderedSnapshot.Contains("browser-import-zip", StringComparison.Ordinal) &&
+              !RenderedSnapshot.Contains("browser-import-view", StringComparison.Ordinal) &&
               !RenderedSnapshot.Contains("browser-plugins", StringComparison.Ordinal),
-            "BrowserUiApplication.Render() must expose template gallery, starter content checkbox, and zip import widgets without browser-plugins");
+            "BrowserUiApplication.Render() must expose template gallery and starter content checkbox without browser-import-zip or browser-plugins");
     }
 
     private static JsonObject ToSnapshotObject(BrowserUiApplication Ui)
@@ -566,48 +385,7 @@ internal static class TemplateAndZipImportValidation
         return JsonSerializer.SerializeToNode(Ui.Snapshot(), WebJsonOptions)!.AsObject();
     }
 
-    private static string CreateSampleManifestJson(string ProjectId, string DisplayName)
-    {
-        return JsonSerializer.Serialize(new
-        {
-            schemaVersion = 3,
-            projectId = ProjectId,
-            displayName = DisplayName,
-            engine = new
-            {
-                id = "SharpEngine",
-                version = "0.2.0-dev",
-                association = "SharpEngine",
-                manifest = "engine.json",
-            },
-            modules = new[]
-            {
-                "Source/MyZipSample/MyZipSample.csproj",
-            },
-            targets = new[]
-            {
-                "Editor",
-                "Game",
-            },
-            plugins = Array.Empty<string>(),
-            disabledPlugins = Array.Empty<string>(),
-        }, new JsonSerializerOptions
-        {
-            WriteIndented = true,
-        });
-    }
-
     private static void CreateArchive(string ArchivePath, IEnumerable<(string EntryName, string TextContent)> Entries)
-    {
-        var BinaryEntries = new List<(string EntryName, byte[] Content)>();
-        foreach (var Item in Entries)
-        {
-            BinaryEntries.Add((Item.EntryName, Encoding.UTF8.GetBytes(Item.TextContent)));
-        }
-        CreateArchiveWithBinary(ArchivePath, BinaryEntries);
-    }
-
-    private static void CreateArchiveWithBinary(string ArchivePath, IEnumerable<(string EntryName, byte[] Content)> Entries)
     {
         if (File.Exists(ArchivePath))
         {
@@ -619,15 +397,8 @@ internal static class TemplateAndZipImportValidation
         {
             var Entry = Archive.CreateEntry(Item.EntryName);
             using var EntryStream = Entry.Open();
-            EntryStream.Write(Item.Content, 0, Item.Content.Length);
+            var Bytes = Encoding.UTF8.GetBytes(Item.TextContent);
+            EntryStream.Write(Bytes, 0, Bytes.Length);
         }
-    }
-
-    private static byte[] CreatePngBytes(int Width, int Height)
-    {
-        using var BitmapImage = new Bitmap(Width, Height, PixelFormat.Format32bppArgb);
-        using var Memory = new MemoryStream();
-        BitmapImage.Save(Memory, ImageFormat.Png);
-        return Memory.ToArray();
     }
 }

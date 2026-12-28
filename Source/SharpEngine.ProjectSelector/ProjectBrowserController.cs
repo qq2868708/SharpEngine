@@ -29,9 +29,6 @@ public sealed partial class ProjectBrowserController : UiControllerBase
     [UiBindWidget("browser-new")]
     private ButtonWidget? NewButton;
 
-    [UiBindWidget("browser-import-zip")]
-    private ButtonWidget? ImportZipButton;
-
     [UiBindWidget("browser-browse")]
     private ButtonWidget? BrowseButton;
 
@@ -170,60 +167,6 @@ public sealed partial class ProjectBrowserController : UiControllerBase
     [UiBindWidget("browser-create-back")]
     private ButtonWidget? CreateBackButton;
 
-    [UiBindWidget("browser-import-view")]
-    private VerticalStackWidget? ImportView;
-
-    [UiBindWidget("browser-import-title")]
-    private TextWidget? ImportTitleText;
-
-    [UiBindWidget("browser-import-hint")]
-    private TextWidget? ImportHintText;
-
-    [UiBindWidget("browser-zip-path-label")]
-    private TextWidget? ZipPathLabelText;
-
-    [UiBindWidget("browser-zip-path-row")]
-    private HorizontalStackWidget? ZipPathRow;
-
-    [UiBindWidget("browser-zip-path-input")]
-    private TextInputWidget? ZipPathInput;
-
-    [UiBindWidget("browser-pick-zip")]
-    private ButtonWidget? PickZipButton;
-
-    [UiBindWidget("browser-inspect-zip")]
-    private ButtonWidget? InspectZipButton;
-
-    [UiBindWidget("browser-zip-summary-panel")]
-    private PanelWidget? ZipSummaryPanel;
-
-    [UiBindWidget("browser-zip-summary-text")]
-    private TextWidget? ZipSummaryText;
-
-    [UiBindWidget("browser-import-name-label")]
-    private TextWidget? ImportNameLabelText;
-
-    [UiBindWidget("browser-import-name-input")]
-    private TextInputWidget? ImportNameInput;
-
-    [UiBindWidget("browser-import-parent-label")]
-    private TextWidget? ImportParentLabelText;
-
-    [UiBindWidget("browser-import-parent-input")]
-    private TextInputWidget? ImportParentInput;
-
-    [UiBindWidget("browser-import-actions")]
-    private WrapStackWidget? ImportActionsRow;
-
-    [UiBindWidget("browser-pick-import-parent")]
-    private ButtonWidget? PickImportParentButton;
-
-    [UiBindWidget("browser-import-confirm")]
-    private ButtonWidget? ImportConfirmButton;
-
-    [UiBindWidget("browser-import-back")]
-    private ButtonWidget? ImportBackButton;
-
     [UiBindWidget("browser-status")]
     private TextWidget? StatusText;
 
@@ -244,7 +187,6 @@ public sealed partial class ProjectBrowserController : UiControllerBase
     private float CurrentProjectsWidth;
     private float CurrentProjectsHeight;
     private bool LastCreatingMode;
-    private bool LastImportingMode;
     private string LastSelectedManifest = string.Empty;
     private string LastProjectsSignature = string.Empty;
     private string LastTemplatesSignature = string.Empty;
@@ -334,7 +276,7 @@ public sealed partial class ProjectBrowserController : UiControllerBase
 
         if (HeadingRow is not null)
         {
-            HeadingRow.Gap = Narrow ? 4.0f : 8.0f;
+            HeadingRow.Gap = Narrow ? 6.0f : 10.0f;
             HeadingRow.Slot = HeadingRow.Slot with
             {
                 Height = UiAxisSize.Fixed(Narrow ? 32.0f : CompactHeight ? 34.0f : 44.0f),
@@ -345,7 +287,7 @@ public sealed partial class ProjectBrowserController : UiControllerBase
         {
             TitleText.LocalStyle = TitleText.LocalStyle with
             {
-                FontSize = Narrow ? 18.0f : CompactHeight ? 22.0f : 26.0f,
+                FontSize = Narrow ? 20.0f : CompactHeight ? 22.0f : 26.0f,
             };
         }
 
@@ -356,29 +298,16 @@ public sealed partial class ProjectBrowserController : UiControllerBase
 
         var ButtonHeight = Narrow || CompactHeight ? 28.0f : 32.0f;
         var HeaderButtonPad = Narrow
-            ? new UiThickness(4.0f, 4.0f, 4.0f, 4.0f)
+            ? new UiThickness(6.0f, 4.0f, 6.0f, 4.0f)
             : new UiThickness(10.0f, 4.0f, 10.0f, 4.0f);
         if (NewButton is not null)
         {
             NewButton.Slot = NewButton.Slot with
             {
-                Width = UiAxisSize.Fixed(Narrow ? 72.0f : 90.0f),
+                Width = UiAxisSize.Fixed(Narrow ? 80.0f : 92.0f),
                 Height = UiAxisSize.Fixed(ButtonHeight),
             };
             NewButton.LocalStyle = NewButton.LocalStyle with
-            {
-                Padding = HeaderButtonPad,
-            };
-        }
-
-        if (ImportZipButton is not null)
-        {
-            ImportZipButton.Slot = ImportZipButton.Slot with
-            {
-                Width = UiAxisSize.Fixed(Narrow ? 74.0f : 94.0f),
-                Height = UiAxisSize.Fixed(ButtonHeight),
-            };
-            ImportZipButton.LocalStyle = ImportZipButton.LocalStyle with
             {
                 Padding = HeaderButtonPad,
             };
@@ -388,7 +317,7 @@ public sealed partial class ProjectBrowserController : UiControllerBase
         {
             BrowseButton.Slot = BrowseButton.Slot with
             {
-                Width = UiAxisSize.Fixed(Narrow ? 74.0f : 94.0f),
+                Width = UiAxisSize.Fixed(Narrow ? 84.0f : 96.0f),
                 Height = UiAxisSize.Fixed(ButtonHeight),
             };
             BrowseButton.LocalStyle = BrowseButton.LocalStyle with
@@ -611,44 +540,6 @@ public sealed partial class ProjectBrowserController : UiControllerBase
             StarterContentHintText.Visible = ShowStarterContent && !Narrow;
         }
 
-        if (ImportView is not null)
-        {
-            ImportView.Gap = Narrow || CompactHeight ? 6.0f : 8.0f;
-        }
-
-        if (ImportTitleText is not null)
-        {
-            ImportTitleText.LocalStyle = ImportTitleText.LocalStyle with
-            {
-                FontSize = Narrow || CompactHeight ? 16.0f : 18.0f,
-            };
-        }
-
-        if (ZipPathRow is not null)
-        {
-            ZipPathRow.Gap = Narrow ? 6.0f : 8.0f;
-            ZipPathRow.Slot = ZipPathRow.Slot with
-            {
-                Height = UiAxisSize.Fixed(Narrow ? 28.0f : 32.0f),
-            };
-        }
-
-        if (PickZipButton is not null)
-        {
-            PickZipButton.Slot = PickZipButton.Slot with
-            {
-                Width = UiAxisSize.Fixed(Narrow ? 74.0f : 92.0f),
-            };
-        }
-
-        if (InspectZipButton is not null)
-        {
-            InspectZipButton.Slot = InspectZipButton.Slot with
-            {
-                Width = UiAxisSize.Fixed(Narrow ? 50.0f : 64.0f),
-            };
-        }
-
         if (StatusText is not null)
         {
             StatusText.Slot = StatusText.Slot with
@@ -681,33 +572,24 @@ public sealed partial class ProjectBrowserController : UiControllerBase
 
         var Busy = State.IsBusy;
         var Creating = State.IsCreating;
-        var Importing = State.IsImporting;
-        var ShowPreview = !Creating && !Importing;
+        var ShowPreview = !Creating;
         var Preview = State.CurrentPreview;
         var Cover = State.CurrentCoverTexture;
         var SelectedManifest = Preview?.ManifestPath ?? string.Empty;
 
         var ModeOrSelectionChanged = Force ||
             LastCreatingMode != Creating ||
-            LastImportingMode != Importing ||
             !string.Equals(LastSelectedManifest, SelectedManifest, StringComparison.OrdinalIgnoreCase);
         LastCreatingMode = Creating;
-        LastImportingMode = Importing;
         LastSelectedManifest = SelectedManifest;
 
         ApplyButtonState(NewButton, Primary: true, Enabled: !Busy);
-        ApplyButtonState(ImportZipButton, Primary: false, Enabled: !Busy);
         ApplyButtonState(BrowseButton, Primary: false, Enabled: !Busy);
         ApplyButtonState(LoadPathButton, Primary: false, Enabled: !Busy);
         ApplyButtonState(PickParentButton, Primary: false, Enabled: !Busy);
         ApplyButtonState(CreateButton, Primary: true, Enabled: !Busy);
         ApplyButtonState(CreateBackButton, Primary: false, Enabled: !Busy);
         ApplyButtonState(OpenButton, Primary: true, Enabled: !Busy && Preview is not null && Preview.Compatible);
-        ApplyButtonState(PickZipButton, Primary: false, Enabled: !Busy);
-        ApplyButtonState(InspectZipButton, Primary: false, Enabled: !Busy);
-        ApplyButtonState(PickImportParentButton, Primary: false, Enabled: !Busy);
-        ApplyButtonState(ImportConfirmButton, Primary: true, Enabled: !Busy);
-        ApplyButtonState(ImportBackButton, Primary: false, Enabled: !Busy);
 
         var Filter = State.CurrentTemplateCategoryFilter;
         ApplyFilterPillState(TemplateFilterAllButton, Selected: string.Equals(Filter, "all", StringComparison.OrdinalIgnoreCase), Enabled: !Busy);
@@ -717,9 +599,6 @@ public sealed partial class ProjectBrowserController : UiControllerBase
         SyncInputText(PathInput, State.CurrentManifestInput, !Busy);
         SyncInputText(NameInput, State.CurrentProjectName, !Busy);
         SyncInputText(ParentInput, State.CurrentParentDirectory, !Busy);
-        SyncInputText(ZipPathInput, State.CurrentZipPath, !Busy);
-        SyncInputText(ImportNameInput, State.CurrentImportProjectName, !Busy);
-        SyncInputText(ImportParentInput, State.CurrentParentDirectory, !Busy);
 
         RebuildProjectsList(State);
         RebuildTemplateGallery(State);
@@ -731,10 +610,6 @@ public sealed partial class ProjectBrowserController : UiControllerBase
         if (CreateView is not null)
         {
             CreateView.Visible = Creating;
-        }
-        if (ImportView is not null)
-        {
-            ImportView.Visible = Importing;
         }
 
         var HasPreview = ShowPreview && Preview is not null;
@@ -920,122 +795,6 @@ public sealed partial class ProjectBrowserController : UiControllerBase
             CreateBackButton.Visible = Creating;
         }
 
-        if (ImportTitleText is not null)
-        {
-            ImportTitleText.Visible = Importing;
-        }
-        if (ImportHintText is not null)
-        {
-            ImportHintText.Visible = Importing;
-        }
-        if (ZipPathLabelText is not null)
-        {
-            ZipPathLabelText.Visible = Importing;
-        }
-        if (ZipPathRow is not null)
-        {
-            ZipPathRow.Visible = Importing;
-        }
-        if (ZipPathInput is not null)
-        {
-            ZipPathInput.Visible = Importing;
-        }
-        if (PickZipButton is not null)
-        {
-            PickZipButton.Visible = Importing;
-        }
-        if (InspectZipButton is not null)
-        {
-            InspectZipButton.Visible = Importing;
-        }
-        if (ZipSummaryPanel is not null)
-        {
-            ZipSummaryPanel.Visible = Importing;
-        }
-        if (ZipSummaryText is not null)
-        {
-            ZipSummaryText.Visible = Importing;
-            var ZipInspection = State.CurrentZipInspection;
-            if (ZipInspection is null)
-            {
-                ZipSummaryText.Text = "请选择或输入一个 .zip 示例包路径，点击“解析”查看项目清单与兼容性。";
-                ZipSummaryText.LocalStyle = ZipSummaryText.LocalStyle with
-                {
-                    TextColor = new UiColor(158, 175, 195, 255),
-                };
-                if (ZipSummaryPanel is not null)
-                {
-                    ZipSummaryPanel.LocalStyle = ZipSummaryPanel.LocalStyle with
-                    {
-                        BorderColor = new UiColor(44, 52, 66, 255),
-                    };
-                }
-            }
-            else if (ZipInspection.Valid)
-            {
-                var CoverStatus = !string.IsNullOrWhiteSpace(ZipInspection.CoverEntryName) ? "包含封面图" : "无封面图";
-                ZipSummaryText.Text = $"示例名称：{ZipInspection.DisplayName}\n建议项目名：{ZipInspection.SuggestedProjectName}  ·  引擎版本：{ZipInspection.EngineVersion}  ·  {CoverStatus}\n状态：{ZipInspection.Diagnostic}";
-                ZipSummaryText.LocalStyle = ZipSummaryText.LocalStyle with
-                {
-                    TextColor = new UiColor(174, 224, 204, 255),
-                };
-                if (ZipSummaryPanel is not null)
-                {
-                    ZipSummaryPanel.LocalStyle = ZipSummaryPanel.LocalStyle with
-                    {
-                        BorderColor = new UiColor(64, 130, 110, 255),
-                    };
-                }
-            }
-            else
-            {
-                ZipSummaryText.Text = $"示例包校验失败：{ZipInspection.Diagnostic}";
-                ZipSummaryText.LocalStyle = ZipSummaryText.LocalStyle with
-                {
-                    TextColor = new UiColor(226, 164, 138, 255),
-                };
-                if (ZipSummaryPanel is not null)
-                {
-                    ZipSummaryPanel.LocalStyle = ZipSummaryPanel.LocalStyle with
-                    {
-                        BorderColor = new UiColor(107, 69, 56, 255),
-                    };
-                }
-            }
-        }
-        if (ImportNameLabelText is not null)
-        {
-            ImportNameLabelText.Visible = Importing;
-        }
-        if (ImportNameInput is not null)
-        {
-            ImportNameInput.Visible = Importing;
-        }
-        if (ImportParentLabelText is not null)
-        {
-            ImportParentLabelText.Visible = Importing;
-        }
-        if (ImportParentInput is not null)
-        {
-            ImportParentInput.Visible = Importing;
-        }
-        if (ImportActionsRow is not null)
-        {
-            ImportActionsRow.Visible = Importing;
-        }
-        if (PickImportParentButton is not null)
-        {
-            PickImportParentButton.Visible = Importing;
-        }
-        if (ImportConfirmButton is not null)
-        {
-            ImportConfirmButton.Visible = Importing;
-        }
-        if (ImportBackButton is not null)
-        {
-            ImportBackButton.Visible = Importing;
-        }
-
         if (ModeOrSelectionChanged && DetailsScroll is not null)
         {
             DetailsScroll.ScrollY = 0.0f;
@@ -1064,11 +823,6 @@ public sealed partial class ProjectBrowserController : UiControllerBase
         {
             NewButton.ActionName = "browser.show-create";
             NewButton.Clicked += () => InvokeAction("browser.show-create");
-        }
-        if (ImportZipButton is not null)
-        {
-            ImportZipButton.ActionName = "browser.show-import";
-            ImportZipButton.Clicked += () => InvokeAction("browser.show-import");
         }
         if (BrowseButton is not null)
         {
@@ -1115,31 +869,6 @@ public sealed partial class ProjectBrowserController : UiControllerBase
             CreateBackButton.ActionName = "browser.back";
             CreateBackButton.Clicked += () => InvokeAction("browser.back");
         }
-        if (PickZipButton is not null)
-        {
-            PickZipButton.ActionName = "browser.pick-zip";
-            PickZipButton.Clicked += () => InvokeAction("browser.pick-zip");
-        }
-        if (InspectZipButton is not null)
-        {
-            InspectZipButton.ActionName = "browser.inspect-zip";
-            InspectZipButton.Clicked += () => InvokeAction("browser.inspect-zip");
-        }
-        if (PickImportParentButton is not null)
-        {
-            PickImportParentButton.ActionName = "browser.pick-parent";
-            PickImportParentButton.Clicked += () => InvokeAction("browser.pick-parent");
-        }
-        if (ImportConfirmButton is not null)
-        {
-            ImportConfirmButton.ActionName = "browser.import-zip";
-            ImportConfirmButton.Clicked += () => InvokeAction("browser.import-zip");
-        }
-        if (ImportBackButton is not null)
-        {
-            ImportBackButton.ActionName = "browser.back";
-            ImportBackButton.Clicked += () => InvokeAction("browser.back");
-        }
         if (StarterContentCheckBox is not null)
         {
             StarterContentCheckBox.ActionName = "browser.set-starter-content:";
@@ -1166,21 +895,6 @@ public sealed partial class ProjectBrowserController : UiControllerBase
         {
             ParentInput.TextChanged += Text => HandleInputChange("browser.input.parent:", Text);
             ParentInput.TextCommitted += Text => HandleInputChange("browser.input.parent:", Text);
-        }
-        if (ZipPathInput is not null)
-        {
-            ZipPathInput.TextChanged += Text => HandleInputChange("browser.input.zip:", Text);
-            ZipPathInput.TextCommitted += Text => HandleInputChange("browser.input.zip:", Text);
-        }
-        if (ImportNameInput is not null)
-        {
-            ImportNameInput.TextChanged += Text => HandleInputChange("browser.input.import-name:", Text);
-            ImportNameInput.TextCommitted += Text => HandleInputChange("browser.input.import-name:", Text);
-        }
-        if (ImportParentInput is not null)
-        {
-            ImportParentInput.TextChanged += Text => HandleInputChange("browser.input.import-parent:", Text);
-            ImportParentInput.TextCommitted += Text => HandleInputChange("browser.input.import-parent:", Text);
         }
     }
 
