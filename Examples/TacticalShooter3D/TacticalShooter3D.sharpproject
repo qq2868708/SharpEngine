@@ -1,0 +1,29 @@
+{
+  "$schema": "https://sharpengine.dev/schemas/project-v3.json",
+  "schemaVersion": 3,
+  "projectId": "tactical-shooter-3d",
+  "displayName": "Tactical Shooter 3D (FPS/TPS)",
+  "renderBackends": "Both",
+  "targets": [
+    "Editor",
+    "Game"
+  ],
+  "engine": {
+    "id": "SharpEngine",
+    "version": "0.2.0-dev",
+    "association": "SharpEngine",
+    "manifest": "engine.json"
+  },
+  "modules": [
+    "Source/TacticalShooter3D.Runtime/TacticalShooter3D.Runtime.csproj"
+  ],
+  "plugins": [],
+  "disabledPlugins": [],
+  "assets": {
+    "manifest": "Content/Assets/assets.json",
+    "root": "Content/Assets"
+  },
+  "world": {
+    "startup": "Content/Worlds/Range.sworld"
+  }
+}

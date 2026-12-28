@@ -1,0 +1,14 @@
+{
+  "$schema": "https://sharpengine.dev/schemas/texture-v1.json",
+  "schemaVersion": 1,
+  "kind": "texture",
+  "assetId": "project://textures/pocket-ball",
+  "name": "Pocket Ball Icon",
+  "sourcePath": "Textures/PocketBall.png",
+  "colorSpace": "sRGB",
+  "wrapU": "ClampToEdge",
+  "wrapV": "ClampToEdge",
+  "filter": "Nearest",
+  "generateMipmaps": false,
+  "sourceSha256": "E2DE6E9E634CB8BA08CED1B085C5E2053CAE9F62A8AAAB6959273C7662F27C97"
+}

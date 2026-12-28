@@ -1,0 +1,14 @@
+{
+  "$schema": "https://sharpengine.dev/schemas/texture-v1.json",
+  "schemaVersion": 1,
+  "kind": "texture",
+  "assetId": "project://textures/range-floor-normal",
+  "name": "Range Floor Normal",
+  "sourcePath": "Textures/RangeFloorNormal.png",
+  "colorSpace": "Linear",
+  "wrapU": "Repeat",
+  "wrapV": "Repeat",
+  "filter": "Linear",
+  "generateMipmaps": true,
+  "sourceSha256": "F6832F4EC0B6580618EC4DAC165C61D2AD6317E5F2B5E50583F09A0985D14757"
+}

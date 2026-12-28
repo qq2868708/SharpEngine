@@ -1,0 +1,14 @@
+{
+  "$schema": "https://sharpengine.dev/schemas/texture-v1.json",
+  "schemaVersion": 1,
+  "kind": "texture",
+  "assetId": "project://textures/monster-leafling",
+  "name": "Leafling Portrait",
+  "sourcePath": "Textures/MonsterLeafling.png",
+  "colorSpace": "sRGB",
+  "wrapU": "ClampToEdge",
+  "wrapV": "ClampToEdge",
+  "filter": "Nearest",
+  "generateMipmaps": false,
+  "sourceSha256": "82A2A4E80038B4E7A1B6C69E1F98D5CA5F9CADD00EC1ED1B045B3EF2AC5E1197"
+}

@@ -1,0 +1,20 @@
+{
+  "schemaVersion": 2,
+  "name": "Tracer Beam Emissive",
+  "shader": "PBR",
+  "baseColor": [
+    0.35,
+    0.92,
+    1.0,
+    0.95
+  ],
+  "metallic": 0.0,
+  "roughness": 0.1,
+  "blendMode": "Additive",
+  "emissiveColor": [
+    0.28,
+    0.88,
+    1.0
+  ],
+  "emissiveIntensity": 5.5
+}

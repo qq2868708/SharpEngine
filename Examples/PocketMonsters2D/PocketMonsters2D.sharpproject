@@ -1,0 +1,29 @@
+{
+  "$schema": "https://sharpengine.dev/schemas/project-v3.json",
+  "schemaVersion": 3,
+  "projectId": "pocket-monsters-2d",
+  "displayName": "Pocket Monsters 2D RPG",
+  "renderBackends": "Both",
+  "targets": [
+    "Editor",
+    "Game"
+  ],
+  "engine": {
+    "id": "SharpEngine",
+    "version": "0.2.0-dev",
+    "association": "SharpEngine",
+    "manifest": "engine.json"
+  },
+  "modules": [
+    "Source/PocketMonsters2D.Runtime/PocketMonsters2D.Runtime.csproj"
+  ],
+  "plugins": [],
+  "disabledPlugins": [],
+  "assets": {
+    "manifest": "Content/Assets/assets.json",
+    "root": "Content/Assets"
+  },
+  "world": {
+    "startup": "Content/Worlds/VerdantTown.sworld"
+  }
+}

@@ -1,0 +1,13 @@
+{
+  "schemaVersion": 2,
+  "name": "Center Roof Red",
+  "shader": "PBR",
+  "baseColor": [
+    0.85,
+    0.24,
+    0.26,
+    1.0
+  ],
+  "metallic": 0.05,
+  "roughness": 0.55
+}

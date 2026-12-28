@@ -1,0 +1,321 @@
+{
+  "$schema": "https://sharpengine.dev/schemas/ui-document-v2.json",
+  "schemaVersion": 2,
+  "name": "Tactical Shooter HUD",
+  "referenceSize": {
+    "width": 1280,
+    "height": 720
+  },
+  "theme": "project://ui/shooter-theme",
+  "styles": [
+    "project://ui/shooter-style"
+  ],
+  "viewModelContract": "shooter.hud@1",
+  "designSamples": {
+    "TPS": {
+      "cameraModeText": "TPS 越肩视角  [V] 切换",
+      "scoreText": "得分 420  ·  第 2 波",
+      "statsText": "命中率 78%  ·  连击 x4  ·  击毁 3",
+      "eventFeed": "核心暴击！Target Drone Alpha (-50)",
+      "ammoText": "24 / 30",
+      "weaponStateText": "PULSE RIFLE MK-IV · 战备就绪",
+      "reloadProgress": 100.0,
+      "crosshairSpread": 10.0,
+      "hitMarkerAlpha": 0.9,
+      "hitMarkerCrit": true
+    },
+    "FPS": {
+      "cameraModeText": "FPS 第一人称  [V] 切换",
+      "scoreText": "得分 880  ·  第 3 波",
+      "statsText": "命中率 86%  ·  连击 x7  ·  击毁 6",
+      "eventFeed": "精准瞄准 (ADS) · 弹道收拢",
+      "ammoText": "18 / 30",
+      "weaponStateText": "PULSE RIFLE MK-IV · 精准瞄准",
+      "reloadProgress": 100.0,
+      "crosshairSpread": 4.0,
+      "hitMarkerAlpha": 0.0,
+      "hitMarkerCrit": false
+    }
+  },
+  "root": {
+    "id": "shooter-hud-overlay",
+    "type": "Overlay",
+    "name": "ShooterHudOverlay",
+    "slot": {
+      "widthMode": "Fill",
+      "heightMode": "Fill"
+    },
+    "children": [
+      {
+        "id": "shooter-crosshair",
+        "type": "CustomWidget",
+        "name": "Crosshair",
+        "slot": {
+          "widthMode": "Fixed",
+          "width": 120,
+          "heightMode": "Fixed",
+          "height": 120,
+          "horizontalAlignment": "Center",
+          "verticalAlignment": "Center"
+        },
+        "props": {
+          "customWidgetType": "shooter.crosshair",
+          "parameterOverrides": {
+            "spread": "10",
+            "hitAlpha": "0",
+            "isCrit": "false"
+          }
+        },
+        "bindings": {
+          "spread": {
+            "path": "crosshairSpread",
+            "mode": "OneWay"
+          },
+          "hitAlpha": {
+            "path": "hitMarkerAlpha",
+            "mode": "OneWay"
+          },
+          "isCrit": {
+            "path": "hitMarkerCrit",
+            "mode": "OneWay"
+          }
+        }
+      },
+      {
+        "id": "shooter-top-left-card",
+        "type": "Panel",
+        "name": "TacticalStatusCard",
+        "styleId": "shooter-card",
+        "slot": {
+          "widthMode": "Fixed",
+          "width": 312,
+          "heightMode": "Auto",
+          "horizontalAlignment": "Start",
+          "verticalAlignment": "Start",
+          "margin": [14, 58, 14, 14]
+        },
+        "children": [
+          {
+            "id": "shooter-top-left-stack",
+            "type": "VerticalStack",
+            "name": "TopLeftStack",
+            "props": {
+              "gap": 5
+            },
+            "children": [
+              {
+                "id": "shooter-camera-badge",
+                "type": "Text",
+                "name": "CameraModeBadge",
+                "styleId": "shooter-badge",
+                "props": {
+                  "text": "TPS 越肩视角  [V] 切换"
+                },
+                "bindings": {
+                  "text": {
+                    "path": "cameraModeText",
+                    "mode": "OneWay"
+                  }
+                }
+              },
+              {
+                "id": "shooter-score-text",
+                "type": "Text",
+                "name": "ScoreText",
+                "styleId": "shooter-score",
+                "props": {
+                  "text": "得分 0  ·  第 1 波"
+                },
+                "bindings": {
+                  "text": {
+                    "path": "scoreText",
+                    "mode": "OneWay"
+                  }
+                }
+              },
+              {
+                "id": "shooter-stats-text",
+                "type": "Text",
+                "name": "StatsText",
+                "styleId": "shooter-metric",
+                "props": {
+                  "text": "命中率 0%  ·  连击 x0  ·  击毁 0"
+                },
+                "bindings": {
+                  "text": {
+                    "path": "statsText",
+                    "mode": "OneWay"
+                  }
+                }
+              },
+              {
+                "id": "shooter-event-feed",
+                "type": "Text",
+                "name": "EventFeed",
+                "styleId": "shooter-muted",
+                "props": {
+                  "text": "按 V 键在 FPS / TPS 间无缝切换，左键射击巡逻靶机"
+                },
+                "bindings": {
+                  "text": {
+                    "path": "eventFeed",
+                    "mode": "OneWay"
+                  }
+                }
+              },
+              {
+                "id": "shooter-quick-actions",
+                "type": "HorizontalStack",
+                "name": "QuickActions",
+                "props": {
+                  "gap": 8
+                },
+                "children": [
+                  {
+                    "id": "btn-toggle-view",
+                    "type": "Button",
+                    "name": "ToggleViewButton",
+                    "styleId": "shooter-button",
+                    "slot": {
+                      "widthMode": "Fixed",
+                      "width": 128,
+                      "heightMode": "Fixed",
+                      "height": 26
+                    },
+                    "props": {
+                      "text": "切换 FPS/TPS [V]"
+                    },
+                    "command": {
+                      "name": "toggleView"
+                    }
+                  },
+                  {
+                    "id": "btn-reload",
+                    "type": "Button",
+                    "name": "ReloadButton",
+                    "styleId": "shooter-button",
+                    "slot": {
+                      "widthMode": "Fixed",
+                      "width": 84,
+                      "heightMode": "Fixed",
+                      "height": 26
+                    },
+                    "props": {
+                      "text": "换弹 [R]"
+                    },
+                    "command": {
+                      "name": "reload"
+                    }
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "id": "shooter-bottom-right-card",
+        "type": "Panel",
+        "name": "WeaponCard",
+        "styleId": "shooter-card",
+        "slot": {
+          "widthMode": "Fixed",
+          "width": 250,
+          "heightMode": "Auto",
+          "horizontalAlignment": "End",
+          "verticalAlignment": "End",
+          "margin": [18, 18, 18, 52]
+        },
+        "children": [
+          {
+            "id": "shooter-weapon-stack",
+            "type": "VerticalStack",
+            "name": "WeaponStack",
+            "props": {
+              "gap": 6
+            },
+            "children": [
+              {
+                "id": "shooter-ammo-text",
+                "type": "Text",
+                "name": "AmmoText",
+                "styleId": "shooter-ammo",
+                "props": {
+                  "text": "30 / 30"
+                },
+                "bindings": {
+                  "text": {
+                    "path": "ammoText",
+                    "mode": "OneWay"
+                  }
+                }
+              },
+              {
+                "id": "shooter-reload-bar",
+                "type": "ProgressBar",
+                "name": "ReloadBar",
+                "styleId": "shooter-progress",
+                "slot": {
+                  "widthMode": "Fill",
+                  "heightMode": "Fixed",
+                  "height": 12
+                },
+                "props": {
+                  "min": 0,
+                  "max": 100,
+                  "value": 100,
+                  "showPercentage": false
+                },
+                "bindings": {
+                  "value": {
+                    "path": "reloadProgress",
+                    "mode": "OneWay"
+                  }
+                }
+              },
+              {
+                "id": "shooter-weapon-state",
+                "type": "Text",
+                "name": "WeaponState",
+                "styleId": "shooter-muted",
+                "props": {
+                  "text": "PULSE RIFLE MK-IV · 战备就绪"
+                },
+                "bindings": {
+                  "text": {
+                    "path": "weaponStateText",
+                    "mode": "OneWay"
+                  }
+                }
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "id": "shooter-controls-bar",
+        "type": "Panel",
+        "name": "ControlsBar",
+        "styleId": "shooter-bar",
+        "slot": {
+          "widthMode": "Auto",
+          "heightMode": "Auto",
+          "horizontalAlignment": "Center",
+          "verticalAlignment": "End",
+          "margin": [14, 14, 14, 12]
+        },
+        "children": [
+          {
+            "id": "shooter-controls-text",
+            "type": "Text",
+            "name": "ControlsText",
+            "styleId": "shooter-muted",
+            "props": {
+              "text": "点击视口锁定准星 · WASD 移动 · Shift 冲刺 · Space 跳跃 · 左键射击 · 右键瞄准 · V 切 FPS/TPS · R 换弹 · Esc 释放鼠标"
+            }
+          }
+        ]
+      }
+    ]
+  }
+}

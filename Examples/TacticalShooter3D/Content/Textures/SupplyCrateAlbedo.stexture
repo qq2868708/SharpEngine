@@ -1,0 +1,14 @@
+{
+  "$schema": "https://sharpengine.dev/schemas/texture-v1.json",
+  "schemaVersion": 1,
+  "kind": "texture",
+  "assetId": "project://textures/supply-crate-albedo",
+  "name": "Supply Crate Albedo",
+  "sourcePath": "Textures/SupplyCrateAlbedo.png",
+  "colorSpace": "sRGB",
+  "wrapU": "Repeat",
+  "wrapV": "Repeat",
+  "filter": "Linear",
+  "generateMipmaps": true,
+  "sourceSha256": "9BCCFA4C916A0DBC988E2CC17ACC5CE67A8FAECBC69910CC7536F6A10C2727F4"
+}

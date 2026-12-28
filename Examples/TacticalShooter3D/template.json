@@ -1,0 +1,16 @@
+{
+  "schemaVersion": 1,
+  "id": "tactical-shooter-3d",
+  "displayName": "3D 战术射击 (FPS/TPS)",
+  "category": "示例",
+  "kind": "sample",
+  "description": "支持第一/第三人称平滑切换（V 键）的 3D 射击靶场示例，配套战术特工/脉冲步枪/浮空靶机/掩体基础模型、PBR 材质、弹道与受击音效及动态准星 HUD。",
+  "tags": [
+    "3D 射击",
+    "FPS / TPS",
+    "基础模型"
+  ],
+  "defaultProjectName": "MyTacticalShooter",
+  "coverImage": "cover.png",
+  "sortOrder": 12
+}

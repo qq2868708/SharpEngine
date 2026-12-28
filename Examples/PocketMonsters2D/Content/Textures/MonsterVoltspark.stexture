@@ -1,0 +1,14 @@
+{
+  "$schema": "https://sharpengine.dev/schemas/texture-v1.json",
+  "schemaVersion": 1,
+  "kind": "texture",
+  "assetId": "project://textures/monster-voltspark",
+  "name": "Voltspark Portrait",
+  "sourcePath": "Textures/MonsterVoltspark.png",
+  "colorSpace": "sRGB",
+  "wrapU": "ClampToEdge",
+  "wrapV": "ClampToEdge",
+  "filter": "Nearest",
+  "generateMipmaps": false,
+  "sourceSha256": "AB7D06088B282DB3D4BD5732B37C9A773DA791AF1D06BD863AC2A4E310681DC2"
+}

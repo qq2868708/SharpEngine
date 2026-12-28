@@ -1,0 +1,37 @@
+{
+  "$schema": "https://sharpengine.dev/schemas/ui-theme-v1.json",
+  "schemaVersion": 1,
+  "name": "Shooter HUD Theme",
+  "colors": {
+    "bg.surface": "#0B1220D8",
+    "bg.panel": "#111C2EE8",
+    "bg.input": "#1E293BFF",
+    "text.primary": "#F1F5F9FF",
+    "text.muted": "#94A3B8FF",
+    "accent.cyan": "#38BDF8FF",
+    "accent.amber": "#FBBF24FF",
+    "accent.green": "#34D399FF",
+    "accent.red": "#F87171FF",
+    "border.default": "#334155CC",
+    "border.accent": "#38BDF8AA"
+  },
+  "fontSizes": {
+    "xs": 11.0,
+    "sm": 13.0,
+    "md": 15.0,
+    "lg": 20.0,
+    "xl": 28.0
+  },
+  "radii": {
+    "none": 0.0,
+    "sm": 4.0,
+    "md": 8.0,
+    "lg": 12.0
+  },
+  "spacing": {
+    "xs": 4.0,
+    "sm": 8.0,
+    "md": 12.0,
+    "lg": 16.0
+  }
+}

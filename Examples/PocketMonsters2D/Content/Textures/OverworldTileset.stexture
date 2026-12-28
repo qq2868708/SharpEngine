@@ -1,0 +1,14 @@
+{
+  "$schema": "https://sharpengine.dev/schemas/texture-v1.json",
+  "schemaVersion": 1,
+  "kind": "texture",
+  "assetId": "project://textures/overworld-tileset",
+  "name": "Overworld Tileset",
+  "sourcePath": "Textures/OverworldTileset.png",
+  "colorSpace": "sRGB",
+  "wrapU": "ClampToEdge",
+  "wrapV": "ClampToEdge",
+  "filter": "Nearest",
+  "generateMipmaps": false,
+  "sourceSha256": "06A1D82E062147A53C659068B282930952A7077F8FFDB24411B883E0C23C2B20"
+}

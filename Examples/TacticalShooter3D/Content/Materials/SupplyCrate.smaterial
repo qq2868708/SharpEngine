@@ -1,0 +1,14 @@
+{
+  "schemaVersion": 2,
+  "name": "Supply Crate",
+  "shader": "PBR",
+  "baseColor": [
+    1.0,
+    0.98,
+    0.94,
+    1.0
+  ],
+  "metallic": 0.25,
+  "roughness": 0.62,
+  "albedoMap": "project://textures/supply-crate-albedo"
+}

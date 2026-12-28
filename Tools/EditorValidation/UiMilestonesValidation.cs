@@ -253,6 +253,7 @@ internal static class UiMilestonesValidation
         ValidateAnimationsAndControllerBinding(EngineDir, ProjectDir, Check);
         ValidateNineSliceWrapUniformAndListView(EngineDir, ProjectDir, Check);
         ValidateDragDropProtocol(DefaultTheme.ToThemeTokens(), Check);
+        ValidateRoundedBorderAndTextureResolution(Check);
     }
 
     private static void ValidateScreenStackAndModalBlocking(
@@ -841,5 +842,35 @@ internal static class UiMilestonesValidation
         Host.DispatchPointer(2, 140, 160, 1, 0, 0, 0.0f, 0.0f, string.Empty, out _, out _);
         Check(CancelBehavior.DragBeginCount == 1 && CancelBehavior.Completed && !CancelBehavior.CompletedAccepted,
             "Phase 4: Pointer up outside valid drop targets completes drag with Accepted == false");
+    }
+
+    private static void ValidateRoundedBorderAndTextureResolution(Action<bool, string> Check)
+    {
+        var DrawListSmallRadius = new UiCanvasDrawList();
+        DrawListSmallRadius.AddRoundedRectBorder(
+            new UiRect(0.0f, 0.0f, 320.0f, 224.0f),
+            new UiBorderSpec(2.0f, UiColor.White),
+            UiCornerRadius.All(2.0f));
+        var DrawListLargeRadius = new UiCanvasDrawList();
+        DrawListLargeRadius.AddRoundedRectBorder(
+            new UiRect(0.0f, 0.0f, 320.0f, 224.0f),
+            new UiBorderSpec(2.0f, UiColor.White),
+            UiCornerRadius.All(8.0f));
+        Check(DrawListSmallRadius.VertexCount > 8 &&
+              DrawListSmallRadius.VertexCount == DrawListLargeRadius.VertexCount &&
+              DrawListSmallRadius.IndexCount == DrawListLargeRadius.IndexCount,
+            "AddRoundedRectBorder with CornerRadius <= Border.Thickness must emit matched inner/outer corner vertex rings");
+
+        var Host = new UiHost("test", "resolve-texture");
+        var ResolverInvokedWith = string.Empty;
+        Host.TexturePathResolver = Uri =>
+        {
+            ResolverInvokedWith = Uri;
+            return null;
+        };
+        var Resolved = Host.ResolveTexture("project://textures/sample");
+        Check(string.Equals(ResolverInvokedWith, "project://textures/sample", StringComparison.Ordinal) &&
+              Resolved.TextureId == 0,
+            "UiHost.ResolveTexture must be publicly callable and route asset URIs through TexturePathResolver");
     }
 }

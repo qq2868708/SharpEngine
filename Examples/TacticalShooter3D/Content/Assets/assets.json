@@ -1,0 +1,463 @@
+{
+  "$schema": "https://sharpengine.dev/schemas/assets-v2.json",
+  "schemaVersion": 2,
+  "assets": [
+    {
+      "id": "worlds/range",
+      "type": "World",
+      "name": "Tactical Shooter Range",
+      "path": "Worlds/Range.sworld",
+      "importer": "SharpEngine.WorldJson",
+      "tags": [
+        "world",
+        "shooter",
+        "3d"
+      ]
+    },
+    {
+      "id": "meshes/tactical-operator",
+      "type": "StaticMesh",
+      "name": "Tactical Operator",
+      "path": "Meshes/TacticalOperator.sstaticmesh",
+      "importer": "SharpEngine.StaticMeshJson",
+      "tags": [
+        "mesh",
+        "character",
+        "operator"
+      ]
+    },
+    {
+      "id": "meshes/pulse-rifle",
+      "type": "StaticMesh",
+      "name": "Pulse Rifle",
+      "path": "Meshes/PulseRifle.sstaticmesh",
+      "importer": "SharpEngine.StaticMeshJson",
+      "tags": [
+        "mesh",
+        "weapon",
+        "rifle"
+      ]
+    },
+    {
+      "id": "meshes/target-drone",
+      "type": "StaticMesh",
+      "name": "Target Drone",
+      "path": "Meshes/TargetDrone.sstaticmesh",
+      "importer": "SharpEngine.StaticMeshJson",
+      "tags": [
+        "mesh",
+        "target",
+        "drone"
+      ]
+    },
+    {
+      "id": "meshes/tactical-barrier",
+      "type": "StaticMesh",
+      "name": "Tactical Barrier",
+      "path": "Meshes/TacticalBarrier.sstaticmesh",
+      "importer": "SharpEngine.StaticMeshJson",
+      "tags": [
+        "mesh",
+        "cover",
+        "prop"
+      ]
+    },
+    {
+      "id": "meshes/supply-crate",
+      "type": "StaticMesh",
+      "name": "Supply Crate",
+      "path": "Meshes/SupplyCrate.sstaticmesh",
+      "importer": "SharpEngine.StaticMeshJson",
+      "tags": [
+        "mesh",
+        "crate",
+        "prop"
+      ]
+    },
+    {
+      "id": "meshes/range-pillar",
+      "type": "StaticMesh",
+      "name": "Range Pillar",
+      "path": "Meshes/RangePillar.sstaticmesh",
+      "importer": "SharpEngine.StaticMeshJson",
+      "tags": [
+        "mesh",
+        "architecture"
+      ]
+    },
+    {
+      "id": "meshes/muzzle-flash",
+      "type": "StaticMesh",
+      "name": "Muzzle Flash",
+      "path": "Meshes/MuzzleFlash.sstaticmesh",
+      "importer": "SharpEngine.StaticMeshJson",
+      "tags": [
+        "mesh",
+        "vfx"
+      ]
+    },
+    {
+      "id": "meshes/tracer-beam",
+      "type": "StaticMesh",
+      "name": "Tracer Beam",
+      "path": "Meshes/TracerBeam.sstaticmesh",
+      "importer": "SharpEngine.StaticMeshJson",
+      "tags": [
+        "mesh",
+        "vfx"
+      ]
+    },
+    {
+      "id": "textures/range-floor-albedo",
+      "type": "Texture",
+      "name": "Range Floor Albedo",
+      "path": "Textures/RangeFloorAlbedo.stexture",
+      "importer": "SharpEngine.TextureJson",
+      "tags": [
+        "texture",
+        "pbr"
+      ]
+    },
+    {
+      "id": "textures/range-floor-normal",
+      "type": "Texture",
+      "name": "Range Floor Normal",
+      "path": "Textures/RangeFloorNormal.stexture",
+      "importer": "SharpEngine.TextureJson",
+      "tags": [
+        "texture",
+        "pbr"
+      ]
+    },
+    {
+      "id": "textures/range-floor-mr",
+      "type": "Texture",
+      "name": "Range Floor Metallic Roughness",
+      "path": "Textures/RangeFloorMetallicRoughness.stexture",
+      "importer": "SharpEngine.TextureJson",
+      "tags": [
+        "texture",
+        "pbr"
+      ]
+    },
+    {
+      "id": "textures/armor-plate-albedo",
+      "type": "Texture",
+      "name": "Armor Plate Albedo",
+      "path": "Textures/ArmorPlateAlbedo.stexture",
+      "importer": "SharpEngine.TextureJson",
+      "tags": [
+        "texture",
+        "pbr"
+      ]
+    },
+    {
+      "id": "textures/armor-plate-normal",
+      "type": "Texture",
+      "name": "Armor Plate Normal",
+      "path": "Textures/ArmorPlateNormal.stexture",
+      "importer": "SharpEngine.TextureJson",
+      "tags": [
+        "texture",
+        "pbr"
+      ]
+    },
+    {
+      "id": "textures/supply-crate-albedo",
+      "type": "Texture",
+      "name": "Supply Crate Albedo",
+      "path": "Textures/SupplyCrateAlbedo.stexture",
+      "importer": "SharpEngine.TextureJson",
+      "tags": [
+        "texture",
+        "pbr"
+      ]
+    },
+    {
+      "id": "materials/range-floor",
+      "type": "Material",
+      "name": "Range Floor",
+      "path": "Materials/RangeFloor.smaterial",
+      "importer": "SharpEngine.MaterialJson",
+      "tags": [
+        "material",
+        "pbr"
+      ]
+    },
+    {
+      "id": "materials/tactical-barrier",
+      "type": "Material",
+      "name": "Tactical Barrier",
+      "path": "Materials/TacticalBarrier.smaterial",
+      "importer": "SharpEngine.MaterialJson",
+      "tags": [
+        "material",
+        "pbr"
+      ]
+    },
+    {
+      "id": "materials/supply-crate",
+      "type": "Material",
+      "name": "Supply Crate",
+      "path": "Materials/SupplyCrate.smaterial",
+      "importer": "SharpEngine.MaterialJson",
+      "tags": [
+        "material",
+        "pbr"
+      ]
+    },
+    {
+      "id": "materials/range-pillar",
+      "type": "Material",
+      "name": "Range Pillar",
+      "path": "Materials/RangePillar.smaterial",
+      "importer": "SharpEngine.MaterialJson",
+      "tags": [
+        "material",
+        "pbr"
+      ]
+    },
+    {
+      "id": "materials/operator-armor",
+      "type": "Material",
+      "name": "Operator Armor",
+      "path": "Materials/OperatorArmor.smaterial",
+      "importer": "SharpEngine.MaterialJson",
+      "tags": [
+        "material",
+        "pbr"
+      ]
+    },
+    {
+      "id": "materials/rifle-body",
+      "type": "Material",
+      "name": "Pulse Rifle Body",
+      "path": "Materials/RifleBody.smaterial",
+      "importer": "SharpEngine.MaterialJson",
+      "tags": [
+        "material",
+        "pbr"
+      ]
+    },
+    {
+      "id": "materials/drone-healthy",
+      "type": "Material",
+      "name": "Target Drone Healthy",
+      "path": "Materials/DroneHealthy.smaterial",
+      "importer": "SharpEngine.MaterialJson",
+      "tags": [
+        "material",
+        "pbr"
+      ]
+    },
+    {
+      "id": "materials/drone-hit-flash",
+      "type": "Material",
+      "name": "Target Drone Hit Flash",
+      "path": "Materials/DroneHitFlash.smaterial",
+      "importer": "SharpEngine.MaterialJson",
+      "tags": [
+        "material",
+        "pbr"
+      ]
+    },
+    {
+      "id": "materials/muzzle-flash",
+      "type": "Material",
+      "name": "Muzzle Flash Emissive",
+      "path": "Materials/MuzzleFlash.smaterial",
+      "importer": "SharpEngine.MaterialJson",
+      "tags": [
+        "material",
+        "vfx"
+      ]
+    },
+    {
+      "id": "materials/tracer-beam",
+      "type": "Material",
+      "name": "Tracer Beam Emissive",
+      "path": "Materials/TracerBeam.smaterial",
+      "importer": "SharpEngine.MaterialJson",
+      "tags": [
+        "material",
+        "vfx"
+      ]
+    },
+    {
+      "id": "audio/rifle-shot",
+      "type": "Audio",
+      "name": "Rifle Shot",
+      "path": "Audio/RifleShot.saudio",
+      "importer": "SharpEngine.AudioJson",
+      "tags": [
+        "audio",
+        "sfx"
+      ]
+    },
+    {
+      "id": "audio/target-hit",
+      "type": "Audio",
+      "name": "Target Hit",
+      "path": "Audio/TargetHit.saudio",
+      "importer": "SharpEngine.AudioJson",
+      "tags": [
+        "audio",
+        "sfx"
+      ]
+    },
+    {
+      "id": "audio/target-destroyed",
+      "type": "Audio",
+      "name": "Target Destroyed",
+      "path": "Audio/TargetDestroyed.saudio",
+      "importer": "SharpEngine.AudioJson",
+      "tags": [
+        "audio",
+        "sfx"
+      ]
+    },
+    {
+      "id": "audio/reload-click",
+      "type": "Audio",
+      "name": "Reload Click",
+      "path": "Audio/ReloadClick.saudio",
+      "importer": "SharpEngine.AudioJson",
+      "tags": [
+        "audio",
+        "sfx"
+      ]
+    },
+    {
+      "id": "input/actions/shooter.move",
+      "type": "InputAction",
+      "name": "Shooter Move",
+      "path": "Input/Actions/ShooterMove.sinputaction",
+      "importer": "SharpEngine.InputActionJson",
+      "tags": [
+        "input",
+        "shooter"
+      ]
+    },
+    {
+      "id": "input/actions/shooter.look",
+      "type": "InputAction",
+      "name": "Shooter Look",
+      "path": "Input/Actions/ShooterLook.sinputaction",
+      "importer": "SharpEngine.InputActionJson",
+      "tags": [
+        "input",
+        "shooter"
+      ]
+    },
+    {
+      "id": "input/actions/shooter.fire",
+      "type": "InputAction",
+      "name": "Shooter Fire",
+      "path": "Input/Actions/ShooterFire.sinputaction",
+      "importer": "SharpEngine.InputActionJson",
+      "tags": [
+        "input",
+        "shooter"
+      ]
+    },
+    {
+      "id": "input/actions/shooter.aim",
+      "type": "InputAction",
+      "name": "Shooter Aim",
+      "path": "Input/Actions/ShooterAim.sinputaction",
+      "importer": "SharpEngine.InputActionJson",
+      "tags": [
+        "input",
+        "shooter"
+      ]
+    },
+    {
+      "id": "input/actions/shooter.toggle-view",
+      "type": "InputAction",
+      "name": "Shooter Toggle View",
+      "path": "Input/Actions/ShooterToggleView.sinputaction",
+      "importer": "SharpEngine.InputActionJson",
+      "tags": [
+        "input",
+        "shooter"
+      ]
+    },
+    {
+      "id": "input/actions/shooter.reload",
+      "type": "InputAction",
+      "name": "Shooter Reload",
+      "path": "Input/Actions/ShooterReload.sinputaction",
+      "importer": "SharpEngine.InputActionJson",
+      "tags": [
+        "input",
+        "shooter"
+      ]
+    },
+    {
+      "id": "input/actions/shooter.jump",
+      "type": "InputAction",
+      "name": "Shooter Jump",
+      "path": "Input/Actions/ShooterJump.sinputaction",
+      "importer": "SharpEngine.InputActionJson",
+      "tags": [
+        "input",
+        "shooter"
+      ]
+    },
+    {
+      "id": "input/actions/shooter.sprint",
+      "type": "InputAction",
+      "name": "Shooter Sprint",
+      "path": "Input/Actions/ShooterSprint.sinputaction",
+      "importer": "SharpEngine.InputActionJson",
+      "tags": [
+        "input",
+        "shooter"
+      ]
+    },
+    {
+      "id": "input/contexts/shooter",
+      "type": "InputMappingContext",
+      "name": "Shooter Controls",
+      "path": "Input/Contexts/Shooter.sinputmappingcontext",
+      "importer": "SharpEngine.InputMappingContextJson",
+      "tags": [
+        "input",
+        "shooter"
+      ]
+    },
+    {
+      "id": "ui/shooter-theme",
+      "type": "UiTheme",
+      "name": "Shooter HUD Theme",
+      "path": "UI/ShooterHud.suitheme",
+      "importer": "SharpEngine.UiThemeJson",
+      "tags": [
+        "ui",
+        "theme"
+      ]
+    },
+    {
+      "id": "ui/shooter-style",
+      "type": "UiStyle",
+      "name": "Shooter HUD Styles",
+      "path": "UI/ShooterHud.suistyle",
+      "importer": "SharpEngine.UiStyleJson",
+      "tags": [
+        "ui",
+        "style"
+      ]
+    },
+    {
+      "id": "ui/shooter-hud",
+      "type": "UiDocument",
+      "name": "Shooter HUD",
+      "path": "UI/ShooterHud.sui",
+      "importer": "SharpEngine.UiDocumentJson",
+      "tags": [
+        "ui",
+        "hud"
+      ]
+    }
+  ]
+}

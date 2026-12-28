@@ -409,10 +409,10 @@ public sealed unsafe class UiCanvasDrawList
 
         const int Segments = 6;
         ScratchOuter.Clear();
-        AppendCornerArc(ScratchOuter, Rect.X + Rtl, Rect.Y + Rtl, Rtl, MathF.PI, MathF.PI * 1.5f, Segments);
-        AppendCornerArc(ScratchOuter, Rect.Right - Rtr, Rect.Y + Rtr, Rtr, MathF.PI * 1.5f, MathF.PI * 2.0f, Segments);
-        AppendCornerArc(ScratchOuter, Rect.Right - Rbr, Rect.Bottom - Rbr, Rbr, 0.0f, MathF.PI * 0.5f, Segments);
-        AppendCornerArc(ScratchOuter, Rect.X + Rbl, Rect.Bottom - Rbl, Rbl, MathF.PI * 0.5f, MathF.PI, Segments);
+        AppendCornerArc(ScratchOuter, Rect.X + Rtl, Rect.Y + Rtl, Rtl, MathF.PI, MathF.PI * 1.5f, Segments, ForceSegmentCount: true);
+        AppendCornerArc(ScratchOuter, Rect.Right - Rtr, Rect.Y + Rtr, Rtr, MathF.PI * 1.5f, MathF.PI * 2.0f, Segments, ForceSegmentCount: true);
+        AppendCornerArc(ScratchOuter, Rect.Right - Rbr, Rect.Bottom - Rbr, Rbr, 0.0f, MathF.PI * 0.5f, Segments, ForceSegmentCount: true);
+        AppendCornerArc(ScratchOuter, Rect.X + Rbl, Rect.Bottom - Rbl, Rbl, MathF.PI * 0.5f, MathF.PI, Segments, ForceSegmentCount: true);
 
         ScratchInner.Clear();
         var InnerRect = new UiRect(Rect.X + T, Rect.Y + T, MathF.Max(0.0f, Rect.Width - T * 2.0f), MathF.Max(0.0f, Rect.Height - T * 2.0f));
@@ -421,10 +421,10 @@ public sealed unsafe class UiCanvasDrawList
         var Irtr = Math.Clamp(MathF.Max(0.0f, Rtr - T), 0.0f, IHalfMin);
         var Irbr = Math.Clamp(MathF.Max(0.0f, Rbr - T), 0.0f, IHalfMin);
         var Irbl = Math.Clamp(MathF.Max(0.0f, Rbl - T), 0.0f, IHalfMin);
-        AppendCornerArc(ScratchInner, InnerRect.X + Irtl, InnerRect.Y + Irtl, Irtl, MathF.PI, MathF.PI * 1.5f, Segments);
-        AppendCornerArc(ScratchInner, InnerRect.Right - Irtr, InnerRect.Y + Irtr, Irtr, MathF.PI * 1.5f, MathF.PI * 2.0f, Segments);
-        AppendCornerArc(ScratchInner, InnerRect.Right - Irbr, InnerRect.Bottom - Irbr, Irbr, 0.0f, MathF.PI * 0.5f, Segments);
-        AppendCornerArc(ScratchInner, InnerRect.X + Irbl, InnerRect.Bottom - Irbl, Irbl, MathF.PI * 0.5f, MathF.PI, Segments);
+        AppendCornerArc(ScratchInner, InnerRect.X + Irtl, InnerRect.Y + Irtl, Irtl, MathF.PI, MathF.PI * 1.5f, Segments, ForceSegmentCount: true);
+        AppendCornerArc(ScratchInner, InnerRect.Right - Irtr, InnerRect.Y + Irtr, Irtr, MathF.PI * 1.5f, MathF.PI * 2.0f, Segments, ForceSegmentCount: true);
+        AppendCornerArc(ScratchInner, InnerRect.Right - Irbr, InnerRect.Bottom - Irbr, Irbr, 0.0f, MathF.PI * 0.5f, Segments, ForceSegmentCount: true);
+        AppendCornerArc(ScratchInner, InnerRect.X + Irbl, InnerRect.Bottom - Irbl, Irbl, MathF.PI * 0.5f, MathF.PI, Segments, ForceSegmentCount: true);
 
         var Count = Math.Min(ScratchOuter.Count, ScratchInner.Count);
         if (Count < 3)
@@ -1037,11 +1037,22 @@ public sealed unsafe class UiCanvasDrawList
         float Radius,
         float StartAngle,
         float EndAngle,
-        int Segments)
+        int Segments,
+        bool ForceSegmentCount = false)
     {
         if (Radius <= 0.01f)
         {
-            Output.Add(new Vector2(Cx, Cy));
+            if (ForceSegmentCount)
+            {
+                for (var I = 0; I <= Segments; I++)
+                {
+                    Output.Add(new Vector2(Cx, Cy));
+                }
+            }
+            else
+            {
+                Output.Add(new Vector2(Cx, Cy));
+            }
             return;
         }
         for (var I = 0; I <= Segments; I++)

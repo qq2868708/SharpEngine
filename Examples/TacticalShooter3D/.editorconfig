@@ -1,0 +1,15 @@
+root = true
+
+[*.cs]
+dotnet_naming_rule.sharpengine_pascal_case.severity = suggestion
+dotnet_naming_rule.sharpengine_pascal_case.symbols = sharpengine_identifiers
+dotnet_naming_rule.sharpengine_pascal_case.style = sharpengine_pascal_case
+dotnet_naming_rule.sharpengine_pascal_case.import_to_resharper = false
+
+dotnet_naming_symbols.sharpengine_identifiers.applicable_kinds = namespace, class, struct, interface, enum, delegate, method, property, event, field, parameter, type_parameter, local, local_function
+dotnet_naming_symbols.sharpengine_identifiers.applicable_accessibilities = *
+
+dotnet_naming_style.sharpengine_pascal_case.capitalization = pascal_case
+dotnet_naming_style.sharpengine_pascal_case.required_prefix =
+dotnet_naming_style.sharpengine_pascal_case.required_suffix =
+dotnet_naming_style.sharpengine_pascal_case.word_separator =

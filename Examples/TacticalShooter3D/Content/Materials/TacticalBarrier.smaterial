@@ -1,0 +1,15 @@
+{
+  "schemaVersion": 2,
+  "name": "Tactical Barrier",
+  "shader": "PBR",
+  "baseColor": [
+    0.42,
+    0.49,
+    0.58,
+    1.0
+  ],
+  "metallic": 0.35,
+  "roughness": 0.58,
+  "albedoMap": "project://textures/armor-plate-albedo",
+  "normalMap": "project://textures/armor-plate-normal"
+}

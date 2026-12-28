@@ -1,0 +1,6 @@
+{
+    "schemaVersion":  1,
+    "actionId":  "project://input/actions/shooter.reload",
+    "valueType":  "Button",
+    "continuous":  false
+}

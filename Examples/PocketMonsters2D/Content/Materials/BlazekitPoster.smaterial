@@ -1,0 +1,14 @@
+{
+  "schemaVersion": 2,
+  "name": "Blazekit Showcase",
+  "shader": "PBR",
+  "baseColor": [
+    1.0,
+    1.0,
+    1.0,
+    1.0
+  ],
+  "metallic": 0.0,
+  "roughness": 0.6,
+  "albedoMap": "project://textures/monster-blazekit"
+}

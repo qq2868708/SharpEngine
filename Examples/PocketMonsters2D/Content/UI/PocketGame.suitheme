@@ -1,0 +1,38 @@
+{
+  "$schema": "https://sharpengine.dev/schemas/ui-theme-v1.json",
+  "schemaVersion": 1,
+  "name": "Pocket RPG Theme",
+  "colors": {
+    "bg.hud": "#141D2CEB",
+    "bg.dialog": "#F8FAFCF2",
+    "bg.button": "#24344DFF",
+    "bg.button.hover": "#31496BFF",
+    "bg.button.press": "#192538FF",
+    "bg.fight": "#C24135FF",
+    "bg.fight.hover": "#DC4F42FF",
+    "bg.bag": "#2B7A5BFF",
+    "bg.bag.hover": "#34946FFF",
+    "bg.party": "#2B6CB0FF",
+    "bg.party.hover": "#3783D1FF",
+    "text.light": "#F8FAFCFF",
+    "text.dark": "#182232FF",
+    "text.muted": "#9FB0C7FF",
+    "border.gold": "#EAB308FF",
+    "border.slate": "#3E506BFF"
+  },
+  "fontSizes": {
+    "xs": 11.0,
+    "sm": 13.0,
+    "md": 15.0,
+    "lg": 18.0
+  },
+  "radii": {
+    "sm": 4.0,
+    "md": 8.0
+  },
+  "spacing": {
+    "xs": 4.0,
+    "sm": 8.0,
+    "md": 12.0
+  }
+}

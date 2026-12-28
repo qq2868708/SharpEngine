@@ -1,0 +1,13 @@
+{
+  "$schema": "https://sharpengine.dev/schemas/audio-v1.json",
+  "schemaVersion": 1,
+  "kind": "audio",
+  "assetId": "project://audio/rifle-shot",
+  "name": "Rifle Shot",
+  "sourcePath": "Audio/RifleShot.wav",
+  "defaultBus": "Sfx",
+  "defaultVolume": 0.85,
+  "defaultLoop": false,
+  "loadMode": "DecompressOnLoad",
+  "sourceSha256": "F134563A826F54F4D8EE9ABDB2717ABCED1D34BCA3C7F61CA8CE87C0E13B07B5"
+}

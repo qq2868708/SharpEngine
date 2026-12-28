@@ -1,0 +1,14 @@
+{
+  "$schema": "https://sharpengine.dev/schemas/texture-v1.json",
+  "schemaVersion": 1,
+  "kind": "texture",
+  "assetId": "project://textures/range-floor-mr",
+  "name": "Range Floor Metallic Roughness",
+  "sourcePath": "Textures/RangeFloorMetallicRoughness.png",
+  "colorSpace": "Linear",
+  "wrapU": "Repeat",
+  "wrapV": "Repeat",
+  "filter": "Linear",
+  "generateMipmaps": true,
+  "sourceSha256": "D0C56200342BF06B42F062AE81A67E824BA0198833D06E80E29B8CC34FE482A1"
+}

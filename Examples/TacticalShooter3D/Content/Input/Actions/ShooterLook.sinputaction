@@ -1,0 +1,6 @@
+{
+    "schemaVersion":  1,
+    "actionId":  "project://input/actions/shooter.look",
+    "valueType":  "Axis2D",
+    "continuous":  true
+}

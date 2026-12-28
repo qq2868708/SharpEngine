@@ -1,0 +1,1955 @@
+{
+  "schemaVersion": 3,
+  "kind": "world",
+  "worldId": "tactical-shooter-range",
+  "name": "Tactical Shooter Range",
+  "activeCameraId": "main-camera",
+  "entities": [
+    {
+      "entityId": "shooter-player",
+      "name": "Player Operator",
+      "parentId": null,
+      "activeSelf": true,
+      "components": [
+        {
+          "componentId": "player-transform",
+          "typeId": "engine.transform",
+          "schemaVersion": 1,
+          "enabled": true,
+          "state": {
+            "Position": [
+              0.0,
+              0.0,
+              9.5
+            ],
+            "Rotation": [
+              0,
+              0,
+              0
+            ],
+            "Scale": [
+              1,
+              1,
+              1
+            ]
+          }
+        },
+        {
+          "componentId": "player-shooter-ctrl",
+          "typeId": "c710f5a1-3b2c-4e8a-9d11-7e5a0c4b1101",
+          "schemaVersion": 1,
+          "enabled": true,
+          "state": {
+            "CameraEntityId": "main-camera",
+            "BodyEntityId": "operator-body",
+            "WeaponPivotEntityId": "weapon-pivot",
+            "MuzzleFlashEntityId": "muzzle-flash",
+            "MuzzleLightEntityId": "muzzle-light",
+            "TracerBeamEntityId": "tracer-beam",
+            "ShotClip": "project://audio/rifle-shot",
+            "HitClip": "project://audio/target-hit",
+            "DestroyedClip": "project://audio/target-destroyed",
+            "ReloadClip": "project://audio/reload-click",
+            "StartInThirdPerson": true,
+            "MoveSpeed": 6.4,
+            "SprintMultiplier": 1.48,
+            "MagazineSize": 30
+          }
+        }
+      ]
+    },
+    {
+      "entityId": "operator-body",
+      "name": "Operator Mesh",
+      "parentId": "shooter-player",
+      "activeSelf": true,
+      "components": [
+        {
+          "componentId": "operator-body-tr",
+          "typeId": "engine.transform",
+          "schemaVersion": 1,
+          "enabled": true,
+          "state": {
+            "Position": [
+              0.0,
+              0.0,
+              0.0
+            ],
+            "Rotation": [
+              0,
+              0,
+              0
+            ],
+            "Scale": [
+              1,
+              1,
+              1
+            ]
+          }
+        },
+        {
+          "componentId": "operator-body-mesh",
+          "typeId": "engine.static-mesh",
+          "schemaVersion": 1,
+          "enabled": true,
+          "state": {
+            "Mesh": "project://meshes/tactical-operator",
+            "Material": "project://materials/operator-armor",
+            "Color": [
+              1,
+              1,
+              1,
+              1
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "entityId": "main-camera",
+      "name": "Main Camera",
+      "parentId": null,
+      "activeSelf": true,
+      "components": [
+        {
+          "componentId": "main-camera-tr",
+          "typeId": "engine.transform",
+          "schemaVersion": 1,
+          "enabled": true,
+          "state": {
+            "Position": [
+              0.68,
+              1.78,
+              12.85
+            ],
+            "Rotation": [
+              -7.0,
+              0.0,
+              0.0
+            ],
+            "Scale": [
+              1,
+              1,
+              1
+            ]
+          }
+        },
+        {
+          "componentId": "main-camera-cam",
+          "typeId": "engine.camera",
+          "schemaVersion": 1,
+          "enabled": true,
+          "state": {
+            "FieldOfView": 60,
+            "NearPlane": 0.05,
+            "FarPlane": 180
+          }
+        },
+        {
+          "componentId": "main-camera-listener",
+          "typeId": "engine.audio-listener",
+          "schemaVersion": 1,
+          "enabled": true,
+          "state": {
+            "Volume": 1,
+            "Priority": 10
+          }
+        }
+      ]
+    },
+    {
+      "entityId": "weapon-pivot",
+      "name": "Weapon Pivot",
+      "parentId": null,
+      "activeSelf": true,
+      "components": [
+        {
+          "componentId": "weapon-pivot-tr",
+          "typeId": "engine.transform",
+          "schemaVersion": 1,
+          "enabled": true,
+          "state": {
+            "Position": [
+              0.34,
+              1.18,
+              9.28
+            ],
+            "Rotation": [
+              0,
+              0,
+              0
+            ],
+            "Scale": [
+              1,
+              1,
+              1
+            ]
+          }
+        },
+        {
+          "componentId": "weapon-rifle-mesh",
+          "typeId": "engine.static-mesh",
+          "schemaVersion": 1,
+          "enabled": true,
+          "state": {
+            "Mesh": "project://meshes/pulse-rifle",
+            "Material": "project://materials/rifle-body",
+            "Color": [
+              1,
+              1,
+              1,
+              1
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "entityId": "muzzle-flash",
+      "name": "Muzzle Flash",
+      "parentId": "weapon-pivot",
+      "activeSelf": true,
+      "components": [
+        {
+          "componentId": "muzzle-flash-tr",
+          "typeId": "engine.transform",
+          "schemaVersion": 1,
+          "enabled": true,
+          "state": {
+            "Position": [
+              0.0,
+              0.022,
+              -0.82
+            ],
+            "Rotation": [
+              0,
+              0,
+              0
+            ],
+            "Scale": [
+              0.001,
+              0.001,
+              0.001
+            ]
+          }
+        },
+        {
+          "componentId": "muzzle-flash-mesh",
+          "typeId": "engine.static-mesh",
+          "schemaVersion": 1,
+          "enabled": true,
+          "state": {
+            "Mesh": "project://meshes/muzzle-flash",
+            "Material": "project://materials/muzzle-flash",
+            "Color": [
+              1,
+              1,
+              1,
+              1
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "entityId": "muzzle-light",
+      "name": "Muzzle Light",
+      "parentId": "weapon-pivot",
+      "activeSelf": true,
+      "components": [
+        {
+          "componentId": "muzzle-light-tr",
+          "typeId": "engine.transform",
+          "schemaVersion": 1,
+          "enabled": true,
+          "state": {
+            "Position": [
+              0.0,
+              0.04,
+              -0.86
+            ],
+            "Rotation": [
+              0,
+              0,
+              0
+            ],
+            "Scale": [
+              1,
+              1,
+              1
+            ]
+          }
+        },
+        {
+          "componentId": "muzzle-light-comp",
+          "typeId": "engine.point-light",
+          "schemaVersion": 1,
+          "enabled": true,
+          "state": {
+            "Color": [
+              1.0,
+              0.78,
+              0.35,
+              1.0
+            ],
+            "Intensity": 0.0,
+            "Range": 7.5
+          }
+        }
+      ]
+    },
+    {
+      "entityId": "tracer-beam",
+      "name": "Tracer Beam",
+      "parentId": null,
+      "activeSelf": true,
+      "components": [
+        {
+          "componentId": "tracer-beam-tr",
+          "typeId": "engine.transform",
+          "schemaVersion": 1,
+          "enabled": true,
+          "state": {
+            "Position": [
+              0.0,
+              -50.0,
+              0.0
+            ],
+            "Rotation": [
+              0,
+              0,
+              0
+            ],
+            "Scale": [
+              0.001,
+              0.001,
+              0.001
+            ]
+          }
+        },
+        {
+          "componentId": "tracer-beam-mesh",
+          "typeId": "engine.static-mesh",
+          "schemaVersion": 1,
+          "enabled": true,
+          "state": {
+            "Mesh": "project://meshes/tracer-beam",
+            "Material": "project://materials/tracer-beam",
+            "Color": [
+              1,
+              1,
+              1,
+              1
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "entityId": "sun-light",
+      "name": "Sun Directional Light",
+      "parentId": null,
+      "activeSelf": true,
+      "components": [
+        {
+          "componentId": "sun-tr",
+          "typeId": "engine.transform",
+          "schemaVersion": 1,
+          "enabled": true,
+          "state": {
+            "Position": [
+              0,
+              14,
+              0
+            ],
+            "Rotation": [
+              -42,
+              -28,
+              0
+            ],
+            "Scale": [
+              1,
+              1,
+              1
+            ]
+          }
+        },
+        {
+          "componentId": "sun-dir",
+          "typeId": "engine.directional-light",
+          "schemaVersion": 2,
+          "enabled": true,
+          "state": {
+            "Color": [
+              1.0,
+              0.96,
+              0.9,
+              1.0
+            ],
+            "Intensity": 2.35,
+            "CastShadows": true,
+            "ShadowBias": 0.0015,
+            "ShadowNormalBias": 0.02
+          }
+        }
+      ]
+    },
+    {
+      "entityId": "sky-light",
+      "name": "Sky Light",
+      "parentId": null,
+      "activeSelf": true,
+      "components": [
+        {
+          "componentId": "sky-tr",
+          "typeId": "engine.transform",
+          "schemaVersion": 1,
+          "enabled": true,
+          "state": {
+            "Position": [
+              0,
+              0,
+              0
+            ],
+            "Rotation": [
+              0,
+              0,
+              0
+            ],
+            "Scale": [
+              1,
+              1,
+              1
+            ]
+          }
+        },
+        {
+          "componentId": "sky-comp",
+          "typeId": "engine.sky-light",
+          "schemaVersion": 1,
+          "enabled": true,
+          "state": {
+            "Color": [
+              0.58,
+              0.76,
+              1.0,
+              1.0
+            ],
+            "Intensity": 0.38
+          }
+        }
+      ]
+    },
+    {
+      "entityId": "range-post-process",
+      "name": "Range Post Process",
+      "parentId": null,
+      "activeSelf": true,
+      "components": [
+        {
+          "componentId": "pp-tr",
+          "typeId": "engine.transform",
+          "schemaVersion": 1,
+          "enabled": true,
+          "state": {
+            "Position": [
+              0,
+              0,
+              0
+            ],
+            "Rotation": [
+              0,
+              0,
+              0
+            ],
+            "Scale": [
+              1,
+              1,
+              1
+            ]
+          }
+        },
+        {
+          "componentId": "pp-comp",
+          "typeId": "engine.post-process",
+          "schemaVersion": 1,
+          "enabled": true,
+          "state": {
+            "ToneMappingMode": "AcesFilmic",
+            "Exposure": 1.08,
+            "BloomEnabled": true,
+            "BloomThreshold": 1.15,
+            "BloomIntensity": 0.42,
+            "BloomRadius": 1.2,
+            "SsaoEnabled": true,
+            "SsaoRadius": 0.65,
+            "SsaoIntensity": 0.85,
+            "SsaoBias": 0.02,
+            "VignetteIntensity": 0.18,
+            "IblIntensity": 1.05
+          }
+        }
+      ]
+    },
+    {
+      "entityId": "accent-light-cyan",
+      "name": "Cyan Range Accent Light",
+      "parentId": null,
+      "activeSelf": true,
+      "components": [
+        {
+          "componentId": "accent-cyan-tr",
+          "typeId": "engine.transform",
+          "schemaVersion": 1,
+          "enabled": true,
+          "state": {
+            "Position": [
+              -6.0,
+              4.2,
+              -4.0
+            ],
+            "Rotation": [
+              0,
+              0,
+              0
+            ],
+            "Scale": [
+              1,
+              1,
+              1
+            ]
+          }
+        },
+        {
+          "componentId": "accent-cyan-pt",
+          "typeId": "engine.point-light",
+          "schemaVersion": 1,
+          "enabled": true,
+          "state": {
+            "Color": [
+              0.24,
+              0.78,
+              1.0,
+              1.0
+            ],
+            "Intensity": 5.0,
+            "Range": 18.0
+          }
+        }
+      ]
+    },
+    {
+      "entityId": "accent-light-amber",
+      "name": "Amber Range Accent Light",
+      "parentId": null,
+      "activeSelf": true,
+      "components": [
+        {
+          "componentId": "accent-amber-tr",
+          "typeId": "engine.transform",
+          "schemaVersion": 1,
+          "enabled": true,
+          "state": {
+            "Position": [
+              6.5,
+              4.2,
+              -6.5
+            ],
+            "Rotation": [
+              0,
+              0,
+              0
+            ],
+            "Scale": [
+              1,
+              1,
+              1
+            ]
+          }
+        },
+        {
+          "componentId": "accent-amber-pt",
+          "typeId": "engine.point-light",
+          "schemaVersion": 1,
+          "enabled": true,
+          "state": {
+            "Color": [
+              1.0,
+              0.56,
+              0.22,
+              1.0
+            ],
+            "Intensity": 4.8,
+            "Range": 18.0
+          }
+        }
+      ]
+    },
+    {
+      "entityId": "range-floor",
+      "name": "Range Floor",
+      "parentId": null,
+      "activeSelf": true,
+      "components": [
+        {
+          "componentId": "floor-tr",
+          "typeId": "engine.transform",
+          "schemaVersion": 1,
+          "enabled": true,
+          "state": {
+            "Position": [
+              0.0,
+              -0.25,
+              0.0
+            ],
+            "Rotation": [
+              0,
+              0,
+              0
+            ],
+            "Scale": [
+              30.0,
+              0.5,
+              32.0
+            ]
+          }
+        },
+        {
+          "componentId": "floor-mesh",
+          "typeId": "engine.mesh-renderer",
+          "schemaVersion": 1,
+          "enabled": true,
+          "state": {
+            "Mesh": "engine://meshes/cube",
+            "Material": "project://materials/range-floor",
+            "Color": [
+              1,
+              1,
+              1,
+              1
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "entityId": "range-back-wall",
+      "name": "Range Backstop Wall",
+      "parentId": null,
+      "activeSelf": true,
+      "components": [
+        {
+          "componentId": "backwall-tr",
+          "typeId": "engine.transform",
+          "schemaVersion": 1,
+          "enabled": true,
+          "state": {
+            "Position": [
+              0.0,
+              2.5,
+              -15.5
+            ],
+            "Rotation": [
+              0,
+              0,
+              0
+            ],
+            "Scale": [
+              30.0,
+              5.0,
+              0.8
+            ]
+          }
+        },
+        {
+          "componentId": "backwall-mesh",
+          "typeId": "engine.mesh-renderer",
+          "schemaVersion": 1,
+          "enabled": true,
+          "state": {
+            "Mesh": "engine://meshes/cube",
+            "Material": "project://materials/range-pillar",
+            "Color": [
+              1,
+              1,
+              1,
+              1
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "entityId": "range-left-wall",
+      "name": "Range Left Wall",
+      "parentId": null,
+      "activeSelf": true,
+      "components": [
+        {
+          "componentId": "leftwall-tr",
+          "typeId": "engine.transform",
+          "schemaVersion": 1,
+          "enabled": true,
+          "state": {
+            "Position": [
+              -14.8,
+              1.8,
+              0.0
+            ],
+            "Rotation": [
+              0,
+              0,
+              0
+            ],
+            "Scale": [
+              0.6,
+              3.6,
+              31.0
+            ]
+          }
+        },
+        {
+          "componentId": "leftwall-mesh",
+          "typeId": "engine.mesh-renderer",
+          "schemaVersion": 1,
+          "enabled": true,
+          "state": {
+            "Mesh": "engine://meshes/cube",
+            "Material": "project://materials/range-pillar",
+            "Color": [
+              1,
+              1,
+              1,
+              1
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "entityId": "range-right-wall",
+      "name": "Range Right Wall",
+      "parentId": null,
+      "activeSelf": true,
+      "components": [
+        {
+          "componentId": "rightwall-tr",
+          "typeId": "engine.transform",
+          "schemaVersion": 1,
+          "enabled": true,
+          "state": {
+            "Position": [
+              14.8,
+              1.8,
+              0.0
+            ],
+            "Rotation": [
+              0,
+              0,
+              0
+            ],
+            "Scale": [
+              0.6,
+              3.6,
+              31.0
+            ]
+          }
+        },
+        {
+          "componentId": "rightwall-mesh",
+          "typeId": "engine.mesh-renderer",
+          "schemaVersion": 1,
+          "enabled": true,
+          "state": {
+            "Mesh": "engine://meshes/cube",
+            "Material": "project://materials/range-pillar",
+            "Color": [
+              1,
+              1,
+              1,
+              1
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "entityId": "barrier-left-near",
+      "name": "Barrier Left Near",
+      "parentId": null,
+      "activeSelf": true,
+      "components": [
+        {
+          "componentId": "barrier-left-near-tr",
+          "typeId": "engine.transform",
+          "schemaVersion": 1,
+          "enabled": true,
+          "state": {
+            "Position": [
+              -3.8,
+              0.0,
+              4.2
+            ],
+            "Rotation": [
+              0,
+              14,
+              0
+            ],
+            "Scale": [
+              1,
+              1,
+              1
+            ]
+          }
+        },
+        {
+          "componentId": "barrier-left-near-mesh",
+          "typeId": "engine.static-mesh",
+          "schemaVersion": 1,
+          "enabled": true,
+          "state": {
+            "Mesh": "project://meshes/tactical-barrier",
+            "Material": "project://materials/tactical-barrier",
+            "Color": [
+              1,
+              1,
+              1,
+              1
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "entityId": "barrier-right-near",
+      "name": "Barrier Right Near",
+      "parentId": null,
+      "activeSelf": true,
+      "components": [
+        {
+          "componentId": "barrier-right-near-tr",
+          "typeId": "engine.transform",
+          "schemaVersion": 1,
+          "enabled": true,
+          "state": {
+            "Position": [
+              3.8,
+              0.0,
+              4.2
+            ],
+            "Rotation": [
+              0,
+              -14,
+              0
+            ],
+            "Scale": [
+              1,
+              1,
+              1
+            ]
+          }
+        },
+        {
+          "componentId": "barrier-right-near-mesh",
+          "typeId": "engine.static-mesh",
+          "schemaVersion": 1,
+          "enabled": true,
+          "state": {
+            "Mesh": "project://meshes/tactical-barrier",
+            "Material": "project://materials/tactical-barrier",
+            "Color": [
+              1,
+              1,
+              1,
+              1
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "entityId": "barrier-center-mid",
+      "name": "Barrier Center Mid",
+      "parentId": null,
+      "activeSelf": true,
+      "components": [
+        {
+          "componentId": "barrier-center-mid-tr",
+          "typeId": "engine.transform",
+          "schemaVersion": 1,
+          "enabled": true,
+          "state": {
+            "Position": [
+              0.0,
+              0.0,
+              -0.8
+            ],
+            "Rotation": [
+              0,
+              0,
+              0
+            ],
+            "Scale": [
+              1,
+              1,
+              1
+            ]
+          }
+        },
+        {
+          "componentId": "barrier-center-mid-mesh",
+          "typeId": "engine.static-mesh",
+          "schemaVersion": 1,
+          "enabled": true,
+          "state": {
+            "Mesh": "project://meshes/tactical-barrier",
+            "Material": "project://materials/tactical-barrier",
+            "Color": [
+              1,
+              1,
+              1,
+              1
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "entityId": "barrier-left-far",
+      "name": "Barrier Left Far",
+      "parentId": null,
+      "activeSelf": true,
+      "components": [
+        {
+          "componentId": "barrier-left-far-tr",
+          "typeId": "engine.transform",
+          "schemaVersion": 1,
+          "enabled": true,
+          "state": {
+            "Position": [
+              -6.2,
+              0.0,
+              -5.5
+            ],
+            "Rotation": [
+              0,
+              22,
+              0
+            ],
+            "Scale": [
+              1,
+              1,
+              1
+            ]
+          }
+        },
+        {
+          "componentId": "barrier-left-far-mesh",
+          "typeId": "engine.static-mesh",
+          "schemaVersion": 1,
+          "enabled": true,
+          "state": {
+            "Mesh": "project://meshes/tactical-barrier",
+            "Material": "project://materials/tactical-barrier",
+            "Color": [
+              1,
+              1,
+              1,
+              1
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "entityId": "barrier-right-far",
+      "name": "Barrier Right Far",
+      "parentId": null,
+      "activeSelf": true,
+      "components": [
+        {
+          "componentId": "barrier-right-far-tr",
+          "typeId": "engine.transform",
+          "schemaVersion": 1,
+          "enabled": true,
+          "state": {
+            "Position": [
+              6.2,
+              0.0,
+              -5.5
+            ],
+            "Rotation": [
+              0,
+              -22,
+              0
+            ],
+            "Scale": [
+              1,
+              1,
+              1
+            ]
+          }
+        },
+        {
+          "componentId": "barrier-right-far-mesh",
+          "typeId": "engine.static-mesh",
+          "schemaVersion": 1,
+          "enabled": true,
+          "state": {
+            "Mesh": "project://meshes/tactical-barrier",
+            "Material": "project://materials/tactical-barrier",
+            "Color": [
+              1,
+              1,
+              1,
+              1
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "entityId": "crate-left-1",
+      "name": "Supply Crate Left A",
+      "parentId": null,
+      "activeSelf": true,
+      "components": [
+        {
+          "componentId": "crate-left-1-tr",
+          "typeId": "engine.transform",
+          "schemaVersion": 1,
+          "enabled": true,
+          "state": {
+            "Position": [
+              -6.8,
+              0.0,
+              6.2
+            ],
+            "Rotation": [
+              0,
+              18,
+              0
+            ],
+            "Scale": [
+              1,
+              1,
+              1
+            ]
+          }
+        },
+        {
+          "componentId": "crate-left-1-mesh",
+          "typeId": "engine.static-mesh",
+          "schemaVersion": 1,
+          "enabled": true,
+          "state": {
+            "Mesh": "project://meshes/supply-crate",
+            "Material": "project://materials/supply-crate",
+            "Color": [
+              1,
+              1,
+              1,
+              1
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "entityId": "crate-left-2",
+      "name": "Supply Crate Left B",
+      "parentId": null,
+      "activeSelf": true,
+      "components": [
+        {
+          "componentId": "crate-left-2-tr",
+          "typeId": "engine.transform",
+          "schemaVersion": 1,
+          "enabled": true,
+          "state": {
+            "Position": [
+              -6.2,
+              0.0,
+              5.1
+            ],
+            "Rotation": [
+              0,
+              -8,
+              0
+            ],
+            "Scale": [
+              1,
+              1,
+              1
+            ]
+          }
+        },
+        {
+          "componentId": "crate-left-2-mesh",
+          "typeId": "engine.static-mesh",
+          "schemaVersion": 1,
+          "enabled": true,
+          "state": {
+            "Mesh": "project://meshes/supply-crate",
+            "Material": "project://materials/supply-crate",
+            "Color": [
+              1,
+              1,
+              1,
+              1
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "entityId": "crate-left-top",
+      "name": "Supply Crate Left Top",
+      "parentId": null,
+      "activeSelf": true,
+      "components": [
+        {
+          "componentId": "crate-left-top-tr",
+          "typeId": "engine.transform",
+          "schemaVersion": 1,
+          "enabled": true,
+          "state": {
+            "Position": [
+              -6.5,
+              1.0,
+              5.65
+            ],
+            "Rotation": [
+              0,
+              32,
+              0
+            ],
+            "Scale": [
+              1,
+              1,
+              1
+            ]
+          }
+        },
+        {
+          "componentId": "crate-left-top-mesh",
+          "typeId": "engine.static-mesh",
+          "schemaVersion": 1,
+          "enabled": true,
+          "state": {
+            "Mesh": "project://meshes/supply-crate",
+            "Material": "project://materials/supply-crate",
+            "Color": [
+              1,
+              1,
+              1,
+              1
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "entityId": "crate-right-1",
+      "name": "Supply Crate Right A",
+      "parentId": null,
+      "activeSelf": true,
+      "components": [
+        {
+          "componentId": "crate-right-1-tr",
+          "typeId": "engine.transform",
+          "schemaVersion": 1,
+          "enabled": true,
+          "state": {
+            "Position": [
+              6.8,
+              0.0,
+              5.8
+            ],
+            "Rotation": [
+              0,
+              -24,
+              0
+            ],
+            "Scale": [
+              1,
+              1,
+              1
+            ]
+          }
+        },
+        {
+          "componentId": "crate-right-1-mesh",
+          "typeId": "engine.static-mesh",
+          "schemaVersion": 1,
+          "enabled": true,
+          "state": {
+            "Mesh": "project://meshes/supply-crate",
+            "Material": "project://materials/supply-crate",
+            "Color": [
+              1,
+              1,
+              1,
+              1
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "entityId": "crate-right-2",
+      "name": "Supply Crate Right B",
+      "parentId": null,
+      "activeSelf": true,
+      "components": [
+        {
+          "componentId": "crate-right-2-tr",
+          "typeId": "engine.transform",
+          "schemaVersion": 1,
+          "enabled": true,
+          "state": {
+            "Position": [
+              7.4,
+              0.0,
+              4.6
+            ],
+            "Rotation": [
+              0,
+              10,
+              0
+            ],
+            "Scale": [
+              1,
+              1,
+              1
+            ]
+          }
+        },
+        {
+          "componentId": "crate-right-2-mesh",
+          "typeId": "engine.static-mesh",
+          "schemaVersion": 1,
+          "enabled": true,
+          "state": {
+            "Mesh": "project://meshes/supply-crate",
+            "Material": "project://materials/supply-crate",
+            "Color": [
+              1,
+              1,
+              1,
+              1
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "entityId": "crate-mid-left",
+      "name": "Supply Crate Mid Left",
+      "parentId": null,
+      "activeSelf": true,
+      "components": [
+        {
+          "componentId": "crate-mid-left-tr",
+          "typeId": "engine.transform",
+          "schemaVersion": 1,
+          "enabled": true,
+          "state": {
+            "Position": [
+              -4.8,
+              0.0,
+              -1.6
+            ],
+            "Rotation": [
+              0,
+              12,
+              0
+            ],
+            "Scale": [
+              1,
+              1,
+              1
+            ]
+          }
+        },
+        {
+          "componentId": "crate-mid-left-mesh",
+          "typeId": "engine.static-mesh",
+          "schemaVersion": 1,
+          "enabled": true,
+          "state": {
+            "Mesh": "project://meshes/supply-crate",
+            "Material": "project://materials/supply-crate",
+            "Color": [
+              1,
+              1,
+              1,
+              1
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "entityId": "crate-mid-right",
+      "name": "Supply Crate Mid Right",
+      "parentId": null,
+      "activeSelf": true,
+      "components": [
+        {
+          "componentId": "crate-mid-right-tr",
+          "typeId": "engine.transform",
+          "schemaVersion": 1,
+          "enabled": true,
+          "state": {
+            "Position": [
+              4.8,
+              0.0,
+              -1.6
+            ],
+            "Rotation": [
+              0,
+              -15,
+              0
+            ],
+            "Scale": [
+              1,
+              1,
+              1
+            ]
+          }
+        },
+        {
+          "componentId": "crate-mid-right-mesh",
+          "typeId": "engine.static-mesh",
+          "schemaVersion": 1,
+          "enabled": true,
+          "state": {
+            "Mesh": "project://meshes/supply-crate",
+            "Material": "project://materials/supply-crate",
+            "Color": [
+              1,
+              1,
+              1,
+              1
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "entityId": "pillar-nw",
+      "name": "Range Pillar NW",
+      "parentId": null,
+      "activeSelf": true,
+      "components": [
+        {
+          "componentId": "pillar-nw-tr",
+          "typeId": "engine.transform",
+          "schemaVersion": 1,
+          "enabled": true,
+          "state": {
+            "Position": [
+              -9.8,
+              0.0,
+              -9.5
+            ],
+            "Rotation": [
+              0,
+              0,
+              0
+            ],
+            "Scale": [
+              1,
+              1,
+              1
+            ]
+          }
+        },
+        {
+          "componentId": "pillar-nw-mesh",
+          "typeId": "engine.static-mesh",
+          "schemaVersion": 1,
+          "enabled": true,
+          "state": {
+            "Mesh": "project://meshes/range-pillar",
+            "Material": "project://materials/range-pillar",
+            "Color": [
+              1,
+              1,
+              1,
+              1
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "entityId": "pillar-ne",
+      "name": "Range Pillar NE",
+      "parentId": null,
+      "activeSelf": true,
+      "components": [
+        {
+          "componentId": "pillar-ne-tr",
+          "typeId": "engine.transform",
+          "schemaVersion": 1,
+          "enabled": true,
+          "state": {
+            "Position": [
+              9.8,
+              0.0,
+              -9.5
+            ],
+            "Rotation": [
+              0,
+              0,
+              0
+            ],
+            "Scale": [
+              1,
+              1,
+              1
+            ]
+          }
+        },
+        {
+          "componentId": "pillar-ne-mesh",
+          "typeId": "engine.static-mesh",
+          "schemaVersion": 1,
+          "enabled": true,
+          "state": {
+            "Mesh": "project://meshes/range-pillar",
+            "Material": "project://materials/range-pillar",
+            "Color": [
+              1,
+              1,
+              1,
+              1
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "entityId": "pillar-sw",
+      "name": "Range Pillar SW",
+      "parentId": null,
+      "activeSelf": true,
+      "components": [
+        {
+          "componentId": "pillar-sw-tr",
+          "typeId": "engine.transform",
+          "schemaVersion": 1,
+          "enabled": true,
+          "state": {
+            "Position": [
+              -9.8,
+              0.0,
+              2.0
+            ],
+            "Rotation": [
+              0,
+              0,
+              0
+            ],
+            "Scale": [
+              1,
+              1,
+              1
+            ]
+          }
+        },
+        {
+          "componentId": "pillar-sw-mesh",
+          "typeId": "engine.static-mesh",
+          "schemaVersion": 1,
+          "enabled": true,
+          "state": {
+            "Mesh": "project://meshes/range-pillar",
+            "Material": "project://materials/range-pillar",
+            "Color": [
+              1,
+              1,
+              1,
+              1
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "entityId": "pillar-se",
+      "name": "Range Pillar SE",
+      "parentId": null,
+      "activeSelf": true,
+      "components": [
+        {
+          "componentId": "pillar-se-tr",
+          "typeId": "engine.transform",
+          "schemaVersion": 1,
+          "enabled": true,
+          "state": {
+            "Position": [
+              9.8,
+              0.0,
+              2.0
+            ],
+            "Rotation": [
+              0,
+              0,
+              0
+            ],
+            "Scale": [
+              1,
+              1,
+              1
+            ]
+          }
+        },
+        {
+          "componentId": "pillar-se-mesh",
+          "typeId": "engine.static-mesh",
+          "schemaVersion": 1,
+          "enabled": true,
+          "state": {
+            "Mesh": "project://meshes/range-pillar",
+            "Material": "project://materials/range-pillar",
+            "Color": [
+              1,
+              1,
+              1,
+              1
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "entityId": "target-drone-1",
+      "name": "Target Drone Alpha",
+      "parentId": null,
+      "activeSelf": true,
+      "components": [
+        {
+          "componentId": "target-drone-1-tr",
+          "typeId": "engine.transform",
+          "schemaVersion": 1,
+          "enabled": true,
+          "state": {
+            "Position": [
+              0.0,
+              1.85,
+              -3.6
+            ],
+            "Rotation": [
+              0,
+              0,
+              0
+            ],
+            "Scale": [
+              1,
+              1,
+              1
+            ]
+          }
+        },
+        {
+          "componentId": "target-drone-1-mesh",
+          "typeId": "engine.static-mesh",
+          "schemaVersion": 1,
+          "enabled": true,
+          "state": {
+            "Mesh": "project://meshes/target-drone",
+            "Material": "project://materials/drone-healthy",
+            "Color": [
+              1,
+              1,
+              1,
+              1
+            ]
+          }
+        },
+        {
+          "componentId": "target-drone-1-target",
+          "typeId": "c710f5a1-3b2c-4e8a-9d11-7e5a0c4b1102",
+          "schemaVersion": 1,
+          "enabled": true,
+          "state": {
+            "HomePosition": [
+              0.0,
+              1.85,
+              -3.6
+            ],
+            "PatrolAmplitudeX": 2.4,
+            "PatrolAmplitudeY": 0.25,
+            "PatrolSpeed": 1.2,
+            "PatrolPhase": 0.0,
+            "HitRadius": 0.64,
+            "CritRadius": 0.28,
+            "MaxHealth": 75,
+            "ScoreValue": 100,
+            "RespawnSeconds": 2.4,
+            "HealthyMaterial": "project://materials/drone-healthy",
+            "HitFlashMaterial": "project://materials/drone-hit-flash"
+          }
+        }
+      ]
+    },
+    {
+      "entityId": "target-drone-2",
+      "name": "Target Drone Bravo",
+      "parentId": null,
+      "activeSelf": true,
+      "components": [
+        {
+          "componentId": "target-drone-2-tr",
+          "typeId": "engine.transform",
+          "schemaVersion": 1,
+          "enabled": true,
+          "state": {
+            "Position": [
+              -4.8,
+              2.15,
+              -7.2
+            ],
+            "Rotation": [
+              0,
+              0,
+              0
+            ],
+            "Scale": [
+              1,
+              1,
+              1
+            ]
+          }
+        },
+        {
+          "componentId": "target-drone-2-mesh",
+          "typeId": "engine.static-mesh",
+          "schemaVersion": 1,
+          "enabled": true,
+          "state": {
+            "Mesh": "project://meshes/target-drone",
+            "Material": "project://materials/drone-healthy",
+            "Color": [
+              1,
+              1,
+              1,
+              1
+            ]
+          }
+        },
+        {
+          "componentId": "target-drone-2-target",
+          "typeId": "c710f5a1-3b2c-4e8a-9d11-7e5a0c4b1102",
+          "schemaVersion": 1,
+          "enabled": true,
+          "state": {
+            "HomePosition": [
+              -4.8,
+              2.15,
+              -7.2
+            ],
+            "PatrolAmplitudeX": 2.8,
+            "PatrolAmplitudeY": 0.35,
+            "PatrolSpeed": 1.45,
+            "PatrolPhase": 1.2,
+            "HitRadius": 0.64,
+            "CritRadius": 0.28,
+            "MaxHealth": 75,
+            "ScoreValue": 120,
+            "RespawnSeconds": 2.4,
+            "HealthyMaterial": "project://materials/drone-healthy",
+            "HitFlashMaterial": "project://materials/drone-hit-flash"
+          }
+        }
+      ]
+    },
+    {
+      "entityId": "target-drone-3",
+      "name": "Target Drone Charlie",
+      "parentId": null,
+      "activeSelf": true,
+      "components": [
+        {
+          "componentId": "target-drone-3-tr",
+          "typeId": "engine.transform",
+          "schemaVersion": 1,
+          "enabled": true,
+          "state": {
+            "Position": [
+              4.8,
+              2.15,
+              -7.2
+            ],
+            "Rotation": [
+              0,
+              0,
+              0
+            ],
+            "Scale": [
+              1,
+              1,
+              1
+            ]
+          }
+        },
+        {
+          "componentId": "target-drone-3-mesh",
+          "typeId": "engine.static-mesh",
+          "schemaVersion": 1,
+          "enabled": true,
+          "state": {
+            "Mesh": "project://meshes/target-drone",
+            "Material": "project://materials/drone-healthy",
+            "Color": [
+              1,
+              1,
+              1,
+              1
+            ]
+          }
+        },
+        {
+          "componentId": "target-drone-3-target",
+          "typeId": "c710f5a1-3b2c-4e8a-9d11-7e5a0c4b1102",
+          "schemaVersion": 1,
+          "enabled": true,
+          "state": {
+            "HomePosition": [
+              4.8,
+              2.15,
+              -7.2
+            ],
+            "PatrolAmplitudeX": 2.8,
+            "PatrolAmplitudeY": 0.35,
+            "PatrolSpeed": 1.55,
+            "PatrolPhase": 2.6,
+            "HitRadius": 0.64,
+            "CritRadius": 0.28,
+            "MaxHealth": 75,
+            "ScoreValue": 120,
+            "RespawnSeconds": 2.4,
+            "HealthyMaterial": "project://materials/drone-healthy",
+            "HitFlashMaterial": "project://materials/drone-hit-flash"
+          }
+        }
+      ]
+    },
+    {
+      "entityId": "target-drone-4",
+      "name": "Target Drone Delta",
+      "parentId": null,
+      "activeSelf": true,
+      "components": [
+        {
+          "componentId": "target-drone-4-tr",
+          "typeId": "engine.transform",
+          "schemaVersion": 1,
+          "enabled": true,
+          "state": {
+            "Position": [
+              0.0,
+              2.85,
+              -10.8
+            ],
+            "Rotation": [
+              0,
+              0,
+              0
+            ],
+            "Scale": [
+              1,
+              1,
+              1
+            ]
+          }
+        },
+        {
+          "componentId": "target-drone-4-mesh",
+          "typeId": "engine.static-mesh",
+          "schemaVersion": 1,
+          "enabled": true,
+          "state": {
+            "Mesh": "project://meshes/target-drone",
+            "Material": "project://materials/drone-healthy",
+            "Color": [
+              1,
+              1,
+              1,
+              1
+            ]
+          }
+        },
+        {
+          "componentId": "target-drone-4-target",
+          "typeId": "c710f5a1-3b2c-4e8a-9d11-7e5a0c4b1102",
+          "schemaVersion": 1,
+          "enabled": true,
+          "state": {
+            "HomePosition": [
+              0.0,
+              2.85,
+              -10.8
+            ],
+            "PatrolAmplitudeX": 4.2,
+            "PatrolAmplitudeY": 0.45,
+            "PatrolSpeed": 1.75,
+            "PatrolPhase": 4.1,
+            "HitRadius": 0.64,
+            "CritRadius": 0.28,
+            "MaxHealth": 100,
+            "ScoreValue": 150,
+            "RespawnSeconds": 2.4,
+            "HealthyMaterial": "project://materials/drone-healthy",
+            "HitFlashMaterial": "project://materials/drone-hit-flash"
+          }
+        }
+      ]
+    },
+    {
+      "entityId": "target-drone-5",
+      "name": "Target Drone Echo",
+      "parentId": null,
+      "activeSelf": true,
+      "components": [
+        {
+          "componentId": "target-drone-5-tr",
+          "typeId": "engine.transform",
+          "schemaVersion": 1,
+          "enabled": true,
+          "state": {
+            "Position": [
+              -7.6,
+              1.75,
+              -1.8
+            ],
+            "Rotation": [
+              0,
+              0,
+              0
+            ],
+            "Scale": [
+              1,
+              1,
+              1
+            ]
+          }
+        },
+        {
+          "componentId": "target-drone-5-mesh",
+          "typeId": "engine.static-mesh",
+          "schemaVersion": 1,
+          "enabled": true,
+          "state": {
+            "Mesh": "project://meshes/target-drone",
+            "Material": "project://materials/drone-healthy",
+            "Color": [
+              1,
+              1,
+              1,
+              1
+            ]
+          }
+        },
+        {
+          "componentId": "target-drone-5-target",
+          "typeId": "c710f5a1-3b2c-4e8a-9d11-7e5a0c4b1102",
+          "schemaVersion": 1,
+          "enabled": true,
+          "state": {
+            "HomePosition": [
+              -7.6,
+              1.75,
+              -1.8
+            ],
+            "PatrolAmplitudeX": 1.6,
+            "PatrolAmplitudeY": 0.3,
+            "PatrolSpeed": 1.35,
+            "PatrolPhase": 0.8,
+            "HitRadius": 0.64,
+            "CritRadius": 0.28,
+            "MaxHealth": 60,
+            "ScoreValue": 110,
+            "RespawnSeconds": 2.4,
+            "HealthyMaterial": "project://materials/drone-healthy",
+            "HitFlashMaterial": "project://materials/drone-hit-flash"
+          }
+        }
+      ]
+    },
+    {
+      "entityId": "target-drone-6",
+      "name": "Target Drone Foxtrot",
+      "parentId": null,
+      "activeSelf": true,
+      "components": [
+        {
+          "componentId": "target-drone-6-tr",
+          "typeId": "engine.transform",
+          "schemaVersion": 1,
+          "enabled": true,
+          "state": {
+            "Position": [
+              7.6,
+              1.75,
+              -1.8
+            ],
+            "Rotation": [
+              0,
+              0,
+              0
+            ],
+            "Scale": [
+              1,
+              1,
+              1
+            ]
+          }
+        },
+        {
+          "componentId": "target-drone-6-mesh",
+          "typeId": "engine.static-mesh",
+          "schemaVersion": 1,
+          "enabled": true,
+          "state": {
+            "Mesh": "project://meshes/target-drone",
+            "Material": "project://materials/drone-healthy",
+            "Color": [
+              1,
+              1,
+              1,
+              1
+            ]
+          }
+        },
+        {
+          "componentId": "target-drone-6-target",
+          "typeId": "c710f5a1-3b2c-4e8a-9d11-7e5a0c4b1102",
+          "schemaVersion": 1,
+          "enabled": true,
+          "state": {
+            "HomePosition": [
+              7.6,
+              1.75,
+              -1.8
+            ],
+            "PatrolAmplitudeX": 1.6,
+            "PatrolAmplitudeY": 0.3,
+            "PatrolSpeed": 1.25,
+            "PatrolPhase": 3.4,
+            "HitRadius": 0.64,
+            "CritRadius": 0.28,
+            "MaxHealth": 60,
+            "ScoreValue": 110,
+            "RespawnSeconds": 2.4,
+            "HealthyMaterial": "project://materials/drone-healthy",
+            "HitFlashMaterial": "project://materials/drone-hit-flash"
+          }
+        }
+      ]
+    }
+  ]
+}

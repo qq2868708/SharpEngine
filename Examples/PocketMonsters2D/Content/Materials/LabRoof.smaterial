@@ -1,0 +1,13 @@
+{
+  "schemaVersion": 2,
+  "name": "Lab Roof Blue",
+  "shader": "PBR",
+  "baseColor": [
+    0.24,
+    0.48,
+    0.82,
+    1.0
+  ],
+  "metallic": 0.05,
+  "roughness": 0.55
+}

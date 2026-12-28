@@ -466,7 +466,7 @@ public sealed class UiHost
         UpdateBehaviorHoverChain(null);
     }
 
-    internal (int TextureId, int Width, int Height) ResolveTexture(string AssetUriOrPath)
+    public (int TextureId, int Width, int Height) ResolveTexture(string AssetUriOrPath)
     {
         if (string.IsNullOrWhiteSpace(AssetUriOrPath))
         {

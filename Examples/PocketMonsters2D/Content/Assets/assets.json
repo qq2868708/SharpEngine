@@ -1,0 +1,262 @@
+{
+  "$schema": "https://sharpengine.dev/schemas/assets-v2.json",
+  "schemaVersion": 2,
+  "assets": [
+    {
+      "id": "worlds/verdant-town",
+      "type": "World",
+      "name": "Verdant Town",
+      "path": "Worlds/VerdantTown.sworld",
+      "importer": "SharpEngine.WorldJson",
+      "tags": [
+        "world",
+        "2d",
+        "rpg"
+      ]
+    },
+    {
+      "id": "textures/overworld-tileset",
+      "type": "Texture",
+      "name": "Overworld Tileset",
+      "path": "Textures/OverworldTileset.stexture",
+      "importer": "SharpEngine.TextureJson",
+      "tags": [
+        "texture",
+        "2d",
+        "tileset"
+      ]
+    },
+    {
+      "id": "textures/trainer-sprites",
+      "type": "Texture",
+      "name": "Trainer Sprites",
+      "path": "Textures/TrainerSprites.stexture",
+      "importer": "SharpEngine.TextureJson",
+      "tags": [
+        "texture",
+        "2d",
+        "sprite"
+      ]
+    },
+    {
+      "id": "textures/monster-blazekit",
+      "type": "Texture",
+      "name": "Blazekit Portrait",
+      "path": "Textures/MonsterBlazekit.stexture",
+      "importer": "SharpEngine.TextureJson",
+      "tags": [
+        "texture",
+        "2d",
+        "monster",
+        "fire"
+      ]
+    },
+    {
+      "id": "textures/monster-aquafin",
+      "type": "Texture",
+      "name": "Aquafin Portrait",
+      "path": "Textures/MonsterAquafin.stexture",
+      "importer": "SharpEngine.TextureJson",
+      "tags": [
+        "texture",
+        "2d",
+        "monster",
+        "water"
+      ]
+    },
+    {
+      "id": "textures/monster-leafling",
+      "type": "Texture",
+      "name": "Leafling Portrait",
+      "path": "Textures/MonsterLeafling.stexture",
+      "importer": "SharpEngine.TextureJson",
+      "tags": [
+        "texture",
+        "2d",
+        "monster",
+        "grass"
+      ]
+    },
+    {
+      "id": "textures/monster-voltspark",
+      "type": "Texture",
+      "name": "Voltspark Portrait",
+      "path": "Textures/MonsterVoltspark.stexture",
+      "importer": "SharpEngine.TextureJson",
+      "tags": [
+        "texture",
+        "2d",
+        "monster",
+        "electric"
+      ]
+    },
+    {
+      "id": "textures/pocket-ball",
+      "type": "Texture",
+      "name": "Pocket Ball Icon",
+      "path": "Textures/PocketBall.stexture",
+      "importer": "SharpEngine.TextureJson",
+      "tags": [
+        "texture",
+        "2d",
+        "icon"
+      ]
+    },
+    {
+      "id": "materials/meadow-ground",
+      "type": "Material",
+      "name": "Meadow Ground",
+      "path": "Materials/MeadowGround.smaterial",
+      "importer": "SharpEngine.MaterialJson",
+      "tags": [
+        "material"
+      ]
+    },
+    {
+      "id": "materials/center-roof",
+      "type": "Material",
+      "name": "Center Roof Red",
+      "path": "Materials/CenterRoof.smaterial",
+      "importer": "SharpEngine.MaterialJson",
+      "tags": [
+        "material"
+      ]
+    },
+    {
+      "id": "materials/lab-roof",
+      "type": "Material",
+      "name": "Lab Roof Blue",
+      "path": "Materials/LabRoof.smaterial",
+      "importer": "SharpEngine.MaterialJson",
+      "tags": [
+        "material"
+      ]
+    },
+    {
+      "id": "materials/blazekit-poster",
+      "type": "Material",
+      "name": "Blazekit Showcase",
+      "path": "Materials/BlazekitPoster.smaterial",
+      "importer": "SharpEngine.MaterialJson",
+      "tags": [
+        "material",
+        "monster"
+      ]
+    },
+    {
+      "id": "materials/aquafin-poster",
+      "type": "Material",
+      "name": "Aquafin Showcase",
+      "path": "Materials/AquafinPoster.smaterial",
+      "importer": "SharpEngine.MaterialJson",
+      "tags": [
+        "material",
+        "monster"
+      ]
+    },
+    {
+      "id": "materials/leafling-poster",
+      "type": "Material",
+      "name": "Leafling Showcase",
+      "path": "Materials/LeaflingPoster.smaterial",
+      "importer": "SharpEngine.MaterialJson",
+      "tags": [
+        "material",
+        "monster"
+      ]
+    },
+    {
+      "id": "materials/voltspark-poster",
+      "type": "Material",
+      "name": "Voltspark Showcase",
+      "path": "Materials/VoltsparkPoster.smaterial",
+      "importer": "SharpEngine.MaterialJson",
+      "tags": [
+        "material",
+        "monster"
+      ]
+    },
+    {
+      "id": "audio/ui-beep",
+      "type": "Audio",
+      "name": "UI Beep",
+      "path": "Audio/UiBeep.saudio",
+      "importer": "SharpEngine.AudioJson",
+      "tags": [
+        "audio",
+        "sfx",
+        "8bit"
+      ]
+    },
+    {
+      "id": "audio/encounter-alert",
+      "type": "Audio",
+      "name": "Encounter Alert",
+      "path": "Audio/EncounterAlert.saudio",
+      "importer": "SharpEngine.AudioJson",
+      "tags": [
+        "audio",
+        "sfx",
+        "8bit"
+      ]
+    },
+    {
+      "id": "audio/attack-hit",
+      "type": "Audio",
+      "name": "Attack Hit",
+      "path": "Audio/AttackHit.saudio",
+      "importer": "SharpEngine.AudioJson",
+      "tags": [
+        "audio",
+        "sfx",
+        "8bit"
+      ]
+    },
+    {
+      "id": "audio/capture-success",
+      "type": "Audio",
+      "name": "Capture Success",
+      "path": "Audio/CaptureSuccess.saudio",
+      "importer": "SharpEngine.AudioJson",
+      "tags": [
+        "audio",
+        "sfx",
+        "8bit"
+      ]
+    },
+    {
+      "id": "ui/pocket-theme",
+      "type": "UiTheme",
+      "name": "Pocket RPG Theme",
+      "path": "UI/PocketGame.suitheme",
+      "importer": "SharpEngine.UiThemeJson",
+      "tags": [
+        "ui",
+        "theme"
+      ]
+    },
+    {
+      "id": "ui/pocket-style",
+      "type": "UiStyle",
+      "name": "Pocket RPG Styles",
+      "path": "UI/PocketGame.suistyle",
+      "importer": "SharpEngine.UiStyleJson",
+      "tags": [
+        "ui",
+        "style"
+      ]
+    },
+    {
+      "id": "ui/pocket-game",
+      "type": "UiDocument",
+      "name": "Pocket RPG Screen",
+      "path": "UI/PocketGame.sui",
+      "importer": "SharpEngine.UiDocumentJson",
+      "tags": [
+        "ui",
+        "2d",
+        "rpg"
+      ]
+    }
+  ]
+}

@@ -1,0 +1,13 @@
+{
+  "$schema": "https://sharpengine.dev/schemas/audio-v1.json",
+  "schemaVersion": 1,
+  "kind": "audio",
+  "assetId": "project://audio/reload-click",
+  "name": "Reload Click",
+  "sourcePath": "Audio/ReloadClick.wav",
+  "defaultBus": "Sfx",
+  "defaultVolume": 0.85,
+  "defaultLoop": false,
+  "loadMode": "DecompressOnLoad",
+  "sourceSha256": "2A26460E8F801D9E242EE4DA6E9BADA08E3E9B256E20BA5E94E919486A0AA9E3"
+}

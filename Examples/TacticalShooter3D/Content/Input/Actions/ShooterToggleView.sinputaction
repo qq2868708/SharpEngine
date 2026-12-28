@@ -1,0 +1,6 @@
+{
+    "schemaVersion":  1,
+    "actionId":  "project://input/actions/shooter.toggle-view",
+    "valueType":  "Button",
+    "continuous":  false
+}

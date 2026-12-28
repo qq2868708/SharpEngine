@@ -1,0 +1,105 @@
+{
+  "schemaVersion": 1,
+  "contextId": "project://input/contexts/shooter",
+  "route": "Gameplay",
+  "priority": 10,
+  "activateByDefault": true,
+  "bindings": [
+    {
+      "action": "project://input/actions/shooter.move",
+      "control": "Keyboard/W",
+      "scaleX": 0,
+      "scaleY": 1,
+      "modifiers": [],
+      "exactModifiers": false
+    },
+    {
+      "action": "project://input/actions/shooter.move",
+      "control": "Keyboard/S",
+      "scaleX": 0,
+      "scaleY": -1,
+      "modifiers": [],
+      "exactModifiers": false
+    },
+    {
+      "action": "project://input/actions/shooter.move",
+      "control": "Keyboard/A",
+      "scaleX": -1,
+      "scaleY": 0,
+      "modifiers": [],
+      "exactModifiers": false
+    },
+    {
+      "action": "project://input/actions/shooter.move",
+      "control": "Keyboard/D",
+      "scaleX": 1,
+      "scaleY": 0,
+      "modifiers": [],
+      "exactModifiers": false
+    },
+    {
+      "action": "project://input/actions/shooter.look",
+      "control": "Mouse/Delta",
+      "scaleX": 1,
+      "scaleY": 1,
+      "modifiers": [],
+      "exactModifiers": false
+    },
+    {
+      "action": "project://input/actions/shooter.fire",
+      "control": "Mouse/Left",
+      "scaleX": 1,
+      "scaleY": 0,
+      "modifiers": [],
+      "exactModifiers": false
+    },
+    {
+      "action": "project://input/actions/shooter.aim",
+      "control": "Mouse/Right",
+      "scaleX": 1,
+      "scaleY": 0,
+      "modifiers": [],
+      "exactModifiers": false
+    },
+    {
+      "action": "project://input/actions/shooter.toggle-view",
+      "control": "Keyboard/V",
+      "scaleX": 1,
+      "scaleY": 0,
+      "modifiers": [],
+      "exactModifiers": false
+    },
+    {
+      "action": "project://input/actions/shooter.reload",
+      "control": "Keyboard/R",
+      "scaleX": 1,
+      "scaleY": 0,
+      "modifiers": [],
+      "exactModifiers": false
+    },
+    {
+      "action": "project://input/actions/shooter.jump",
+      "control": "Keyboard/Space",
+      "scaleX": 1,
+      "scaleY": 0,
+      "modifiers": [],
+      "exactModifiers": false
+    },
+    {
+      "action": "project://input/actions/shooter.sprint",
+      "control": "Keyboard/Shift",
+      "scaleX": 1,
+      "scaleY": 0,
+      "modifiers": [],
+      "exactModifiers": false
+    },
+    {
+      "action": "engine://input/actions/player.release-pointer",
+      "control": "Keyboard/Escape",
+      "scaleX": 1,
+      "scaleY": 0,
+      "modifiers": [],
+      "exactModifiers": true
+    }
+  ]
+}

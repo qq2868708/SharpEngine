@@ -1,0 +1,14 @@
+{
+  "$schema": "https://sharpengine.dev/schemas/texture-v1.json",
+  "schemaVersion": 1,
+  "kind": "texture",
+  "assetId": "project://textures/monster-blazekit",
+  "name": "Blazekit Portrait",
+  "sourcePath": "Textures/MonsterBlazekit.png",
+  "colorSpace": "sRGB",
+  "wrapU": "ClampToEdge",
+  "wrapV": "ClampToEdge",
+  "filter": "Nearest",
+  "generateMipmaps": false,
+  "sourceSha256": "CCE393E09EAC4CD5E409E69DD91CB76077F360CD637132FAEC495914C491AA33"
+}

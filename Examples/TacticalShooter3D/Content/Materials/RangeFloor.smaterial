@@ -1,0 +1,17 @@
+{
+  "schemaVersion": 2,
+  "name": "Range Floor",
+  "shader": "PBR",
+  "baseColor": [
+    0.95,
+    0.97,
+    1.0,
+    1.0
+  ],
+  "metallic": 0.15,
+  "roughness": 0.72,
+  "albedoMap": "project://textures/range-floor-albedo",
+  "normalMap": "project://textures/range-floor-normal",
+  "metallicRoughnessMap": "project://textures/range-floor-mr",
+  "normalScale": 1.0
+}

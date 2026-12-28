@@ -1,0 +1,154 @@
+{
+  "$schema": "https://sharpengine.dev/schemas/ui-style-v1.json",
+  "schemaVersion": 1,
+  "name": "Pocket RPG Styles",
+  "theme": "project://ui/pocket-theme",
+  "styles": {
+    "pocket-topbar": {
+      "targetKind": "Panel",
+      "normal": {
+        "background": "bg.hud",
+        "borderColor": "border.slate",
+        "textColor": "text.light"
+      },
+      "padding": [6, 12, 6, 12],
+      "cornerRadius": "sm",
+      "borderThickness": 1
+    },
+    "pocket-dialog": {
+      "targetKind": "Panel",
+      "normal": {
+        "background": "bg.hud",
+        "borderColor": "border.gold",
+        "textColor": "text.light"
+      },
+      "padding": [10, 14, 10, 14],
+      "cornerRadius": "md",
+      "borderThickness": 2
+    },
+    "pocket-title": {
+      "targetKind": "Text",
+      "normal": {
+        "textColor": "border.gold"
+      },
+      "fontRole": "Bold",
+      "fontSize": "md"
+    },
+    "pocket-status": {
+      "targetKind": "Text",
+      "normal": {
+        "textColor": "text.light"
+      },
+      "fontRole": "Regular",
+      "fontSize": "sm"
+    },
+    "pocket-narration": {
+      "targetKind": "Text",
+      "normal": {
+        "textColor": "text.light"
+      },
+      "fontRole": "Bold",
+      "fontSize": "md"
+    },
+    "pocket-hint": {
+      "targetKind": "Text",
+      "normal": {
+        "textColor": "text.muted"
+      },
+      "fontRole": "Regular",
+      "fontSize": "xs"
+    },
+    "pocket-btn": {
+      "targetKind": "Button",
+      "normal": {
+        "background": "bg.button",
+        "borderColor": "border.slate",
+        "textColor": "text.light"
+      },
+      "hovered": {
+        "background": "bg.button.hover",
+        "borderColor": "border.gold",
+        "textColor": "#FFFFFFFF"
+      },
+      "pressed": {
+        "background": "bg.button.press",
+        "borderColor": "border.gold",
+        "textColor": "text.light"
+      },
+      "padding": [6, 10, 6, 10],
+      "cornerRadius": "sm",
+      "borderThickness": 1,
+      "fontRole": "Bold",
+      "fontSize": "sm"
+    },
+    "pocket-btn-fight": {
+      "targetKind": "Button",
+      "normal": {
+        "background": "bg.fight",
+        "borderColor": "#F87171FF",
+        "textColor": "#FFFFFFFF"
+      },
+      "hovered": {
+        "background": "bg.fight.hover",
+        "borderColor": "#FCA5A5FF",
+        "textColor": "#FFFFFFFF"
+      },
+      "pressed": {
+        "background": "#991B1BFF",
+        "borderColor": "#F87171FF",
+        "textColor": "#FFFFFFFF"
+      },
+      "padding": [6, 10, 6, 10],
+      "cornerRadius": "sm",
+      "borderThickness": 1,
+      "fontRole": "Bold",
+      "fontSize": "sm"
+    },
+    "pocket-btn-bag": {
+      "targetKind": "Button",
+      "normal": {
+        "background": "bg.bag",
+        "borderColor": "#34D399FF",
+        "textColor": "#FFFFFFFF"
+      },
+      "hovered": {
+        "background": "bg.bag.hover",
+        "borderColor": "#6EE7B7FF",
+        "textColor": "#FFFFFFFF"
+      },
+      "pressed": {
+        "background": "#065F46FF",
+        "borderColor": "#34D399FF",
+        "textColor": "#FFFFFFFF"
+      },
+      "padding": [6, 10, 6, 10],
+      "cornerRadius": "sm",
+      "borderThickness": 1,
+      "fontRole": "Bold",
+      "fontSize": "sm"
+    },
+    "pocket-btn-party": {
+      "targetKind": "Button",
+      "normal": {
+        "background": "bg.party",
+        "borderColor": "#60A5FAFF",
+        "textColor": "#FFFFFFFF"
+      },
+      "hovered": {
+        "background": "bg.party.hover",
+        "borderColor": "#93C5FDFF",
+        "textColor": "#FFFFFFFF"
+      },
+      "pressed": {
+        "background": "#1E40AFFF",
+        "borderColor": "#60A5FAFF",
+        "textColor": "#FFFFFFFF"
+      },
+      "padding": [6, 10, 6, 10],
+      "cornerRadius": "sm",
+      "borderThickness": 1,
+      "fontRole": "Bold",
+      "fontSize": "sm"
+    }
+  }
+}

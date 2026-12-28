@@ -1,0 +1,13 @@
+{
+  "schemaVersion": 2,
+  "name": "Meadow Ground",
+  "shader": "PBR",
+  "baseColor": [
+    0.42,
+    0.78,
+    0.38,
+    1.0
+  ],
+  "metallic": 0.0,
+  "roughness": 0.85
+}

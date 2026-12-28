@@ -1,0 +1,434 @@
+{
+  "schemaVersion": 3,
+  "kind": "world",
+  "worldId": "pocket-verdant-town",
+  "name": "Verdant Town (2D Pocket RPG)",
+  "activeCameraId": "main-camera",
+  "entities": [
+    {
+      "entityId": "main-camera",
+      "name": "Main Camera",
+      "parentId": null,
+      "activeSelf": true,
+      "components": [
+        {
+          "componentId": "cam-tr",
+          "typeId": "engine.transform",
+          "schemaVersion": 1,
+          "enabled": true,
+          "state": {
+            "Position": [
+              0.0,
+              4.2,
+              8.8
+            ],
+            "Rotation": [
+              -22.0,
+              0.0,
+              0.0
+            ],
+            "Scale": [
+              1,
+              1,
+              1
+            ]
+          }
+        },
+        {
+          "componentId": "cam-comp",
+          "typeId": "engine.camera",
+          "schemaVersion": 1,
+          "enabled": true,
+          "state": {
+            "FieldOfView": 48,
+            "NearPlane": 0.1,
+            "FarPlane": 100
+          }
+        },
+        {
+          "componentId": "cam-audio",
+          "typeId": "engine.audio-listener",
+          "schemaVersion": 1,
+          "enabled": true,
+          "state": {
+            "Volume": 1,
+            "Priority": 10
+          }
+        }
+      ]
+    },
+    {
+      "entityId": "pocket-game-driver",
+      "name": "Pocket RPG Driver",
+      "parentId": null,
+      "activeSelf": true,
+      "components": [
+        {
+          "componentId": "driver-tr",
+          "typeId": "engine.transform",
+          "schemaVersion": 1,
+          "enabled": true,
+          "state": {
+            "Position": [
+              0.0,
+              0.0,
+              0.0
+            ],
+            "Rotation": [
+              0,
+              0,
+              0
+            ],
+            "Scale": [
+              1,
+              1,
+              1
+            ]
+          }
+        },
+        {
+          "componentId": "driver-comp",
+          "typeId": "d821a4b2-5e3c-4f9b-8a22-9c6d1e5f2201",
+          "schemaVersion": 1,
+          "enabled": true,
+          "state": {
+            "BeepClip": "project://audio/ui-beep",
+            "EncounterClip": "project://audio/encounter-alert",
+            "AttackClip": "project://audio/attack-hit",
+            "CaptureClip": "project://audio/capture-success"
+          }
+        }
+      ]
+    },
+    {
+      "entityId": "sun-light",
+      "name": "Sun Light",
+      "parentId": null,
+      "activeSelf": true,
+      "components": [
+        {
+          "componentId": "sun-tr",
+          "typeId": "engine.transform",
+          "schemaVersion": 1,
+          "enabled": true,
+          "state": {
+            "Position": [
+              0,
+              10,
+              0
+            ],
+            "Rotation": [
+              -45,
+              -25,
+              0
+            ],
+            "Scale": [
+              1,
+              1,
+              1
+            ]
+          }
+        },
+        {
+          "componentId": "sun-dir",
+          "typeId": "engine.directional-light",
+          "schemaVersion": 2,
+          "enabled": true,
+          "state": {
+            "Color": [
+              1,
+              0.98,
+              0.92,
+              1
+            ],
+            "Intensity": 2.0,
+            "CastShadows": true,
+            "ShadowBias": 0.0015,
+            "ShadowNormalBias": 0.02
+          }
+        }
+      ]
+    },
+    {
+      "entityId": "sky-light",
+      "name": "Sky Light",
+      "parentId": null,
+      "activeSelf": true,
+      "components": [
+        {
+          "componentId": "sky-tr",
+          "typeId": "engine.transform",
+          "schemaVersion": 1,
+          "enabled": true,
+          "state": {
+            "Position": [
+              0,
+              0,
+              0
+            ],
+            "Rotation": [
+              0,
+              0,
+              0
+            ],
+            "Scale": [
+              1,
+              1,
+              1
+            ]
+          }
+        },
+        {
+          "componentId": "sky-comp",
+          "typeId": "engine.sky-light",
+          "schemaVersion": 1,
+          "enabled": true,
+          "state": {
+            "Color": [
+              0.68,
+              0.86,
+              1.0,
+              1
+            ],
+            "Intensity": 0.45
+          }
+        }
+      ]
+    },
+    {
+      "entityId": "meadow-stage",
+      "name": "Meadow Backdrop",
+      "parentId": null,
+      "activeSelf": true,
+      "components": [
+        {
+          "componentId": "meadow-tr",
+          "typeId": "engine.transform",
+          "schemaVersion": 1,
+          "enabled": true,
+          "state": {
+            "Position": [
+              0,
+              -0.25,
+              0
+            ],
+            "Rotation": [
+              0,
+              0,
+              0
+            ],
+            "Scale": [
+              14,
+              0.5,
+              10
+            ]
+          }
+        },
+        {
+          "componentId": "meadow-mesh",
+          "typeId": "engine.mesh-renderer",
+          "schemaVersion": 1,
+          "enabled": true,
+          "state": {
+            "Mesh": "engine://meshes/cube",
+            "Material": "project://materials/meadow-ground",
+            "Color": [
+              1,
+              1,
+              1,
+              1
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "entityId": "poster-blazekit",
+      "name": "Blazekit Standee",
+      "parentId": null,
+      "activeSelf": true,
+      "components": [
+        {
+          "componentId": "blaze-tr",
+          "typeId": "engine.transform",
+          "schemaVersion": 1,
+          "enabled": true,
+          "state": {
+            "Position": [
+              -3.0,
+              1.0,
+              0.0
+            ],
+            "Rotation": [
+              0,
+              0,
+              0
+            ],
+            "Scale": [
+              1.8,
+              1.8,
+              0.14
+            ]
+          }
+        },
+        {
+          "componentId": "blaze-mesh",
+          "typeId": "engine.mesh-renderer",
+          "schemaVersion": 1,
+          "enabled": true,
+          "state": {
+            "Mesh": "engine://meshes/cube",
+            "Material": "project://materials/blazekit-poster",
+            "Color": [
+              1,
+              1,
+              1,
+              1
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "entityId": "poster-aquafin",
+      "name": "Aquafin Standee",
+      "parentId": null,
+      "activeSelf": true,
+      "components": [
+        {
+          "componentId": "aqua-tr",
+          "typeId": "engine.transform",
+          "schemaVersion": 1,
+          "enabled": true,
+          "state": {
+            "Position": [
+              -1.0,
+              1.0,
+              0.0
+            ],
+            "Rotation": [
+              0,
+              0,
+              0
+            ],
+            "Scale": [
+              1.8,
+              1.8,
+              0.14
+            ]
+          }
+        },
+        {
+          "componentId": "aqua-mesh",
+          "typeId": "engine.mesh-renderer",
+          "schemaVersion": 1,
+          "enabled": true,
+          "state": {
+            "Mesh": "engine://meshes/cube",
+            "Material": "project://materials/aquafin-poster",
+            "Color": [
+              1,
+              1,
+              1,
+              1
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "entityId": "poster-leafling",
+      "name": "Leafling Standee",
+      "parentId": null,
+      "activeSelf": true,
+      "components": [
+        {
+          "componentId": "leaf-tr",
+          "typeId": "engine.transform",
+          "schemaVersion": 1,
+          "enabled": true,
+          "state": {
+            "Position": [
+              1.0,
+              1.0,
+              0.0
+            ],
+            "Rotation": [
+              0,
+              0,
+              0
+            ],
+            "Scale": [
+              1.8,
+              1.8,
+              0.14
+            ]
+          }
+        },
+        {
+          "componentId": "leaf-mesh",
+          "typeId": "engine.mesh-renderer",
+          "schemaVersion": 1,
+          "enabled": true,
+          "state": {
+            "Mesh": "engine://meshes/cube",
+            "Material": "project://materials/leafling-poster",
+            "Color": [
+              1,
+              1,
+              1,
+              1
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "entityId": "poster-voltspark",
+      "name": "Voltspark Standee",
+      "parentId": null,
+      "activeSelf": true,
+      "components": [
+        {
+          "componentId": "volt-tr",
+          "typeId": "engine.transform",
+          "schemaVersion": 1,
+          "enabled": true,
+          "state": {
+            "Position": [
+              3.0,
+              1.0,
+              0.0
+            ],
+            "Rotation": [
+              0,
+              0,
+              0
+            ],
+            "Scale": [
+              1.8,
+              1.8,
+              0.14
+            ]
+          }
+        },
+        {
+          "componentId": "volt-mesh",
+          "typeId": "engine.mesh-renderer",
+          "schemaVersion": 1,
+          "enabled": true,
+          "state": {
+            "Mesh": "engine://meshes/cube",
+            "Material": "project://materials/voltspark-poster",
+            "Color": [
+              1,
+              1,
+              1,
+              1
+            ]
+          }
+        }
+      ]
+    }
+  ]
+}

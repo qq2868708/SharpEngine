@@ -1,0 +1,19 @@
+{
+  "schemaVersion": 2,
+  "name": "Target Drone Healthy",
+  "shader": "PBR",
+  "baseColor": [
+    0.92,
+    0.32,
+    0.2,
+    1.0
+  ],
+  "metallic": 0.65,
+  "roughness": 0.3,
+  "emissiveColor": [
+    1.0,
+    0.36,
+    0.14
+  ],
+  "emissiveIntensity": 0.9
+}

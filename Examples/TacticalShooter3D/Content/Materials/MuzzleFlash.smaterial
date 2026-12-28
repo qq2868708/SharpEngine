@@ -1,0 +1,20 @@
+{
+  "schemaVersion": 2,
+  "name": "Muzzle Flash Emissive",
+  "shader": "PBR",
+  "baseColor": [
+    1.0,
+    0.86,
+    0.38,
+    0.92
+  ],
+  "metallic": 0.0,
+  "roughness": 0.15,
+  "blendMode": "Additive",
+  "emissiveColor": [
+    1.0,
+    0.76,
+    0.22
+  ],
+  "emissiveIntensity": 6.0
+}

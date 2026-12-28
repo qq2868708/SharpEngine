@@ -1,0 +1,16 @@
+{
+  "schemaVersion": 1,
+  "id": "pocket-monsters-2d",
+  "displayName": "2D 口袋精灵 RPG",
+  "category": "示例",
+  "kind": "sample",
+  "description": "类宝可梦 2D 像素风冒险与回合制对战示例，配套原创像素地砖、4 方向主角与 NPC 精灵表、4 只属性精灵立绘与 8-bit 音效，支持大地图探索、高草丛遇敌、属性克制战斗、精灵球捕捉与治疗恢复。",
+  "tags": [
+    "2D RPG",
+    "类宝可梦",
+    "像素素材"
+  ],
+  "defaultProjectName": "MyPocketMonsters2D",
+  "coverImage": "cover.png",
+  "sortOrder": 14
+}

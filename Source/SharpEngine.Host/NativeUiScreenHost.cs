@@ -125,7 +125,19 @@ internal sealed unsafe class NativeUiScreenHost : IUiLayeredScreenHost
             var Descriptor = ActiveAssets.Find(Trimmed);
             if (Descriptor is not null)
             {
-                return ActiveAssets.ResolvePath(Descriptor);
+                var Resolved = ActiveAssets.ResolvePath(Descriptor);
+                if (Resolved is not null && TextureAsset.IsDescriptorPath(Resolved) && File.Exists(Resolved))
+                {
+                    try
+                    {
+                        var Texture = AssetContent.LoadTexture(ActiveAssets, Descriptor.Id);
+                        return Texture.ResolveImagePath(ActiveAssets, Descriptor);
+                    }
+                    catch
+                    {
+                    }
+                }
+                return Resolved;
             }
         }
         return Trimmed;

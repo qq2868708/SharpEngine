@@ -1,0 +1,14 @@
+{
+  "$schema": "https://sharpengine.dev/schemas/texture-v1.json",
+  "schemaVersion": 1,
+  "kind": "texture",
+  "assetId": "project://textures/range-floor-albedo",
+  "name": "Range Floor Albedo",
+  "sourcePath": "Textures/RangeFloorAlbedo.png",
+  "colorSpace": "sRGB",
+  "wrapU": "Repeat",
+  "wrapV": "Repeat",
+  "filter": "Linear",
+  "generateMipmaps": true,
+  "sourceSha256": "8D130E38FFECD1AD552350EA9C06B31366053624B6422405BA14CE8A9A0A4E10"
+}

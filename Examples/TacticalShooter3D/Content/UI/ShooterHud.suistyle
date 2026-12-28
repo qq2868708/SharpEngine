@@ -1,0 +1,103 @@
+{
+  "$schema": "https://sharpengine.dev/schemas/ui-style-v1.json",
+  "schemaVersion": 1,
+  "name": "Shooter HUD Styles",
+  "theme": "project://ui/shooter-theme",
+  "styles": {
+    "shooter-card": {
+      "targetKind": "Panel",
+      "normal": {
+        "background": "bg.surface",
+        "borderColor": "border.accent",
+        "textColor": "text.primary"
+      },
+      "padding": [10, 14, 10, 14],
+      "cornerRadius": "md",
+      "borderThickness": 1
+    },
+    "shooter-bar": {
+      "targetKind": "Panel",
+      "normal": {
+        "background": "bg.surface",
+        "borderColor": "border.default",
+        "textColor": "text.muted"
+      },
+      "padding": [6, 14, 6, 14],
+      "cornerRadius": "sm",
+      "borderThickness": 1
+    },
+    "shooter-badge": {
+      "targetKind": "Text",
+      "normal": {
+        "textColor": "accent.cyan"
+      },
+      "fontRole": "Bold",
+      "fontSize": "md"
+    },
+    "shooter-score": {
+      "targetKind": "Text",
+      "normal": {
+        "textColor": "accent.amber"
+      },
+      "fontRole": "Bold",
+      "fontSize": "lg"
+    },
+    "shooter-ammo": {
+      "targetKind": "Text",
+      "normal": {
+        "textColor": "text.primary"
+      },
+      "fontRole": "Bold",
+      "fontSize": "xl"
+    },
+    "shooter-metric": {
+      "targetKind": "Text",
+      "normal": {
+        "textColor": "text.primary"
+      },
+      "fontRole": "Regular",
+      "fontSize": "sm"
+    },
+    "shooter-muted": {
+      "targetKind": "Text",
+      "normal": {
+        "textColor": "text.muted"
+      },
+      "fontRole": "Regular",
+      "fontSize": "xs"
+    },
+    "shooter-progress": {
+      "targetKind": "ProgressBar",
+      "normal": {
+        "background": "bg.input",
+        "borderColor": "border.default",
+        "textColor": "accent.cyan"
+      },
+      "cornerRadius": "sm",
+      "borderThickness": 1
+    },
+    "shooter-button": {
+      "targetKind": "Button",
+      "normal": {
+        "background": "#1E3A5FE0",
+        "borderColor": "accent.cyan",
+        "textColor": "text.primary"
+      },
+      "hovered": {
+        "background": "#275186F0",
+        "borderColor": "#7DD3FCFF",
+        "textColor": "#FFFFFFFF"
+      },
+      "pressed": {
+        "background": "#132944F0",
+        "borderColor": "accent.cyan",
+        "textColor": "text.primary"
+      },
+      "padding": [5, 10, 5, 10],
+      "cornerRadius": "sm",
+      "borderThickness": 1,
+      "fontRole": "Bold",
+      "fontSize": "xs"
+    }
+  }
+}

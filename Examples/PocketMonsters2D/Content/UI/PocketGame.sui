@@ -1,0 +1,395 @@
+{
+  "$schema": "https://sharpengine.dev/schemas/ui-document-v2.json",
+  "schemaVersion": 2,
+  "name": "Pocket Monsters 2D Game Screen",
+  "referenceSize": {
+    "width": 1280,
+    "height": 720
+  },
+  "theme": "project://ui/pocket-theme",
+  "styles": [
+    "project://ui/pocket-style"
+  ],
+  "viewModelContract": "pocket.game@1",
+  "designSamples": {
+    "Overworld": {
+      "zoneTitle": "青草镇 · 101号草丛路",
+      "partySummary": "出战: 炎爪猫 Lv.5 (24/24 HP)  ·  队伍 2/6  ·  图鉴 2/4  ·  精灵球 x10",
+      "narrationText": "使用 WASD 或方向键在小镇探索，走入深绿色高草丛可遭遇野生精灵！",
+      "subHintText": "按 E/Space 与博士或治疗师对话 · 点击右侧按钮可直接触发演示战斗或回血",
+      "action1Label": "进入草丛遇敌",
+      "action2Label": "精灵中心回血",
+      "action3Label": "切换首发精灵",
+      "action4Label": "交互 / 对话 [E]"
+    },
+    "Battle": {
+      "zoneTitle": "野生精灵对战中 · 101号草丛路",
+      "partySummary": "出战: 炎爪猫 Lv.5 (24/24 HP)  ·  队伍 2/6  ·  图鉴 2/4  ·  精灵球 x10",
+      "narrationText": "野生的 芽叶兔 (Lv.4) 跳出来了！炎爪猫 要怎么做？",
+      "subHintText": "提示：火克草、草克水、水克火、电克水 · 削弱敌方血量后再投掷精灵球更容易收服",
+      "action1Label": "[1] 火花冲击 (火 42)",
+      "action2Label": "[2] 利爪猛击 (普 32)",
+      "action3Label": "[3] 投掷精灵球 (x10)",
+      "action4Label": "[4] 换宠 / 逃跑"
+    }
+  },
+  "root": {
+    "id": "pocket-root-layout",
+    "type": "VerticalStack",
+    "name": "PocketRootLayout",
+    "slot": {
+      "widthMode": "Fill",
+      "heightMode": "Fill"
+    },
+    "props": {
+      "gap": 0
+    },
+    "children": [
+      {
+        "id": "pocket-world-canvas",
+        "type": "CustomWidget",
+        "name": "PocketWorldCanvas",
+        "slot": {
+          "widthMode": "Fill",
+          "heightMode": "Fill"
+        },
+        "props": {
+          "customWidgetType": "pocket.world-canvas",
+          "parameterOverrides": {
+            "stateRevision": "0"
+          }
+        },
+        "bindings": {
+          "stateRevision": {
+            "path": "canvasRevision",
+            "mode": "OneWay"
+          }
+        }
+      },
+      {
+        "id": "pocket-top-bar",
+        "type": "Panel",
+        "name": "PocketTopBar",
+        "styleId": "pocket-topbar",
+        "slot": {
+          "widthMode": "Fill",
+          "heightMode": "Fixed",
+          "height": 34
+        },
+        "children": [
+          {
+            "id": "pocket-top-row",
+            "type": "HorizontalStack",
+            "name": "TopRow",
+            "slot": {
+              "widthMode": "Fill",
+              "heightMode": "Fill"
+            },
+            "props": {
+              "gap": 16
+            },
+            "children": [
+              {
+                "id": "pocket-zone-title",
+                "type": "Text",
+                "name": "ZoneTitle",
+                "styleId": "pocket-title",
+                "slot": {
+                  "widthMode": "Auto",
+                  "heightMode": "Fill",
+                  "verticalAlignment": "Center"
+                },
+                "props": {
+                  "text": "青草镇 · 101号草丛路"
+                },
+                "bindings": {
+                  "text": {
+                    "path": "zoneTitle",
+                    "mode": "OneWay"
+                  }
+                }
+              },
+              {
+                "id": "pocket-party-summary",
+                "type": "Text",
+                "name": "PartySummary",
+                "styleId": "pocket-status",
+                "slot": {
+                  "widthMode": "Fill",
+                  "heightMode": "Fill",
+                  "verticalAlignment": "Center"
+                },
+                "props": {
+                  "text": "出战: 炎爪猫 Lv.5 (24/24 HP)  ·  队伍 2/6  ·  图鉴 2/4  ·  精灵球 x10"
+                },
+                "bindings": {
+                  "text": {
+                    "path": "partySummary",
+                    "mode": "OneWay"
+                  }
+                }
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "id": "pocket-bottom-panel",
+        "type": "Panel",
+        "name": "PocketBottomPanel",
+        "styleId": "pocket-dialog",
+        "slot": {
+          "widthMode": "Fill",
+          "heightMode": "Fixed",
+          "height": 116
+        },
+        "children": [
+          {
+            "id": "pocket-bottom-row",
+            "type": "HorizontalStack",
+            "name": "BottomRow",
+            "slot": {
+              "widthMode": "Fill",
+              "heightMode": "Fill"
+            },
+            "props": {
+              "gap": 14
+            },
+            "children": [
+              {
+                "id": "pocket-narration-col",
+                "type": "VerticalStack",
+                "name": "NarrationColumn",
+                "slot": {
+                  "widthMode": "Fill",
+                  "heightMode": "Fill"
+                },
+                "props": {
+                  "gap": 6
+                },
+                "children": [
+                  {
+                    "id": "pocket-narration-text",
+                    "type": "Text",
+                    "name": "NarrationText",
+                    "styleId": "pocket-narration",
+                    "slot": {
+                      "widthMode": "Fill",
+                      "heightMode": "Auto"
+                    },
+                    "props": {
+                      "text": "使用 WASD 或方向键在小镇探索，走入深绿色高草丛可遭遇野生精灵！"
+                    },
+                    "bindings": {
+                      "text": {
+                        "path": "narrationText",
+                        "mode": "OneWay"
+                      }
+                    }
+                  },
+                  {
+                    "id": "pocket-subhint-text",
+                    "type": "Text",
+                    "name": "SubHintText",
+                    "styleId": "pocket-hint",
+                    "slot": {
+                      "widthMode": "Fill",
+                      "heightMode": "Auto"
+                    },
+                    "props": {
+                      "text": "按 E/Space 与博士或治疗师对话 · 点击右侧按钮可直接触发战斗、治疗或切换队伍"
+                    },
+                    "bindings": {
+                      "text": {
+                        "path": "subHintText",
+                        "mode": "OneWay"
+                      }
+                    }
+                  },
+                  {
+                    "id": "pocket-dpad-row",
+                    "type": "HorizontalStack",
+                    "name": "QuickNavRow",
+                    "slot": {
+                      "widthMode": "Auto",
+                      "heightMode": "Fixed",
+                      "height": 28
+                    },
+                    "props": {
+                      "gap": 6
+                    },
+                    "children": [
+                      {
+                        "id": "pocket-btn-up",
+                        "type": "Button",
+                        "name": "MoveUpBtn",
+                        "styleId": "pocket-btn",
+                        "props": { "text": "↑ [W]" },
+                        "command": { "name": "moveUp" }
+                      },
+                      {
+                        "id": "pocket-btn-down",
+                        "type": "Button",
+                        "name": "MoveDownBtn",
+                        "styleId": "pocket-btn",
+                        "props": { "text": "↓ [S]" },
+                        "command": { "name": "moveDown" }
+                      },
+                      {
+                        "id": "pocket-btn-left",
+                        "type": "Button",
+                        "name": "MoveLeftBtn",
+                        "styleId": "pocket-btn",
+                        "props": { "text": "← [A]" },
+                        "command": { "name": "moveLeft" }
+                      },
+                      {
+                        "id": "pocket-btn-right",
+                        "type": "Button",
+                        "name": "MoveRightBtn",
+                        "styleId": "pocket-btn",
+                        "props": { "text": "→ [D]" },
+                        "command": { "name": "moveRight" }
+                      }
+                    ]
+                  }
+                ]
+              },
+              {
+                "id": "pocket-command-grid",
+                "type": "VerticalStack",
+                "name": "CommandGrid",
+                "slot": {
+                  "widthMode": "Fixed",
+                  "width": 410,
+                  "heightMode": "Fill"
+                },
+                "props": {
+                  "gap": 8
+                },
+                "children": [
+                  {
+                    "id": "pocket-cmd-row-1",
+                    "type": "HorizontalStack",
+                    "name": "CmdRow1",
+                    "slot": {
+                      "widthMode": "Fill",
+                      "heightMode": "Fill"
+                    },
+                    "props": {
+                      "gap": 8
+                    },
+                    "children": [
+                      {
+                        "id": "pocket-action-1",
+                        "type": "Button",
+                        "name": "Action1Btn",
+                        "styleId": "pocket-btn-fight",
+                        "slot": {
+                          "widthMode": "Fill",
+                          "heightMode": "Fill"
+                        },
+                        "props": {
+                          "text": "进入草丛遇敌"
+                        },
+                        "bindings": {
+                          "text": {
+                            "path": "action1Label",
+                            "mode": "OneWay"
+                          }
+                        },
+                        "command": {
+                          "name": "action1"
+                        }
+                      },
+                      {
+                        "id": "pocket-action-2",
+                        "type": "Button",
+                        "name": "Action2Btn",
+                        "styleId": "pocket-btn-bag",
+                        "slot": {
+                          "widthMode": "Fill",
+                          "heightMode": "Fill"
+                        },
+                        "props": {
+                          "text": "精灵中心回血"
+                        },
+                        "bindings": {
+                          "text": {
+                            "path": "action2Label",
+                            "mode": "OneWay"
+                          }
+                        },
+                        "command": {
+                          "name": "action2"
+                        }
+                      }
+                    ]
+                  },
+                  {
+                    "id": "pocket-cmd-row-2",
+                    "type": "HorizontalStack",
+                    "name": "CmdRow2",
+                    "slot": {
+                      "widthMode": "Fill",
+                      "heightMode": "Fill"
+                    },
+                    "props": {
+                      "gap": 8
+                    },
+                    "children": [
+                      {
+                        "id": "pocket-action-3",
+                        "type": "Button",
+                        "name": "Action3Btn",
+                        "styleId": "pocket-btn-party",
+                        "slot": {
+                          "widthMode": "Fill",
+                          "heightMode": "Fill"
+                        },
+                        "props": {
+                          "text": "切换首发精灵"
+                        },
+                        "bindings": {
+                          "text": {
+                            "path": "action3Label",
+                            "mode": "OneWay"
+                          }
+                        },
+                        "command": {
+                          "name": "action3"
+                        }
+                      },
+                      {
+                        "id": "pocket-action-4",
+                        "type": "Button",
+                        "name": "Action4Btn",
+                        "styleId": "pocket-btn",
+                        "slot": {
+                          "widthMode": "Fill",
+                          "heightMode": "Fill"
+                        },
+                        "props": {
+                          "text": "交互 / 对话 [E]"
+                        },
+                        "bindings": {
+                          "text": {
+                            "path": "action4Label",
+                            "mode": "OneWay"
+                          }
+                        },
+                        "command": {
+                          "name": "action4"
+                        }
+                      }
+                    ]
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      }
+    ]
+  }
+}

@@ -1,0 +1,15 @@
+{
+  "schemaVersion": 2,
+  "name": "Operator Armor",
+  "shader": "PBR",
+  "baseColor": [
+    0.85,
+    0.92,
+    1.0,
+    1.0
+  ],
+  "metallic": 0.55,
+  "roughness": 0.36,
+  "albedoMap": "project://textures/armor-plate-albedo",
+  "normalMap": "project://textures/armor-plate-normal"
+}

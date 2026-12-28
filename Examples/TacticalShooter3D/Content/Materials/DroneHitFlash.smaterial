@@ -1,0 +1,19 @@
+{
+  "schemaVersion": 2,
+  "name": "Target Drone Hit Flash",
+  "shader": "PBR",
+  "baseColor": [
+    1.0,
+    0.95,
+    0.65,
+    1.0
+  ],
+  "metallic": 0.2,
+  "roughness": 0.2,
+  "emissiveColor": [
+    1.0,
+    0.88,
+    0.3
+  ],
+  "emissiveIntensity": 3.8
+}

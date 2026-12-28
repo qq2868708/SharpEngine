@@ -1,0 +1,14 @@
+{
+  "$schema": "https://sharpengine.dev/schemas/texture-v1.json",
+  "schemaVersion": 1,
+  "kind": "texture",
+  "assetId": "project://textures/armor-plate-normal",
+  "name": "Armor Plate Normal",
+  "sourcePath": "Textures/ArmorPlateNormal.png",
+  "colorSpace": "Linear",
+  "wrapU": "Repeat",
+  "wrapV": "Repeat",
+  "filter": "Linear",
+  "generateMipmaps": true,
+  "sourceSha256": "63956D6675E86138611B4FF19333A7B06BD7A4792398DE8863E767DA6E240512"
+}
