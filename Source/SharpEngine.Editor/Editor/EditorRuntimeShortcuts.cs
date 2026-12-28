@@ -210,6 +210,32 @@ public sealed partial class EditorRuntime
         MarkExtensionUiDirty();
     }
 
+    internal bool ShouldSuppressShortcutForTextInput(string HostId, string ActionId)
+    {
+        if (!NativeCanvases.HasFocusedTextInput(HostId))
+        {
+            return false;
+        }
+        var HasAnyPlainBinding = false;
+        var HasModifierBinding = false;
+        foreach (var (BindingActionId, _, _, Shortcut) in _shortcutSettings.Bindings())
+        {
+            if (!string.Equals(BindingActionId, ActionId, StringComparison.Ordinal) || !Shortcut.IsBound)
+            {
+                continue;
+            }
+            if (Shortcut.IsTextInputSuppressedGesture())
+            {
+                HasAnyPlainBinding = true;
+            }
+            else
+            {
+                HasModifierBinding = true;
+            }
+        }
+        return HasAnyPlainBinding && !HasModifierBinding;
+    }
+
     private bool IsPressedShortcut(EngineShortcutKey Key)
     {
         if (Key == EngineShortcutKey.None)

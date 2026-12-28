@@ -440,4 +440,88 @@ internal sealed class EditorNativeCanvasRegistry
         }
         return Ok;
     }
+
+    internal bool CommitFocusedTextInputDrafts(Func<string, bool> HostPredicate)
+    {
+        if (HostPredicate is null)
+        {
+            return false;
+        }
+
+        EditorNativeCanvasSlotRegistration[] Snapshot;
+        lock (Sync)
+        {
+            Snapshot = Slots.Values.ToArray();
+        }
+
+        var CommittedAny = false;
+        for (var Index = 0; Index < Snapshot.Length; Index++)
+        {
+            var Entry = Snapshot[Index];
+            if (!HostPredicate(Entry.Host.HostId))
+            {
+                continue;
+            }
+            var Committed = CommitHostFocusedTextInput(Entry.Host);
+            if (Committed)
+            {
+                CommittedAny = true;
+                Entry.AfterInputFlush?.Invoke();
+            }
+        }
+        return CommittedAny;
+    }
+
+    internal bool HasFocusedTextInput(string HostId)
+    {
+        EditorNativeCanvasSlotRegistration[] Snapshot;
+        lock (Sync)
+        {
+            Snapshot = Slots.Values.ToArray();
+        }
+        var TargetHost = string.IsNullOrWhiteSpace(HostId) ? "main" : HostId;
+        for (var Index = 0; Index < Snapshot.Length; Index++)
+        {
+            var Entry = Snapshot[Index];
+            if (!string.Equals(Entry.Host.HostId, TargetHost, StringComparison.Ordinal))
+            {
+                continue;
+            }
+            if (FindFocusedTextInput(Entry.Host) is not null)
+            {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static TextInputWidget? FindFocusedTextInput(UiHost Host)
+    {
+        var CurrentHost = Host;
+        for (var Depth = 0; Depth < 8; Depth++)
+        {
+            var Focused = CurrentHost.Focused;
+            if (Focused is TextInputWidget Input)
+            {
+                return Input;
+            }
+            if (Focused is UiEmbeddedHostWidget Embedded)
+            {
+                CurrentHost = Embedded.ChildHost;
+                continue;
+            }
+            return null;
+        }
+        return null;
+    }
+
+    private static bool CommitHostFocusedTextInput(UiHost Host)
+    {
+        var Input = FindFocusedTextInput(Host);
+        if (Input is not null && Input.HasUncommittedDraft)
+        {
+            return Input.CommitPendingDraft();
+        }
+        return false;
+    }
 }

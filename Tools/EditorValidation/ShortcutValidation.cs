@@ -14,11 +14,29 @@ internal static class ShortcutValidation
                     InputActionValueType.Button, false),
                 new InputActionDefinition(1, EditorShortcutSettings.StopActionId,
                     InputActionValueType.Button, false),
+                new InputActionDefinition(1, EditorShortcutSettings.StepActionId,
+                    InputActionValueType.Button, false),
                 new InputActionDefinition(1, EditorShortcutSettings.SaveActionId,
                     InputActionValueType.Button, false),
                 new InputActionDefinition(1, EditorShortcutSettings.UndoActionId,
                     InputActionValueType.Button, false),
                 new InputActionDefinition(1, EditorShortcutSettings.RedoActionId,
+                    InputActionValueType.Button, false),
+                new InputActionDefinition(1, EditorShortcutSettings.QuickOpenAssetActionId,
+                    InputActionValueType.Button, false),
+                new InputActionDefinition(1, EditorShortcutSettings.DuplicateActionId,
+                    InputActionValueType.Button, false),
+                new InputActionDefinition(1, EditorShortcutSettings.DeleteActionId,
+                    InputActionValueType.Button, false),
+                new InputActionDefinition(1, EditorShortcutSettings.FocusSelectedActionId,
+                    InputActionValueType.Button, false),
+                new InputActionDefinition(1, EditorShortcutSettings.ToolMoveActionId,
+                    InputActionValueType.Button, false),
+                new InputActionDefinition(1, EditorShortcutSettings.ToolRotateActionId,
+                    InputActionValueType.Button, false),
+                new InputActionDefinition(1, EditorShortcutSettings.ToolScaleActionId,
+                    InputActionValueType.Button, false),
+                new InputActionDefinition(1, EditorShortcutSettings.BuildProjectCodeActionId,
                     InputActionValueType.Button, false),
                 new InputActionDefinition(1, EditorShortcutSettings.ReleasePointerActionId,
                     InputActionValueType.Button, false),
@@ -36,7 +54,9 @@ internal static class ShortcutValidation
         var SettingsHost = Runtime.GetSettingsUiHost(SettingsScope.Engine);
         foreach (var Field in new[]
                  {
-                     "playPause", "stop", "save", "undo", "redo", "redoAlternate", "releasePointer",
+                     "playPause", "stop", "step", "save", "undo", "redo", "redoAlternate",
+                     "quickOpenAsset", "duplicate", "delete", "focusSelected",
+                     "toolMove", "toolRotate", "toolScale", "buildProjectCode", "releasePointer",
                      "navigateForward", "navigateBack", "navigateLeft", "navigateRight",
                      "navigateUp", "navigateDown", "navigateForwardAlternate",
                      "navigateBackAlternate", "navigateLeftAlternate",
@@ -61,7 +81,8 @@ internal static class ShortcutValidation
         Require(Described["bindings"]!.AsArray().Select(Binding =>
                 Binding!["gesture"]!.GetValue<string>()).SequenceEqual(new[]
                 {
-                    "F5", "F8", "Ctrl+S", "Ctrl+Z", "Ctrl+Y", "Ctrl+Shift+Z", "Escape",
+                    "F5", "F8", "F10", "Ctrl+S", "Ctrl+Z", "Ctrl+Y", "Ctrl+Shift+Z",
+                    "Ctrl+P", "Ctrl+D", "Delete", "F", "1", "2", "3", "Ctrl+Shift+B", "Escape",
                 }),
             "Engine shortcut defaults must serialize in deterministic declaration order");
         Require(Described["navigation"]!["forward"]!.GetValue<string>() == "W" &&
@@ -72,8 +93,8 @@ internal static class ShortcutValidation
 
 
         var ContextId = EditorShortcutSettings.EditorContextId;
-        Require(InputContext.BindingsFor(ContextId).Count == 7,
-            "The editor InputMappingContext must start with the seven engine shortcut bindings");
+        Require(InputContext.BindingsFor(ContextId).Count == 16,
+            "The editor InputMappingContext must start with the sixteen engine shortcut bindings");
         Require(InputContext.BindingsFor(ContextId).Any(Binding =>
                 Binding.ActionId == EditorShortcutSettings.SaveActionId &&
                 Binding.Control == "Keyboard/S" && Binding.ExactModifiers &&
@@ -181,8 +202,146 @@ internal static class ShortcutValidation
             Runtime.Shortcuts.NavigateForward == EngineShortcutKey.W &&
             !Runtime.DescribeShortcutsJson().Contains("SESHORTCUT_", StringComparison.Ordinal),
             "Reverting every edit must restore the documented engine shortcut defaults");
-        Require(InputContext.BindingsFor(ContextId).Count == 7,
-            "Restored defaults must leave the live context with seven shortcut bindings");
+        Require(InputContext.BindingsFor(ContextId).Count == 16,
+            "Restored defaults must leave the live context with sixteen shortcut bindings");
+
+        // Verify focused Settings window consumes Ctrl+Z / Ctrl+Y / Ctrl+S on its own scope
+        // instead of leaking into the Main World.
+        var SettingsScopeHost = Runtime.GetSettingsUiHost(SettingsScope.Engine);
+        Runtime.InvokeUiAction("editor.settings-page:engine:sharpengine.editor-navigation");
+        var WorldRevisionBefore = Runtime.DocumentRevision;
+        var InitialInvert = (SettingsScopeHost?.FindById("setting-invertYAxis") as SharpEngine.UI.CheckBoxWidget)?.Checked == true;
+        var ToggledInvert = !InitialInvert;
+        Runtime.InvokeUiAction("editor.settings-change:engine:sharpengine.editor-navigation:invertYAxis:" +
+            (ToggledInvert ? "true" : "false"));
+        Require(SettingsScopeHost is not null && Runtime.DocumentRevision == WorldRevisionBefore,
+            "Editing an Engine Settings field must not mutate the Main World document revision");
+        var InvertBeforeUndo = (SettingsScopeHost?.FindById("setting-invertYAxis") as SharpEngine.UI.CheckBoxWidget)?.Checked == ToggledInvert;
+        Require(InvertBeforeUndo,
+            "Engine Settings invertYAxis must reflect edited value before scoped Ctrl+Z test");
+        InputContext.ProcessNative("settings.engine", NativeInputEventKind.KeyDown, 'Z',
+            0, 0, 0, 0, 1, false, false);
+        InputContext.ProcessNative("settings.engine", NativeInputEventKind.KeyUp, 'Z',
+            0, 0, 0, 0, 1, false, false);
+        var InvertAfterUndo = (SettingsScopeHost?.FindById("setting-invertYAxis") as SharpEngine.UI.CheckBoxWidget)?.Checked == InitialInvert;
+        Require(InvertAfterUndo && Runtime.DocumentRevision == WorldRevisionBefore,
+            "Ctrl+Z routed to settings.engine must undo Engine Settings without touching the Main World");
+        InputContext.ProcessNative("settings.engine", NativeInputEventKind.KeyDown, 'Y',
+            0, 0, 0, 0, 1, false, false);
+        InputContext.ProcessNative("settings.engine", NativeInputEventKind.KeyUp, 'Y',
+            0, 0, 0, 0, 1, false, false);
+        var InvertAfterRedo = (SettingsScopeHost?.FindById("setting-invertYAxis") as SharpEngine.UI.CheckBoxWidget)?.Checked == ToggledInvert;
+        Require(InvertAfterRedo && Runtime.DocumentRevision == WorldRevisionBefore,
+            "Ctrl+Y routed to settings.engine must redo Engine Settings without touching the Main World");
+        InputContext.ProcessNative("settings.engine", NativeInputEventKind.KeyDown, 'Z',
+            0, 0, 0, 0, 1, false, false);
+        InputContext.ProcessNative("settings.engine", NativeInputEventKind.KeyUp, 'Z',
+            0, 0, 0, 0, 1, false, false);
+        var InvertRestored = (SettingsScopeHost?.FindById("setting-invertYAxis") as SharpEngine.UI.CheckBoxWidget)?.Checked == InitialInvert;
+        Require(InvertRestored,
+            "Final scoped Ctrl+Z must restore Engine Settings invertYAxis cleanly");
+
+        // Verify uncommitted TextInput draft commits cleanly before World Save.
+        var DraftCommitted = false;
+        var DraftHost = new SharpEngine.UI.UiHost("main", "validation.shortcut-save-draft");
+        var DraftInput = new SharpEngine.UI.TextInputWidget
+        {
+            Id = "shortcut-draft-input",
+        };
+        DraftInput.SetText("initial");
+        DraftInput.TextCommitted += Value =>
+        {
+            if (string.Equals(Value, "edited-before-ctrl-s", StringComparison.Ordinal))
+            {
+                DraftCommitted = true;
+            }
+        };
+        DraftHost.Root = DraftInput;
+        DraftHost.Update(0.0f, 320.0f, 40.0f);
+        DraftHost.Focus(DraftInput);
+        DraftHost.DispatchKey(0, 0x41, 1, string.Empty, out _, out _);
+        DraftHost.DispatchKey(2, 0, 0, "edited-before-ctrl-s", out _, out _);
+        Require(DraftInput.HasUncommittedDraft,
+            "Typing in a focused TextInput without pressing Enter must leave an uncommitted draft");
+        Runtime.NativeCanvases.Register("validation.shortcut-save-draft", DraftHost);
+        try
+        {
+            Runtime.InvokeUiAction("editor.command:core.save-current-level");
+        }
+        finally
+        {
+            Runtime.NativeCanvases.Unregister("validation.shortcut-save-draft");
+        }
+        Require(DraftCommitted && !DraftInput.HasUncommittedDraft,
+            "Saving the World via shortcut/command must commit pending TextInput drafts before writing");
+
+        // Verify plain-key shortcuts (Delete, F, 1/2/3) are suppressed while typing in a TextInput,
+        // while modifier/function shortcuts (Ctrl+S, Ctrl+P, F5) stay active.
+        Runtime.NativeCanvases.Register("validation.shortcut-text-guard", DraftHost);
+        try
+        {
+            DraftHost.Focus(DraftInput);
+            Require(Runtime.ShouldSuppressShortcutForTextInput("main", EditorShortcutSettings.DeleteActionId) &&
+                    Runtime.ShouldSuppressShortcutForTextInput("main", EditorShortcutSettings.FocusSelectedActionId) &&
+                    Runtime.ShouldSuppressShortcutForTextInput("main", EditorShortcutSettings.ToolMoveActionId),
+                "Plain-key shortcuts (Delete, F, 1) must be suppressed when a TextInput owns keyboard focus");
+            Require(!Runtime.ShouldSuppressShortcutForTextInput("main", EditorShortcutSettings.SaveActionId) &&
+                    !Runtime.ShouldSuppressShortcutForTextInput("main", EditorShortcutSettings.QuickOpenAssetActionId) &&
+                    !Runtime.ShouldSuppressShortcutForTextInput("main", EditorShortcutSettings.PlayPauseActionId),
+                "Modifier and function shortcuts (Ctrl+S, Ctrl+P, F5) must remain active while a TextInput is focused");
+        }
+        finally
+        {
+            Runtime.NativeCanvases.Unregister("validation.shortcut-text-guard");
+        }
+
+        // Verify Duplicate (Ctrl+D), Delete (Delete), Focus (F), and Transform Tools (1/2/3) commands.
+        var EntityCountBefore = Runtime.World!.Entities.Count;
+        Runtime.InvokeUiAction("editor.command:core.new-entity");
+        Require(Runtime.World.Entities.Count == EntityCountBefore + 1,
+            "Create Empty Entity must add one entity for shortcut testing");
+        Runtime.InvokeUiAction("editor.command:core.duplicate-entity");
+        Require(Runtime.World.Entities.Count == EntityCountBefore + 2,
+            "Duplicate Selected command (Ctrl+D) must duplicate the selected entity");
+        Runtime.InvokeUiAction("editor.command:core.focus-selected");
+        Runtime.InvokeUiAction("editor.command:core.viewport-rotate");
+        Runtime.InvokeUiAction("editor.command:core.viewport-scale");
+        Runtime.InvokeUiAction("editor.command:core.viewport-move");
+        Runtime.InvokeUiAction("editor.command:core.delete-entity");
+        Require(Runtime.World.Entities.Count == EntityCountBefore + 1,
+            "Delete Selected command (Delete) must delete the duplicated entity");
+        Runtime.InvokeUiAction("editor.command:core.undo");
+        Require(Runtime.World.Entities.Count == EntityCountBefore + 2,
+            "Undo after Delete Selected must restore the deleted entity");
+        Runtime.InvokeUiAction("editor.command:core.undo"); // Focus camera transaction
+        Runtime.InvokeUiAction("editor.command:core.undo"); // Duplicate entity
+        Runtime.InvokeUiAction("editor.command:core.undo"); // Create entity
+        Require(Runtime.World.Entities.Count == EntityCountBefore,
+            "Undoing Focus, Duplicate, and Create must cleanly restore original entity count");
+
+        // Verify Ctrl+P Quick Open Asset dialog search, filtering, and reveal/open actions.
+        Runtime.InvokeUiAction("editor.command:core.quick-open-asset");
+        var QuickOpenHost = Runtime.GetQuickOpenAssetUiHost();
+        var QuickOpenTotalBefore = Runtime.QuickOpenCurrentResults.Count;
+        Require(QuickOpenHost.FindById("quickOpenSearchInput") is SharpEngine.UI.TextInputWidget &&
+                QuickOpenTotalBefore > 0,
+            "Ctrl+P Quick Open Asset dialog must render search input and list registered assets");
+        Runtime.InvokeUiAction("editor.quick-open.query:validation");
+        Require(Runtime.QuickOpenCurrentResults.Count > 0 &&
+                Runtime.QuickOpenCurrentResults.Count < QuickOpenTotalBefore &&
+                Runtime.QuickOpenCurrentResults.Any(Asset =>
+                    string.Equals(Asset.Id, "project://materials/validation", StringComparison.OrdinalIgnoreCase)) &&
+                Runtime.QuickOpenCurrentResults[0].Source == SharpEngine.Assets.AssetSource.Project,
+            "Quick Open Asset search query must filter matching assets live and rank project matches first");
+        Runtime.InvokeUiAction("editor.quick-open.filter:Material");
+        Require(Runtime.QuickOpenCurrentResults.Count > 0 &&
+                Runtime.QuickOpenCurrentResults.All(Asset =>
+                    string.Equals(Asset.Type, "Material", StringComparison.OrdinalIgnoreCase)),
+            "Quick Open Asset type filter pill must restrict results to matching asset types");
+        Runtime.InvokeUiAction("editor.quick-open.filter:all");
+        Runtime.InvokeUiAction("editor.quick-open.query:");
+        Runtime.InvokeUiAction("editor.quick-open.close");
+
         Runtime.InvokeUiAction("editor.settings-page:engine:sharpengine.editor-navigation");
     }
 }

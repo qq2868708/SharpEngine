@@ -717,7 +717,7 @@ try
         JsonNode.Parse(File.ReadAllText(inputContextPath))!["bindings"]!.AsArray().Count == 2 &&
         LiveContext["priority"]!.GetValue<int>() == 5 &&
         LiveContext["bindings"]!.AsArray().Count == 2 &&
-        LiveEditorContext["bindings"]!.AsArray().Count == 7,
+        LiveEditorContext["bindings"]!.AsArray().Count == 16,
         "InputMappingContext editor must edit fields, add validated bindings, synchronize live input, and preserve Editor shortcuts");
 
     var DataAssetOpen = runtime.OpenAsset("project://data/reload-rifle");

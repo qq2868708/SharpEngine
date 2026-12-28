@@ -12,7 +12,7 @@
       "scaleX": 1,
       "scaleY": 0,
       "modifiers": [],
-      "exactModifiers": false
+      "exactModifiers": true
     },
     {
       "action": "engine://input/actions/editor.stop",
@@ -20,7 +20,15 @@
       "scaleX": 1,
       "scaleY": 0,
       "modifiers": [],
-      "exactModifiers": false
+      "exactModifiers": true
+    },
+    {
+      "action": "engine://input/actions/editor.step",
+      "control": "Keyboard/F10",
+      "scaleX": 1,
+      "scaleY": 0,
+      "modifiers": [],
+      "exactModifiers": true
     },
     {
       "action": "engine://input/actions/editor.save",
@@ -64,6 +72,77 @@
       "exactModifiers": true
     },
     {
+      "action": "engine://input/actions/editor.quick-open-asset",
+      "control": "Keyboard/P",
+      "scaleX": 1,
+      "scaleY": 0,
+      "modifiers": [
+        "Keyboard/Control"
+      ],
+      "exactModifiers": true
+    },
+    {
+      "action": "engine://input/actions/editor.duplicate",
+      "control": "Keyboard/D",
+      "scaleX": 1,
+      "scaleY": 0,
+      "modifiers": [
+        "Keyboard/Control"
+      ],
+      "exactModifiers": true
+    },
+    {
+      "action": "engine://input/actions/editor.delete",
+      "control": "Keyboard/Delete",
+      "scaleX": 1,
+      "scaleY": 0,
+      "modifiers": [],
+      "exactModifiers": true
+    },
+    {
+      "action": "engine://input/actions/editor.focus-selected",
+      "control": "Keyboard/F",
+      "scaleX": 1,
+      "scaleY": 0,
+      "modifiers": [],
+      "exactModifiers": true
+    },
+    {
+      "action": "engine://input/actions/editor.tool-move",
+      "control": "Keyboard/1",
+      "scaleX": 1,
+      "scaleY": 0,
+      "modifiers": [],
+      "exactModifiers": true
+    },
+    {
+      "action": "engine://input/actions/editor.tool-rotate",
+      "control": "Keyboard/2",
+      "scaleX": 1,
+      "scaleY": 0,
+      "modifiers": [],
+      "exactModifiers": true
+    },
+    {
+      "action": "engine://input/actions/editor.tool-scale",
+      "control": "Keyboard/3",
+      "scaleX": 1,
+      "scaleY": 0,
+      "modifiers": [],
+      "exactModifiers": true
+    },
+    {
+      "action": "engine://input/actions/editor.build-project-code",
+      "control": "Keyboard/B",
+      "scaleX": 1,
+      "scaleY": 0,
+      "modifiers": [
+        "Keyboard/Control",
+        "Keyboard/Shift"
+      ],
+      "exactModifiers": true
+    },
+    {
       "action": "engine://input/actions/player.release-pointer",
       "control": "Keyboard/Escape",
       "scaleX": 1,
@@ -73,4 +152,3 @@
     }
   ]
 }
-

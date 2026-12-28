@@ -651,6 +651,10 @@ public sealed partial class EditorRuntime : IComponentRuntime
                     case "enabled": component!.Enabled = request["value"]!.GetValue<bool>(); break;
                     case "active": entity!.ActiveSelf = request["value"]!.GetValue<bool>(); break;
                     case "create-entity": data.CreateEntity(Components!, request["name"]?.GetValue<string>() ?? "Entity", request["parentId"]?.GetValue<string>()); break;
+                    case "duplicate-entity":
+                        if (entity is null) throw new InvalidOperationException("Entity not found");
+                        DuplicateEntitySubtree(data, Components!, entityId);
+                        break;
                     case "destroy-entity": data.DestroyEntity(Components!, entityId); break;
                     case "reorder":
                         var target = request["index"]!.GetValue<int>();
@@ -662,6 +666,16 @@ public sealed partial class EditorRuntime : IComponentRuntime
             if (result is { Success: false }) throw new InvalidOperationException(result.Message);
             var finalIds = _world.Data.Entities.Select(e => e.EntityId).Concat(_world.Data.Entities.SelectMany(e => e.Components).Select(c => c.ComponentId)).ToHashSet();
             if (operation == "create-entity") _selection = new(EditorSelectionKind.Entity, _world.Entities.Last().Id);
+            if (operation == "duplicate-entity")
+            {
+                var CreatedEntityId = _world.Data.Entities
+                    .Select(Entity => Entity.EntityId)
+                    .FirstOrDefault(Id => !initialIds.Contains(Id));
+                if (!string.IsNullOrEmpty(CreatedEntityId))
+                {
+                    _selection = new(EditorSelectionKind.Entity, CreatedEntityId);
+                }
+            }
             if (SelectedEntityId is { } selection && _world.Entities.All(e => e.Id != selection)) _selection = EditorSelection.Scene;
             _inspectorEditing = _inspectorGesture is not null || ValueEditing || ValuePointerCommit;
             _inspectorGestureRevision = ComponentRevision;
@@ -685,6 +699,76 @@ public sealed partial class EditorRuntime : IComponentRuntime
                     ["revision"] = ComponentRevision, ["retryable"] = error.Message.Contains("REVISION_CONFLICT") }) };
         }
     }
+    private static void DuplicateEntitySubtree(SceneData Data, ComponentRegistry Registry, string RootEntityId)
+    {
+        var SourceSubtree = Data.Subtree(RootEntityId).ToArray();
+        var IdMap = new Dictionary<string, string>(StringComparer.Ordinal);
+        for (var Index = 0; Index < SourceSubtree.Length; Index++)
+        {
+            var SourceEntity = SourceSubtree[Index];
+            IdMap[SourceEntity.EntityId] = Guid.NewGuid().ToString("N");
+            for (var CompIndex = 0; CompIndex < SourceEntity.Components.Count; CompIndex++)
+            {
+                IdMap[SourceEntity.Components[CompIndex].ComponentId] = Guid.NewGuid().ToString("N");
+            }
+        }
+
+        var Clones = new List<EntityRecord>(SourceSubtree.Length);
+        for (var Index = 0; Index < SourceSubtree.Length; Index++)
+        {
+            var SourceEntity = SourceSubtree[Index];
+            var Clone = SourceEntity.Clone();
+            Clone.EntityId = IdMap[SourceEntity.EntityId];
+            if (Index == 0)
+            {
+                Clone.Name = SourceEntity.Name + " (Copy)";
+            }
+            else if (SourceEntity.ParentId is not null && IdMap.TryGetValue(SourceEntity.ParentId, out var MappedParent))
+            {
+                Clone.ParentId = MappedParent;
+            }
+            for (var CompIndex = 0; CompIndex < Clone.Components.Count; CompIndex++)
+            {
+                var CloneComponent = Clone.Components[CompIndex];
+                CloneComponent.ComponentId = IdMap[CloneComponent.ComponentId];
+                var Descriptor = Registry.Find(CloneComponent.TypeId);
+                if (Descriptor is not null)
+                {
+                    for (var FieldIndex = 0; FieldIndex < Descriptor.Fields.Count; FieldIndex++)
+                    {
+                        var Field = Descriptor.Fields[FieldIndex];
+                        CloneComponent.State[Field.Name] = ComponentValue.Remap(
+                            CloneComponent.State[Field.Name],
+                            Field.ValueType,
+                            Registry,
+                            Id => IdMap.TryGetValue(Id, out var Mapped) ? Mapped : Id);
+                    }
+                }
+            }
+            Clones.Add(Clone);
+        }
+
+        Data.Entities.AddRange(Clones);
+    }
+
+    internal bool DuplicateSelectedEntity()
+    {
+        if (PlayState != EditorPlayState.Stopped || _world is null || _authoring is null || SelectedEntityId is null)
+        {
+            return false;
+        }
+        var Request = ComponentRequest("duplicate-entity");
+        Request["entityId"] = SelectedEntityId;
+        var Result = EditComponent(Request);
+        var Succeeded = Result["success"]?.GetValue<bool>() == true;
+        if (Succeeded)
+        {
+            MarkExtensionUiDirty();
+            SetStatus($"Duplicated entity · {SelectedEntityId}");
+        }
+        return Succeeded;
+    }
+
     private JsonObject ComponentRequest(string operation)
     {
         var result = new JsonObject { ["operation"] = operation, ["context"] = _runtimeWorld is null ? "authoring" : "runtime",

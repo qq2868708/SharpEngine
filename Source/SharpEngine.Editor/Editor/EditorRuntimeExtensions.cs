@@ -79,6 +79,22 @@ public sealed partial class EditorRuntime
         _commands.Register(new EditorCommand("core.new-prefab", "New Prefab", _ => InvokeUiAction("editor.prefab-new"),
             _ => PlayState == EditorPlayState.Stopped));
         _commands.Register(new EditorCommand("core.new-entity", "Create Empty Entity", _ => InvokeUiAction("editor.component-create-entity")));
+        _commands.Register(new EditorCommand("core.duplicate-entity", "Duplicate Selected",
+            _ => DuplicateSelectedEntity(),
+            _ => PlayState == EditorPlayState.Stopped && SelectedEntityId is not null,
+            "Duplicate the selected entity"));
+        _commands.Register(new EditorCommand("core.delete-entity", "Delete Selected",
+            _ => InvokeUiAction("editor.component-destroy-entity"),
+            _ => PlayState == EditorPlayState.Stopped && SelectedEntityId is not null,
+            "Delete the selected entity"));
+        _commands.Register(new EditorCommand("core.focus-selected", "Focus Selected",
+            _ => FocusSelectedEntity(),
+            _ => PlayState == EditorPlayState.Stopped && SelectedEntityId is not null,
+            "Frame the viewport camera on the selected entity"));
+        _commands.Register(new EditorCommand("core.quick-open-asset", "Quick Open Asset...",
+            _ => OpenQuickOpenAssetDialog(),
+            _ => _assets is not null,
+            "Search and open any project or engine asset"));
         _commands.Register(new EditorCommand("core.step", "Step", _ =>
         {
             Instance?.Step();
@@ -192,6 +208,7 @@ public sealed partial class EditorRuntime
         _menus.RegisterCategory(new EditorMenuCategory("file", "settings", 300, "Settings"));
         _menus.RegisterCategory(new EditorMenuCategory("edit", "history", 50, "History"));
         _menus.RegisterCategory(new EditorMenuCategory("assets", "content", 100, "Content"));
+        _menus.RegisterCategory(new EditorMenuCategory("view", "viewport", 50, "Viewport"));
         _menus.RegisterCategory(new EditorMenuCategory("view", "panes", 100, "Panes"));
         _menus.RegisterCategory(new EditorMenuCategory("view", "layout", 200, "Layout"));
         _menus.RegisterItem(new EditorMenuItem("file", "project", "core.new-project", 100));
@@ -205,12 +222,19 @@ public sealed partial class EditorRuntime
         _menus.RegisterItem(new EditorMenuItem("file", "settings", "core.project-plugins", 300));
         _menus.RegisterItem(new EditorMenuItem("edit", "history", "core.undo", 100));
         _menus.RegisterItem(new EditorMenuItem("edit", "history", "core.redo", 200));
+        _menus.RegisterItem(new EditorMenuItem("assets", "content", "core.quick-open-asset", 50));
         _menus.RegisterItem(new EditorMenuItem("assets", "content", "core.browse-current-level", 100));
         _menus.RegisterItem(new EditorMenuItem("assets", "content", "core.show-project-content", 200));
         _menus.RegisterItem(new EditorMenuItem("assets", "content", "core.new-prefab", 300));
         _menus.RegisterItem(new EditorMenuItem("assets", "content", "core.add-content-pack", 400));
         _menus.RegisterItem(new EditorMenuItem("edit", "history", "core.new-entity", 300));
+        _menus.RegisterItem(new EditorMenuItem("edit", "history", "core.duplicate-entity", 310));
+        _menus.RegisterItem(new EditorMenuItem("edit", "history", "core.delete-entity", 320));
         _menus.RegisterItem(new EditorMenuItem("edit", "history", "core.step", 400));
+        _menus.RegisterItem(new EditorMenuItem("view", "viewport", "core.focus-selected", 100));
+        _menus.RegisterItem(new EditorMenuItem("view", "viewport", "core.viewport-move", 200));
+        _menus.RegisterItem(new EditorMenuItem("view", "viewport", "core.viewport-rotate", 210));
+        _menus.RegisterItem(new EditorMenuItem("view", "viewport", "core.viewport-scale", 220));
         _menus.RegisterItem(new EditorMenuItem("view", "panes", "view.hierarchy", 100));
         _menus.RegisterItem(new EditorMenuItem("view", "panes", "view.content", 300));
         _menus.RegisterItem(new EditorMenuItem("view", "panes", "view.content-2", 310));

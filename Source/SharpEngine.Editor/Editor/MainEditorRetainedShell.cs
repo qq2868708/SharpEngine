@@ -1543,9 +1543,13 @@ internal sealed class MainEditorRetainedShell : IDisposable
                 }
                 var Label = Runtime.ResolveToolbarToolLabel(Tool);
                 var Icon = Runtime.ResolveToolbarToolIcon(Tool) ?? string.Empty;
+                var Shortcut = Commands.Length == 1
+                    ? (ResolveCommandShortcutLabel(Commands[0].Id) ?? string.Empty)
+                    : string.Empty;
                 Builder.Append(Tool.Id).Append('=')
                     .Append(Label).Append('/')
                     .Append(Icon).Append('/')
+                    .Append(Shortcut).Append('/')
                     .Append(Enabled ? '1' : '0')
                     .Append(Checked ? '1' : '0')
                     .Append(';');
@@ -1639,6 +1643,15 @@ internal sealed class MainEditorRetainedShell : IDisposable
 
         if (Commands.Length == 1)
         {
+            var ShortcutLabel = ResolveCommandShortcutLabel(Commands[0].Id);
+            if (!string.IsNullOrEmpty(ShortcutLabel))
+            {
+                var BaseTooltip = Tool.Tooltip ?? Label;
+                if (!BaseTooltip.Contains(ShortcutLabel, StringComparison.Ordinal))
+                {
+                    Button.Tooltip = $"{BaseTooltip} ({ShortcutLabel})";
+                }
+            }
             var Action = "editor.command:" + Commands[0].Id;
             if (Enabled)
             {
@@ -1676,7 +1689,7 @@ internal sealed class MainEditorRetainedShell : IDisposable
                 OnInvoke: Enabled ? () => Runtime.InvokeUiAction(Action) : null,
                 Enabled: Enabled,
                 IsSeparator: false,
-                Shortcut: null,
+                Shortcut: ResolveCommandShortcutLabel(Command.Id),
                 Children: null,
                 Checked: Checked,
                 IsSectionHeader: false,

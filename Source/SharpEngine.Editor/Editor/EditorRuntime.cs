@@ -490,6 +490,7 @@ public sealed partial class EditorRuntime
     internal void AttachInputRuntime(IInputRuntime? inputRuntime)
     {
         _inputRuntime = inputRuntime;
+        RegisterSettingsShortcuts();
     }
     private static object DescribeTransformGizmo(string tool)
     {
@@ -718,6 +719,7 @@ public sealed partial class EditorRuntime
         UpdateSourceWizardWindow(DeltaSeconds);
         UpdateContentCreationWindow(DeltaSeconds);
         UpdateContentPacksWindow(DeltaSeconds);
+        UpdateQuickOpenAssetWindow(DeltaSeconds);
         UpdateMcpSettingsWindow(DeltaSeconds);
         UpdatePluginsWindow(DeltaSeconds);
         UpdatePrefabEditorWindow(DeltaSeconds);
@@ -1252,6 +1254,10 @@ public sealed partial class EditorRuntime
         {
             return;
         }
+        if (HandleQuickOpenAssetAction(actionHostId, action))
+        {
+            return;
+        }
         if (AssetOpeners.TryHandleHostAction(actionHostId, action)) return;
         if (HandleSettingsValueAction(actionHostId, action))
         {
@@ -1664,6 +1670,7 @@ public sealed partial class EditorRuntime
         TrySaveProjectAutoCover();
         ShutdownContentCreation();
         ShutdownContentPacks();
+        ShutdownQuickOpenAsset();
         PopupMenus.Clear();
         StopRuntimeInstance();
         ShutdownMcp();
@@ -1694,6 +1701,26 @@ public sealed partial class EditorRuntime
             new Dictionary<string, string> { ["frames"] = _frameCount.ToString() });
         _logSubscription.Dispose();
         SharpLog.Flush();
+    }
+
+    internal bool FocusSelectedEntity()
+    {
+        if (PlayState != EditorPlayState.Stopped || _world is null || SelectedEntityId is null)
+        {
+            return false;
+        }
+        var Entity = _world.Entities.FirstOrDefault(Item =>
+            string.Equals(Item.Id, SelectedEntityId, StringComparison.OrdinalIgnoreCase));
+        if (Entity is null)
+        {
+            return false;
+        }
+        EnsureNavigationState();
+        _orbitTarget = EntityWorldPosition(Entity);
+        _orbitDistance = Math.Clamp(_orbitDistance, 2.5f, 10.0f);
+        ApplyNavigationCamera();
+        SetStatus($"Focused {Entity.Name}");
+        return true;
     }
 
     private void SelectEntity(string id)
@@ -2357,6 +2384,9 @@ public sealed partial class EditorRuntime
             SetStatus("Stop simulation before saving Authoring changes");
             return false;
         }
+        NativeCanvases.CommitFocusedTextInputDrafts(HostId =>
+            string.Equals(HostId, "main", StringComparison.Ordinal) ||
+            HostId.StartsWith("dock.", StringComparison.Ordinal));
         if (_world is null || _authoring is null) return false;
         if (_activePrefabPath is not null) return SaveActivePrefab();
         try

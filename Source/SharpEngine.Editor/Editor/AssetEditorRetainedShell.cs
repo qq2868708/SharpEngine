@@ -900,12 +900,44 @@ internal sealed class AssetEditorRetainedShell : IDisposable
             OnInvoke: Enabled ? () => Owner.TryHandleAction(RootId, Action) : null,
             Enabled: Enabled,
             IsSeparator: false,
-            Shortcut: null,
+            Shortcut: ResolveActionShortcutLabel(Action),
             Children: null,
             Checked: Checked,
             IsSectionHeader: false,
             Id: ItemId,
             Action: Enabled ? Action : null);
+    }
+
+    private string? ResolveActionShortcutLabel(string Action)
+    {
+        if (string.Equals(Action, "editor.asset-save", StringComparison.Ordinal))
+        {
+            return Runtime.Shortcuts.Save.IsBound ? Runtime.Shortcuts.Save.Describe() : null;
+        }
+        if (string.Equals(Action, "editor.asset-command:undo", StringComparison.Ordinal))
+        {
+            return Runtime.Shortcuts.Undo.IsBound ? Runtime.Shortcuts.Undo.Describe() : null;
+        }
+        if (string.Equals(Action, "editor.asset-command:redo", StringComparison.Ordinal))
+        {
+            if (Runtime.Shortcuts.Redo.IsBound)
+            {
+                return Runtime.Shortcuts.Redo.Describe();
+            }
+            if (Runtime.Shortcuts.RedoAlternate.IsBound)
+            {
+                return Runtime.Shortcuts.RedoAlternate.Describe();
+            }
+        }
+        if (string.Equals(Action, "editor.asset-command:duplicate", StringComparison.Ordinal))
+        {
+            return Runtime.Shortcuts.Duplicate.IsBound ? Runtime.Shortcuts.Duplicate.Describe() : null;
+        }
+        if (string.Equals(Action, "editor.asset-command:delete", StringComparison.Ordinal))
+        {
+            return Runtime.Shortcuts.Delete.IsBound ? Runtime.Shortcuts.Delete.Describe() : null;
+        }
+        return null;
     }
 
     private void SyncToolbar(bool IsDirty, bool IsReadOnly)

@@ -88,6 +88,21 @@ public sealed class EngineShortcut
 
     public bool IsBound => Key != EngineShortcutKey.None;
 
+    /// <summary>True when this shortcut uses a plain key without Ctrl/Alt (and not Escape or F1-F12),
+    /// so it must not fire while a TextInputWidget owns keyboard focus.</summary>
+    public bool IsTextInputSuppressedGesture()
+    {
+        if (!IsBound || Control || Alt)
+        {
+            return false;
+        }
+        if (Key == EngineShortcutKey.Escape || Key is >= EngineShortcutKey.F1 and <= EngineShortcutKey.F12)
+        {
+            return false;
+        }
+        return true;
+    }
+
     public static EngineShortcut Of(EngineShortcutKey Key, bool Control = false,
         bool Shift = false, bool Alt = false)
     {
@@ -251,9 +266,18 @@ public sealed class EditorShortcutSettings : DevelopmentSettings
     public const int GlobalPriority = 0;
     public const string PlayPauseActionId = "engine://input/actions/editor.play-pause";
     public const string StopActionId = "engine://input/actions/editor.stop";
+    public const string StepActionId = "engine://input/actions/editor.step";
     public const string SaveActionId = "engine://input/actions/editor.save";
     public const string UndoActionId = "engine://input/actions/editor.undo";
     public const string RedoActionId = "engine://input/actions/editor.redo";
+    public const string QuickOpenAssetActionId = "engine://input/actions/editor.quick-open-asset";
+    public const string DuplicateActionId = "engine://input/actions/editor.duplicate";
+    public const string DeleteActionId = "engine://input/actions/editor.delete";
+    public const string FocusSelectedActionId = "engine://input/actions/editor.focus-selected";
+    public const string ToolMoveActionId = "engine://input/actions/editor.tool-move";
+    public const string ToolRotateActionId = "engine://input/actions/editor.tool-rotate";
+    public const string ToolScaleActionId = "engine://input/actions/editor.tool-scale";
+    public const string BuildProjectCodeActionId = "engine://input/actions/editor.build-project-code";
     public const string ReleasePointerActionId = "engine://input/actions/player.release-pointer";
 
     [Setting("playPause", DisplayName = "Play / Pause",
@@ -263,6 +287,10 @@ public sealed class EditorShortcutSettings : DevelopmentSettings
     [Setting("stop", DisplayName = "Stop",
         Description = "Stop simulation and restore the Authoring world.", Order = 200)]
     public EngineShortcut Stop { get; init; } = EngineShortcut.Of(EngineShortcutKey.F8);
+
+    [Setting("step", DisplayName = "Step Frame",
+        Description = "Advance one simulation step while Paused.", Order = 220)]
+    public EngineShortcut Step { get; init; } = EngineShortcut.Of(EngineShortcutKey.F10);
 
     [Setting("save", DisplayName = "Save",
         Description = "Save the focused document: the active asset editor first, otherwise the World.",
@@ -284,6 +312,46 @@ public sealed class EditorShortcutSettings : DevelopmentSettings
         Description = "Alternative Redo gesture.", Order = 500)]
     public EngineShortcut RedoAlternate { get; init; } =
         EngineShortcut.Of(EngineShortcutKey.Z, Control: true, Shift: true);
+
+    [Setting("quickOpenAsset", DisplayName = "Quick Open Asset",
+        Description = "Open the global asset search palette across Project and Engine assets.", Order = 520)]
+    public EngineShortcut QuickOpenAsset { get; init; } =
+        EngineShortcut.Of(EngineShortcutKey.P, Control: true);
+
+    [Setting("duplicate", DisplayName = "Duplicate Selected",
+        Description = "Duplicate the selected entity or asset editor item.", Order = 540)]
+    public EngineShortcut Duplicate { get; init; } =
+        EngineShortcut.Of(EngineShortcutKey.D, Control: true);
+
+    [Setting("delete", DisplayName = "Delete Selected",
+        Description = "Delete the selected entity or asset editor item.", Order = 550)]
+    public EngineShortcut Delete { get; init; } =
+        EngineShortcut.Of(EngineShortcutKey.Delete);
+
+    [Setting("focusSelected", DisplayName = "Focus Selected",
+        Description = "Frame the active viewport camera on the selected entity.", Order = 560)]
+    public EngineShortcut FocusSelected { get; init; } =
+        EngineShortcut.Of(EngineShortcutKey.F);
+
+    [Setting("toolMove", DisplayName = "Move Tool",
+        Description = "Switch the 3D viewport transform gizmo to Move.", Order = 570)]
+    public EngineShortcut ToolMove { get; init; } =
+        EngineShortcut.Of(EngineShortcutKey.Digit1);
+
+    [Setting("toolRotate", DisplayName = "Rotate Tool",
+        Description = "Switch the 3D viewport transform gizmo to Rotate.", Order = 575)]
+    public EngineShortcut ToolRotate { get; init; } =
+        EngineShortcut.Of(EngineShortcutKey.Digit2);
+
+    [Setting("toolScale", DisplayName = "Scale Tool",
+        Description = "Switch the 3D viewport transform gizmo to Scale.", Order = 580)]
+    public EngineShortcut ToolScale { get; init; } =
+        EngineShortcut.Of(EngineShortcutKey.Digit3);
+
+    [Setting("buildProjectCode", DisplayName = "Build Project Code",
+        Description = "Compile the active project's C# modules and hot-reload.", Order = 590)]
+    public EngineShortcut BuildProjectCode { get; init; } =
+        EngineShortcut.Of(EngineShortcutKey.B, Control: true, Shift: true);
 
     [Setting("releasePointer", DisplayName = "Release Pointer",
         Description = "Release gameplay pointer capture while Playing.",
@@ -336,10 +404,19 @@ public sealed class EditorShortcutSettings : DevelopmentSettings
     {
         yield return (PlayPauseActionId, "playPause", "core.play-pause", PlayPause);
         yield return (StopActionId, "stop", "core.stop", Stop);
+        yield return (StepActionId, "step", "core.step", Step);
         yield return (SaveActionId, "save", "core.save-current-level", Save);
         yield return (UndoActionId, "undo", "core.undo", Undo);
         yield return (RedoActionId, "redo", "core.redo", Redo);
         yield return (RedoActionId, "redoAlternate", "core.redo", RedoAlternate);
+        yield return (QuickOpenAssetActionId, "quickOpenAsset", "core.quick-open-asset", QuickOpenAsset);
+        yield return (DuplicateActionId, "duplicate", "core.duplicate-entity", Duplicate);
+        yield return (DeleteActionId, "delete", "core.delete-entity", Delete);
+        yield return (FocusSelectedActionId, "focusSelected", "core.focus-selected", FocusSelected);
+        yield return (ToolMoveActionId, "toolMove", "core.viewport-move", ToolMove);
+        yield return (ToolRotateActionId, "toolRotate", "core.viewport-rotate", ToolRotate);
+        yield return (ToolScaleActionId, "toolScale", "core.viewport-scale", ToolScale);
+        yield return (BuildProjectCodeActionId, "buildProjectCode", "core.build-project-code", BuildProjectCode);
         yield return (ReleasePointerActionId, "releasePointer", null, ReleasePointer);
     }
 

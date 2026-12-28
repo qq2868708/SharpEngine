@@ -5,6 +5,7 @@ using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using SharpEngine.Components;
+using SharpEngine.Input;
 using SharpEngine.Settings;
 using SharpEngine.UI;
 
@@ -18,6 +19,7 @@ public sealed partial class EditorRuntime
     private const string ProjectSettingsSlotId = "standalone.settings.project";
     private const string EngineSettingsElementId = "standaloneCanvas-settings-engine";
     private const string ProjectSettingsElementId = "standaloneCanvas-settings-project";
+    private readonly List<IDisposable> SettingsShortcutRegistrations = new();
 
     private const float SettingsValueColumnX = 180.0f;
     private const float SettingsLabelGap = 6.0f;
@@ -443,6 +445,7 @@ public sealed partial class EditorRuntime
 
     private void ShutdownDevelopmentSettings()
     {
+        DisposeSettingsShortcuts();
         EngineSettingsWindowHost?.Dispose();
         EngineSettingsWindowHost = null;
         ProjectSettingsWindowHost?.Dispose();
@@ -2068,6 +2071,68 @@ public sealed partial class EditorRuntime
         SetStatus($"{ScopeTitle(Scope)} changed · {Id}/{Path}");
     }
 
+    private void RegisterSettingsShortcuts()
+    {
+        DisposeSettingsShortcuts();
+        var Input = _inputRuntime;
+        if (Input is null)
+        {
+            return;
+        }
+        SettingsShortcutRegistrations.Add(Input.BindAction(
+            InputRoute.Editor,
+            EditorShortcutSettings.SaveActionId,
+            EditorShortcutSettings.ScopedPriority,
+            Event => HandleSettingsShortcut(Event, "save")));
+        SettingsShortcutRegistrations.Add(Input.BindAction(
+            InputRoute.Editor,
+            EditorShortcutSettings.UndoActionId,
+            EditorShortcutSettings.ScopedPriority,
+            Event => HandleSettingsShortcut(Event, "undo")));
+        SettingsShortcutRegistrations.Add(Input.BindAction(
+            InputRoute.Editor,
+            EditorShortcutSettings.RedoActionId,
+            EditorShortcutSettings.ScopedPriority,
+            Event => HandleSettingsShortcut(Event, "redo")));
+    }
+
+    private void DisposeSettingsShortcuts()
+    {
+        for (var Index = SettingsShortcutRegistrations.Count - 1; Index >= 0; Index--)
+        {
+            SettingsShortcutRegistrations[Index].Dispose();
+        }
+        SettingsShortcutRegistrations.Clear();
+    }
+
+    private bool HandleSettingsShortcut(InputActionEvent Event, string Operation)
+    {
+        if (Event.Phase != InputActionPhase.Performed)
+        {
+            return false;
+        }
+        SettingsScope Scope;
+        if (!TryScopeFromHost(Event.HostId, out Scope))
+        {
+            return false;
+        }
+        var WindowHost = Scope == SettingsScope.Engine
+            ? EngineSettingsWindowHost
+            : ProjectSettingsWindowHost;
+        if (WindowHost is null || (HasLiveUi && !WindowHost.IsOpen))
+        {
+            return false;
+        }
+        EnsureActiveSettingsPage(Scope);
+        string? ActivePageId;
+        if (!_activeSettingsPages.TryGetValue(Scope, out ActivePageId) || string.IsNullOrWhiteSpace(ActivePageId))
+        {
+            return true;
+        }
+        ApplySettingsOperation(Scope, ActivePageId, Operation);
+        return true;
+    }
+
     private void ApplySettingsOperation(
         SettingsScope Scope,
         string Id,
@@ -2076,6 +2141,14 @@ public sealed partial class EditorRuntime
         if (_developmentSettings is null)
         {
             return;
+        }
+        if (string.Equals(Operation, "save", StringComparison.Ordinal))
+        {
+            var SettingsHostId = Scope == SettingsScope.Engine
+                ? EngineSettingsHostId
+                : ProjectSettingsHostId;
+            NativeCanvases.CommitFocusedTextInputDrafts(HostId =>
+                string.Equals(HostId, SettingsHostId, StringComparison.Ordinal));
         }
         var SaveError = string.Empty;
         bool Success;

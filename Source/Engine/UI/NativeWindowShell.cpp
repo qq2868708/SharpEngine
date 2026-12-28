@@ -2852,6 +2852,19 @@ LRESULT CALLBACK NativeWindowShell::WindowProcedure(HWND Window, UINT Message, W
         {
             return 0;
         }
+        if ((Message == WM_SYSKEYDOWN || Message == WM_SYSKEYUP) && WParam != VK_F4)
+        {
+            return 0;
+        }
+        return CallOriginal();
+    }
+
+    if (Message == WM_SYSCHAR)
+    {
+        if (WParam != VK_F4)
+        {
+            return 0;
+        }
         return CallOriginal();
     }
 
@@ -3590,9 +3603,9 @@ std::string NativeWindowShell::KeyInput(
         }
     }
 
-    if (Event <= 1 && Handled == 0 && TargetHost != nullptr)
+    if (Event <= 1 && TargetHost != nullptr)
     {
-        const bool ViewportFocused = IsViewportElementId(TargetHost->LastFocusedElementId) ||
+        const bool ViewportFocused = (Handled == 0 && IsViewportElementId(TargetHost->LastFocusedElementId)) ||
             (TargetHostId == "main" && S.GameplayCapture.IsActive());
         S.EmitInputEvent(
             TargetHostId.c_str(),
@@ -3604,7 +3617,7 @@ std::string NativeWindowShell::KeyInput(
             0.0f,
             0u,
             Modifiers,
-            false,
+            Handled != 0,
             ViewportFocused);
     }
 

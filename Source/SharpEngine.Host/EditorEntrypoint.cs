@@ -256,11 +256,21 @@ public static class HostEntrypoint
                 runtime.ViewportInput(0, x, y, 2, 0x13, 0);
                 return;
             }
+            var NonNavigationModifierHeld = (modifiers & (1u | 4u)) != 0;
+            var IsCtrlOrAltKey = code is 0x11 or 0xA2 or 0xA3 or 0x12 or 0xA4 or 0xA5;
             if (kind is NativeInputEventKind.KeyUp)
+            {
                 runtime.ViewportKey(code, false, viewportFocused != 0);
+            }
+            else if (kind is NativeInputEventKind.KeyDown && (NonNavigationModifierHeld || IsCtrlOrAltKey))
+            {
+                runtime.ViewportKey(0, false, false);
+            }
             else if (EditorViewportInputEnabled && !handled && kind is NativeInputEventKind.KeyDown &&
                      viewportFocused != 0)
+            {
                 runtime.ViewportKey(code, true, true);
+            }
             if (!EditorViewportInputEnabled || viewportFocused == 0) return;
             var viewportEvent = kind switch
             {
@@ -398,6 +408,10 @@ public static class HostEntrypoint
                 EditorShortcutSettings.GlobalPriority, Event =>
                 {
                     if (Event.Phase != InputActionPhase.Performed)
+                    {
+                        return false;
+                    }
+                    if (runtime.ShouldSuppressShortcutForTextInput(Event.HostId, ActionId))
                     {
                         return false;
                     }

@@ -17,14 +17,28 @@ void Check(bool condition, string message)
 var engineRuntime = InputRuntimeService.Load(AssetRegistry.Load(root));
 Check(engineRuntime.Actions.Where(value => value.Id.Contains("/editor.")).Select(value => value.Id).SequenceEqual(new[]
 {
+    "engine://input/actions/editor.build-project-code",
+    "engine://input/actions/editor.delete",
+    "engine://input/actions/editor.duplicate",
+    "engine://input/actions/editor.focus-selected",
     "engine://input/actions/editor.play-pause",
+    "engine://input/actions/editor.quick-open-asset",
     "engine://input/actions/editor.redo",
     "engine://input/actions/editor.save",
+    "engine://input/actions/editor.step",
     "engine://input/actions/editor.stop",
+    "engine://input/actions/editor.tool-move",
+    "engine://input/actions/editor.tool-rotate",
+    "engine://input/actions/editor.tool-scale",
     "engine://input/actions/editor.undo",
 }), "Engine InputActions must load in deterministic ID order");
-Check(engineRuntime.MappingContexts.Single(value => value.Id == "engine://input/contexts/editor").Bindings.Count == 7,
+Check(engineRuntime.MappingContexts.Single(value => value.Id == "engine://input/contexts/editor").Bindings.Count == 16,
     "Engine InputMappingContext must load its validated bindings");
+Check(engineRuntime.MappingContexts.Single(value => value.Id == "engine://input/contexts/editor")
+        .Bindings.Any(binding => binding.ActionId == "engine://input/actions/editor.quick-open-asset" &&
+            binding.Control == "Keyboard/P" && binding.ExactModifiers &&
+            binding.Modifiers.SequenceEqual(["Keyboard/Control"])),
+    "Ctrl+P must be declared as the Editor Quick Open Asset shortcut");
 Check(engineRuntime.MappingContexts.Single(value => value.Id == "engine://input/contexts/editor")
         .Bindings.Any(binding => binding.ActionId == "engine://input/actions/editor.save" &&
             binding.Control == "Keyboard/S" && binding.ExactModifiers &&

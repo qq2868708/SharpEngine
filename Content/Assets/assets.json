@@ -249,6 +249,87 @@
       "tags": ["editor", "input"]
     },
     {
+      "id": "input/actions/editor.step",
+      "type": "InputAction",
+      "name": "Editor Step Frame",
+      "path": "Input/Actions/EditorStep.inputaction.json",
+      "readOnly": true,
+      "importer": "SharpEngine.InputActionJson",
+      "tags": ["editor", "input"]
+    },
+    {
+      "id": "input/actions/editor.quick-open-asset",
+      "type": "InputAction",
+      "name": "Editor Quick Open Asset",
+      "path": "Input/Actions/EditorQuickOpenAsset.inputaction.json",
+      "readOnly": true,
+      "importer": "SharpEngine.InputActionJson",
+      "tags": ["editor", "input"]
+    },
+    {
+      "id": "input/actions/editor.duplicate",
+      "type": "InputAction",
+      "name": "Editor Duplicate",
+      "path": "Input/Actions/EditorDuplicate.inputaction.json",
+      "readOnly": true,
+      "importer": "SharpEngine.InputActionJson",
+      "tags": ["editor", "input"]
+    },
+    {
+      "id": "input/actions/editor.delete",
+      "type": "InputAction",
+      "name": "Editor Delete",
+      "path": "Input/Actions/EditorDelete.inputaction.json",
+      "readOnly": true,
+      "importer": "SharpEngine.InputActionJson",
+      "tags": ["editor", "input"]
+    },
+    {
+      "id": "input/actions/editor.focus-selected",
+      "type": "InputAction",
+      "name": "Editor Focus Selected",
+      "path": "Input/Actions/EditorFocusSelected.inputaction.json",
+      "readOnly": true,
+      "importer": "SharpEngine.InputActionJson",
+      "tags": ["editor", "input"]
+    },
+    {
+      "id": "input/actions/editor.tool-move",
+      "type": "InputAction",
+      "name": "Editor Move Tool",
+      "path": "Input/Actions/EditorToolMove.inputaction.json",
+      "readOnly": true,
+      "importer": "SharpEngine.InputActionJson",
+      "tags": ["editor", "input"]
+    },
+    {
+      "id": "input/actions/editor.tool-rotate",
+      "type": "InputAction",
+      "name": "Editor Rotate Tool",
+      "path": "Input/Actions/EditorToolRotate.inputaction.json",
+      "readOnly": true,
+      "importer": "SharpEngine.InputActionJson",
+      "tags": ["editor", "input"]
+    },
+    {
+      "id": "input/actions/editor.tool-scale",
+      "type": "InputAction",
+      "name": "Editor Scale Tool",
+      "path": "Input/Actions/EditorToolScale.inputaction.json",
+      "readOnly": true,
+      "importer": "SharpEngine.InputActionJson",
+      "tags": ["editor", "input"]
+    },
+    {
+      "id": "input/actions/editor.build-project-code",
+      "type": "InputAction",
+      "name": "Editor Build Project Code",
+      "path": "Input/Actions/EditorBuildProjectCode.inputaction.json",
+      "readOnly": true,
+      "importer": "SharpEngine.InputActionJson",
+      "tags": ["editor", "input"]
+    },
+    {
       "id": "input/contexts/editor",
       "type": "InputMappingContext",
       "name": "Editor Input",

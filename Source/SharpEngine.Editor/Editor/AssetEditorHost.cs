@@ -204,6 +204,35 @@ internal sealed class AssetEditorHost : IDisposable
         ShortcutRegistrations.Add(Input.BindAction(InputRoute.Editor,
             EditorShortcutSettings.RedoActionId, EditorShortcutSettings.ScopedPriority,
             Event => HandleScoped(Event, "editor.asset-command:redo")));
+        ShortcutRegistrations.Add(Input.BindAction(InputRoute.Editor,
+            EditorShortcutSettings.DuplicateActionId, EditorShortcutSettings.ScopedPriority,
+            Event => HandleOptionalScopedCommand(Event, "duplicate", "editor.asset-command:duplicate")));
+        ShortcutRegistrations.Add(Input.BindAction(InputRoute.Editor,
+            EditorShortcutSettings.DeleteActionId, EditorShortcutSettings.ScopedPriority,
+            Event => HandleOptionalScopedCommand(Event, "delete", "editor.asset-command:delete")));
+    }
+
+    private bool HandleOptionalScopedCommand(InputActionEvent Event, string CommandId, string Action)
+    {
+        if (Event.Phase != InputActionPhase.Performed || !OwnsHost(Event.HostId))
+        {
+            return false;
+        }
+        if (Runtime.ShouldSuppressShortcutForTextInput(Event.HostId, Event.ActionId))
+        {
+            return false;
+        }
+        if (Instance.IsReadOnly)
+        {
+            return false;
+        }
+        var Supported = Instance.Commands.Any(Command =>
+            string.Equals(Command.CommandId, CommandId, StringComparison.Ordinal));
+        if (!Supported)
+        {
+            return false;
+        }
+        return TryHandleAction(RootId, Action);
     }
 
     private bool HandleScoped(InputActionEvent Event, string Action)
@@ -447,6 +476,7 @@ internal sealed class AssetEditorHost : IDisposable
         }
         if (Action == "editor.asset-save")
         {
+            Runtime.NativeCanvases.CommitFocusedTextInputDrafts(OwnsHost);
             Save();
             return true;
         }
