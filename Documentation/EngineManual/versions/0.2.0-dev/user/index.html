@@ -82,7 +82,7 @@
       <p>骨骼动画使用专用 SkeletalAnimation 资产编辑器，Timeline 使用 Timeline 资产编辑器；两者均基于共享的纯 C# 保留态时间轴面板（内置播放控制条、可缩放刻度标尺、轨道/片段画布、连续无吸附播放头拖拽与底部 Notify 栏）与保留态 Details 面板（Preview Mesh 选择、Root Motion 开关、摘要统计与行号源码视图）。Preview、Timeline、Details 保持可停靠编排，Preview 为主面板；播放、预览网格、Root Motion、Notify、Undo/Redo 与 Save 的操作方式保持一致。内置布局修改后需要重建并重启 Editor；不自动覆盖已保存的布局。源码与维护入口见 <a href="../../../../AnimationAndTimeline.md">动画与时间轴专题</a>。</p>
       <p>动画资产编辑器提供自己的菜单和工具栏，并在一个窗口内同时显示 Preview、Timeline 与 Details。Preview 始终保留在顶层编辑器根中，Timeline 和 Details 可以在该根内重新停靠或变成游离 Tab。Preview 渲染当前资产编辑器持有的临时 World，使用与 Mesh、Skeleton 编辑器相同的 3D Viewport 布局和场景渲染链路。临时 World 提供内容、Sky Light 和补充方向光，观察相机由 Viewport3D 独立持有；右键拖动环绕、中键拖动平移、滚轮缩放，Focus 重新取景。动画播放只更新模型姿态，不会每帧重置相机；临时 World 不改写资产或主 World。</p>
       <p>在 Content Manager 中单击资源只选择它；双击 SkeletalAnimation、Timeline 或 AnimationStateMachine 会按 <code>AssetId</code> 打开顶层资产编辑器。不同资产各自拥有独立实例；再次双击同一资产只聚焦原实例。Notify、播放头、Undo/Redo 和 dirty 状态均属于该资产实例。项目资产支持 Save，引擎来源资产保持只读。动画从关联 Skeleton 的 <code>previewMeshId</code> 取得默认预览网格；Details 可以为当前编辑器会话临时选择其他兼容网格，而不会改写动画资产。</p>
-      <p>Viewport 的 Transform 按钮和项目 Project Preview 按钮都通过引擎命令执行。项目可以扩展固定的 File 菜单、主 Toolbar 和 <code>viewport</code> CustomBar Surface，但不能创建新的顶层 Surface。</p>
+      <p>Viewport 的 Transform 和 Debug 按钮均通过引擎命令执行。项目可以扩展固定的 File 菜单、主 Toolbar 和 <code>viewport</code> CustomBar Surface，但不能创建新的顶层 Surface。</p>
     </section>
     <section class="section-card" id="timeline-controls">
       <h2>时间轴操作</h2>
