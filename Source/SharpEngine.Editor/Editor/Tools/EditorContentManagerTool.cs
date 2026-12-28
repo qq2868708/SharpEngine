@@ -369,7 +369,7 @@ public sealed partial class EditorContentManagerController : UiControllerBase
         UpdateFilterButtonAppearances(Manager);
 
         var NavSignature = $"{Manager.SourceFilter}|{Manager.CurrentFolder}|{Manager.SearchText}|{Manager.TypeFilter}|{Manager.ViewMode}";
-        var StructureSignature = BuildStructureSignature(NavSignature, VisibleEntries);
+        var StructureSignature = BuildStructureSignature(NavSignature, VisibleEntries, Runtime);
 
         if (string.Equals(StructureSignature, LastStructureSignature, StringComparison.Ordinal))
         {
@@ -699,6 +699,8 @@ public sealed partial class EditorContentManagerController : UiControllerBase
         }
 
         var IconSource = EditorResourceUris.ItemIconSource(Entry.IsDirectory ? "Folder" : Entry.Type);
+        var ThumbnailSource = Runtime?.TryGetOrQueueBrowserEntryThumbnail(Entry);
+        var HasThumbnail = !string.IsNullOrWhiteSpace(ThumbnailSource);
         var KindText = Entry.IsDirectory ? "Folder" : Entry.Type;
         var NameColor = Entry.Exists
             ? new UiColor(220, 228, 238, 255)
@@ -716,8 +718,8 @@ public sealed partial class EditorContentManagerController : UiControllerBase
             Slot = IsTile
                 ? new UiLayoutSlot
                 {
-                    Width = UiAxisSize.Fixed(104.0f),
-                    Height = UiAxisSize.Fixed(76.0f),
+                    Width = UiAxisSize.Fixed(112.0f),
+                    Height = UiAxisSize.Fixed(116.0f),
                 }
                 : new UiLayoutSlot
                 {
@@ -730,7 +732,7 @@ public sealed partial class EditorContentManagerController : UiControllerBase
         {
             var Content = new VerticalStackWidget
             {
-                Gap = 2.0f,
+                Gap = 3.0f,
                 HitTestVisible = false,
                 Slot = new UiLayoutSlot
                 {
@@ -738,18 +740,47 @@ public sealed partial class EditorContentManagerController : UiControllerBase
                     Height = UiAxisSize.Fill(),
                 },
             };
-            Content.AddChild(new ImageWidget
+            var PreviewWell = new PanelWidget
             {
-                ImageAsset = IconSource,
-                PreserveAspect = true,
                 HitTestVisible = false,
                 Slot = new UiLayoutSlot
                 {
-                    Width = UiAxisSize.Fixed(30.0f),
-                    Height = UiAxisSize.Fixed(30.0f),
-                    HorizontalAlignment = UiAlignment.Center,
+                    Width = UiAxisSize.Fill(),
+                    Height = UiAxisSize.Fixed(64.0f),
                 },
+                LocalStyle = new UiLocalStyleOverrides
+                {
+                    BackgroundColor = new UiColor(22, 26, 33, 255),
+                    BorderColor = new UiColor(44, 52, 65, 255),
+                    BorderThickness = 1.0f,
+                    CornerRadius = 4.0f,
+                    Padding = HasThumbnail
+                        ? new UiThickness(2.0f, 2.0f, 2.0f, 2.0f)
+                        : new UiThickness(4.0f, 4.0f, 4.0f, 4.0f),
+                },
+            };
+            PreviewWell.AddChild(new ImageWidget
+            {
+                ImageAsset = HasThumbnail ? ThumbnailSource! : IconSource,
+                PreserveAspect = true,
+                HitTestVisible = false,
+                Slot = HasThumbnail
+                    ? new UiLayoutSlot
+                    {
+                        Width = UiAxisSize.Fill(),
+                        Height = UiAxisSize.Fill(),
+                        HorizontalAlignment = UiAlignment.Center,
+                        VerticalAlignment = UiAlignment.Center,
+                    }
+                    : new UiLayoutSlot
+                    {
+                        Width = UiAxisSize.Fixed(32.0f),
+                        Height = UiAxisSize.Fixed(32.0f),
+                        HorizontalAlignment = UiAlignment.Center,
+                        VerticalAlignment = UiAlignment.Center,
+                    },
             });
+            Content.AddChild(PreviewWell);
             Content.AddChild(new TextWidget
             {
                 Text = Entry.Name,
@@ -801,18 +832,54 @@ public sealed partial class EditorContentManagerController : UiControllerBase
                     Height = UiAxisSize.Fill(),
                 },
             };
-            Row.AddChild(new ImageWidget
+            if (HasThumbnail)
             {
-                ImageAsset = IconSource,
-                PreserveAspect = true,
-                HitTestVisible = false,
-                Slot = new UiLayoutSlot
+                var ThumbFrame = new PanelWidget
                 {
-                    Width = UiAxisSize.Fixed(16.0f),
-                    Height = UiAxisSize.Fixed(16.0f),
-                    VerticalAlignment = UiAlignment.Center,
-                },
-            });
+                    HitTestVisible = false,
+                    Slot = new UiLayoutSlot
+                    {
+                        Width = UiAxisSize.Fixed(22.0f),
+                        Height = UiAxisSize.Fixed(22.0f),
+                        VerticalAlignment = UiAlignment.Center,
+                    },
+                    LocalStyle = new UiLocalStyleOverrides
+                    {
+                        BackgroundColor = new UiColor(22, 26, 33, 255),
+                        BorderColor = new UiColor(46, 54, 68, 255),
+                        BorderThickness = 1.0f,
+                        CornerRadius = 3.0f,
+                        Padding = new UiThickness(1.0f, 1.0f, 1.0f, 1.0f),
+                    },
+                };
+                ThumbFrame.AddChild(new ImageWidget
+                {
+                    ImageAsset = ThumbnailSource!,
+                    PreserveAspect = true,
+                    HitTestVisible = false,
+                    Slot = new UiLayoutSlot
+                    {
+                        Width = UiAxisSize.Fill(),
+                        Height = UiAxisSize.Fill(),
+                    },
+                });
+                Row.AddChild(ThumbFrame);
+            }
+            else
+            {
+                Row.AddChild(new ImageWidget
+                {
+                    ImageAsset = IconSource,
+                    PreserveAspect = true,
+                    HitTestVisible = false,
+                    Slot = new UiLayoutSlot
+                    {
+                        Width = UiAxisSize.Fixed(16.0f),
+                        Height = UiAxisSize.Fixed(16.0f),
+                        VerticalAlignment = UiAlignment.Center,
+                    },
+                });
+            }
             Row.AddChild(new TextWidget
             {
                 Text = Entry.Name,
@@ -987,13 +1054,15 @@ public sealed partial class EditorContentManagerController : UiControllerBase
 
     private static string BuildStructureSignature(
         string NavigationSignature,
-        IReadOnlyList<ContentBrowserEntry> Entries)
+        IReadOnlyList<ContentBrowserEntry> Entries,
+        EditorRuntime? Runtime)
     {
-        var Builder = new StringBuilder(NavigationSignature.Length + Entries.Count * 48);
+        var Builder = new StringBuilder(NavigationSignature.Length + Entries.Count * 64);
         Builder.Append(NavigationSignature);
         for (var Index = 0; Index < Entries.Count; Index++)
         {
             var Entry = Entries[Index];
+            var Thumb = Runtime?.TryGetOrQueueBrowserEntryThumbnail(Entry) ?? string.Empty;
             Builder.Append('|')
                 .Append((int)Entry.Source)
                 .Append(':')
@@ -1007,7 +1076,9 @@ public sealed partial class EditorContentManagerController : UiControllerBase
                 .Append(':')
                 .Append(Entry.Exists ? '1' : '0')
                 .Append(':')
-                .Append(Entry.ReadOnly ? '1' : '0');
+                .Append(Entry.ReadOnly ? '1' : '0')
+                .Append(':')
+                .Append(Thumb);
         }
         return Builder.ToString();
     }

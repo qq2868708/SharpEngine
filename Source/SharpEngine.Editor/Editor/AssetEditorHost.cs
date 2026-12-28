@@ -573,6 +573,7 @@ internal sealed class AssetEditorHost : IDisposable
         try
         {
             Instance.Save();
+            Runtime.InvalidateAssetThumbnail(Instance.Asset.Id);
             Runtime.SetStatusFromExtension($"Saved {Instance.Asset.Name}");
             Refresh(false);
         }

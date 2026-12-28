@@ -191,6 +191,16 @@ public sealed partial class EditorRuntime
         QuickOpenMatchedAssets.Clear();
     }
 
+    private void RefreshQuickOpenThumbnailsIfOpen()
+    {
+        if (QuickOpenAssetWindowHost is null || !QuickOpenAssetWindowHost.IsOpen)
+        {
+            return;
+        }
+        RebuildQuickOpenResultsListInPlace();
+        QuickOpenAssetWindowHost.Update(0.0f);
+    }
+
     private void UpdateQuickOpenAssetWindow(float DeltaSeconds)
     {
         if (QuickOpenAssetWindowHost is null || !QuickOpenAssetWindowHost.IsOpen)
@@ -649,6 +659,9 @@ public sealed partial class EditorRuntime
                 var IsSelected = string.Equals(AssetId, QuickOpenSelectedAssetId, StringComparison.OrdinalIgnoreCase);
                 var RowId = "quickOpenRow-" + Index;
 
+                var ThumbnailSource = TryGetOrQueueAssetThumbnail(Asset);
+                var HasThumbnail = !string.IsNullOrWhiteSpace(ThumbnailSource);
+
                 var RowButton = new ButtonWidget
                 {
                     Id = RowId,
@@ -658,7 +671,7 @@ public sealed partial class EditorRuntime
                     Slot = new UiLayoutSlot
                     {
                         Width = UiAxisSize.Fill(),
-                        Height = UiAxisSize.Fixed(44.0f),
+                        Height = UiAxisSize.Fixed(48.0f),
                     },
                     LocalStyle = new UiLocalStyleOverrides
                     {
@@ -666,14 +679,14 @@ public sealed partial class EditorRuntime
                         BorderColor = IsSelected ? QuickOpenRowSelectedBorderColor : QuickOpenRowBorderColor,
                         BorderThickness = 1.0f,
                         CornerRadius = 4.0f,
-                        Padding = new UiThickness(10.0f, 5.0f, 10.0f, 5.0f),
+                        Padding = new UiThickness(8.0f, 5.0f, 10.0f, 5.0f),
                     },
                 };
 
                 var RowLayout = new HorizontalStackWidget
                 {
                     HitTestVisible = false,
-                    Gap = 8.0f,
+                    Gap = 9.0f,
                     Slot = new UiLayoutSlot
                     {
                         Width = UiAxisSize.Fill(),
@@ -681,42 +694,44 @@ public sealed partial class EditorRuntime
                     },
                 };
 
-                var TypeBadge = new PanelWidget
+                var PreviewWell = new PanelWidget
                 {
                     HitTestVisible = false,
                     Slot = new UiLayoutSlot
                     {
-                        Width = UiAxisSize.Fixed(68.0f),
-                        Height = UiAxisSize.Fixed(22.0f),
+                        Width = UiAxisSize.Fixed(36.0f),
+                        Height = UiAxisSize.Fixed(36.0f),
                         VerticalAlignment = UiAlignment.Center,
                     },
                     LocalStyle = new UiLocalStyleOverrides
                     {
-                        BackgroundColor = ResolveQuickOpenTypeBadgeColor(Asset.Type),
-                        BorderThickness = 0.0f,
-                        CornerRadius = 3.0f,
-                        Padding = UiThickness.Symmetric(4.0f, 1.0f),
+                        BackgroundColor = new UiColor(20, 24, 31, 255),
+                        BorderColor = IsSelected
+                            ? QuickOpenRowSelectedBorderColor
+                            : new UiColor(48, 56, 70, 255),
+                        BorderThickness = 1.0f,
+                        CornerRadius = 4.0f,
+                        Padding = HasThumbnail
+                            ? new UiThickness(1.0f, 1.0f, 1.0f, 1.0f)
+                            : new UiThickness(7.0f, 7.0f, 7.0f, 7.0f),
                     },
                 };
-                TypeBadge.AddChild(new TextWidget
+                PreviewWell.AddChild(new ImageWidget
                 {
+                    ImageAsset = HasThumbnail
+                        ? ThumbnailSource!
+                        : EditorResourceUris.ItemIconSource(Asset.Type),
+                    PreserveAspect = true,
                     HitTestVisible = false,
-                    Text = FormatQuickOpenTypeLabel(Asset.Type),
                     Slot = new UiLayoutSlot
                     {
                         Width = UiAxisSize.Fill(),
                         Height = UiAxisSize.Fill(),
-                    },
-                    LocalStyle = new UiLocalStyleOverrides
-                    {
-                        FontSize = 10.0f,
-                        TextColor = new UiColor(235, 243, 252, 255),
-                        TextAlignment = UiTextAlignment.Center,
-                        VerticalAlignment = UiVerticalAlignment.Center,
-                        TextOverflow = UiTextOverflow.Ellipsis,
+                        HorizontalAlignment = UiAlignment.Center,
+                        VerticalAlignment = UiAlignment.Center,
                     },
                 });
-                RowLayout.AddChild(TypeBadge);
+                RowLayout.AddChild(PreviewWell);
 
                 var TextStack = new VerticalStackWidget
                 {
@@ -768,6 +783,43 @@ public sealed partial class EditorRuntime
                     },
                 });
                 RowLayout.AddChild(TextStack);
+
+                var TypeBadge = new PanelWidget
+                {
+                    HitTestVisible = false,
+                    Slot = new UiLayoutSlot
+                    {
+                        Width = UiAxisSize.Fixed(62.0f),
+                        Height = UiAxisSize.Fixed(20.0f),
+                        VerticalAlignment = UiAlignment.Center,
+                    },
+                    LocalStyle = new UiLocalStyleOverrides
+                    {
+                        BackgroundColor = ResolveQuickOpenTypeBadgeColor(Asset.Type),
+                        BorderThickness = 0.0f,
+                        CornerRadius = 3.0f,
+                        Padding = UiThickness.Symmetric(4.0f, 1.0f),
+                    },
+                };
+                TypeBadge.AddChild(new TextWidget
+                {
+                    HitTestVisible = false,
+                    Text = FormatQuickOpenTypeLabel(Asset.Type),
+                    Slot = new UiLayoutSlot
+                    {
+                        Width = UiAxisSize.Fill(),
+                        Height = UiAxisSize.Fill(),
+                    },
+                    LocalStyle = new UiLocalStyleOverrides
+                    {
+                        FontSize = 9.5f,
+                        TextColor = new UiColor(235, 243, 252, 255),
+                        TextAlignment = UiTextAlignment.Center,
+                        VerticalAlignment = UiVerticalAlignment.Center,
+                        TextOverflow = UiTextOverflow.Ellipsis,
+                    },
+                });
+                RowLayout.AddChild(TypeBadge);
 
                 var SourceBadge = new PanelWidget
                 {
@@ -959,15 +1011,15 @@ public sealed partial class EditorRuntime
         RebuildQuickOpenResultsListInPlace();
         if (QuickOpenResultsScrollWidget is not null)
         {
-            var RowTop = NextIndex * 48.0f;
+            var RowTop = NextIndex * 52.0f;
             var ViewportHeight = MathF.Max(120.0f, QuickOpenResultsScrollWidget.ArrangedBounds.Height);
             if (RowTop < QuickOpenResultsScrollWidget.ScrollY)
             {
                 QuickOpenResultsScrollWidget.ScrollY = RowTop;
             }
-            else if (RowTop + 48.0f > QuickOpenResultsScrollWidget.ScrollY + ViewportHeight)
+            else if (RowTop + 52.0f > QuickOpenResultsScrollWidget.ScrollY + ViewportHeight)
             {
-                QuickOpenResultsScrollWidget.ScrollY = (RowTop + 48.0f) - ViewportHeight;
+                QuickOpenResultsScrollWidget.ScrollY = (RowTop + 52.0f) - ViewportHeight;
             }
         }
     }
@@ -1235,6 +1287,7 @@ public sealed partial class EditorRuntime
             "World" => new UiColor(42, 86, 120, 255),
             "Prefab" => new UiColor(46, 92, 76, 255),
             "Material" => new UiColor(102, 68, 44, 255),
+            "Texture" => new UiColor(42, 88, 94, 255),
             "UiDocument" or "UiStyle" or "UiTheme" => new UiColor(72, 64, 118, 255),
             "Audio" => new UiColor(96, 56, 86, 255),
             _ => new UiColor(52, 60, 74, 255),

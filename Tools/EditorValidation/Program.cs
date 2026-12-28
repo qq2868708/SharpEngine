@@ -49,6 +49,7 @@ try
     SharpEngine.EditorValidation.UiEditorValidation.Run(temporary.FullName, Require);
     SharpEngine.EditorValidation.UiMilestonesValidation.Run(temporary.FullName, Require);
     ProjectCoverValidation.Run(temporary.FullName, Require);
+    AssetThumbnailValidation.Run(root, temporary.FullName, Require);
     var worlds = Directory.CreateDirectory(Path.Combine(temporary.FullName, "Content", "Worlds"));
     var assets = Directory.CreateDirectory(Path.Combine(temporary.FullName, "Content", "Assets"));
     var ui = Directory.CreateDirectory(Path.Combine(temporary.FullName, "Content", "UI"));

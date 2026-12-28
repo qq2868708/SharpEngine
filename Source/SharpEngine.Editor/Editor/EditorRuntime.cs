@@ -41,6 +41,8 @@ public sealed partial class EditorRuntime
     private readonly EditorCommandContext _commandContext;
     private readonly EditorContext _context;
     private readonly UiRuntimeService _uiRuntime = new();
+    private readonly EditorAssetThumbnailService AssetThumbnailsService = new();
+    private int LastObservedThumbnailVersion;
     private readonly Dictionary<IEditorExtension, IDisposable> _extensions =
         new(ReferenceEqualityComparer.Instance);
     private readonly Queue<string> _messages = new();
@@ -713,6 +715,73 @@ public sealed partial class EditorRuntime
         _nativeApi.SetHostMarkup(HostId, ElementId, Markup);
     }
 
+    public EditorAssetThumbnailService AssetThumbnails
+    {
+        get
+        {
+            return AssetThumbnailsService;
+        }
+    }
+
+    internal string? TryGetOrQueueAssetThumbnail(AssetDescriptor Asset)
+    {
+        AssetThumbnailsService.SetComponents(Components);
+        return AssetThumbnailsService.TryGetOrQueueAssetThumbnail(Asset);
+    }
+
+    internal string? TryGetOrQueueBrowserEntryThumbnail(ContentBrowserEntry Entry)
+    {
+        if (Entry.IsDirectory || !Entry.Exists || _assets is null)
+        {
+            return null;
+        }
+        AssetThumbnailsService.SetComponents(Components);
+        if (!string.IsNullOrWhiteSpace(Entry.AssetId))
+        {
+            var Descriptor = _assets.Find(Entry.AssetId);
+            if (Descriptor is not null)
+            {
+                return AssetThumbnailsService.TryGetOrQueueAssetThumbnail(Descriptor);
+            }
+        }
+        if (EditorAssetThumbnailService.SupportsRawImageFile(Entry.RelativePath))
+        {
+            var ContentRoot = Entry.Source == AssetSource.Project && !string.IsNullOrWhiteSpace(_projectRoot)
+                ? Path.Combine(_projectRoot, "Content")
+                : Path.Combine(_engineRoot, "Content");
+            var AbsolutePath = Path.Combine(ContentRoot, Entry.RelativePath.Replace('/', Path.DirectorySeparatorChar));
+            return AssetThumbnailsService.TryGetOrQueueRawFileThumbnail(AbsolutePath, Entry.Source, Entry.RelativePath);
+        }
+        return null;
+    }
+
+    internal void InvalidateAssetThumbnail(string? AssetId)
+    {
+        if (string.IsNullOrWhiteSpace(AssetId))
+        {
+            return;
+        }
+        AssetThumbnailsService.SetComponents(Components);
+        AssetThumbnailsService.InvalidateAsset(AssetId);
+        RefreshAssets();
+        RefreshQuickOpenThumbnailsIfOpen();
+    }
+
+    private void UpdateAssetThumbnails()
+    {
+        AssetThumbnailsService.SetComponents(Components);
+        if (AssetThumbnailsService.PendingCount > 0)
+        {
+            AssetThumbnailsService.ProcessPending(MaxItems: 2, MaxMilliseconds: 6.0);
+        }
+        if (AssetThumbnailsService.Version != LastObservedThumbnailVersion)
+        {
+            LastObservedThumbnailVersion = AssetThumbnailsService.Version;
+            RefreshAssets();
+            RefreshQuickOpenThumbnailsIfOpen();
+        }
+    }
+
     private void UpdateStandaloneRetainedWindows(float DeltaSeconds)
     {
         UpdateSettingsWindows(DeltaSeconds);
@@ -752,6 +821,7 @@ public sealed partial class EditorRuntime
         ApplyEngineShortcuts(Force: true);
         ReportProgress?.Invoke(43, "AssetRegistry", "Scanning engine and project assets");
         _assets = AssetRegistry.Load(_engineRoot, _projectRoot, _projectManifest);
+        AssetThumbnailsService.Bind(_assets, Components, _projectRoot);
         AudioRuntimeService.BindAssets(_assets);
         PieUiScreenHost.UpdateAssets(_assets);
         _uiRuntime.AttachScreenHost(PieUiScreenHost, _assets);
@@ -900,6 +970,7 @@ public sealed partial class EditorRuntime
             }
         }
         TickDynamicUiExtensions(DeltaSeconds);
+        UpdateAssetThumbnails();
         BuiltInRetainedTools.Tick(DeltaSeconds);
         UpdateStandaloneRetainedWindows(DeltaSeconds);
         // Conditions can depend on project C# state. Compare the resulting markup
@@ -2429,6 +2500,7 @@ public sealed partial class EditorRuntime
                 _authoring.Save(target);
             }
             _dirty = false;
+            AssetThumbnailsService.InvalidateAsset(_worldAssetId);
             RefreshAssets();
             RefreshWorldTitle();
             MarkExtensionUiDirty();
@@ -2576,6 +2648,7 @@ public sealed partial class EditorRuntime
     internal void ReloadAssetRegistry()
     {
         _assets = AssetRegistry.Load(_engineRoot, _projectRoot, _projectManifest);
+        AssetThumbnailsService.Bind(_assets, Components, _projectRoot);
         AudioRuntimeService.BindAssets(_assets);
         PieUiScreenHost.UpdateAssets(_assets);
         _uiRuntime.UpdateAssets(_assets);
