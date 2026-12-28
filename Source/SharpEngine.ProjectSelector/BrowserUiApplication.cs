@@ -16,6 +16,7 @@ internal sealed class BrowserUiApplication
     private readonly Action<string> OpenProject;
     private readonly string CoverCache;
     private readonly List<ProjectTemplateDescriptor> Templates = [];
+    private readonly Dictionary<string, string?> TemplateCoverTextures = new(StringComparer.OrdinalIgnoreCase);
     private readonly List<ContentPackDescriptor> ContentPacks = [];
     private ContentPackDescriptor? StarterContentPack;
     private Task<WorkResult>? Work;
@@ -241,6 +242,33 @@ internal sealed class BrowserUiApplication
         {
             return TemplateCoverTexture;
         }
+    }
+
+    internal string? GetTemplateCoverTexture(ProjectTemplateDescriptor Template)
+    {
+        if (Template is null || string.IsNullOrWhiteSpace(Template.CoverImagePath))
+        {
+            return null;
+        }
+        string? CachedTexture;
+        if (TemplateCoverTextures.TryGetValue(Template.Id, out CachedTexture))
+        {
+            return CachedTexture;
+        }
+        string? ResolvedTexture = null;
+        try
+        {
+            if (File.Exists(Template.CoverImagePath))
+            {
+                ResolvedTexture = Browser.CreateCoverTexture(Template.CoverImagePath, CoverCache);
+            }
+        }
+        catch
+        {
+            ResolvedTexture = null;
+        }
+        TemplateCoverTextures[Template.Id] = ResolvedTexture;
+        return ResolvedTexture;
     }
 
     internal bool CurrentIncludeStarterContent
@@ -612,18 +640,7 @@ internal sealed class BrowserUiApplication
             IncludeStarterContent = HasStarterContentPack && Found.IsDefaultBlankTemplate;
         }
 
-        TemplateCoverTexture = null;
-        if (!string.IsNullOrWhiteSpace(Found.CoverImagePath) && File.Exists(Found.CoverImagePath))
-        {
-            try
-            {
-                TemplateCoverTexture = Browser.CreateCoverTexture(Found.CoverImagePath, CoverCache);
-            }
-            catch
-            {
-                TemplateCoverTexture = null;
-            }
-        }
+        TemplateCoverTexture = GetTemplateCoverTexture(Found);
     }
 
     private ContentPackDescriptor? FindStarterContentPack()

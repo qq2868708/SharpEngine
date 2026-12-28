@@ -15,6 +15,14 @@ internal sealed record ProjectPreview(int SchemaVersion, string ManifestPath, st
 /// <summary>Reads saved metadata only. Never constructs an EditorRuntime or loads project assemblies.</summary>
 internal sealed class ProjectBrowser
 {
+    private static readonly string[] FallbackCoverRelativePaths = new[]
+    {
+        Path.Combine("Saved", "AutoScreenshot.png"),
+        "cover.png",
+        "cover.jpg",
+        "cover.tga",
+    };
+
     private readonly string EngineRoot;
     private readonly string RecentPath;
 
@@ -195,6 +203,10 @@ internal sealed class ProjectBrowser
                     throw new FileNotFoundException("Saved project preview image was not found", Image);
                 }
             }
+            else
+            {
+                Image = ResolveFallbackCoverImage(PathValue);
+            }
             var Registered = new EngineAssociationStore().Resolve(Association);
             var ResolvedEngine = ProjectContracts.ReadEngine(Registered ?? EngineRoot);
             var Compatible = Engine.GetProperty("id").GetString() == ResolvedEngine.Id &&
@@ -310,5 +322,28 @@ internal sealed class ProjectBrowser
             Bitmap.UnlockBits(Data);
         }
         return Output;
+    }
+
+    private static string? ResolveFallbackCoverImage(string ManifestPath)
+    {
+        var ProjectDirectory = Path.GetDirectoryName(ManifestPath);
+        if (string.IsNullOrWhiteSpace(ProjectDirectory))
+        {
+            return null;
+        }
+        var Prefix = ProjectDirectory + Path.DirectorySeparatorChar;
+        for (var Index = 0; Index < FallbackCoverRelativePaths.Length; Index++)
+        {
+            var Candidate = Path.GetFullPath(Path.Combine(ProjectDirectory, FallbackCoverRelativePaths[Index]));
+            if (!Candidate.StartsWith(Prefix, StringComparison.OrdinalIgnoreCase))
+            {
+                continue;
+            }
+            if (File.Exists(Candidate))
+            {
+                return Candidate;
+            }
+        }
+        return null;
     }
 }

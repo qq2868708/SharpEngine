@@ -730,7 +730,7 @@
                                   "widthMode": "Fill",
                                   "width": 1,
                                   "heightMode": "Fixed",
-                                  "height": 68,
+                                  "height": 56,
                                   "clipContent": true
                                 },
                                 "localStyle": {
@@ -761,7 +761,7 @@
                                         "name": "browser-template-cover-panel",
                                         "slot": {
                                           "widthMode": "Fixed",
-                                          "width": 104,
+                                          "width": 88,
                                           "heightMode": "Fill",
                                           "height": 1,
                                           "clipContent": true

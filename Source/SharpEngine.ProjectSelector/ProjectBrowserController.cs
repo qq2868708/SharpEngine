@@ -506,7 +506,7 @@ public sealed partial class ProjectBrowserController : UiControllerBase
         {
             TemplateSummaryPanel.Slot = TemplateSummaryPanel.Slot with
             {
-                Height = UiAxisSize.Fixed(Narrow || CompactHeight ? 56.0f : 68.0f),
+                Height = UiAxisSize.Fixed(Narrow || CompactHeight ? 50.0f : 56.0f),
             };
         }
 
@@ -514,7 +514,7 @@ public sealed partial class ProjectBrowserController : UiControllerBase
         {
             TemplateCoverPanel.Slot = TemplateCoverPanel.Slot with
             {
-                Width = UiAxisSize.Fixed(Narrow ? 84.0f : 104.0f),
+                Width = UiAxisSize.Fixed(Narrow ? 76.0f : 88.0f),
             };
         }
 
@@ -1142,7 +1142,10 @@ public sealed partial class ProjectBrowserController : UiControllerBase
             .Append(SelectedId);
         for (var Index = 0; Index < Templates.Count; Index++)
         {
-            SignatureBuilder.Append('|').Append(Templates[Index].Id);
+            SignatureBuilder.Append('|')
+                .Append(Templates[Index].Id)
+                .Append(':')
+                .Append(Templates[Index].CoverImagePath ?? string.Empty);
         }
         var Signature = SignatureBuilder.ToString();
         if (string.Equals(LastTemplatesSignature, Signature, StringComparison.Ordinal))
@@ -1175,7 +1178,7 @@ public sealed partial class ProjectBrowserController : UiControllerBase
         }
 
         var CardWidth = CurrentNarrow ? 152.0f : 162.0f;
-        var CardHeight = CompactCard ? 66.0f : 94.0f;
+        var CardHeight = CompactCard ? 62.0f : 122.0f;
         for (var Index = 0; Index < Templates.Count; Index++)
         {
             var Template = Templates[Index];
@@ -1183,6 +1186,7 @@ public sealed partial class ProjectBrowserController : UiControllerBase
             var Selected = string.Equals(TemplateId, SelectedId, StringComparison.OrdinalIgnoreCase);
             var CardId = "browser-template-card-" + TemplateId;
             var IsBlank = Template.Kind == ProjectTemplateKind.BlankTemplate;
+            var CoverTexture = CompactCard ? null : State.GetTemplateCoverTexture(Template);
 
             var CardButton = new ButtonWidget
             {
@@ -1208,29 +1212,18 @@ public sealed partial class ProjectBrowserController : UiControllerBase
                         : new UiColor(52, 61, 76, 255),
                     BorderThickness = Selected ? 1.5f : 1.0f,
                     CornerRadius = 5.0f,
-                    Padding = UiThickness.All(8.0f),
+                    Padding = CompactCard ? UiThickness.All(7.0f) : UiThickness.All(5.0f),
                 },
             };
 
             var CardContent = new VerticalStackWidget
             {
                 HitTestVisible = false,
-                Gap = 4.0f,
+                Gap = CompactCard ? 4.0f : 3.0f,
                 Slot = new UiLayoutSlot
                 {
                     Width = UiAxisSize.Fill(),
                     Height = UiAxisSize.Fill(),
-                },
-            };
-
-            var BadgeRow = new HorizontalStackWidget
-            {
-                HitTestVisible = false,
-                Gap = 4.0f,
-                Slot = new UiLayoutSlot
-                {
-                    Width = UiAxisSize.Fill(),
-                    Height = UiAxisSize.Fixed(16.0f),
                 },
             };
 
@@ -1240,7 +1233,8 @@ public sealed partial class ProjectBrowserController : UiControllerBase
                 Slot = new UiLayoutSlot
                 {
                     Width = UiAxisSize.Auto,
-                    Height = UiAxisSize.Fill(),
+                    Height = UiAxisSize.Fixed(16.0f),
+                    VerticalAlignment = UiAlignment.Center,
                 },
                 LocalStyle = new UiLocalStyleOverrides
                 {
@@ -1249,7 +1243,7 @@ public sealed partial class ProjectBrowserController : UiControllerBase
                         : new UiColor(42, 71, 110, 255),
                     BorderThickness = 0.0f,
                     CornerRadius = 3.0f,
-                    Padding = new UiThickness(6.0f, 1.0f, 6.0f, 1.0f),
+                    Padding = new UiThickness(5.0f, 1.0f, 5.0f, 1.0f),
                 },
             };
 
@@ -1264,43 +1258,88 @@ public sealed partial class ProjectBrowserController : UiControllerBase
                 },
                 LocalStyle = new UiLocalStyleOverrides
                 {
-                    FontSize = 9.5f,
+                    FontSize = 9.0f,
                     TextColor = new UiColor(232, 242, 252, 255),
                     VerticalAlignment = UiVerticalAlignment.Center,
                 },
             };
-
-            var TitleLabel = new TextWidget
-            {
-                HitTestVisible = false,
-                Text = Template.DisplayName,
-                Slot = new UiLayoutSlot
-                {
-                    Width = UiAxisSize.Fill(),
-                    Height = UiAxisSize.Fixed(18.0f),
-                },
-                LocalStyle = new UiLocalStyleOverrides
-                {
-                    FontRole = UiFontRole.Bold,
-                    FontSize = 12.5f,
-                    TextColor = new UiColor(237, 241, 247, 255),
-                    TextAlignment = UiTextAlignment.Left,
-                    VerticalAlignment = UiVerticalAlignment.Center,
-                    TextOverflow = UiTextOverflow.Ellipsis,
-                },
-            };
-
             BadgePanel.AddChild(BadgeLabel);
-            BadgeRow.AddChild(BadgePanel);
-            CardContent.AddChild(BadgeRow);
-            CardContent.AddChild(TitleLabel);
 
             if (!CompactCard)
             {
-                var DescriptionLabel = new TextWidget
+                var ThumbnailPanel = new PanelWidget
                 {
                     HitTestVisible = false,
-                    Text = BuildCardSummary(Template.Description, 18),
+                    Slot = new UiLayoutSlot
+                    {
+                        Width = UiAxisSize.Fill(),
+                        Height = UiAxisSize.Fixed(68.0f),
+                        ClipContent = true,
+                    },
+                    LocalStyle = new UiLocalStyleOverrides
+                    {
+                        BackgroundColor = new UiColor(15, 19, 24, 255),
+                        BorderColor = new UiColor(42, 49, 62, 255),
+                        BorderThickness = 1.0f,
+                        CornerRadius = 3.0f,
+                        Padding = UiThickness.Zero,
+                    },
+                };
+
+                if (!string.IsNullOrWhiteSpace(CoverTexture))
+                {
+                    var CoverImage = new ImageWidget
+                    {
+                        Id = "browser-template-card-cover-" + TemplateId,
+                        SemanticId = "browser-template-card-cover-" + TemplateId,
+                        HitTestVisible = false,
+                        ImageAsset = CoverTexture.Replace('\\', '/'),
+                        PreserveAspect = true,
+                        Slot = new UiLayoutSlot
+                        {
+                            Width = UiAxisSize.Fill(),
+                            Height = UiAxisSize.Fill(),
+                        },
+                    };
+                    ThumbnailPanel.AddChild(CoverImage);
+                }
+                else
+                {
+                    var FallbackLabel = new TextWidget
+                    {
+                        HitTestVisible = false,
+                        Text = IsBlank ? "空白项目" : "示例项目",
+                        Slot = new UiLayoutSlot
+                        {
+                            Width = UiAxisSize.Fill(),
+                            Height = UiAxisSize.Fill(),
+                        },
+                        LocalStyle = new UiLocalStyleOverrides
+                        {
+                            FontSize = 10.5f,
+                            TextColor = new UiColor(127, 147, 173, 255),
+                            TextAlignment = UiTextAlignment.Center,
+                            VerticalAlignment = UiVerticalAlignment.Center,
+                        },
+                    };
+                    ThumbnailPanel.AddChild(FallbackLabel);
+                }
+
+                var HeaderRow = new HorizontalStackWidget
+                {
+                    HitTestVisible = false,
+                    Gap = 4.0f,
+                    Slot = new UiLayoutSlot
+                    {
+                        Width = UiAxisSize.Fill(),
+                        Height = UiAxisSize.Fixed(18.0f),
+                    },
+                };
+
+                var TitleLabel = new TextWidget
+                {
+                    HitTestVisible = false,
+                    Text = Template.DisplayName,
                     Slot = new UiLayoutSlot
                     {
                         Width = UiAxisSize.Fill(),
@@ -1308,14 +1347,76 @@ public sealed partial class ProjectBrowserController : UiControllerBase
                     },
                     LocalStyle = new UiLocalStyleOverrides
                     {
-                        FontSize = 10.5f,
-                        TextColor = new UiColor(152, 170, 192, 255),
+                        FontRole = UiFontRole.Bold,
+                        FontSize = 11.5f,
+                        TextColor = new UiColor(237, 241, 247, 255),
                         TextAlignment = UiTextAlignment.Left,
-                        VerticalAlignment = UiVerticalAlignment.Top,
-                        TextOverflow = UiTextOverflow.Wrap,
+                        VerticalAlignment = UiVerticalAlignment.Center,
+                        TextOverflow = UiTextOverflow.Ellipsis,
                     },
                 };
+
+                var DescriptionLabel = new TextWidget
+                {
+                    HitTestVisible = false,
+                    Text = BuildCardSummary(Template.Description, 14),
+                    Slot = new UiLayoutSlot
+                    {
+                        Width = UiAxisSize.Fill(),
+                        Height = UiAxisSize.Fill(),
+                    },
+                    LocalStyle = new UiLocalStyleOverrides
+                    {
+                        FontSize = 10.0f,
+                        TextColor = new UiColor(152, 170, 192, 255),
+                        TextAlignment = UiTextAlignment.Left,
+                        VerticalAlignment = UiVerticalAlignment.Center,
+                        TextOverflow = UiTextOverflow.Ellipsis,
+                    },
+                };
+
+                HeaderRow.AddChild(BadgePanel);
+                HeaderRow.AddChild(TitleLabel);
+                CardContent.AddChild(ThumbnailPanel);
+                CardContent.AddChild(HeaderRow);
                 CardContent.AddChild(DescriptionLabel);
+            }
+            else
+            {
+                var BadgeRow = new HorizontalStackWidget
+                {
+                    HitTestVisible = false,
+                    Gap = 4.0f,
+                    Slot = new UiLayoutSlot
+                    {
+                        Width = UiAxisSize.Fill(),
+                        Height = UiAxisSize.Fixed(16.0f),
+                    },
+                };
+
+                var TitleLabel = new TextWidget
+                {
+                    HitTestVisible = false,
+                    Text = Template.DisplayName,
+                    Slot = new UiLayoutSlot
+                    {
+                        Width = UiAxisSize.Fill(),
+                        Height = UiAxisSize.Fixed(18.0f),
+                    },
+                    LocalStyle = new UiLocalStyleOverrides
+                    {
+                        FontRole = UiFontRole.Bold,
+                        FontSize = 12.0f,
+                        TextColor = new UiColor(237, 241, 247, 255),
+                        TextAlignment = UiTextAlignment.Left,
+                        VerticalAlignment = UiVerticalAlignment.Center,
+                        TextOverflow = UiTextOverflow.Ellipsis,
+                    },
+                };
+
+                BadgeRow.AddChild(BadgePanel);
+                CardContent.AddChild(BadgeRow);
+                CardContent.AddChild(TitleLabel);
             }
 
             CardButton.AddChild(CardContent);

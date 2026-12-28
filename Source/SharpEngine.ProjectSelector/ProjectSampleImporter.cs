@@ -40,13 +40,6 @@ internal static class ProjectSampleImporter
         ".user",
     };
 
-    private static readonly string[] CoverFileNames = new[]
-    {
-        "cover.png",
-        "cover.jpg",
-        "cover.tga",
-    };
-
     private static readonly JsonSerializerOptions IndentedJsonOptions = new JsonSerializerOptions
     {
         WriteIndented = true,
@@ -274,27 +267,9 @@ internal static class ProjectSampleImporter
             }
         }
 
-        if (!KeepExistingPreview)
+        if (!KeepExistingPreview && HasPreview)
         {
-            string? DiscoveredCover = null;
-            foreach (var CoverFileName in CoverFileNames)
-            {
-                var CandidatePath = Path.Combine(FullTargetRoot, CoverFileName);
-                if (File.Exists(CandidatePath))
-                {
-                    DiscoveredCover = CoverFileName;
-                    break;
-                }
-            }
-
-            if (DiscoveredCover is not null)
-            {
-                ManifestObject["previewImage"] = DiscoveredCover;
-            }
-            else if (HasPreview)
-            {
-                ManifestObject.Remove("previewImage");
-            }
+            ManifestObject.Remove("previewImage");
         }
 
         var TargetManifestPath = Path.Combine(FullTargetRoot, ProjectName + ".sharpproject");

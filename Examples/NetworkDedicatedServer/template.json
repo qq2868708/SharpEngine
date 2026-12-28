@@ -10,5 +10,6 @@
     "独立服务端"
   ],
   "defaultProjectName": "MyDedicatedServer",
+  "coverImage": "cover.png",
   "sortOrder": 30
 }

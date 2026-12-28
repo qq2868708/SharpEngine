@@ -17,6 +17,7 @@ internal static class TemplateAndZipImportValidation
 
         ValidateTemplateCatalog(EngineRoot, Check);
         ValidateArenaSliceClone(Browser, WorkRoot, Check);
+        ValidateAutoCoverPreviewFallback(EngineRoot, Browser, WorkRoot, Check);
         ValidateContentPacksAndStarterContent(EngineRoot, Browser, WorkRoot, Check);
         ValidateHeadlessBrowserUi(Browser, WorkRoot, Check);
     }
@@ -28,8 +29,10 @@ internal static class TemplateAndZipImportValidation
 
         var FirstTemplate = Templates[0];
         Check(string.Equals(FirstTemplate.Id, "basic-project", StringComparison.OrdinalIgnoreCase) &&
-              FirstTemplate.IsDefaultBlankTemplate,
-            "Template catalog must list basic-project first with IsDefaultBlankTemplate == true");
+              FirstTemplate.IsDefaultBlankTemplate &&
+              !string.IsNullOrWhiteSpace(FirstTemplate.CoverImagePath) &&
+              File.Exists(FirstTemplate.CoverImagePath),
+            "Template catalog must list basic-project first with IsDefaultBlankTemplate == true and an existing cover.png");
 
         string[] RequiredSampleIds =
         [
@@ -48,6 +51,9 @@ internal static class TemplateAndZipImportValidation
                     $"Template '{SampleId}' must provide a non-empty description");
                 Check(Descriptor.Tags.Count > 0,
                     $"Template '{SampleId}' must provide non-empty tags");
+                Check(!string.IsNullOrWhiteSpace(Descriptor.CoverImagePath) &&
+                      File.Exists(Descriptor.CoverImagePath),
+                    $"Template '{SampleId}' must resolve an existing cover.png preview image");
             }
         }
     }
@@ -98,6 +104,57 @@ internal static class TemplateAndZipImportValidation
         var Preview = Browser.Preview(ClonedManifest);
         Check(Preview.Compatible,
             "Cloned sample manifest must preview as compatible: " + Preview.Diagnostic);
+        Check(!string.IsNullOrWhiteSpace(Preview.ImagePath) &&
+              string.Equals(Path.GetFileName(Preview.ImagePath), "cover.png", StringComparison.OrdinalIgnoreCase) &&
+              File.Exists(Preview.ImagePath),
+            "Cloned sample project must fall back to cloned cover.png before Saved/AutoScreenshot.png exists");
+        Check(ManifestNode["previewImage"] is null,
+            "Cloned sample manifest must not force-write previewImage so Saved/AutoScreenshot.png can supersede cover.png");
+    }
+
+    private static void ValidateAutoCoverPreviewFallback(
+        string EngineRoot,
+        ProjectBrowser Browser,
+        string WorkRoot,
+        Action<bool, string> Check)
+    {
+        var FallbackParent = Path.Combine(WorkRoot, "CoverFallback");
+        Directory.CreateDirectory(FallbackParent);
+        var ManifestPath = Browser.CreateFromTemplate("basic-project", "CoverPriorityGame", FallbackParent, IncludeStarterContent: false);
+        var ProjectRoot = Path.GetDirectoryName(ManifestPath)!;
+        var ManifestBefore = File.ReadAllText(ManifestPath);
+
+        var NoCoverPreview = Browser.Preview(ManifestPath);
+        Check(NoCoverPreview.Compatible && NoCoverPreview.ImagePath is null,
+            "Fresh blank project without cover files must preview cleanly with null ImagePath");
+
+        var CoverImagePath = Path.Combine(ProjectRoot, "cover.png");
+        File.Copy(Path.Combine(EngineRoot, "Templates", "BasicProject", "cover.png"), CoverImagePath, overwrite: true);
+        var CoverPreview = Browser.Preview(ManifestPath);
+        Check(CoverPreview.Compatible &&
+              string.Equals(Path.GetFullPath(CoverPreview.ImagePath ?? string.Empty), Path.GetFullPath(CoverImagePath), StringComparison.OrdinalIgnoreCase),
+            "ProjectBrowser.Preview must fall back to cover.png when previewImage and Saved/AutoScreenshot.png are absent");
+
+        var AutoCoverPath = Path.Combine(ProjectRoot, "Saved", "AutoScreenshot.png");
+        Directory.CreateDirectory(Path.GetDirectoryName(AutoCoverPath)!);
+        File.Copy(Path.Combine(EngineRoot, "Examples", "ArenaSlice", "cover.png"), AutoCoverPath, overwrite: true);
+        var AutoCoverPreview = Browser.Preview(ManifestPath);
+        Check(AutoCoverPreview.Compatible &&
+              string.Equals(Path.GetFullPath(AutoCoverPreview.ImagePath ?? string.Empty), Path.GetFullPath(AutoCoverPath), StringComparison.OrdinalIgnoreCase),
+            "ProjectBrowser.Preview must prefer Saved/AutoScreenshot.png over cover.png when previewImage is omitted");
+
+        var CustomCoverPath = Path.Combine(ProjectRoot, "custom-cover.png");
+        File.Copy(Path.Combine(EngineRoot, "Examples", "UiShowcase", "cover.png"), CustomCoverPath, overwrite: true);
+        Check(string.Equals(File.ReadAllText(ManifestPath), ManifestBefore, StringComparison.Ordinal),
+            "ProjectBrowser.Preview fallback resolution must never mutate .sharpproject");
+
+        var ManifestNode = JsonNode.Parse(ManifestBefore)!.AsObject();
+        ManifestNode["previewImage"] = "custom-cover.png";
+        File.WriteAllText(ManifestPath, ManifestNode.ToJsonString(new JsonSerializerOptions { WriteIndented = true }) + Environment.NewLine, new UTF8Encoding(false));
+        var ExplicitPreview = Browser.Preview(ManifestPath);
+        Check(ExplicitPreview.Compatible &&
+              string.Equals(Path.GetFullPath(ExplicitPreview.ImagePath ?? string.Empty), Path.GetFullPath(CustomCoverPath), StringComparison.OrdinalIgnoreCase),
+            "ProjectBrowser.Preview must keep explicit previewImage at highest priority over Saved/AutoScreenshot.png");
     }
 
     private static void ValidateContentPacksAndStarterContent(
@@ -371,13 +428,18 @@ internal static class TemplateAndZipImportValidation
               ToSnapshotObject(Ui)["includeStarterContent"]!.GetValue<bool>(),
             "browser.set-starter-content:true must override CurrentIncludeStarterContent to true");
 
+        Ui.Handle("browser.template.filter:all");
         var RenderedSnapshot = Ui.Render();
         Check(RenderedSnapshot.Contains("browser-template-gallery", StringComparison.Ordinal) &&
+              RenderedSnapshot.Contains("browser-template-card-cover-basic-project", StringComparison.Ordinal) &&
+              RenderedSnapshot.Contains("browser-template-card-cover-arena-slice", StringComparison.Ordinal) &&
+              RenderedSnapshot.Contains("browser-template-card-cover-ui-showcase", StringComparison.Ordinal) &&
+              RenderedSnapshot.Contains("browser-template-card-cover-network-dedicated-server", StringComparison.Ordinal) &&
               RenderedSnapshot.Contains("browser-include-starter-content", StringComparison.Ordinal) &&
               !RenderedSnapshot.Contains("browser-import-zip", StringComparison.Ordinal) &&
               !RenderedSnapshot.Contains("browser-import-view", StringComparison.Ordinal) &&
               !RenderedSnapshot.Contains("browser-plugins", StringComparison.Ordinal),
-            "BrowserUiApplication.Render() must expose template gallery and starter content checkbox without browser-import-zip or browser-plugins");
+            "BrowserUiApplication.Render() must expose template gallery cover thumbnails and starter content checkbox without browser-import-zip or browser-plugins");
     }
 
     private static JsonObject ToSnapshotObject(BrowserUiApplication Ui)

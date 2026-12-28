@@ -1661,6 +1661,7 @@ public sealed partial class EditorRuntime
 
     public void Shutdown()
     {
+        TrySaveProjectAutoCover();
         ShutdownContentCreation();
         ShutdownContentPacks();
         PopupMenus.Clear();
@@ -2401,6 +2402,7 @@ public sealed partial class EditorRuntime
             RefreshAssets();
             RefreshWorldTitle();
             MarkExtensionUiDirty();
+            TrySaveProjectAutoCover();
             SetStatus($"Saved {target}");
             return true;
         }
